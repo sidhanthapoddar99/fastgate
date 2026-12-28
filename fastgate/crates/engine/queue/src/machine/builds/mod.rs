@@ -5,6 +5,8 @@ mod disk;
 #[cfg(test)]
 mod eviction_tests;
 mod journal;
+#[cfg(test)]
+mod lru_tests;
 mod reclaim;
 mod tree;
 
@@ -104,7 +106,7 @@ impl Cache {
 
     /// A small edit says little about the other units a later one may need. Reserve unused
     /// space for their sessions and a new generation, within the original grant.
-    /// Leave other checkouts alone. Only whole crates fitting our own spare bytes may load.
+    /// Only whole crates fitting our own spare bytes may load. Idle checkouts can make room.
     pub fn reserve_for_load(&mut self, bytes: u64) -> io::Result<()> {
         let left = bytes.saturating_sub(self.retained);
         let wanted = left
@@ -148,20 +150,10 @@ impl Cache {
             .ok_or_else(|| io::Error::other("missing catalogue"))?;
         let _lock = disk::lock_catalogue(root)?;
         // Both totals already include our live reservation.
-        let scan = scan_caches(&self.store, root, &self.boot, None)?;
-        if !fits(
-            root,
-            scan.used,
-            scan.pending,
-            wanted - self.growth,
-            self.budget,
-        )? {
-            return Err(io::Error::other(
-                "no room for the incremental files and their growth",
-            ));
-        }
+        let mut scan = scan_caches(&self.store, root, &self.boot, None)?;
+        let removals = scan.room(disk::free(root)?, wanted - self.growth, self.budget)?;
         entry.growth = wanted;
-        disk::save(bucket, &entry)?;
+        publish(bucket, &entry, removals)?;
         self.growth = wanted;
         Ok(())
     }
@@ -399,19 +391,17 @@ fn claim_catalogue(
         empty_outgrown(&bucket, entry, *size)?;
     }
     let growth = expected_growth(scan.ours.as_ref(), budget)?.min(grant);
-    // An optional writer may use spare capacity only. Reclamation belongs to
-    // admission and maintenance, never to a run trying to speed up an edit.
-    let enough = |used| fits(&root, used, scan.pending, growth, budget);
-    let room = if owner.is_some() {
-        enough(scan.used)?
+    let removals = if owner.is_some() {
+        scan.room(disk::free(&root)?, growth, budget)?
     } else {
-        make_room(scan.used, scan.evict, enough)?
+        let enough = |used| fits(&root, used, scan.pending, growth, budget);
+        if !make_room(scan.used, scan.evict, enough)? {
+            return Err(io::Error::other(
+                "`ram.budget` or the memory disk has no room",
+            ));
+        }
+        Vec::new()
     };
-    if !room {
-        return Err(io::Error::other(
-            "`ram.budget` or the memory disk has no room",
-        ));
-    }
     let (mut entry, retained, pin) = match scan.ours {
         Some((entry, retained)) => (entry, retained, disk::pin(&bucket)?),
         None => disk::create(&bucket, checkout, checkout_identity, boot)?,
@@ -422,7 +412,7 @@ fn claim_catalogue(
     entry.used_at = now_ms();
     entry.idle = None;
     check_deadline()?;
-    disk::save(&bucket, &entry)?;
+    publish(&bucket, &entry, removals)?;
     Ok(Cache {
         store: store.clone(),
         dir: bucket.join(disk::PAYLOAD),
@@ -497,6 +487,72 @@ struct CacheScan {
     ours: Option<(Entry, u64)>,
 }
 
+impl CacheScan {
+    /// A rename releases a cache slot, never physical memory. The lease already covers
+    /// the writer. Require real free blocks for every outstanding reservation before
+    /// choosing idle targets to bring retained files and growth within the budget.
+    fn room(&mut self, free: u64, growth: u64, budget: u64) -> io::Result<Vec<disk::Removal>> {
+        let no_room = || io::Error::other("`ram.budget` or the memory disk has no room");
+        if sum(self.pending, growth)? > free {
+            return Err(no_room());
+        }
+        let mut need = sum(self.used, growth)?.saturating_sub(budget);
+        let mut jobs = Vec::new();
+        if need > 0 {
+            self.evict.sort_by_key(|e| e.0);
+            for (_, path, entry, size) in &self.evict {
+                if *size == 0 {
+                    continue;
+                }
+                let pin = disk::pin(path).and_then(|p| disk::prepare(path, entry, p));
+                match pin {
+                    Ok(job) => jobs.push(job),
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                    Err(e) => return Err(e),
+                }
+                need = need.saturating_sub(*size);
+                if need == 0 {
+                    break;
+                }
+            }
+        }
+        (need == 0).then_some(jobs).ok_or_else(no_room)
+    }
+}
+
+fn publish(path: &Path, entry: &Entry, mut jobs: Vec<disk::Removal>) -> io::Result<()> {
+    if jobs.is_empty() {
+        return disk::save(path, entry);
+    }
+    let mut moved = 0;
+    let mut install = || {
+        for job in &mut jobs {
+            job.detach()?;
+            moved += 1;
+        }
+        disk::save(path, entry)
+    };
+    if let Err(e) = install() {
+        for job in &mut jobs[..moved] {
+            job.restore()?;
+        }
+        return Err(e);
+    }
+    // The retirement journal owns anything a failed or interrupted worker leaves.
+    #[cfg(test)]
+    let stall = disk::take_eviction_stall();
+    let _ = std::thread::Builder::new()
+        .name("retire-builds".into())
+        .spawn(move || {
+            #[cfg(test)]
+            lru_tests::stall(stall);
+            for job in jobs {
+                let _ = job.finish();
+            }
+        });
+    Ok(())
+}
+
 /// Every folder of the catalogue, with the one of `mine`, a checkout's key, path and identity,
 /// apart from the others.
 fn scan_caches(
@@ -515,7 +571,12 @@ fn scan_caches(
         let path = item.path();
         let mine = mine.filter(|(key, _, _)| item.file_name() == *key);
         if journal::pending(&path) {
-            let _ = journal::recover(store, &path, boot);
+            if let Err(e) = journal::recover(store, &path, boot)
+                && e.kind() == io::ErrorKind::WouldBlock
+                && journal::retiring(&path, boot).is_some()
+            {
+                continue;
+            }
             used = sum(used, disk::quarantined(&path)?)?;
             continue;
         }
@@ -582,6 +643,10 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     let mut outstanding = 0_u64;
     for item in root.read_dir()? {
         let path = item?.path();
+        if let Some(size) = journal::retiring(&path, boot) {
+            view.occupied_bytes = sum(view.occupied_bytes, size)?;
+            continue;
+        }
         let mut entry = match disk::entry(&path, boot) {
             Ok(entry) => entry,
             Err(_) => {
@@ -806,7 +871,7 @@ mod tests {
     }
 
     #[test]
-    fn an_optional_load_cannot_evict_another_checkout() {
+    fn an_optional_load_can_retire_an_idle_checkout() {
         let temp = fixture_tmpfs();
         let store = Store::at(&temp.path().join("queue")).unwrap();
         let first = claim(&store, 8192, 8192, temp.path(), None).unwrap();
@@ -819,8 +884,9 @@ mod tests {
             ledger_root: None,
         };
         let owner = Some((job, peer.clone()));
-        assert!(claim(&store, 8192, 8192, &peer, owner).is_err());
-        assert!(dir.join("target/artifact").is_file());
+        let cache = claim(&store, 8192, 8192, &peer, owner).unwrap();
+        assert!(!dir.exists());
+        cache.decline().unwrap();
     }
 
     #[test]

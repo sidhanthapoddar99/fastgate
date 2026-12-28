@@ -221,31 +221,61 @@ pub(super) fn create(
 }
 
 pub(super) fn evict(path: &Path, chosen: &Entry, pin: CachePin) -> io::Result<()> {
-    let mut bucket = tree::Bucket::open(path)?;
+    let mut job = prepare(path, chosen, pin)?;
+    #[cfg(test)]
+    super::lru_tests::stall(take_eviction_stall());
+    job.detach()?;
+    job.finish()
+}
+
+pub(super) struct Removal {
+    path: PathBuf,
+    bucket: tree::Bucket,
+    pin: CachePin,
+    target: tree::Target,
+    cargo: tree::CargoLocks,
+}
+
+pub(super) fn prepare(path: &Path, chosen: &Entry, pin: CachePin) -> io::Result<Removal> {
+    let bucket = tree::Bucket::open(path)?;
     verify_pin(&bucket, &pin)?;
     let read = entry_at(&bucket, path, &chosen.boot)?;
     if read.payload != chosen.payload || read.owner != chosen.owner {
         return Err(io::Error::other("RAM build claim changed before eviction"));
     }
     let target = tree::Target::open(&bucket, read.payload)?;
-    let mut cargo = target.lock_cargo()?;
-    // Inspect the whole tree first. Keep its ownership record through any interrupted removal.
+    let cargo = target.lock_cargo()?;
     target.allocated()?;
-    #[cfg(test)]
-    if let Some((entered, resume)) = take_eviction_stall() {
-        let _ = entered.send(());
-        let _ = resume.recv();
+    Ok(Removal {
+        path: path.to_owned(),
+        bucket,
+        pin,
+        target,
+        cargo,
+    })
+}
+
+impl Removal {
+    pub(super) fn detach(&mut self) -> io::Result<()> {
+        let name = journal::retirement_name(&self.path)?;
+        self.bucket.rename(OsStr::new(&name))?;
+        // A profile could have appeared while Cargo could still enter by the original name.
+        if let Err(error) = self.target.refresh_cargo_locks(&mut self.cargo) {
+            self.restore()?;
+            return Err(error);
+        }
+        Ok(())
     }
-    bucket.rename(OsStr::new(&journal::retirement_name(path)?))?;
-    // A new profile might have appeared after the first lock walk. Check again after
-    // detaching the bucket, when Cargo can no longer enter it by the published path.
-    if let Err(error) = target.refresh_cargo_locks(&mut cargo) {
-        let original = path.file_name().expect("an opened bucket has a name");
-        bucket.rename(original)?;
-        return Err(error);
+
+    pub(super) fn restore(&mut self) -> io::Result<()> {
+        self.bucket
+            .rename(self.path.file_name().expect("opened bucket"))
     }
-    target.remove(&bucket)?;
-    finish_stage(bucket, &pin)
+
+    pub(super) fn finish(self) -> io::Result<()> {
+        self.target.remove(&self.bucket)?;
+        finish_stage(self.bucket, &self.pin)
+    }
 }
 
 /// Deletes the target's files and keeps the bucket with its record. The caller holds the pin.
@@ -257,7 +287,7 @@ pub(super) fn empty(path: &Path, entry: &Entry) -> io::Result<()> {
 }
 
 #[cfg(test)]
-type EvictionStall = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+pub(super) type EvictionStall = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 
 #[cfg(test)]
 thread_local! {

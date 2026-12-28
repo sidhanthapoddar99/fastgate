@@ -4,6 +4,8 @@
 
 Changed
 
+- When `ram.budget` fills up on Linux, Rust test builds can reuse space from idle worktrees, least recently used first. This saves disk writes but can slow the next edit in those worktrees.
+
 - When memory would hold back another measured test suite, fastgate can divide the available memory and threads at the start. If a smaller grant runs out of memory, the suite can retry once with the amount available to it alone. FG8038 reports the retry.
 
 - A filtered run can wait up to 10 seconds for more threads when earlier timings show it would finish sooner. This helps tools such as Go and Vitest that keep the width they start with. A new filter still starts on the first available offer.

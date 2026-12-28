@@ -33,6 +33,15 @@ pub(super) fn pending(path: &Path) -> bool {
     stage(path).is_some()
 }
 
+/// An idle target being unlinked is still using tmpfs, but has no live growth claim.
+pub(super) fn retiring(path: &Path, boot: &str) -> Option<u64> {
+    let (State::Retiring, key) = stage(path)? else {
+        return None;
+    };
+    let bucket = tree::Bucket::open(path).ok()?;
+    disk::record_at(&bucket, key, boot).ok()?.idle
+}
+
 pub(super) fn create_stage(bucket: &Path) -> io::Result<PathBuf> {
     let parent = bucket
         .parent()
