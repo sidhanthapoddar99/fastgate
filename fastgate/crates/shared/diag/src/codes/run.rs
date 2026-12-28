@@ -363,7 +363,7 @@ pub const OPEN_HANDLES: Code = Code {
     explain: "Jest finished its report and warned that something still held the process open. \
 After three more seconds fastgate asked Jest to exit with its own result. Close timers, servers \
 and connections in test cleanup. Run Jest with --detectOpenHandles to find their owners.",
-    next: None,
+    next: Some("fastgate last"),
 };
 
 pub const PROGRAM_REPLACED: Code = Code {
