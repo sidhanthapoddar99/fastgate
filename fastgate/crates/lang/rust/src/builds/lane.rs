@@ -346,11 +346,15 @@ fn enter(dir: &Path, checkout: &Checkout, fill: bool) -> Result<bool, String> {
         write(&dir.join(KEY), &key)?;
         write(&dir.join(STATE), &state)
     };
-    let (key, state) = (read::<Key>(&dir.join(KEY)), read(&dir.join(STATE)));
+    let (key, state): (_, Option<State>) = (read::<Key>(&dir.join(KEY)), read(&dir.join(STATE)));
     let differs = |key: &Key| key.agrees(&checkout.key).is_err();
     let differs = key.as_ref().is_some_and(differs);
     if differs && !fill {
         return Ok(false);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(state) = &state {
+        restore_units(dir, &checkout.id, state, false)?;
     }
     if let (Some(key), Some(state)) = (key.filter(|_| !differs), state)
         && heal(dir, checkout, state).is_ok_and(|state| begin(key, state).is_ok())
@@ -359,6 +363,40 @@ fn enter(dir: &Path, checkout: &Checkout, fill: bool) -> Result<bool, String> {
     }
     empty(dir)?;
     begin(checkout.key.clone(), State::default()).map(|()| true)
+}
+
+/// A lane that has never held RAM units needs no extra per-unit look.
+#[cfg(target_os = "linux")]
+fn restore_units(dir: &Path, id: &str, state: &State, all: bool) -> Result<(), String> {
+    if !dir
+        .join("ram-units")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(());
+    }
+    for (path, owner) in &state.made {
+        if owner == id && super::old::days::unit_key(path) {
+            let unit = build_dir(dir).join(path);
+            super::incremental::outputs::restore(&unit, all).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Return linked outputs to the lane before a build without a memory grant.
+#[cfg(target_os = "linux")]
+pub fn on_disk(lane: &Lane) -> Result<(), String> {
+    if !lane
+        .dir
+        .join("ram-units")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(());
+    }
+    let state = read(&lane.dir.join(STATE)).ok_or("missing lane record")?;
+    restore_units(&lane.dir, &lane.id, &state, true)
 }
 
 /// Empties the lane at `dir`. Its record goes first, so that nobody takes what is left for whole.
@@ -370,6 +408,7 @@ fn empty(dir: &Path) -> Result<(), String> {
         WAITS,
         super::old::days::FILE,
         "ids",
+        "ram-units",
         "build",
     ];
     parts

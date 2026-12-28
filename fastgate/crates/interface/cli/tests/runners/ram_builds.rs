@@ -113,7 +113,7 @@ fn a_run_whose_checkout_builds_elsewhere_puts_every_check_on_disk() {
     assert_eq!(finish(command(&sample, None, &BOTH)).1, 0);
     let (first, _) = finish(command(&sample, None, &BOTH));
     assert_eq!(placements(&first), [("ram", ""); 2], "{first:#}");
-    let folders = sample.runtime().join("fastgate/queue/v5/ram-builds-v2");
+    let folders = sample.runtime().join("fastgate/queue/v5/ram-builds-v3");
     let mut folders = fs::read_dir(folders).expect("RAM folders");
     let folder = folders.next().expect("the checkout's").expect("folder");
     // A live run of the checkout holds this lock.

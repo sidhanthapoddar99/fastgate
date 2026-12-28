@@ -9,7 +9,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 // A bucket moved across catalogue generations still cannot supply an ownership proof.
-pub(super) const MARK: &str = "owner-v2.json";
+pub(super) const MARK: &str = "owner-v3.json";
 pub(super) const PAYLOAD: &str = "target";
 
 pub(super) fn path(store: &Store) -> PathBuf {

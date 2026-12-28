@@ -10,7 +10,7 @@ pub(super) fn fixture() -> (tempfile::TempDir, Cache, PathBuf) {
     let temp = fixture_tmpfs();
     let store = Store::at(&temp.path().join("queue")).unwrap();
     let mut cache = fixture_cache(&store, temp.path());
-    cache.packages(unchanged).unwrap();
+    cache.packages(unchanged, |_, _| Ok(())).unwrap();
     let bucket = parent(&cache.dir).unwrap();
     let mut entry = disk::entry(bucket, &cache.boot).unwrap();
     entry.growth = CONTROL;

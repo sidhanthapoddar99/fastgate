@@ -154,6 +154,18 @@ pub(super) fn place(
     let claim = claim(lease, plan, home, loaded, targets, capacity, held);
     match (lane, claim) {
         (Some(Ok(mut lane)), claim) => {
+            #[cfg(target_os = "linux")]
+            if let Err(reason) = &claim {
+                if let Err(why) = lane::on_disk(&lane) {
+                    return (
+                        BuildFolder::Disk(format!("could not restore the lane: {why}")),
+                        None,
+                    );
+                }
+                if !reason.contains("ram.budget") {
+                    lane.name.push_str(&format!(". No RAM folder: {reason}"));
+                }
+            }
             let cache = claim.ok();
             lane.ram = cache.as_ref().map(|c| c.directory().to_owned());
             (BuildFolder::Lane(lane), cache)

@@ -31,9 +31,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// Older binaries may evict without checking Cargo's locks. Give them a different catalogue,
+// Older binaries may drop an entire cache without saving its changed packages. Give them a different catalogue,
 // and never import their ownership records or credit their evictions to this cache.
-const NAME: &str = "ram-builds-v2";
+const NAME: &str = "ram-builds-v3";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 struct Identity {

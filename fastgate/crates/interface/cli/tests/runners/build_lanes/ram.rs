@@ -61,7 +61,7 @@ fn ram(lab: &Lab, tree: &Path) -> PathBuf {
     let key = fastgate_store::ProjectId::from_git_common_dir(tree);
     lab.sample
         .runtime()
-        .join("fastgate/queue/v5/ram-builds-v2")
+        .join("fastgate/queue/v5/ram-builds-v3")
         .join(key.folder_name())
         .join("target")
 }
@@ -232,4 +232,30 @@ fn pressure_saves_the_current_session_before_a_worktree_returns() {
     budget(&lab, 2);
     Lab::give(&a, 7, 6);
     build(&lab, &a).went(1, "ram", "build lane 1");
+}
+
+#[test]
+fn a_unit_link_survives_handoff_and_a_red_test_stays_red() {
+    let Some(lab) = lab() else { return };
+    budget(&lab, 2);
+    let a = lab.checkout("a", 2);
+    let b = lab.checkout("b", 3);
+    build(&lab, &a).built_in(1, 0);
+    Lab::give(&a, 4, 5);
+    let report = build(&lab, &a);
+    report.went(1, "ram", "build lane 1");
+    let package = disk(&lab).parent().unwrap().join("build/app");
+    let links: Vec<_> = fs::read_dir(&package)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_symlink())
+        .collect();
+    assert!(!package.is_symlink() && !links.is_empty(), "{report:?}");
+    assert!(links.iter().all(|link| link.join("fingerprint").is_dir()));
+    build(&lab, &b).built_in(1, 0);
+    assert!(links.iter().all(|link| link.is_symlink() && link.is_dir()));
+    build(&lab, &a).went(1, "ram", "build lane 1");
+    Lab::give(&a, 5, 5);
+    build(&lab, &a).went(0, "ram", "build lane 1");
 }

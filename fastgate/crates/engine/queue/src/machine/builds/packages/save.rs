@@ -32,7 +32,12 @@ pub(super) fn wake(name: &str, amount: u64) {
 }
 
 impl Saver {
-    pub(super) fn start(bucket: &Path, boot: &str, stage: Stage) -> io::Result<Self> {
+    pub(super) fn start(
+        bucket: &Path,
+        boot: &str,
+        stage: Stage,
+        pack: super::Pack,
+    ) -> io::Result<Self> {
         let name = format!(
             "fastgate-{}-{}",
             std::process::id(),
@@ -69,12 +74,23 @@ impl Saver {
                     }
                     if let Ok(jobs) = candidates(&root, &boot) {
                         let mut left = need;
-                        for job in jobs {
+                        let notes = jobs.iter().filter(|job| !job.slot.output);
+                        let units = jobs.iter().filter(|job| job.slot.output);
+                        for (job, packing) in notes
+                            .map(|j| (j, false))
+                            .chain(units.clone().map(|j| (j, true)))
+                            .chain(units.map(|j| (j, false)))
+                        {
                             if left == 0 || stop.load(Ordering::Acquire) {
                                 break;
                             }
-                            if job.save(&boot, stage, &written).is_ok() {
-                                left = left.saturating_sub(job.slot.bytes);
+                            let freed = if packing {
+                                job.pack(&bucket, &boot, pack)
+                            } else {
+                                job.save(&boot, stage, &written).map(|()| job.slot.bytes)
+                            };
+                            if let Ok(freed) = freed {
+                                left = left.saturating_sub(freed);
                             }
                         }
                     }
@@ -125,6 +141,11 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
 
 impl Job {
     fn save(&self, boot: &str, stage: Stage, written: &AtomicU64) -> io::Result<()> {
+        let _owner = self
+            .slot
+            .output
+            .then(|| disk::pin(&self.bucket))
+            .transpose()?;
         let ram = self.bucket.join(disk::PAYLOAD).join(&self.key);
         let disk = &self.slot.source;
         let _saving = FileLock::try_exclusive(std::fs::File::open(&ram)?)?;
@@ -165,16 +186,58 @@ impl Job {
         disk::save(&self.bucket, &entry)
     }
 
-    fn remove(&self) -> io::Result<()> {
-        let bucket = tree::Bucket::open(&self.bucket)?;
-        let target = tree::Target::open(&bucket, self.payload)?;
-        let dir = tree::open_at(&target.dir, parent(&self.key)?, tree::DIRECTORY)?;
-        let name = self.key.file_name().ok_or(rustix::io::Errno::INVAL)?;
-        let package = tree::open_at(&dir, Path::new(name), tree::DIRECTORY)?;
-        let id = tree::identity(&rustix::fs::fstat(&package)?);
-        fastgate_base::fs::tree::clear(&package)?;
-        tree::unlink(&dir, name, id, AtFlags::REMOVEDIR)
+    fn pack(&self, caller: &Path, boot: &str, pack: super::Pack) -> io::Result<u64> {
+        let _owner = disk::pin(&self.bucket)?;
+        let ram = self.bucket.join(disk::PAYLOAD).join(&self.key);
+        let extra = self.slot.bytes;
+        {
+            let _lock = lock(caller)?;
+            let (usage, mut entry) = super::usage(caller, boot)?;
+            let pool = entry.packages.as_ref().ok_or(rustix::io::Errno::INVAL)?;
+            if usage.used.saturating_add(extra) > pool.budget
+                || usage.pending.saturating_add(extra) > disk::free(caller)?
+            {
+                return Ok(0);
+            }
+            super::room(&entry, pool, usage, extra)?;
+            entry.growth = super::sum(entry.growth, extra)?;
+            disk::save(caller, &entry)?;
+        }
+        let packed = pack(&ram, &self.slot.source);
+        let _lock = lock(caller)?;
+        let mut entry = disk::entry(caller, boot)?;
+        entry.growth = entry.growth.saturating_sub(extra);
+        disk::save(caller, &entry)?;
+        packed?;
+        let bytes = super::measured(&self.bucket, &self.key)?;
+        let mut entry = disk::entry(&self.bucket, boot)?;
+        let slot = entry
+            .packages
+            .as_mut()
+            .and_then(|p| p.slots.get_mut(&self.key))
+            .ok_or(rustix::io::Errno::STALE)?;
+        let freed = slot.bytes.saturating_sub(bytes);
+        slot.bytes = bytes;
+        entry.retained = entry.retained.saturating_sub(freed);
+        entry.idle = entry.idle.map(|size| size.saturating_sub(freed));
+        disk::save(&self.bucket, &entry)?;
+        Ok(freed)
     }
+
+    fn remove(&self) -> io::Result<()> {
+        remove(&self.bucket, self.payload, &self.key)
+    }
+}
+
+pub(super) fn remove(path: &Path, payload: Identity, key: &Path) -> io::Result<()> {
+    let bucket = tree::Bucket::open(path)?;
+    let target = tree::Target::open(&bucket, payload)?;
+    let dir = tree::open_at(&target.dir, parent(key)?, tree::DIRECTORY)?;
+    let name = key.file_name().ok_or(rustix::io::Errno::INVAL)?;
+    let package = tree::open_at(&dir, Path::new(name), tree::DIRECTORY)?;
+    let id = tree::identity(&rustix::fs::fstat(&package)?);
+    fastgate_base::fs::tree::clear(&package)?;
+    tree::unlink(&dir, name, id, AtFlags::REMOVEDIR)
 }
 
 #[cfg(test)]

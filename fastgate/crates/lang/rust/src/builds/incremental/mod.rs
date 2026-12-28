@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod nested;
+pub(crate) mod outputs;
 mod save;
 mod seed;
 
@@ -55,7 +56,7 @@ impl Seeds {
     pub fn start(self, mut cache: Cache) -> Result<Cache, String> {
         let result = self
             .record(cache.directory())
-            .and_then(|()| cache.packages(save::stage));
+            .and_then(|()| cache.packages(save::stage, outputs::pack));
         if let Err(reason) = result {
             cache.decline().map_err(|e| e.to_string())?;
             return Err(reason.to_string());
@@ -188,7 +189,7 @@ fn redirect(
     manifest: &Path,
     compiler: &Path,
     words: &mut [OsString],
-) -> Option<fs::File> {
+) -> Option<(Option<fs::File>, Option<fs::File>)> {
     let index = words
         .windows(2)
         .position(|p| p[0] == "-C" && p[1].as_encoded_bytes().starts_with(b"incremental="))?
@@ -213,8 +214,15 @@ fn redirect(
     {
         return None;
     }
+    let output = Path::new(argument(words, "--out-dir")?);
+    let artifact = own
+        .as_ref()
+        .and_then(|_| outputs::place(dir, src, output).ok());
     let name = argument(words, "--crate-name")?.to_str()?;
-    let (path, pin) = seed::folder(dir, src, name, own.as_ref().map(|own| &own.units)).ok()?;
-    words[index] = format!("incremental={}", path.to_str()?).into();
-    Some(pin)
+    let notes = seed::folder(dir, src, name, own.as_ref().map(|own| &own.units));
+    let pin = notes.ok().and_then(|(path, pin)| {
+        words[index] = format!("incremental={}", path.to_str()?).into();
+        Some(pin)
+    });
+    Some((artifact, pin))
 }

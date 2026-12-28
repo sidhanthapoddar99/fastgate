@@ -35,6 +35,8 @@ struct Slot {
     identity: Identity,
     stamp: u64,
     estimate: u64,
+    #[serde(default)]
+    output: bool,
     bytes: u64,
     pending: u64,
 }
@@ -44,11 +46,13 @@ struct Slot {
 pub type Publish = Box<dyn FnOnce() -> io::Result<()>>;
 pub type Stage = fn(&Path, &Path, &std::sync::atomic::AtomicU64) -> io::Result<Publish>;
 
+pub type Pack = fn(&Path, &Path) -> io::Result<()>;
+
 impl Cache {
-    pub fn packages(&mut self, stage: Stage) -> io::Result<()> {
+    pub fn packages(&mut self, stage: Stage, pack: Pack) -> io::Result<()> {
         let _lock = lock(parent(&self.dir)?)?;
         let (bucket, mut entry) = self.pinned_claim()?;
-        let saver = Saver::start(bucket, &self.boot, stage)?;
+        let saver = Saver::start(bucket, &self.boot, stage, pack)?;
         let pool = entry.packages.get_or_insert_with(Pool::default);
         pool.budget = self.budget;
         pool.grant = self.grant;
@@ -212,6 +216,14 @@ fn room(entry: &Entry, pool: &Pool, usage: Usage, growth: u64) -> io::Result<()>
 /// The caller keeps the returned descriptor through exec. A refused request
 /// leaves the original compiler arguments unchanged.
 pub fn reserve(path: &Path, source: &Path, last: u64) -> io::Result<File> {
+    borrow(path, source, last, false)
+}
+
+pub fn reserve_output(path: &Path, package: &Path, last: u64) -> io::Result<File> {
+    borrow(path, package, last, true)
+}
+
+fn borrow(path: &Path, source: &Path, last: u64, output: bool) -> io::Result<File> {
     let payload = parent(parent(path)?)?;
     let bucket = parent(payload)?;
     let key = path.strip_prefix(payload).map_err(io::Error::other)?;
@@ -227,7 +239,10 @@ pub fn reserve(path: &Path, source: &Path, last: u64) -> io::Result<File> {
         .get(key)
         .filter(|s| s.pending > 0 || s.bytes > 0)
         .map_or(last, |s| s.estimate);
-    let growth = sum(size, size.div_ceil(2))?;
+    let mut growth = sum(size, size.div_ceil(2))?;
+    if output {
+        growth = sum(growth, last)?;
+    }
     let free = disk::free_tmpfs(bucket)?;
     let allowed = if size == 0 {
         Err(io::Error::other("no measured incremental session"))
@@ -248,14 +263,21 @@ pub fn reserve(path: &Path, source: &Path, last: u64) -> io::Result<File> {
     let held = pin(bucket, key)?;
     held.try_lock_shared()?;
     rustix::io::fcntl_setfd(&held, rustix::io::FdFlags::empty())?;
-    pool.claim(key, source, size, growth)?;
+    pool.claim(key, source, size, growth, output)?;
     entry.growth = sum(entry.growth, growth)?;
     disk::save(bucket, &entry)?;
     Ok(held)
 }
 
 impl Pool {
-    fn claim(&mut self, key: &Path, source: &Path, size: u64, growth: u64) -> io::Result<()> {
+    fn claim(
+        &mut self,
+        key: &Path,
+        source: &Path,
+        size: u64,
+        growth: u64,
+        output: bool,
+    ) -> io::Result<()> {
         let identity = Identity::of(&source.symlink_metadata()?);
         let slot = self.slots.entry(key.to_owned()).or_insert_with(|| Slot {
             source: source.to_owned(),
@@ -264,8 +286,9 @@ impl Pool {
             pending: 0,
             stamp: 0,
             estimate: size,
+            output,
         });
-        if slot.identity != identity || slot.source != source {
+        if slot.identity != identity || slot.source != source || slot.output != output {
             return Err(io::Error::other("the disk seed was replaced"));
         }
         self.clock = sum(self.clock, 1)?.max(fastgate_base::time::now_ms());
@@ -274,4 +297,42 @@ impl Pool {
         slot.pending = sum(slot.pending, growth)?;
         Ok(())
     }
+}
+
+/// Only links recorded for this precise package can take part in lane repair.
+pub fn owned(ram: &Path, source: &Path) -> bool {
+    let check = || -> io::Result<bool> {
+        let payload = parent(parent(ram)?)?;
+        let key = ram.strip_prefix(payload).map_err(io::Error::other)?;
+        let boot = crate::store::boot_id().map_err(|e| io::Error::other(e.cause))?;
+        let entry = disk::entry(parent(payload)?, boot)?;
+        let identity = Identity::of(&source.symlink_metadata()?);
+        let slot = entry.packages.as_ref().and_then(|p| p.slots.get(key));
+        Ok(payload.ends_with(disk::PAYLOAD)
+            && valid(key)
+            && slot.is_some_and(|s| s.output && s.source == source && s.identity == identity))
+    };
+    check().unwrap_or(false)
+}
+
+/// The lane lock is held and the SSD unit is complete.
+pub fn released(ram: &Path) -> io::Result<()> {
+    let payload = parent(parent(ram)?)?;
+    let bucket = parent(payload)?;
+    let key = ram.strip_prefix(payload).map_err(io::Error::other)?;
+    let boot = crate::store::boot_id().map_err(|e| io::Error::other(e.cause))?;
+    let _lock = lock(bucket)?;
+    let mut entry = disk::entry(bucket, boot)?;
+    let slot = entry
+        .packages
+        .as_mut()
+        .and_then(|p| p.slots.get_mut(key))
+        .filter(|s| s.output && s.pending == 0)
+        .ok_or(rustix::io::Errno::STALE)?;
+    let _idle = FileLock::try_exclusive(pin(bucket, key)?)?;
+    save::remove(bucket, entry.payload, key)?;
+    entry.retained = entry.retained.saturating_sub(slot.bytes);
+    entry.idle = entry.idle.map(|n| n.saturating_sub(slot.bytes));
+    slot.bytes = 0;
+    disk::save(bucket, &entry)
 }

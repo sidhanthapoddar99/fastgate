@@ -1,0 +1,186 @@
+//! Only a lane gives the run exclusive ownership from Cargo through the last
+//! test. Move whole units under that lock. Never move a package directory.
+
+mod files;
+
+use super::{directory, lane};
+use crate::builds::old::days::unit_key;
+use fastgate_base::fs::{memory, size};
+use fastgate_queue::builds::packages::{self, Publish};
+use files::{Mode, PACKED};
+use rustix::fs::{self as rx, RenameFlags};
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+
+fn parent(path: &Path) -> io::Result<&Path> {
+    path.parent()
+        .ok_or_else(|| io::Error::other("missing unit parent"))
+}
+
+fn exchange(first: &Path, second: &Path) -> io::Result<()> {
+    rx::renameat_with(rx::CWD, first, rx::CWD, second, RenameFlags::EXCHANGE)?;
+    Ok(())
+}
+
+fn temporary(dir: &Path) -> io::Result<tempfile::TempDir> {
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(dir)
+}
+
+pub(super) fn place(dir: &Path, source: &Path, out: &Path) -> io::Result<File> {
+    let unit = parent(out)?;
+    let build = parent(parent(source)?)?;
+    let relative = unit.strip_prefix(build).map_err(io::Error::other)?;
+    if !out.ends_with("out")
+        || !unit_key(relative)
+        || !relative.starts_with("debug/build")
+        || !directory(parent(unit)?, false)
+        || rx::statvfs(dir)?
+            .f_flag
+            .contains(rx::StatVfsMountFlags::NOEXEC)
+    {
+        return Err(io::Error::other("not an executable private unit"));
+    }
+    let key = unit.file_name().unwrap_or_default().to_string_lossy();
+    let ram = dir.join(format!("unit-{key}"));
+    let linked = fs::read_link(unit).is_ok_and(|path| path == ram);
+    if !linked && !unit.symlink_metadata()?.is_dir() {
+        return Err(io::Error::other("foreign unit link"));
+    }
+    let bytes = if linked {
+        if !owned(unit, &ram) {
+            return Err(rustix::io::Errno::STALE.into());
+        }
+        0
+    } else {
+        // Fingerprints exist while a first compile is still preparing.
+        // They do not tell us how large the first output will be.
+        if fs::read_dir(out)?.next().is_none() {
+            return Err(io::Error::other("unknown output size"));
+        }
+        size::allocated(unit)?
+    };
+    let claim = packages::reserve_output(&ram, parent(unit)?, bytes);
+    if linked && claim.is_err() {
+        materialize(unit, &ram, Mode::Plain, &AtomicU64::new(0))?()?;
+        packages::released(&ram)?;
+    }
+    let pin = claim?;
+    if !linked {
+        let marker = parent(build)?.join("ram-units");
+        if !marker.try_exists()? {
+            match File::create_new(marker) {
+                Err(why) if why.kind() != io::ErrorKind::AlreadyExists => return Err(why),
+                _ => {}
+            }
+        }
+        promote(unit, &ram)?;
+    }
+    Ok(pin)
+}
+
+fn promote(unit: &Path, ram: &Path) -> io::Result<()> {
+    let copy = temporary(parent(ram)?)?;
+    files::copy(unit, copy.path(), Mode::Plain, &AtomicU64::new(0))?;
+    rx::renameat_with(rx::CWD, copy.path(), rx::CWD, ram, RenameFlags::NOREPLACE)?;
+    let stage = temporary(parent(unit)?)?;
+    let link = stage.path().join("link");
+    symlink(ram, &link)?;
+    exchange(&link, unit)
+}
+
+fn materialize(unit: &Path, from: &Path, mode: Mode, written: &AtomicU64) -> io::Result<Publish> {
+    let stage = temporary(parent(unit)?)?;
+    files::copy(from, stage.path(), mode, written)?;
+    let unit = unit.to_owned();
+    let origin = from.to_owned();
+    Ok(Box::new(move || {
+        if unit != origin && fs::read_link(&unit)? != origin {
+            return Err(io::Error::other("the lane no longer owns this copy"));
+        }
+        exchange(stage.path(), &unit)?;
+        File::open(parent(&unit)?)?.sync_all()
+    }))
+}
+
+fn index(ram: &Path, package: &Path) -> io::Result<PathBuf> {
+    let hash = ram
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("unit-"))
+        .filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| io::Error::other("invalid unit key"))?;
+    Ok(package.join(hash))
+}
+
+/// Runs only after the queue has pinned the idle owner. The lane lock
+/// excludes another checkout, even if that checkout has disabled RAM.
+pub(super) fn save(ram: &Path, package: &Path, written: &AtomicU64) -> io::Result<Publish> {
+    let unit = index(ram, package)?;
+    let lane = package.ancestors().nth(4).ok_or(rustix::io::Errno::INVAL)?;
+    let (held, identity) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
+    if fs::read_link(&unit)? != ram || !directory(ram, true) {
+        return Err(rustix::io::Errno::STALE.into());
+    }
+    drop(held);
+    let publish = materialize(&unit, ram, Mode::Spill, written)?;
+    let lane = lane.to_owned();
+    Ok(Box::new(move || {
+        let (_lane, now) = lane::locked(&lane).ok_or(io::ErrorKind::WouldBlock)?;
+        if identity != now {
+            return Err(rustix::io::Errno::STALE.into());
+        }
+        publish()
+    }))
+}
+
+pub(super) fn pack(ram: &Path, package: &Path) -> io::Result<()> {
+    let unit = index(ram, package)?;
+    let lane = package.ancestors().nth(4).ok_or(rustix::io::Errno::INVAL)?;
+    let (held, id) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
+    if fs::read_link(&unit)? != ram || !directory(ram, true) || ram.join(PACKED).exists() {
+        return Err(rustix::io::Errno::STALE.into());
+    }
+    drop(held);
+    let stage = temporary(parent(ram)?)?;
+    files::copy(ram, stage.path(), Mode::Pack, &AtomicU64::new(0))?;
+    if size::allocated(stage.path())? >= size::allocated(ram)? {
+        return Err(io::Error::other("packing would not save space"));
+    }
+    let (_held, now) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
+    if id != now || fs::read_link(&unit)? != ram {
+        return Err(rustix::io::Errno::STALE.into());
+    }
+    exchange(stage.path(), ram)
+}
+
+/// Before handing the lane to Cargo, restore packed units as ordinary units.
+pub(in crate::builds) fn restore(unit: &Path, all: bool) -> io::Result<()> {
+    let ram = fs::read_link(unit).ok();
+    let from = ram.as_deref().unwrap_or(unit);
+    if !(all && ram.is_some() || from.join(PACKED).is_file()) {
+        return Ok(());
+    }
+    if ram.is_some() && !owned(unit, from) {
+        return Err(rustix::io::Errno::STALE.into());
+    }
+    materialize(unit, from, Mode::Plain, &AtomicU64::new(0))?()?;
+    if ram.is_some() {
+        packages::released(from)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn owned(unit: &Path, ram: &Path) -> bool {
+    parent(unit).is_ok_and(|package| {
+        index(ram, package)
+            .as_deref()
+            .is_ok_and(|expected| unit == expected)
+            && memory::in_ram(ram)
+            && packages::owned(ram, package)
+    })
+}

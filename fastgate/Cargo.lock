@@ -1055,6 +1055,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+ "zip",
 ]
 
 [[package]]
