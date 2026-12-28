@@ -39,6 +39,7 @@ pub(in crate::commands::run) struct Grant {
 pub(in crate::commands::run) enum Turn {
     First,
     Reselected(Box<Grant>),
+    Repeat(forecast::Raise),
     Last,
 }
 
@@ -60,9 +61,17 @@ pub(super) fn run(
         work,
         queue: &queue,
     };
-    let (request, role, history) = starter.size(graph, &mut warnings)?;
-    let last = matches!(turn, Turn::Last);
-    let mut grant = match starter.take(request, turn, &mut warnings)? {
+    let (mut request, role, history) = starter.size(graph, &mut warnings)?;
+    if let Turn::Repeat(raise) = turn {
+        raise.apply(&queue, &mut request)?;
+        let had = fastgate_base::format::bytes(raise.had);
+        warnings.push(Diagnostic::warning(
+            &fastgate_diag::codes::queue::ASKED_ONCE_MORE,
+            format!("the run stopped at its share of {had} and repeated with more memory"),
+        ));
+    }
+    let last = matches!(turn, Turn::Last | Turn::Repeat(_));
+    let grant = match starter.take(request, turn, &mut warnings)? {
         Break(outcome) => return Ok(Continue(outcome)),
         Continue(grant) => grant,
     };
@@ -70,7 +79,7 @@ pub(super) fn run(
         return Ok(Break(Box::new(grant)));
     }
     starter
-        .supervise(&mut grant, role, history, warnings)
+        .supervise(grant, role, history, warnings)
         .map(Continue)
 }
 
@@ -304,6 +313,7 @@ impl Starter<'_> {
         let plan = WorkerPlan::Run {
             targets: work.selection.to_vec(),
             coordinator: None,
+            retryable: grant.lease.unsplit.is_some(),
             borrows: false,
             lane: grant.lane.as_ref().map(|lane| {
                 lane.as_ref()
@@ -324,13 +334,13 @@ impl Starter<'_> {
 
     fn supervise(
         &self,
-        grant: &mut Grant,
+        mut grant: Grant,
         role: Role,
         history: Option<WorkloadHistory>,
         mut warnings: Vec<Diagnostic>,
     ) -> Result<Outcome, Failure> {
         let (ctx, work) = (self.ctx, self.work);
-        let (plan, output) = self.plan(grant)?;
+        let (plan, output) = self.plan(&mut grant)?;
         let mut peaks = vec![None; work.picked.targets.len()];
         fastgate_base::trace::record_worker_process();
         let ended = supervised(
@@ -370,7 +380,7 @@ impl Starter<'_> {
 
     fn conclude(
         &self,
-        grant: &Grant,
+        grant: Grant,
         history: Option<WorkloadHistory>,
         finished: (Box<Finished>, bool, Vec<Diagnostic>),
         output: File,
@@ -388,6 +398,19 @@ impl Starter<'_> {
             width: super::width(self.work.loaded, &self.work.picked.targets),
         };
         let next_ask = stopped.teach(&finished.0, limit);
+        if grant.lease.unsplit.is_some()
+            && finished.0.stopped_at_cap()
+            && let Some(raise) = stopped.again()
+        {
+            let place = (self.home, self.work.project);
+            let failed =
+                crate::commands::open_ends::failed::take(place, grant.lease.run().as_str());
+            let cancelled = finished.1 || grant.interrupt.requested();
+            if forecast::Raise::allowed(finished.2.is_empty(), !failed.is_empty(), cancelled) {
+                drop(grant);
+                return self.repeat(raise);
+            }
+        }
         let settled = finish(
             self.ctx,
             output,
@@ -397,6 +420,24 @@ impl Starter<'_> {
             next_ask,
         )?;
         self.report(&grant.lease, history, *finished.0, settled)
+    }
+
+    /// Recheck passes under the same checkout lock after releasing the old lease and lane.
+    fn repeat(&self, raise: forecast::Raise) -> Result<Outcome, Failure> {
+        let run_id = super::super::new_run_id(std::time::SystemTime::now());
+        let mut picked = self.work.picked.clone();
+        picked.targets = self.work.selection.to_vec();
+        let work = Work {
+            run_id: &run_id,
+            picked: &picked,
+            answered: None,
+            ..*self.work
+        };
+        let answered = work.look(self.home, self.queue, |_| {});
+        super::super::show_run(self.ctx, work.stream(self.home), true);
+        let paired = (self.home, self.queue);
+        let next = super::round(self.ctx, paired, &work, answered, None, Turn::Repeat(raise))?;
+        next.continue_value().ok_or_else(super::unleased)
     }
 
     fn report(

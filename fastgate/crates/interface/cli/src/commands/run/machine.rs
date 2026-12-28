@@ -685,6 +685,7 @@ pub(super) fn gate_launch(
     .map_err(jobs::capture_fault)?;
     let plan = crate::frame::WorkerPlan::Run {
         targets: work.selection.to_vec(),
+        retryable: false,
         coordinator: Some(crate::frame::worker::Coordinator::current(RunId::new(
             work.run_id,
         )?)?),

@@ -187,3 +187,61 @@ fn a_stopped_gate_asks_for_twice_what_it_had_or_for_half_the_threads() {
         assert_eq!(asked.ask.memory, most);
     }
 }
+
+#[test]
+fn a_split_stop_restores_its_offer_instead_of_doubling_the_part() {
+    let runs = Runs::new();
+    let (mut asked, history) = runs.sized(16);
+    asked.ask.memory = 8 * GIB;
+    let mut lease = runs
+        .queue
+        .admit(asked.clone(), Wait::No, &mut |_| {})
+        .unwrap();
+    lease.unsplit = Some(11 * GIB);
+    let stopped = Stopped {
+        queue: &runs.queue,
+        asked: &asked,
+        lease: &lease,
+        history: Some(&history),
+        width: 16,
+    };
+    let again = stopped.again().expect("the original grant");
+    assert_eq!(again.least, 11 * GIB);
+    assert_eq!(again.fewer, None);
+    stopped
+        .teach(&at_its_limit(), Duration::from_secs(3600))
+        .unwrap();
+    let had = lease.most_memory();
+    lease.release().unwrap();
+    let (mut next, recorded) = runs.sized(16);
+    assert!(recorded.was_stopped());
+    assert!(recorded.least(u64::MAX) >= had);
+    again.apply(&runs.queue, &mut next).unwrap();
+    assert!(next.ask.memory >= 11 * GIB);
+    assert!(next.ask.grow.unwrap().min_memory >= 11 * GIB);
+}
+
+#[test]
+fn a_split_retry_waits_for_a_higher_current_request_and_never_splits_again() {
+    let runs = Runs::new();
+    let mut next = runs.sized(16).0;
+    next.pace = fastgate_schedule::model::Pace::new(12_000, 72_000_000);
+    next.ask.memory = 12 * GIB;
+    let retry = Raise {
+        had: 5 * GIB,
+        least: 11 * GIB,
+        split: true,
+        fewer: None,
+    };
+    retry.apply(&runs.queue, &mut next).unwrap();
+    assert_eq!(next.ask.memory, 12 * GIB);
+    assert!(next.pace.is_none());
+}
+
+#[test]
+fn a_red_case_or_failed_cleanup_or_interrupt_vetoes_another_start() {
+    assert!(Raise::allowed(true, false, false));
+    assert!(!Raise::allowed(false, false, false));
+    assert!(!Raise::allowed(true, true, false));
+    assert!(!Raise::allowed(true, false, true));
+}

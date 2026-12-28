@@ -60,6 +60,10 @@ fastgate fills only its own names into a command, so read the variable in a shel
 | the same, without a number of threads | it ran on one thread. Let the tests use less memory, or tell the user about `reserve.memory` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 
+When measured suites wait together, fastgate can divide free memory and threads if that would get the last answer sooner. The tightest limit applies, including the machine’s own budget. A running suite keeps its grant.
+
+For example, four worktrees starting `fastgate run web.unit` on 16 CPUs can each get 4 threads and about 7 GiB when 28 GiB are free and the recorded minimum fits. A suite stopped at a smaller grant can repeat once with the memory it could get alone. FG8038 says when it did. A real failure, failed cleanup or interruption rules out that retry. Read the final exit code and both starts under `widths` in `fastgate run web.unit --json`.
+
 ## The reserve
 
 A run that holds no threads yet can skip a quarter-second CPU measurement when no other run holds threads and the CPU use measured during startup and the current runnable count both fit in the reserve. For example, with two threads reserved, one busy thread outside fastgate need not delay the grant. If startup was too short to tell, fastgate checks again partway through the wait. A busy machine can still need the full measurement.
