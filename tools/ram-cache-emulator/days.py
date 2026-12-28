@@ -12,15 +12,20 @@ WARM = {"fastgate": 9146937344 / 1e9, "ruff": 8802004992 / 1e9}
 NARROW = {"fastgate": (5, 9564622848), "ruff": (6, 7815847936)}
 
 
-def calendar(trees, kind, edits):
-    stream = random.Random(913)
+def calendar(trees, kind, edits, seed=913):
+    stream = random.Random(seed)
+    # Draw positions without replacement before choosing any owner. A fixed
+    # stride would always put wide edits on the same few trees.
+    wide = set()
+    if kind in ("mixed", "burst", "hot"):
+        wide = set(stream.sample(range(edits), (edits + 3) // 4))
     for turn in range(edits):
         owner = turn % trees
         if kind == "burst":
             owner = turn // 4 % trees
         elif kind == "hot" and trees > 1:
             owner = 0 if turn % 2 == 0 else 1 + (turn // 2) % (trees - 1)
-        edit = kind if kind in ("small", "shared") else ("shared" if turn % 4 == 0 else "small")
+        edit = kind if kind in ("small", "shared") else ("shared" if turn in wide else "small")
         if kind == "random":
             owner = stream.randrange(trees)
             edit = "shared" if stream.randrange(4) == 0 else "small"
@@ -76,7 +81,7 @@ def totals(ram, rows):
                 reserved=ram.reserved, discard=ram.discard)
 
 
-def day(rule, project, cap, trees, kind, parallel, edits, stress=None):
+def day(rule, project, cap, trees, kind, parallel, edits, stress=None, seed=913):
     if min(trees, parallel, edits) < 1 or parallel > trees:
         raise ValueError("use positive counts and at least one tree per writer")
     if parallel > 1 and (kind not in ("shared", "small") or stress):
@@ -90,7 +95,7 @@ def day(rule, project, cap, trees, kind, parallel, edits, stress=None):
         host = Host(project, ram)
         width, peak = NARROW[project]
         host.peaks[width] = peak / 1e9
-    visits = list(calendar(trees, kind, edits))
+    visits = list(calendar(trees, kind, edits, seed))
 
     def rows():
         for i in range(0, edits, parallel):
@@ -103,4 +108,4 @@ def day(rule, project, cap, trees, kind, parallel, edits, stress=None):
 
     result = totals(ram, rows())
     return dict(project=project, cap=cap, trees=trees, kind=f"{stress}-{kind}" if stress else kind,
-                parallel=parallel, jobs=host.jobs if stress else jobs, edits=edits, rule=rule, **result)
+                parallel=parallel, jobs=host.jobs if stress else jobs, edits=edits, rule=rule, seed=seed, **result)

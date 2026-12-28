@@ -14,7 +14,8 @@ The default day visits four worktrees in order 1, 2, 3, 4, 1. Each starts
 with a warm disk seed. RAM starts empty and the cache gets a quarter of
 the host. Use `--kind small` for a narrow edit, `shared` for a wide one,
 `mixed` for one wide in four, or `burst`, `switch`, `hot` or `random` for
-other rotations (seed 913). Use `--parallel 2` for pairs of like edits,
+other rotations. Mixed, burst and hot draw wide positions independently
+of the tree order. Try several seeds with `--seed` (default 913). Use `--parallel 2` for pairs of like edits,
 or `--cap 32 --stress held` for 10 GiB of outside pressure on eight CPUs.
 
 Omit `--rules` for all rules. `old` models 0.10.0. `scratch` gives a new

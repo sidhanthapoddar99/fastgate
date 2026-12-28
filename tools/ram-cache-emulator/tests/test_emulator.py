@@ -10,7 +10,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import emulator
-from days import day
+from days import calendar, day
 from measured import cases, check
 from model import Cache, profiles
 from rules import RULES
@@ -55,6 +55,17 @@ class Days(unittest.TestCase):
                 self.assertAlmostEqual(row["gb"], sum(row[k] for k in ("incremental", "save", "other", "programs")))
                 if rule == "save":
                     self.assertAlmostEqual(row["save"], 23.222853632)
+
+    def test_wide_edits_do_not_follow_the_owner_rotation(self):
+        for seed in (913, 1729, 4099):
+            for trees in (4, 8):
+                visits = list(calendar(trees, "mixed", 1000, seed))
+                self.assertEqual(visits, list(calendar(trees, "mixed", 1000, seed)))
+                wide = [owner for owner, kind in visits if kind == "shared"]
+                self.assertEqual(len(wide), 250)
+                self.assertEqual(set(wide), set(range(1, trees + 1)))
+                hot = list(calendar(trees, "hot", 1000, seed))
+                self.assertEqual([k for _, k in visits], [k for _, k in hot])
 
     def test_no_double_writer_or_mixed_parallel_day(self):
         with self.assertRaises(ValueError):

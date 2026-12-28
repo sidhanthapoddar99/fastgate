@@ -28,12 +28,12 @@ def score(as_json):
 
 def compare(args):
     rows = [day(rule, args.project, args.cap, args.trees, args.kind,
-                args.parallel, args.edits, args.stress) for rule in args.rules]
+                args.parallel, args.edits, args.stress, args.seed) for rule in args.rules]
     if args.json:
         print(json.dumps(rows))
         return
     print(f"{args.project}, {args.cap} GiB, {args.trees} trees, {args.edits} {rows[0]['kind']} edits, "
-          f"{args.parallel} writer(s). Warm disk seeds, empty RAM, one quarter for cache.")
+          f"{args.parallel} writer(s), seed {args.seed}. Warm disk seeds, empty RAM, one quarter for cache.")
     print(f"{'rule':<16} {'write GB':>11} {'save GB':>10} {'drop GB':>10} {'RAM hits':>9} "
           f"{'peak GiB':>10} {'held GiB':>10} {'claim GiB':>10}")
     for r in rows:
@@ -54,6 +54,7 @@ def main(argv=None):
     run.add_argument("--trees", type=int, default=4)
     run.add_argument("--kind", choices=KINDS, default="shared")
     run.add_argument("--edits", type=int, default=5)
+    run.add_argument("--seed", type=int, default=913, help="random seed for the day")
     run.add_argument("--parallel", type=int, default=1)
     run.add_argument("--stress", choices=("normal", "held", "change"), help="32 GiB host pressure")
     args = parser.parse_args(argv)
