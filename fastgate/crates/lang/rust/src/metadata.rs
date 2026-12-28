@@ -3,6 +3,7 @@
 //! toolchain or a run's launcher, and reads the answer through its own view here, which requires
 //! only the fields that caller uses.
 
+pub(crate) mod lockfile;
 pub(crate) mod proof;
 
 /// Only an integration test in a package with a binary can read Cargo's
@@ -141,6 +142,8 @@ pub mod lint {
     pub struct Package {
         pub id: String,
         pub name: String,
+        #[serde(default)]
+        pub version: String,
         pub manifest_path: PathBuf,
         pub edition: String,
         #[serde(default)]
@@ -172,6 +175,8 @@ pub mod runner {
         #[serde(default)]
         pub workspace_members: BTreeSet<String>,
         pub workspace_default_members: Vec<String>,
+        #[serde(skip)]
+        pub(crate) lock: std::sync::OnceLock<super::lockfile::LockRead>,
         pub workspace_root: PathBuf,
         /// Cargo's output folder when no command-line flag moves it.
         pub target_directory: PathBuf,

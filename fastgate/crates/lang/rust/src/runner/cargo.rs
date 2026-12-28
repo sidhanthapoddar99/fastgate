@@ -155,7 +155,9 @@ impl Metadata {
         build: &RustBuild,
         deadline: Instant,
     ) -> fastgate_diag::Result<BTreeMap<&String, &Package>> {
-        let result = capture(ctx, &tree_command(build), &[], deadline, 2 * 1024 * 1024)?;
+        let command = tree_command(build);
+        let command = super::args::qualify(self, ctx.root, &command);
+        let result = capture(ctx, &command, &[], deadline, 2 * 1024 * 1024)?;
         log_lines(ctx, &result.stderr);
         if result.end.exit != Some(0) || result.end.killed {
             return Err(incomplete(
@@ -513,12 +515,13 @@ pub(super) fn guarded_build(
         session.observe_piece(piece);
     });
     let on_exit = |_: &Captured| guard().record_after_cargo_exit();
+    let command = super::args::qualify(metadata, ctx.root, argv);
     let compiled = |funded| {
         let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
         ctx.launcher.building(|| {
             run_build(
                 ctx,
-                argv,
+                &command,
                 extra_env,
                 funded,
                 deadline,

@@ -176,6 +176,7 @@ fn no_packages(ws: &Path) -> Metadata {
         packages: Vec::new(),
         workspace_members: BTreeSet::new(),
         workspace_default_members: Vec::new(),
+        lock: Default::default(),
         workspace_root: ws.to_path_buf(),
         target_directory: ws.join("target"),
         build_directory: None,

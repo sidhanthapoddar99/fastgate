@@ -26,8 +26,8 @@ pub(super) fn settings(
     (launch, own): (&Launch, &CheckoutDir),
     (cwd, workspace): (&Path, &Path),
     tests: &TestProfile,
+    lock: &str,
 ) -> Option<String> {
-    let lock = std::fs::read_to_string(workspace.join("Cargo.lock")).ok()?;
     let named = |name| lock.contains(&format!("name = \"{name}\"\n"));
     if tests.is_empty() || !COMPILERS.into_iter().any(named) {
         return None;
@@ -54,7 +54,7 @@ pub(super) fn settings(
         let metadata = serde_json::from_str(&out.stdout).ok()?;
         let found = deciding(&metadata).into_iter();
         let text: String = found.map(|it| format!("{} {}\n", it.0, it.1)).collect();
-        keep(&text, &lock, "crates")?;
+        keep(&text, lock, "crates")?;
         Some(text)
     })?;
     let crates = crates.lines().filter_map(|line| line.split_once(' '));
