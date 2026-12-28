@@ -56,3 +56,39 @@ The data files give each compiler name's seed, retained and incremental bytes.
 The separate wide controls use GB and add a fourth value for save credit.
 The cases supply direct rotations, outside CPU samples, and fixed grants with
 a scoring flag so warm-up turns still affect later decisions.
+
+## Commit scenarios
+
+```sh
+python3 -I emulator.py compare --repo /path/to/repo --rules old scratch
+python3 -I emulator.py compare --repo ../.. --workspace fastgate --project fastgate --days 7 --rules old scratch roll --json
+```
+
+This reads local `git log` only. Use a repo root, a relative Cargo workspace
+and a local `--rev` (default HEAD). The window ends on the tip's UTC date
+or `--end YYYY-MM-DD`. The busiest Rust author stands for one machine.
+Set `--author` to an exact email to choose another. Only reachable commits
+count. A linear commit can hide a squash or fast-forward. The main-line
+count shows how many edits could hide one, with no bound on erased branches.
+
+Changes to Rust files and manifests reach local dependents at that commit.
+Workspace settings and the lockfile reach every member. Target-specific
+edges are included without evaluating features. Build scripts, other input
+files and edits that never reach Git can change what actually compiles.
+The reader follows first parents, assigns overlapping lines to separate
+trees and reuses slots. It spreads builds over at most the preceding hour.
+Days start empty. Claims settle in timestamp order, without modeling duration.
+
+**Build counts failed validation.** The median over three recorded days was
+9.34 commands with build time per Rust edit. On two other days this overshot
+by 33.5%. Hourly absolute errors were 68.2% for builds and 16.6% for active
+trees. Use `--rate` for a local estimate. Output includes half and double.
+Cross-tree counts require matching tracked package and dependency inputs on
+the same day. Interpolated builds have unknown inputs.
+
+Select `--project fastgate` or `--project ruff` for measured package sizes.
+Shared compiler names split their seed by incremental writes. Missing sizes
+and other repos use a rough 12, 8, 1 and 1 KiB per Rust line for seed,
+incremental, linked and other output at the selected revision. These are also
+the column order in `data/packages.json` (bytes). Unknown projects borrow
+fastgate's process peaks. A package without either size source stops the run.

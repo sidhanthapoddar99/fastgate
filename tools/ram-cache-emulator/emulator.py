@@ -8,6 +8,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from days import KINDS, PEAK, day
+from history import scenario
 from measured import cases, check
 from rules import RULES
 
@@ -27,6 +28,9 @@ def score(as_json):
 
 
 def compare(args):
+    if args.repo:
+        return scenario.show(args)
+    args.project = args.project or "fastgate"
     rows = [day(rule, args.project, args.cap, args.trees, args.kind,
                 args.parallel, args.edits, args.stress, args.seed) for rule in args.rules]
     if args.json:
@@ -49,7 +53,7 @@ def main(argv=None):
     for sub in (verify, run):
         sub.add_argument("--json", action="store_true")
     run.add_argument("--rules", choices=RULES, nargs="+", default=list(RULES))
-    run.add_argument("--project", choices=PEAK, default="fastgate")
+    run.add_argument("--project", choices=PEAK)
     run.add_argument("--cap", type=int, choices=(32, 64, 128), default=64, help="host GiB")
     run.add_argument("--trees", type=int, default=4)
     run.add_argument("--kind", choices=KINDS, default="shared")
@@ -57,6 +61,7 @@ def main(argv=None):
     run.add_argument("--seed", type=int, default=913, help="random seed for the day")
     run.add_argument("--parallel", type=int, default=1)
     run.add_argument("--stress", choices=("normal", "held", "change"), help="32 GiB host pressure")
+    scenario.arguments(run)
     args = parser.parse_args(argv)
     if args.command == "check":
         return score(args.json)
