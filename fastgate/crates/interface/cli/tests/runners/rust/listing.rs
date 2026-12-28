@@ -98,22 +98,26 @@ fn a_replaced_test_program_names_the_later_cases() {
             std::fs::copy(&file, &next).unwrap();
             std::fs::rename(&next, &file).unwrap();
         }
-        #[test] fn first() { replace() }
-        #[test] fn second() { replace() }
+        #[test] fn case_a() { replace() }
+        #[test] fn case_b() { replace() }
+        #[test] fn case_c() { replace() }
+        #[test] fn case_d() { replace() }
+        #[test] fn case_e() { replace() }
+        #[test] fn case_f() { replace() }
+        #[test] fn case_g() { replace() }
+        #[test] fn case_h() { replace() }
         "#,
     );
     unit(&sample, "programs: [lib], parallel: false");
     commit(sample.dir.path(), "serial cases");
     let result = super::run(&sample, 0);
-    assert_eq!(result["cases"]["passed"], 2);
+    assert_eq!(result["cases"]["passed"], 8);
     let warnings = result["diagnostics"].as_array().unwrap();
     let changed: Vec<_> = warnings.iter().filter(|d| d["code"] == "FG6051").collect();
     assert_eq!(changed.len(), 1, "{warnings:?}");
     let cause = changed[0]["cause"].as_str().unwrap();
-    assert!(
-        cause.contains("first") ^ cause.contains("second"),
-        "{cause}"
-    );
+    assert_eq!(cause.matches("case_").count(), 5, "{cause}");
+    assert!(cause.contains("2 more"), "{cause}");
     assert!(cause.contains("again"), "{cause}");
 }
 
@@ -153,4 +157,25 @@ exec "$@"
         "{shown}"
     );
     assert!(shown.contains("listed_again"), "{shown}");
+}
+
+#[test]
+fn another_link_to_the_test_program_is_not_a_replacement() {
+    let sample = project(
+        r#"fn link(name: &str) {
+            let file = std::env::current_exe().unwrap();
+            std::fs::hard_link(&file, file.with_extension(name)).unwrap();
+        }
+        #[test] fn first() { link("a") }
+        #[test] fn second() { link("b") }
+        "#,
+    );
+    unit(&sample, "programs: [lib], parallel: false");
+    commit(sample.dir.path(), "serial cases");
+    let result = super::run(&sample, 0);
+    assert_eq!(result["cases"]["passed"], 2);
+    assert!(
+        !result["diagnostics"].to_string().contains("FG6051"),
+        "{result}"
+    );
 }
