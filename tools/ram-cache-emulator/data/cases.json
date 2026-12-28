@@ -1,0 +1,210 @@
+{
+  "direct": {
+    "ruff-64-1": [["disk", 0, 30.148964352], ["old", 16, 18.772697088], ["save", 16, 25.847463936], ["floor", 32, 11.187769344]],
+    "ruff-64-2": [["old", 16, 18.774679552000002], ["clean", 16, 18.776981504], ["earned", 16, 20.005490688]],
+    "ruff-32-1": [["disk", 0, 30.152699904], ["old", 8, 23.376162816], ["save", 8, 24.274841600000002], ["save", 4, 29.651345408]],
+    "ruff-32-2": [["old", 8, 23.471017984], ["clean", 8, 23.324700672], ["earned", 8, 24.281378816]]
+  },
+  "host": {
+    "fastgate-old": [
+      ["b", [[0], [0], [0], [0], [0]], 24.351719424],
+      ["q", [[0], [0], [0], [0], [0]], 24.34992128],
+      ["load", [[0], [0], [0], [0], [0]], 21.967151104],
+      ["forced", [[1.1], [0], [0], [0], [0]], 21.314838528]
+    ],
+    "fastgate-claim": [
+      ["b", [[0], [0], [1.35], [0], [0]], 10.386493439999999],
+      ["q", [[0.72, 0.02], [0], [0], [0], [0.8, 0.01]], 16.702906368],
+      ["load", [[0.74], [0], [0], [0], [0]], 21.524328448],
+      ["forced", [[1.32], [0], [0], [0], [0]], 24.396955648]
+    ],
+    "ruff-old": [
+      ["b", [[0], [0], [0], [0], [0]], 19.466715136],
+      ["q", [[0], [0], [0], [0], [0]], 24.521310208],
+      ["load", [[1.13], [0], [1.09], [0], [0]], 23.324557312],
+      ["b", [[0], [0], [0], [0], [0]], null],
+      ["q", [[0], [0], [0], [0], [0]], 24.504070144],
+      ["b", [[0], [0], [0], [0], [0]], null],
+      ["q", [[0], [0], [0], [0], [0]], 24.520036351999998]
+    ],
+    "ruff-claim": [
+      ["b", [[0], [0], [0], [1.97, 0.11], [0]], 15.281004544],
+      ["q", [[0.72], [0], [0], [0], [0]], 26.437709824000002],
+      ["load", [[0], [0], [0], [0], [0]], 26.429214719999997],
+      ["b", [[1.09, 0.13], [0], [0], [0], [0]], null],
+      ["q", [[0], [0], [0], [0], [0]], 22.644195328000002],
+      ["b", [[0], [0], [0], [0], [0]], null],
+      ["q", [[0], [0.68], [0], [0], [0]], 22.643990528]
+    ]
+  },
+  "grants": [
+    {
+      "name": "ruff", "arm": "disk", "project": "ruff",
+      "rule": "disk", "budget": 0, "peaks": {"8": 10753998848},
+      "prior": {},
+      "turns": [
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 7, 16, false],
+        ["shared", 8, 16, true],
+        ["shared", 7, 16, false],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true]
+      ]
+    },
+    {
+      "name": "ruff", "arm": "old", "project": "ruff",
+      "rule": "old", "budget": 8, "peaks": {"8": 11505385472},
+      "prior": {},
+      "turns": [
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, false],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, false],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true]
+      ]
+    },
+    {
+      "name": "fastgate", "arm": "disk", "project": "fastgate",
+      "rule": "disk", "budget": 0, "peaks": {"7": 13370871808},
+      "prior": {},
+      "turns": [
+        ["small", 7, 16, true],
+        ["small", 7, 16, true],
+        ["small", 7, 16, true],
+        ["small", 7, 16, true],
+        ["small", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true]
+      ]
+    },
+    {
+      "name": "fastgate", "arm": "old", "project": "fastgate",
+      "rule": "old", "budget": 8, "peaks": {"7": 13290541056},
+      "prior": {},
+      "turns": [
+        ["small", 7, 16, true],
+        ["small", 7, 16, true],
+        ["small", 7, 16, true],
+        ["small", 7, 16, true],
+        ["small", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true]
+      ]
+    },
+    {
+      "name": "regex", "arm": "disk", "project": "regex",
+      "rule": "disk", "budget": 0, "peaks": {"8": 1065517056},
+      "prior": {},
+      "turns": [
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true]
+      ]
+    },
+    {
+      "name": "regex", "arm": "old", "project": "regex",
+      "rule": "old", "budget": 8, "peaks": {"8": 1079468032},
+      "prior": {},
+      "turns": [
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["small", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true],
+        ["shared", 8, 16, true]
+      ]
+    },
+    {
+      "name": "reserve", "arm": "old", "project": "fastgate",
+      "rule": "old", "budget": 8, "peaks": {"5": 9564622848},
+      "prior": {"1": 854740992, "4": 1046695936, "3": 748703744, "2": 1034481664},
+      "turns": [
+        ["shared", 5, 12, true],
+        ["shared", 5, 12, true],
+        ["shared", 5, 12, true],
+        ["shared", 5, 12, true],
+        ["shared", 5, 12, true]
+      ]
+    },
+    {
+      "name": "fallback", "arm": "baseline", "project": "fastgate",
+      "rule": "old", "budget": 8, "peaks": {"7": 12312535040},
+      "prior": {},
+      "turns": [
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 6, 12, true],
+        ["shared", 7, 16, true]
+      ]
+    },
+    {
+      "name": "reserve", "arm": "claim", "project": "fastgate",
+      "rule": "claim", "budget": 8, "peaks": {"5": 3221884928},
+      "prior": {"1": 0, "4": 0, "3": 0, "2": 4289171456},
+      "turns": [
+        ["shared", 5, 12, true],
+        ["shared", 5, 12, true],
+        ["shared", 5, 12, true],
+        ["shared", 5, 12, true],
+        ["shared", 5, 12, true]
+      ]
+    },
+    {
+      "name": "fallback", "arm": "candidate", "project": "fastgate",
+      "rule": "old", "budget": 8, "peaks": {"7": 12847783936},
+      "prior": {},
+      "turns": [
+        ["shared", 6, 14, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true],
+        ["shared", 7, 16, true]
+      ]
+    }
+  ],
+  "measured": {
+    "ruff-shared": [42.32676, 26.05636],
+    "ruff-small": [0.02587, 0.02629],
+    "fastgate-shared": [24.33049, 21.85894],
+    "fastgate-small": [7.25249, 7.25121],
+    "regex-shared": [1.18825, 0.2421],
+    "regex-small": [0.12747, 0.03103],
+    "reserve": [17.072738304, 24.3789824],
+    "fallback": [18.571046912, 20.667097088]
+  }
+}
