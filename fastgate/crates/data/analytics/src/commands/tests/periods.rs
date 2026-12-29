@@ -309,7 +309,7 @@ fn reference_children(conn: &rusqlite::Connection, runs: &mut [Command]) {
 }
 
 #[test]
-fn batched_period_and_recent_reads_match_per_run_queries_across_projects_and_failures() {
+fn filtered_period_and_recent_reads_match_per_run_queries_across_projects_and_failures() {
     use crate::commands::{Listing, UnitCost, newest, newest_of_checkouts};
     use std::time::Duration;
 

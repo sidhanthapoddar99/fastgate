@@ -109,35 +109,22 @@ pub(super) fn fill(
     if written < UNITS_SCHEMA {
         return Ok(());
     }
-    let gates: Vec<usize> = commands
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.command == GATE)
-        .map(|(at, _)| at)
-        .collect();
-    if gates.is_empty() {
-        return Ok(());
-    }
-    let ids = {
-        let ids: Vec<&str> = gates.iter().map(|&at| commands[at].id.as_str()).collect();
-        serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned())
-    };
-    let mut statement = conn.prepare_cached(
-        "SELECT j.key, u.step, u.unit, u.status, u.reused, u.time_ns,
-           u.why_ran, u.ran_changed, u.ran_name
-         FROM json_each(?1) j CROSS JOIN command_unit u ON u.command_id = j.value",
+    let mut units = conn.prepare_cached(
+        "SELECT step, unit, status, reused, time_ns, why_ran, ran_changed, ran_name
+         FROM command_unit WHERE command_id = ?1 ORDER BY step, unit",
     )?;
-    let mut rows = statement.query([ids])?;
-    while let Some(row) = rows.next()? {
-        let at: usize = row.get(0)?;
-        commands[gates[at]].units.push(UnitCost {
-            step: row.get(1)?,
-            unit: row.get(2)?,
-            status: row.get(3)?,
-            reused: row.get(4)?,
-            time: duration(row, 5)?,
-            why_ran: why_ran::read(row.get(6)?, row.get(7)?, row.get(8)?),
-        });
+    for gate in commands.iter_mut().filter(|c| c.command == GATE) {
+        let rows = units.query_map([&gate.id], |row| {
+            Ok(UnitCost {
+                step: row.get(0)?,
+                unit: row.get(1)?,
+                status: row.get(2)?,
+                reused: row.get(3)?,
+                time: duration(row, 4)?,
+                why_ran: why_ran::read(row.get(5)?, row.get(6)?, row.get(7)?),
+            })
+        })?;
+        gate.units = rows.collect::<Result<_, _>>()?;
     }
     Ok(())
 }

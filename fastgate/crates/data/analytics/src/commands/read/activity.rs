@@ -85,8 +85,8 @@ fn read_all(
     let queued = sums::fold(conn, source).map_err(failed)?;
     let mut ages = Ages::new(&today.day);
     let summed = (stored, &queued);
-    let (lists, counts) = buckets::read(conn, &mut ages, summed, (most, kept)).map_err(failed)?;
-    let starters = starters::read(conn, &mut ages, summed, (kept, counts)).map_err(failed)?;
+    let lists = buckets::read(conn, &mut ages, summed, most).map_err(failed)?;
+    let starters = starters::read(conn, &mut ages, summed, kept).map_err(failed)?;
     Ok(Activity {
         today,
         oldest_ms: lists.oldest_ms,

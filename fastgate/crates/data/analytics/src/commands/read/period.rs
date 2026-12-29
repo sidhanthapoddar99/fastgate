@@ -15,35 +15,17 @@ pub fn started_in(
     (from_ms, until_ms): (i64, i64),
 ) -> fastgate_diag::Result<Vec<Command>> {
     asked(reader, Vec::new(), |conn, written| {
-        let cols = columns(written);
-        let mut found = match project {
-            Some(project) => {
-                let mut statement = conn.prepare(&format!(
-                    "SELECT {cols} FROM command_run c
-                     WHERE c.project = ?3 AND c.started_ms >= ?1 AND c.started_ms < ?2
-                     ORDER BY c.started_ms"
-                ))?;
-                statement
-                    .query_map(params![from_ms, until_ms, project], command)?
-                    .collect::<rusqlite::Result<Vec<_>>>()?
-            }
-            None => {
-                let mut statement = conn.prepare(&format!(
-                    "SELECT {cols} FROM command_run c
-                     WHERE c.started_ms >= ?1 AND c.started_ms < ?2
-                     ORDER BY c.started_ms"
-                ))?;
-                statement
-                    .query_map(params![from_ms, until_ms], command)?
-                    .collect::<rusqlite::Result<Vec<_>>>()?
-            }
+        let filter = match project {
+            Some(_) => "c.project = ?3 AND c.started_ms >= ?1 AND c.started_ms < ?2",
+            None => "c.started_ms >= ?1 AND c.started_ms < ?2 AND ?3 IS NULL",
         };
-        // The index already orders by start, so this only breaks ties on equal starts.
-        found.sort_by(|a, b| {
-            a.started_ms
-                .cmp(&b.started_ms)
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        let mut statement = conn.prepare(&format!(
+            "SELECT {} FROM command_run c WHERE {filter} ORDER BY c.started_ms, c.id",
+            columns(written)
+        ))?;
+        let found = statement
+            .query_map(params![from_ms, until_ms, project], command)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         whole(conn, written, found)
     })
 }
