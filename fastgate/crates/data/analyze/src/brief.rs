@@ -35,18 +35,34 @@ impl WriteAdvice {
         };
         let title = format!(
             "{}  {}: {color} runs wrote {} (median)",
-            self.code, self.target, bytes(self.median_bytes)
+            self.code,
+            self.target,
+            bytes(self.median_bytes)
         );
         let (amount, action) = if self.potential_bytes == 0 {
             let total = bytes(self.written_bytes);
-            (CacheAmount::Written(self.written_bytes), format!("{action} {} runs wrote {total} in all.", self.measured))
+            (
+                CacheAmount::Written(self.written_bytes),
+                format!("{action} {} runs wrote {total} in all.", self.measured),
+            )
         } else {
-            let basis = if self.pass_median_bytes.is_some() { "green median" } else { "lightest positive pass" };
+            let basis = if self.pass_median_bytes.is_some() {
+                "green median"
+            } else {
+                "lightest positive pass"
+            };
             let limit = bytes(self.potential_bytes);
             let base = bytes(self.baseline_bytes);
-            (CacheAmount::Output(self.potential_bytes), format!("{action} At most {limit} if writes match the {base} {basis}."))
+            (
+                CacheAmount::Output(self.potential_bytes),
+                format!("{action} At most {limit} if writes match the {base} {basis}."),
+            )
         };
-        CacheBrief { amount, title, action }
+        CacheBrief {
+            amount,
+            title,
+            action,
+        }
     }
 }
 
@@ -56,10 +72,14 @@ impl RebuildAdvice {
         let noun = if n == 1 { "program" } else { "programs" };
         CacheBrief {
             amount: CacheAmount::Output(self.ceiling_bytes),
-            title: format!("{}  {}: {} edits rebuilt the same {n} test {noun}", self.code, self.package, self.edits),
+            title: format!(
+                "{}  {}: {} edits rebuilt the same {n} test {noun}",
+                self.code, self.package, self.edits
+            ),
             action: format!(
                 "Move independent cases to a package that does not depend on {}. At most {} per edit on average.",
-                self.package, bytes(self.average_bytes)
+                self.package,
+                bytes(self.average_bytes)
             ),
         }
     }
@@ -70,8 +90,15 @@ impl MissAdvice {
         let input = self.first_name.as_deref().unwrap_or(&self.input);
         CacheBrief {
             amount: CacheAmount::Check(self.check_ms),
-            title: format!("{}  {}: {} misses after {input} changed", self.code, self.target, self.misses),
-            action: format!("{} At most {} of check time.", action(&self.input), duration(self.check_ms)),
+            title: format!(
+                "{}  {}: {} misses after {input} changed",
+                self.code, self.target, self.misses
+            ),
+            action: format!(
+                "{} At most {} of check time.",
+                action(&self.input),
+                duration(self.check_ms)
+            ),
         }
     }
 }

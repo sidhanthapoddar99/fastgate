@@ -9,16 +9,36 @@ use fastgate_analyze::{CacheAmount, CacheBrief, MissAdvice, RebuildAdvice, Sure,
 use fastgate_base::format::bytes;
 
 pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice) -> Suggestion {
-    let key = format!("improve:writes:{}:{}:{}", row.project, row.outcome, row.target);
-    comparison(cx, key, &row.project, (&row.target, Some("test")), row.brief(), &row.next)
+    let key = format!(
+        "improve:writes:{}:{}:{}",
+        row.project, row.outcome, row.target
+    );
+    comparison(
+        cx,
+        key,
+        &row.project,
+        (&row.target, Some("test")),
+        row.brief(),
+        &row.next,
+    )
 }
 
 pub(super) fn programs(cx: &Cx<'_>, row: &RebuildAdvice) -> Suggestion {
     let mut names: Vec<_> = row.programs.iter().map(|p| &p.name).collect();
     names.sort_unstable();
     let key = format!("improve:builds:{}:{}:{names:?}", row.project, row.package);
-    let mut advice = comparison(cx, key, &row.project, (&row.package, None), row.brief(), &row.next);
-    let sizes = row.programs.iter().map(|p| Fact::new(&p.name, bytes(p.total_bytes)));
+    let mut advice = comparison(
+        cx,
+        key,
+        &row.project,
+        (&row.package, None),
+        row.brief(),
+        &row.next,
+    );
+    let sizes = row
+        .programs
+        .iter()
+        .map(|p| Fact::new(&p.name, bytes(p.total_bytes)));
     advice.facts.push(sizes.collect());
     advice
 }
@@ -28,7 +48,14 @@ pub(super) fn miss(cx: &Cx<'_>, row: &MissAdvice) -> Suggestion {
         "improve:misses:{}:{}:{}:{}:{:?}",
         row.project, row.kind, row.target, row.input, row.first_name
     );
-    comparison(cx, key, &row.project, (&row.target, Some(&row.kind)), row.brief(), &row.next)
+    comparison(
+        cx,
+        key,
+        &row.project,
+        (&row.target, Some(&row.kind)),
+        row.brief(),
+        &row.next,
+    )
 }
 
 fn comparison(

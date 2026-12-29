@@ -258,7 +258,7 @@ fn a_cache_comparison_shows_the_amount_action_and_command_without_the_long_repor
         misses: 2,
         check_ms: 48_000,
         message: "Detailed counter notes".into(),
-        next: ["fastgate","analyze","reuse"].map(str::to_owned).to_vec(),
+        next: ["fastgate", "analyze", "reuse"].map(str::to_owned).to_vec(),
     });
     stage.send(crate::app::Msg::Analysed {
         ask: Ask::Improve { project: None },
@@ -266,13 +266,19 @@ fn a_cache_comparison_shows_the_amount_action_and_command_without_the_long_repor
     });
     let screen = stage.screen(ROOMY.0, ROOMY.1);
     let lines = rows(&screen);
-    let at = lines.iter().position(|s| s.contains("FG6925")).unwrap_or_else(|| panic!("{screen}"));
+    let at = lines
+        .iter()
+        .position(|s| s.contains("FG6925"))
+        .unwrap_or_else(|| panic!("{screen}"));
     assert!(lines[at].ends_with("48s"), "{screen}");
     stage.press("home");
     for _ in 0..at {
         stage.press("down");
     }
     let shown = said(&stage.screen(ROOMY.0, ROOMY.1));
-    assert!(shown.contains("Check which shell") && shown.contains("fastgate analyze reuse"), "{shown}");
+    assert!(
+        shown.contains("Check which shell") && shown.contains("fastgate analyze reuse"),
+        "{shown}"
+    );
     assert!(!shown.contains("Detailed counter notes"));
 }

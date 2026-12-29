@@ -75,7 +75,9 @@ fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_js
             .unwrap_or_else(|| panic!("{id} missing in {doc}"));
         assert!(row["message"].as_str().is_some_and(|s| !s.is_empty()));
         let mut lines = text.lines();
-        let heading = lines.find(|line| line.contains(id)).expect("advice heading");
+        let heading = lines
+            .find(|line| line.contains(id))
+            .expect("advice heading");
         assert_eq!(heading.find(id), Some(12), "{heading}");
         let action = lines.next().expect("what to change");
         assert!(action.to_lowercase().contains("at most"), "{action}");
@@ -89,7 +91,12 @@ fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_js
     assert!(text.contains("953.7 MiB  FG6924  core: 5 edits rebuilt the same 2 test programs"));
     assert!(text.contains("48s  FG6925  shop.unit: 2 misses after PATH changed"));
     assert!(!text.contains("would save") && !text.contains("counter includes"));
-    assert!(doc["writes"][0]["message"].as_str().unwrap().contains("counter includes"));
+    assert!(
+        doc["writes"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("counter includes")
+    );
     assert_eq!(doc["writes"][0]["potential_bytes"], 1_200_000_000);
     assert!(doc["writes"][0].get("time_ms").is_none());
     assert_eq!(doc["rebuilds"][0]["ceiling_bytes"], 1_000_000_000);

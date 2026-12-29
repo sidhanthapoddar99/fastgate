@@ -158,7 +158,11 @@ fn list(cx: &Cx<'_>, rows: &[Suggestion]) -> List {
     }
     columns.push(Head::words("Sure", 8, 2));
     let comparisons = rows.iter().any(|s| matches!(s.wins, Wins::Comparison(_)));
-    columns.push(Head::number(if comparisons { "Amount" } else { "Wins" }, if comparisons { 10 } else { 9 }, 0));
+    columns.push(Head::number(
+        if comparisons { "Amount" } else { "Wins" },
+        if comparisons { 10 } else { 9 },
+        0,
+    ));
     let listed = || rows.iter().filter(|s| !s.aside && s.key != LEFT_OUT);
     let open = listed().filter(|s| s.open).count();
     let title = match listed().count() - open {
