@@ -265,3 +265,15 @@ fn improve_requires_repeated_proof_and_measured_time_even_for_a_small_recipe() {
     }
     assert!(!seen(&[&one, &two]));
 }
+
+#[test]
+fn setup_and_incomplete_spans_never_count_as_savings() {
+    let mut run = test_cmd("one", 1000, secs(100));
+    let proven = BTreeSet::from(["app"]);
+    run.targets = vec![test_target("app", 80, 100)];
+    assert_eq!(critical_path_saved(&run, &proven), secs(20));
+    let mut unknown = test_target("other", 50, 99);
+    unknown.span = None;
+    run.targets.push(unknown);
+    assert_eq!(critical_path_saved(&run, &proven), Duration::ZERO);
+}

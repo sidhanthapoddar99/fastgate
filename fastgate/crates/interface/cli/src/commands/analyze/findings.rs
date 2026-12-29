@@ -179,7 +179,10 @@ impl Shown<'_> {
                 self.many(vec!["trend".into(), target.clone()], named)
             }
             Next::Run(run) => one_run(run),
-            // It reads the report of the run, which is with this machine's project alone.
+            Next::Why { .. } if finding.rule == fastgate_analyze::Rule::UnopenedRecipe => {
+                self.many(vec!["reuse".into()], self.named.then_some(&finding.project))
+            }
+            // A run report is available only with this machine's own project.
             Next::Why { target, run } if self.export.is_none() && !self.named => {
                 let words = ["fastgate", "why", target, "--run", run];
                 return words.map(str::to_owned).to_vec();

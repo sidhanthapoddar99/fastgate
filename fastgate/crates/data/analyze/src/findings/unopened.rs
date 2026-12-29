@@ -9,7 +9,7 @@ mod line;
 pub use line::TargetAdvice;
 
 use super::{Claim, Found, Part};
-use crate::numbers::{millis, own_time, past_wait};
+use crate::numbers::{millis, own_time};
 use crate::story::alone_at_the_end;
 use fastgate_analytics::commands::{Command, TargetCost};
 use fastgate_base::rerun_cause::RecipeCause;
@@ -203,36 +203,21 @@ fn measured(run: &Command, target: &TargetCost, rc: &RecipeCause) -> bool {
 /// How much earlier `run` would have ended without the targets in `proven_targets`.
 /// Uses target spans when present so parallel groups are never double-counted.
 pub(crate) fn critical_path_saved(run: &Command, proven_targets: &BTreeSet<&str>) -> Duration {
-    let spanned = run.targets.iter().filter_map(|t| Some((t, t.span?.1)));
+    let mut first = Duration::MAX;
     let mut all_end = Duration::ZERO;
     let mut needed_end = Duration::ZERO;
-    let mut any_span = false;
-    for (target, end) in spanned {
-        any_span = true;
+    for target in run.targets.iter().filter(|t| !t.wall.is_zero()) {
+        let Some((start, end)) = target.span else {
+            return Duration::ZERO;
+        };
         all_end = all_end.max(end);
-        if !proven_targets.contains(target.target.as_str()) {
+        if proven_targets.contains(target.target.as_str()) {
+            first = first.min(start);
+        } else {
             needed_end = needed_end.max(end);
         }
     }
-    if any_span {
-        return all_end.saturating_sub(needed_end);
-    }
-    let proven_max = run
-        .targets
-        .iter()
-        .filter(|t| proven_targets.contains(t.target.as_str()))
-        .map(own_time)
-        .max()
-        .unwrap_or(Duration::ZERO);
-    let needed_max = run
-        .targets
-        .iter()
-        .filter(|t| !proven_targets.contains(t.target.as_str()))
-        .map(own_time)
-        .max()
-        .unwrap_or(Duration::ZERO);
-    let saved = proven_max.saturating_sub(needed_max);
-    past_wait(run).map_or(saved, |past| saved.min(past))
+    all_end.saturating_sub(needed_end.max(first))
 }
 
 fn to_cause(project: &str, recipe: &str, acc: &Acc<'_>, runs: &[&Command]) -> UnopenedCause {

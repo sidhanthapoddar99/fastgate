@@ -11,7 +11,7 @@ mod view;
 pub use detect::{Insight, Most, UnitKind, Wins, most_wins, to_do, wins};
 pub use view::{Current, ReadConfig, View};
 
-/// The write comparison is computed on demand from command records.
+/// Advice computed on demand from command records.
 pub const REBUILD_CODE: &str = fastgate_diag::codes::run::REBUILT_PROGRAMS.id;
 pub const INPUT_CHANGES_CODE: &str = fastgate_diag::codes::run::INPUT_CHANGES.id;
 pub const UNOPENED_INPUTS_CODE: &str = fastgate_diag::codes::run::UNOPENED_INPUTS.id;
