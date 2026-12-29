@@ -44,8 +44,12 @@ pub(super) fn parse(seconds: Option<&str>, outputs: Option<&str>) -> io::Result<
     }
     let minimum_us = match seconds.unwrap_or("0") {
         "never" => None,
-        n @ ("0" | "5" | "20" | "60") => Some(n.parse::<u64>().unwrap() * 1_000_000),
-        _ => return Err(io::Error::other("invalid FG_TEST_RAM_SECONDS")),
+        n => Some(
+            n.parse::<u64>()
+                .ok()
+                .and_then(|s| s.checked_mul(1_000_000))
+                .ok_or_else(|| io::Error::other("invalid FG_TEST_RAM_SECONDS"))?,
+        ),
     };
     let outputs = match outputs.unwrap_or("as-now") {
         "as-now" => Outputs::AsNow,
@@ -133,4 +137,17 @@ pub fn compiled(path: &Path, elapsed: Option<Duration>) -> io::Result<()> {
     pool.clock = sum(pool.clock, 1)?;
     slot.stamp = pool.clock;
     disk::save(bucket, &entry)
+}
+
+#[test]
+fn trial_threshold_accepts_whole_seconds_that_fit_in_microseconds() {
+    for seconds in [0_u64, 1, 58, 59, 61, u64::MAX / 1_000_000] {
+        let trial = parse(Some(&seconds.to_string()), None).unwrap().unwrap();
+        assert_eq!(trial.minimum_us, Some(seconds * 1_000_000));
+    }
+    for invalid in ["", "-1", "0.5", "60s", "18446744073710"] {
+        assert!(parse(Some(invalid), None).is_err());
+    }
+    let never = parse(Some("never"), None).unwrap().unwrap();
+    assert_eq!(never.minimum_us, None);
 }
