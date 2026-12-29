@@ -186,3 +186,268 @@ fn a_suggestion_of_an_older_export_has_an_unknown_run_and_version() {
     assert_eq!(set.fastgate, None);
     assert_eq!(one.shown(), "fixed", "no version says that it is gone");
 }
+
+/// Reference per-run read of child tables, matching the pre-batching queries one command at a time.
+fn reference_children(conn: &rusqlite::Connection, runs: &mut [Command]) {
+    type TargetRow = (String, String, String, Option<i64>, Option<i64>, i64);
+    type FailureRow = (String, String, String, Option<String>, Option<String>);
+    let mut targets = conn
+        .prepare(
+            "SELECT kind, target, status, start_ns, end_ns, wall_ns
+             FROM command_target WHERE command_id = ?1 ORDER BY start_ns, target",
+        )
+        .expect("targets");
+    let mut reused = conn
+        .prepare(
+            "SELECT target, origin, saved_ns FROM command_reused
+             WHERE command_id = ?1 ORDER BY target",
+        )
+        .expect("reused");
+    let mut failures = conn
+        .prepare(
+            "SELECT f.target, f.case_id, f.status, c.location, c.cause
+             FROM command_failure f LEFT JOIN failure_cause c
+               ON c.project = ?2 AND c.cause_key = f.cause_key
+             WHERE f.command_id = ?1 ORDER BY f.rowid",
+        )
+        .expect("failures");
+    let mut units = conn
+        .prepare(
+            "SELECT step, unit, status, reused FROM command_unit
+             WHERE command_id = ?1 ORDER BY step, unit",
+        )
+        .expect("units");
+    for run in runs {
+        let got_t: Vec<TargetRow> = targets
+            .query_map([&run.id], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .expect("q")
+            .collect::<Result<_, _>>()
+            .expect("rows");
+        let actual_t: Vec<TargetRow> = run
+            .targets
+            .iter()
+            .map(|t| {
+                (
+                    t.kind.clone(),
+                    t.target.clone(),
+                    t.status.clone(),
+                    t.span.map(|(s, _)| i64::try_from(s.as_nanos()).unwrap()),
+                    t.span.map(|(_, e)| i64::try_from(e.as_nanos()).unwrap()),
+                    i64::try_from(t.wall.as_nanos()).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(actual_t, got_t, "targets of {}", run.id);
+
+        let got_r: Vec<(String, String, Option<i64>)> = reused
+            .query_map([&run.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .expect("q")
+            .collect::<Result<_, _>>()
+            .expect("rows");
+        let actual_r: Vec<(String, String, Option<i64>)> = run
+            .reused
+            .iter()
+            .map(|r| {
+                (
+                    r.target.clone(),
+                    r.origin.clone(),
+                    r.saved.map(|d| i64::try_from(d.as_nanos()).unwrap()),
+                )
+            })
+            .collect();
+        assert_eq!(actual_r, got_r, "reused of {}", run.id);
+
+        let got_f: Vec<FailureRow> = failures
+            .query_map([&run.id, &run.project], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .expect("q")
+            .collect::<Result<_, _>>()
+            .expect("rows");
+        let actual_f: Vec<FailureRow> = run
+            .failures
+            .iter()
+            .map(|f| {
+                (
+                    f.cause.target.clone(),
+                    f.case_id.clone(),
+                    f.status.clone(),
+                    f.cause.location.clone(),
+                    (!f.cause.lines.is_empty()).then(|| f.cause.lines.join("\n")),
+                )
+            })
+            .collect();
+        assert_eq!(actual_f, got_f, "failures of {}", run.id);
+
+        let got_u: Vec<(String, String, String, bool)> = if run.command == "gate" {
+            units
+                .query_map([&run.id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .expect("q")
+                .collect::<Result<_, _>>()
+                .expect("rows")
+        } else {
+            Vec::new()
+        };
+        let actual_u: Vec<(String, String, String, bool)> = run
+            .units
+            .iter()
+            .map(|u| (u.step.clone(), u.unit.clone(), u.status.clone(), u.reused))
+            .collect();
+        assert_eq!(actual_u, got_u, "units of {}", run.id);
+    }
+}
+
+#[test]
+fn filtered_period_and_recent_reads_match_per_run_queries_across_projects_and_failures() {
+    use crate::commands::{Listing, UnitCost, newest, newest_of_checkouts};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let mut built = Vec::new();
+    for n in 0..24_i64 {
+        let project = ["alpha", "beta", "gamma"][usize::try_from(n % 3).unwrap()];
+        let worktree = format!("/w/{project}/slot-{}", n % 2);
+        // Tie every pair of starts to check id tie-breaking too.
+        let started_ms = NOON + (n / 2) * 1_000;
+        let mut c = command(&format!("run-{n:02}"), started_ms);
+        c.project = project.into();
+        c.worktree = worktree;
+        if n % 4 == 0 {
+            c.command = "gate".into();
+            c.units = vec![
+                UnitCost {
+                    step: "lint".into(),
+                    unit: "clippy".into(),
+                    status: "passed".into(),
+                    reused: false,
+                    time: Some(Duration::from_millis(200)),
+                    why_ran: None,
+                },
+                UnitCost {
+                    step: "check".into(),
+                    unit: "contract".into(),
+                    status: "passed".into(),
+                    reused: n > 0,
+                    time: Some(Duration::from_millis(50)),
+                    why_ran: None,
+                },
+            ];
+        }
+        if n % 3 == 1 {
+            c.filter = Some("--filter api".into());
+        }
+        let mut t1 = cost("zebra", Ok(10));
+        t1.span = Some((Duration::from_millis(50), Duration::from_millis(90)));
+        let mut t2 = cost("alpha", Err("no cgroup".into()));
+        t2.span = Some((Duration::from_millis(10), Duration::from_millis(40)));
+        let mut t3 = cost("mid", Ok(5));
+        t3.span = None;
+        c.targets = vec![t1, t2, t3];
+        if n % 2 == 0 {
+            c.reused = vec![
+                Reused {
+                    target: "web".into(),
+                    origin: "o1".into(),
+                    saved: Some(Duration::from_millis(300)),
+                },
+                Reused {
+                    target: "api".into(),
+                    origin: "o2".into(),
+                    saved: None,
+                },
+            ];
+        }
+        if n % 3 == 2 {
+            c.exit = 1;
+            c.failures = vec![
+                Failed {
+                    cause: Cause {
+                        target: "zebra".into(),
+                        location: Some("src/z.rs:10:1".into()),
+                        lines: vec!["boom".into()],
+                    },
+                    case_id: "z::one".into(),
+                    status: "failed".into(),
+                    why: Some("panic".into()),
+                    same_cause: 1,
+                    same_cases: vec!["z::two".into()],
+                    rerun: Some("fastgate run zebra".into()),
+                    log: None,
+                },
+                Failed {
+                    cause: Cause {
+                        target: "alpha".into(),
+                        location: None,
+                        lines: vec!["second".into()],
+                    },
+                    case_id: "a::one".into(),
+                    status: "failed".into(),
+                    why: None,
+                    same_cause: 0,
+                    same_cases: Vec::new(),
+                    rerun: None,
+                    log: None,
+                },
+            ];
+        }
+        keep(&mut store, &c);
+        built.push(c);
+    }
+    let reader = reader(dir.path());
+    let mut all = started_in(&reader, None, (NOON, NOON + 20_000)).expect("all");
+    assert_eq!(all.len(), built.len());
+    reference_children(reader.connection(), &mut all);
+    // Check single-project index path matches filtering `all`.
+    let mut beta = started_in(&reader, Some("beta"), (NOON, NOON + 20_000)).expect("beta");
+    let beta_from_all: Vec<Command> = all
+        .iter()
+        .filter(|c| c.project == "beta")
+        .cloned()
+        .collect();
+    assert_eq!(beta, beta_from_all);
+    reference_children(reader.connection(), &mut beta);
+    // Check newest (single project, without, and all) and newest_of_checkouts.
+    let mut newest_alpha = newest(
+        &reader,
+        NOON + 50_000,
+        Listing {
+            project: Some("alpha"),
+            without: &[],
+            limit: 5,
+        },
+    )
+    .expect("newest")
+    .expect("kept");
+    assert_eq!(newest_alpha.len(), 5);
+    assert!(newest_alpha.iter().all(|c| c.project == "alpha"));
+    reference_children(reader.connection(), &mut newest_alpha);
+    let hidden = newest(
+        &reader,
+        NOON + 50_000,
+        Listing {
+            project: Some("alpha"),
+            without: &["alpha".to_owned()],
+            limit: 5,
+        },
+    )
+    .expect("hidden")
+    .expect("kept");
+    assert!(hidden.is_empty());
+    let mut checkouts = newest_of_checkouts(&reader, NOON + 50_000, &["gamma".to_owned()])
+        .expect("checkouts")
+        .expect("kept");
+    assert_eq!(checkouts.len(), 4);
+    reference_children(reader.connection(), &mut checkouts);
+}

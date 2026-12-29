@@ -15,10 +15,12 @@ pub fn started_in(
     (from_ms, until_ms): (i64, i64),
 ) -> fastgate_diag::Result<Vec<Command>> {
     asked(reader, Vec::new(), |conn, written| {
+        let filter = match project {
+            Some(_) => "c.project = ?3 AND c.started_ms >= ?1 AND c.started_ms < ?2",
+            None => "c.started_ms >= ?1 AND c.started_ms < ?2 AND ?3 IS NULL",
+        };
         let mut statement = conn.prepare(&format!(
-            "SELECT {} FROM command_run c
-             WHERE started_ms >= ?1 AND started_ms < ?2 AND (?3 IS NULL OR project = ?3)
-             ORDER BY started_ms, id",
+            "SELECT {} FROM command_run c WHERE {filter} ORDER BY c.started_ms, c.id",
             columns(written)
         ))?;
         let found = statement
