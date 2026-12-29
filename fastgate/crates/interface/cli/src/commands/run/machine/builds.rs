@@ -154,7 +154,6 @@ pub(super) fn place(
     let claim = claim(lease, plan, home, loaded, targets, capacity, held);
     match (lane, claim) {
         (Some(Ok(mut lane)), claim) => {
-            #[cfg(target_os = "linux")]
             if let Err(reason) = &claim {
                 if let Err(why) = lane::on_disk(&lane) {
                     return (
@@ -176,7 +175,6 @@ pub(super) fn place(
             None,
         ),
         (None, Err(why)) => {
-            #[cfg(target_os = "linux")]
             if why.starts_with("RAM cache placement could not be proved")
                 && let Some(path) = lease.finished_notes()
             {

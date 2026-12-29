@@ -58,3 +58,39 @@ fn finished_growth_is_measured_before_the_next_claim_and_a_hot_hit_reserves_agai
     assert_eq!(entry.retained, 8192);
     assert!(cache.placement_notes()[0].contains("2048 bytes"));
 }
+
+#[test]
+fn each_compiler_reserves_only_its_unit_with_the_old_generation_already_counted() {
+    let (temp, cache, dir) = fixture();
+    let bucket = parent(&cache.dir).unwrap();
+    let mut entry = disk::entry(bucket, &cache.boot).unwrap();
+    let pool = entry.packages.as_mut().unwrap();
+    pool.budget = 12 << 30;
+    pool.grant = 6 << 30;
+    let old = 5_810_941_952;
+    let idle = 3_991_900_160 + 1_041_174_528;
+    pool.initial = old;
+    entry.retained = old;
+    fs::write(temp.path().join("memory.max"), (64u64 << 30).to_string()).unwrap();
+    disk::save(bucket, &entry).unwrap();
+    let a = borrow(
+        &dir.join("app-lib"),
+        temp.path(),
+        400_000_000,
+        Some("app".into()),
+    )
+    .unwrap();
+    let b = borrow(
+        &dir.join("app-test"),
+        temp.path(),
+        434_580_480,
+        Some("app".into()),
+    )
+    .unwrap();
+    let entry = disk::entry(bucket, &cache.boot).unwrap();
+    assert_eq!(entry.retained, old);
+    assert_eq!(entry.growth, CONTROL + 1_251_870_720);
+    assert!(entry.retained + idle + entry.growth < 12 << 30);
+    assert!(entry.retained + idle + 2 * entry.growth > 12 << 30);
+    drop((a, b));
+}

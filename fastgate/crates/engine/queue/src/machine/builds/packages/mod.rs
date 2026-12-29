@@ -37,6 +37,8 @@ struct Slot {
     estimate: u64,
     #[serde(default)]
     output: bool,
+    #[serde(default)]
+    package: String,
     bytes: u64,
     pending: u64,
 }
@@ -216,14 +218,23 @@ fn room(entry: &Entry, pool: &Pool, usage: Usage, growth: u64) -> io::Result<()>
 /// The caller keeps the returned descriptor through exec. A refused request
 /// leaves the original compiler arguments unchanged.
 pub fn reserve(path: &Path, source: &Path, last: u64) -> io::Result<File> {
-    borrow(path, source, last, false)
+    let package = std::env::var("CARGO_PKG_NAME")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+    borrow(path, source, last, Some(package))
 }
 
 pub fn reserve_output(path: &Path, package: &Path, last: u64) -> io::Result<File> {
-    borrow(path, package, last, true)
+    borrow(path, package, last, None)
 }
 
-fn borrow(path: &Path, source: &Path, last: u64, output: bool) -> io::Result<File> {
+fn borrow(path: &Path, source: &Path, last: u64, package: Option<String>) -> io::Result<File> {
     let payload = parent(parent(path)?)?;
     let bucket = parent(payload)?;
     let key = path.strip_prefix(payload).map_err(io::Error::other)?;
@@ -240,7 +251,7 @@ fn borrow(path: &Path, source: &Path, last: u64, output: bool) -> io::Result<Fil
         .filter(|s| s.pending > 0 || s.bytes > 0)
         .map_or(last, |s| s.estimate);
     let mut growth = sum(size, size.div_ceil(2))?;
-    if output {
+    if package.is_none() {
         growth = sum(growth, last)?;
     }
     let free = disk::free_tmpfs(bucket)?;
@@ -263,7 +274,7 @@ fn borrow(path: &Path, source: &Path, last: u64, output: bool) -> io::Result<Fil
     let held = pin(bucket, key)?;
     held.try_lock_shared()?;
     rustix::io::fcntl_setfd(&held, rustix::io::FdFlags::empty())?;
-    pool.claim(key, source, size, growth, output)?;
+    pool.claim(key, source, size, growth, package)?;
     entry.growth = sum(entry.growth, growth)?;
     disk::save(bucket, &entry)?;
     Ok(held)
@@ -276,8 +287,9 @@ impl Pool {
         source: &Path,
         size: u64,
         growth: u64,
-        output: bool,
+        package: Option<String>,
     ) -> io::Result<()> {
+        let output = package.is_none();
         let identity = Identity::of(&source.symlink_metadata()?);
         let slot = self.slots.entry(key.to_owned()).or_insert_with(|| Slot {
             source: source.to_owned(),
@@ -287,6 +299,7 @@ impl Pool {
             stamp: 0,
             estimate: size,
             output,
+            package: package.unwrap_or_default(),
         });
         if slot.identity != identity || slot.source != source || slot.output != output {
             return Err(io::Error::other("the disk seed was replaced"));

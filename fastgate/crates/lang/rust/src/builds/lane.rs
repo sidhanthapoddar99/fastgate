@@ -384,6 +384,11 @@ fn restore_units(dir: &Path, id: &str, state: &State, all: bool) -> Result<(), S
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
+pub fn on_disk(_: &Lane) -> Result<(), String> {
+    Ok(())
+}
+
 /// Return linked outputs to the lane before a build without a memory grant.
 #[cfg(target_os = "linux")]
 pub fn on_disk(lane: &Lane) -> Result<(), String> {

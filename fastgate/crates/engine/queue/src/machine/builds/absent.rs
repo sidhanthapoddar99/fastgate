@@ -70,3 +70,9 @@ impl crate::Lease {
         Err(NOT_OFFERED.unwrap_or_default().to_owned())
     }
 }
+
+impl crate::Lease {
+    pub fn finished_notes(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+}

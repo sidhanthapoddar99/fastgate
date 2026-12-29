@@ -20,7 +20,7 @@ struct Session {
 pub(super) fn stage(ram: &Path, disk: &Path, written: &AtomicU64) -> io::Result<Publish> {
     if ram
         .file_name()
-        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"unit-"))
+        .is_some_and(|name| name.len() == 21 && name.as_encoded_bytes().starts_with(b"unit-"))
     {
         return super::outputs::save(ram, disk, written);
     }

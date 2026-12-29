@@ -16,18 +16,15 @@ use std::path::{Path, PathBuf};
 pub(super) fn folder(
     dir: &Path,
     source: &Path,
-    name: &str,
+    key: &str,
     units: Option<&BTreeSet<PathBuf>>,
 ) -> io::Result<(PathBuf, File)> {
-    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        return Err(io::Error::other("unknown crate name"));
-    }
-    let dest = dir.join(name);
-    let lock = dir.join(format!(".{name}.lock"));
+    let dest = dir.join(key);
+    let lock = dir.join(format!(".{key}.lock"));
     let lock = flock::open_private_lock(&lock, "invalid seed lock")?;
     let _guard = FileLock::exclusive(lock)?;
     let plan = (!dest.try_exists()?)
-        .then(|| Plan::for_crate(source, name, units))
+        .then(|| Plan::for_unit(source, key, units))
         .transpose()?;
     let bytes = plan.as_ref().map_or(0, |plan| plan.bytes);
     let pin = packages::reserve(&dest, source, bytes)?;
@@ -120,19 +117,11 @@ impl Plan {
         })
     }
 
-    fn for_crate(source: &Path, name: &str, units: Option<&BTreeSet<PathBuf>>) -> io::Result<Self> {
+    fn for_unit(source: &Path, key: &str, units: Option<&BTreeSet<PathBuf>>) -> io::Result<Self> {
         let mut plan = Self::at(source)?;
-        let prefix = format!("{name}-");
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            if units.is_none_or(|mine| mine.contains(Path::new(&entry.file_name())))
-                && entry
-                    .file_name()
-                    .as_encoded_bytes()
-                    .starts_with(prefix.as_bytes())
-            {
-                plan.add(PathBuf::from(entry.file_name()), 0)?;
-            }
+        let unit = Path::new(key);
+        if units.is_none_or(|mine| mine.contains(unit)) && source.join(unit).try_exists()? {
+            plan.add(unit.to_owned(), 0)?;
         }
         Ok(plan)
     }
@@ -154,13 +143,22 @@ impl Plan {
             }
             self.dirs.push(path.clone());
             let folder = self.open(&path, DIRECTORY)?;
+            let mut latest = None;
             for entry in rx::Dir::read_from(folder)? {
                 let entry = entry?;
                 let bytes = entry.file_name().to_bytes();
                 if !matches!(bytes, b"." | b"..") {
                     use std::os::unix::ffi::OsStrExt;
-                    self.add(path.join(std::ffi::OsStr::from_bytes(bytes)), depth + 1)?;
+                    let child = path.join(std::ffi::OsStr::from_bytes(bytes));
+                    if depth == 0 && complete(&child) && child.extension().is_none() {
+                        latest = latest.max(Some(child));
+                    } else {
+                        self.add(child, depth + 1)?;
+                    }
                 }
+            }
+            if let Some(session) = latest {
+                self.add(session, 1)?;
             }
         } else if meta.is_file() && depth == 2 {
             let amount = meta.len().div_ceil(4096).saturating_mul(4096);
@@ -209,7 +207,9 @@ mod tests {
         fs::create_dir_all(&session).unwrap();
         fs::write(session.join("work.o"), b"contents").unwrap();
         fs::write(session.with_extension("lock"), b"").unwrap();
-        let plan = || Plan::for_crate(source.path(), "a", None);
+        fs::create_dir_all(source.path().join("a-123/s-100")).unwrap();
+        fs::write(source.path().join("a-123/s-100/old"), [1; 8192]).unwrap();
+        let plan = || Plan::for_unit(source.path(), "a-123", None);
         let loaded = cache.path().join("a");
         let first = plan().unwrap();
         assert_eq!(first.bytes, 4096);

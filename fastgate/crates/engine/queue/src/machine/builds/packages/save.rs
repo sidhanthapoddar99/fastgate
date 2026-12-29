@@ -74,23 +74,21 @@ impl Saver {
                     }
                     if let Ok(jobs) = candidates(&root, &boot) {
                         let mut left = need;
-                        let notes = jobs.iter().filter(|job| !job.slot.output);
-                        let units = jobs.iter().filter(|job| job.slot.output);
-                        for (job, packing) in notes
-                            .map(|j| (j, false))
-                            .chain(units.clone().map(|j| (j, true)))
-                            .chain(units.map(|j| (j, false)))
-                        {
+                        for batch in order(&jobs) {
                             if left == 0 || stop.load(Ordering::Acquire) {
                                 break;
                             }
-                            let freed = if packing {
-                                job.pack(&bucket, &boot, pack)
-                            } else {
-                                job.save(&boot, stage, &written).map(|()| job.slot.bytes)
-                            };
-                            if let Ok(freed) = freed {
-                                left = left.saturating_sub(freed);
+                            for job in batch.units {
+                                if stop.load(Ordering::Acquire) {
+                                    break;
+                                }
+                                let freed = match batch.action {
+                                    Action::Pack => job.pack(&bucket, &boot, pack),
+                                    Action::Save => {
+                                        job.save(&boot, stage, &written).map(|()| job.slot.bytes)
+                                    }
+                                };
+                                left = left.saturating_sub(freed.unwrap_or_default());
                             }
                         }
                     }
@@ -116,6 +114,9 @@ struct Job {
     payload: Identity,
     key: PathBuf,
     slot: Slot,
+    active: bool,
+    used_at: u64,
+    age: u64,
 }
 
 fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
@@ -124,22 +125,88 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
         let bucket = item?.path();
         let entry = disk::entry(&bucket, boot)?;
         let Some(pool) = entry.packages else { continue };
+        let active = disk::pin(&bucket).is_err();
+        let mut ages = std::collections::BTreeMap::new();
+        for slot in pool.slots.values().filter(|slot| !slot.output) {
+            let age = ages.entry(slot.package.clone()).or_insert(0u64);
+            *age = if slot.pending > 0 {
+                u64::MAX
+            } else {
+                (*age).max(slot.stamp)
+            };
+        }
         for (key, slot) in pool.slots {
-            if slot.bytes > 0 && slot.pending == 0 && valid(&key) {
+            let age = if slot.output {
+                slot.stamp
+            } else {
+                ages[&slot.package]
+            };
+            if slot.bytes > 0 && slot.pending == 0 && valid(&key) && age != u64::MAX {
                 jobs.push(Job {
                     bucket: bucket.clone(),
                     payload: entry.payload,
                     key,
                     slot,
+                    active,
+                    used_at: entry.used_at,
+                    age,
                 });
             }
         }
     }
-    jobs.sort_by_key(|job| job.slot.stamp);
+    jobs.sort_by(|a, b| a.rank().cmp(&b.rank()));
     Ok(jobs)
 }
 
+#[derive(Clone, Copy)]
+enum Action {
+    Save,
+    Pack,
+}
+
+struct Batch<'a> {
+    action: Action,
+    units: &'a [Job],
+}
+
+/// Exhaust idle worktrees before touching a live one's finished packages.
+/// All notes of one package leave together, even across several targets.
+fn order(jobs: &[Job]) -> Vec<Batch<'_>> {
+    let mut plan = Vec::new();
+    for tree in jobs.chunk_by(|a, b| a.bucket == b.bucket) {
+        let (notes, outputs) = tree.split_at(tree.partition_point(|job| !job.slot.output));
+        for units in notes.chunk_by(|a, b| a.slot.package == b.slot.package) {
+            plan.push(Batch {
+                action: Action::Save,
+                units,
+            });
+        }
+        if !tree[0].active {
+            for action in [Action::Pack, Action::Save] {
+                for unit in outputs.chunks(1) {
+                    plan.push(Batch {
+                        action,
+                        units: unit,
+                    });
+                }
+            }
+        }
+    }
+    plan
+}
+
 impl Job {
+    fn rank(&self) -> (bool, u64, &Path, bool, u64, &str) {
+        (
+            self.active,
+            self.used_at,
+            &self.bucket,
+            self.slot.output,
+            self.age,
+            &self.slot.package,
+        )
+    }
+
     fn save(&self, boot: &str, stage: Stage, written: &AtomicU64) -> io::Result<()> {
         let _owner = self
             .slot
@@ -276,5 +343,58 @@ mod tests {
             .unwrap();
         assert!(!dir.join("b").exists());
         assert!(cache.directory().is_dir());
+    }
+}
+
+#[cfg(test)]
+mod pressure {
+    use super::*;
+    use crate::builds::packages::Pool;
+
+    fn job(tree: &str, package: &str, age: u64, bytes: u64, output: bool) -> Job {
+        let identity = Identity { dev: 0, ino: 0 };
+        let slot = Slot {
+            source: tree.into(),
+            identity,
+            stamp: age,
+            estimate: bytes,
+            output,
+            package: package.into(),
+            bytes,
+            pending: 0,
+        };
+        Job {
+            bucket: tree.into(),
+            payload: identity,
+            key: package.into(),
+            slot,
+            active: tree == "a",
+            used_at: if tree == "a" { 1 } else { 2 },
+            age,
+        }
+    }
+
+    #[test]
+    fn the_idle_tree_gives_up_whole_packages_then_packs_before_active_notes_leave() {
+        let pool = Pool {
+            budget: 12 << 30,
+            ..Pool::default()
+        };
+        let mut jobs = [
+            job("a", "waiting", 1, 5_810_941_952, false),
+            job("b", "lib", 4, 1_041_174_528, true),
+            job("b", "old", 2, 1_000_000_000, false),
+            job("b", "new", 3, 1_991_900_160, false),
+            job("b", "old", 2, 1_000_000_000, false),
+        ];
+        assert!(jobs.iter().map(|j| j.slot.bytes).sum::<u64>() < pool.budget);
+        jobs.sort_by(|a, b| a.rank().cmp(&b.rank()));
+        let plan = order(&jobs);
+        assert_eq!(plan[0].units.len(), 2);
+        assert_eq!(plan[1].units[0].slot.package, "new");
+        assert!(matches!(plan[2].action, Action::Pack));
+        assert_eq!(plan[2].units[0].slot.bytes, 1_041_174_528);
+        assert!(matches!(plan[3].action, Action::Save));
+        assert_eq!(plan[4].units[0].bucket, Path::new("a"));
     }
 }

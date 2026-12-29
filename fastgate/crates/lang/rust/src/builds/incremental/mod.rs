@@ -9,6 +9,7 @@ pub(crate) mod outputs;
 mod save;
 mod seed;
 mod spill;
+pub(crate) mod unit;
 
 use super::{Config, Entry, cargo_config, free_choice, lane, namespace, namespace_key, rust_build};
 use fastgate_base::fs::{atomic, memory};
@@ -233,14 +234,15 @@ fn redirect(
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
         return None;
     }
-    let ram = dir.join(name);
+    let key = unit::key(dir, name, words)?;
+    let ram = dir.join(&key);
     let mut artifact = None;
     let mut notes = None;
     if !reader {
         artifact = own
             .as_ref()
             .and_then(|_| outputs::place(dir, src, output).ok());
-        notes = seed::folder(dir, src, name, own.as_ref().map(|own| &own.units))
+        notes = seed::folder(dir, src, &key, own.as_ref().map(|own| &own.units))
             .ok()
             .map(|(_, pin)| pin);
     }
