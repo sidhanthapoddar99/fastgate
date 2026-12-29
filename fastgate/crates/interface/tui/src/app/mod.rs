@@ -105,6 +105,9 @@ pub(crate) struct App {
     pub(crate) runs_wanted: RunsWanted,
     /// The window of the list of runs last asked for, while the Runs page shows.
     pub(crate) runs_asked: Option<fastgate_status::RunsAsk>,
+    /// Whether the reader reads the slowest cases now, and the sums of each day.
+    cases_asked: bool,
+    activity_asked: bool,
     /// End was pressed past the runs read: the bottom is asked for, and its last row is selected
     /// when it comes.
     pub(crate) runs_end: bool,
@@ -155,6 +158,8 @@ impl App {
             tickets: 0,
             runs_wanted: RunsWanted::default(),
             runs_asked: None,
+            cases_asked: false,
+            activity_asked: false,
             runs_end: false,
             offered: crate::cx::Offered::NotAsked,
             catalogue: crate::cx::Catalogued::NotAsked,

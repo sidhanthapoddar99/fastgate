@@ -151,7 +151,10 @@ pub(crate) enum Goes {
         target: String,
     },
     /// A finding on the page Improve, by its row there.
-    Finding(String),
+    Finding {
+        project: String,
+        key: String,
+    },
     /// What Improve leaves out at first, shown or hidden again.
     LeftOut,
 }
@@ -184,7 +187,7 @@ impl Cell {
         Self::dim("—")
     }
 
-    fn line(&self, cx: &Cx<'_>, width: u16) -> Line<'static> {
+    pub(crate) fn line(&self, cx: &Cx<'_>, width: u16) -> Line<'static> {
         match self {
             Self::Text(text, role) => {
                 Line::from(cx.theme.span(*role, fmt::fit(text, usize::from(width))))

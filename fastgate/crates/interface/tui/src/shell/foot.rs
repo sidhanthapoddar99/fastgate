@@ -174,7 +174,7 @@ const NAME: usize = 16;
 fn deeper(app: &App) -> String {
     match app.enter() {
         Enter::Nothing => "",
-        Enter::Run(_) | Enter::Project(_) => "open",
+        Enter::Run(_) | Enter::Project(_) | Enter::AllProjects => "open",
         Enter::Cause { .. } => "open log",
         Enter::Go {
             page: Page::Speed, ..
@@ -232,19 +232,22 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         if app.page == Page::Vulnerabilities {
             hints.push(at(Act::ReadLists, "read lists", 8));
         }
-        if app.page == Page::Activity {
+        let opened = app.scope.opened();
+        if app.page == Page::Activity && opened {
             hints.push(at(Act::Tab(1), "tab", 2));
             hints.extend(activity_keys(app, &at));
         }
-        if app.page == Page::Analytics {
+        if app.page == Page::Analytics && opened {
             hints.push(at(Act::Tab(1), "tab", 2));
             if app.scope.study.view == crate::model::study::View::Compare {
                 hints.push(at(Act::Against, "versions", 4));
             }
-            hints.push(at(Act::Source, "export", 6));
             if app.scope.study.export.is_some() {
                 hints.push(at(Act::Project, "project", 7));
             }
+        }
+        if app.page == Page::Analytics {
+            hints.push(at(Act::Source, "export", 6));
         }
         if app.page == Page::Improve {
             hints.extend(improve_keys(app, &at));

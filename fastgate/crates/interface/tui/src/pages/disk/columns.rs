@@ -10,13 +10,28 @@ use crate::pages::{Column, Sort};
 /// The columns of the ranges, in the order of [`RANGES`].
 pub(super) const NAMES: [&str; 3] = ["Today", "7 days", "30 days"];
 
-pub(super) const SORTS: &[Sort] = &[
-    Sort::up("Who wrote"),
+pub(super) const WHO: &str = "Who wrote";
+pub(super) const TREES: &str = "Worktrees";
+pub(super) const FOLDERS: &str = "Folders";
+pub(super) const RAN: &str = "Ran";
+pub(super) const EACH: &str = "Each";
+pub(super) const REUSED: &str = "Reused";
+
+/// What a list of projects is sorted by, and the rows of one.
+pub(super) const PROJECTS: &[Sort] = &[
+    Sort::up(WHO),
+    Sort::down(NAMES[0]),
+    Sort::down(NAMES[1]),
+    Sort::down(TREES),
+    Sort::down(FOLDERS),
+];
+pub(super) const OPENED: &[Sort] = &[
+    Sort::up(WHO),
     Sort::down(NAMES[0]),
     Sort::down(NAMES[1]),
     Sort::down(NAMES[2]),
-    Sort::down("A run"),
-    Sort::down("Folders"),
+    Sort::down(RAN),
+    Sort::down(FOLDERS),
 ];
 
 /// The days of a range in which fastgate counted.
@@ -26,10 +41,13 @@ fn held(cx: &Cx<'_>, range: Range) -> u32 {
     c.map_or(w.to + 1, |c| covered(c, &cx.facts.time, w))
 }
 
-/// The ranges with a column. In the first days a longer range holds no more than a shorter one,
-/// so a second column would say the same.
+/// The ranges with a column: 7 days and today of every project, and more inside one. In the first
+/// days a longer range holds no more than a shorter one, so a second column would say the same.
 pub(super) fn ranges(cx: &Cx<'_>) -> Vec<Range> {
     let mut all = RANGES.to_vec();
+    if cx.lists_projects() {
+        all.retain(|range| *range != Range::Month);
+    }
     all.dedup_by_key(|range| held(cx, *range));
     all
 }
@@ -51,7 +69,7 @@ const NAME: u16 = 17;
 /// Whether only the range in view has a column, and the detail says the others: beside the
 /// detail, or where a column for every range would cut the names.
 fn few(cx: &Cx<'_>) -> bool {
-    let every = of(cx, &ranges(cx));
+    let every = of(cx, &ranges(cx), true);
     let widths = crate::shell::layout::widths(&every, cx.list);
     cx.narrow() || widths.first().is_some_and(|name| *name < NAME)
 }
@@ -85,26 +103,34 @@ fn named(cx: &Cx<'_>, range: Range) -> String {
     older.unwrap_or_else(|| head(cx, range))
 }
 
-/// Every column of the table. A number has at most nine cells: `~9,999 GB`.
-pub(super) fn all(cx: &Cx<'_>) -> Vec<Column> {
-    of(cx, &shown(cx))
+/// Every column of a table. `folders`: its rows hold build folders. A number has at most nine
+/// cells: `~9,999 GB`.
+pub(super) fn all(cx: &Cx<'_>, folders: bool) -> Vec<Column> {
+    of(cx, &shown(cx), folders)
 }
 
 /// The columns with one for each of these ranges.
-fn of(cx: &Cx<'_>, ranges: &[Range]) -> Vec<Column> {
-    let mut columns = vec![Column::rest("Who wrote")];
+fn of(cx: &Cx<'_>, ranges: &[Range], folders: bool) -> Vec<Column> {
+    let mut columns = vec![Column::rest(WHO)];
     for &range in ranges {
         let head = named(cx, range);
         let width = fmt::cells(&head).max(9) as u16;
         columns.push(Column::right(NAMES[place(range)], width).headed(head));
     }
+    let projects = cx.lists_projects();
     if cx.width != Width::Compact {
         let of = head(cx, cx.range()).to_lowercase();
         let width = if cx.width == Width::Wide { 36 } else { 22 };
         columns.push(Column::left("Share", width).headed(format!("Share of {of}")));
-        columns.push(Column::right("Runs", 5));
     }
-    columns.push(Column::right("A run", 8));
-    columns.push(Column::right("Folders", 8));
+    if projects {
+        columns.push(Column::right(TREES, 9));
+    } else if !cx.narrow() {
+        columns.push(Column::right(RAN, 6));
+        columns.push(Column::right(EACH, 8));
+    }
+    // In a project the two boxes stand over each other, so both have a last column.
+    let last = if folders { FOLDERS } else { REUSED };
+    columns.push(Column::right(last, 9));
     columns
 }

@@ -66,11 +66,12 @@ fn the_row_names_the_file_with_as_many_folders_as_fit() {
     let row = line(&full, "create_returns_201");
     assert!(row.contains("  projects.rs:118  "), "{row}");
     // Its line gives way before its name.
-    let row = line(&full, "● harbor · web");
+    let row = line(&full, "sidebar.spec.ts  ");
     assert!(row.contains("  sidebar.spec.ts  "), "{row}");
-    let row = line(&full, "uv was not found");
+    let lumen = page(story(), ROOMY, ">lumen");
+    let row = line(&lumen, "uv was not found");
     assert!(
-        row.contains("not run") && row.contains("lumen · gate") && row.contains("  —  "),
+        row.contains("not run") && row.contains(" gate ") && row.contains("  —  "),
         "{row}"
     );
     // A crate's root file says nothing without its folder.
@@ -105,12 +106,12 @@ fn an_empty_page_tells_a_clean_week_from_a_week_without_runs() {
     let screen = page(clean, FULL, "");
     line(
         &screen,
-        "Nothing failed in the last 7 days. 338 runs passed.",
+        "Nothing failed in the last 7 days. 138 runs passed.",
     );
     let screen = page(fresh(), FULL, "");
     line(
         &screen,
-        "No run in the last 7 days. Start one with `fastgate run`",
+        "No run is kept yet. `fastgate run` in a project starts one.",
     );
     assert!(!screen.contains("none"), "nothing was looked at:\n{screen}");
 }

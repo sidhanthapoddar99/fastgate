@@ -194,9 +194,7 @@ fn habits(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'static>> {
         vec![Span::raw(times(h.same_again))],
     ));
     if cx.scope.project().is_some() {
-        lines.push(Line::from(
-            t.span(Role::Dim, "Sessions and habits count every project."),
-        ));
+        lines.push(Line::from(t.span(Role::Dim, "Habits count every project.")));
     }
     lines
 }
@@ -262,7 +260,12 @@ pub(in crate::pages::activity) fn graph_rows(cx: &Cx<'_>, data: &Data) -> u16 {
 pub(in crate::pages::activity) fn graph(cx: &Cx<'_>, data: &Data, room: Room) -> Option<Detail> {
     let mut lines = told(cx, data, room.width);
     lines.truncate(usize::from(room.rows));
-    Some(Detail::titled(cx, "What stands out", "", lines))
+    // What a starter does is counted over every project, also where one is open.
+    let title = match cx.scope.project() {
+        Some(_) => "What stands out in every project",
+        None => "What stands out",
+    };
+    Some(Detail::titled(cx, title, "", lines))
 }
 
 /// Since when there are numbers, then a sentence for each starter that carries one, each wrapped

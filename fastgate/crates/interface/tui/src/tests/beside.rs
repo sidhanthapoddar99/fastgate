@@ -11,10 +11,10 @@ use ratatui::layout::Rect;
 /// The pages whose lists need more than a narrow form, with the keys that open them.
 const PAGES: [(Page, &str); 3] = [
     (Page::Runs, "3 >harbor"),
-    (Page::Errors, "4"),
-    (Page::Speed, "5"),
+    (Page::Errors, "4 >harbor"),
+    (Page::Speed, "5 >harbor"),
 ];
-const SIZES: [(u16, u16); 3] = [(100, 40), (150, 45), (220, 60)];
+const SIZES: [(u16, u16); 3] = [(80, 40), (150, 45), (220, 60)];
 
 fn opened(keys: &str, (width, height): (u16, u16)) -> Stage {
     let mut stage = Stage::new(story());
@@ -60,7 +60,7 @@ fn each_of_the_three_pages_stands_under_its_list_at_one_size_and_beside_it_at_an
                 detail.x > list.x
             })
             .collect();
-        assert_eq!(sides.first(), Some(&false), "{page:?} at 100 is under");
+        assert_eq!(sides.first(), Some(&false), "{page:?} at 80 is under");
         assert_eq!(sides.last(), Some(&true), "{page:?} at 220 is beside");
     }
 }

@@ -14,6 +14,8 @@ pub(crate) enum Enter {
     Nothing,
     /// "open": this project, on the same page.
     Project(String),
+    /// "open": every project as one, on the same page.
+    AllProjects,
     /// "open". By its ID, at the first target that failed.
     Run(String),
     /// "open log". The newest run that met it when the document still has it, else its log alone.

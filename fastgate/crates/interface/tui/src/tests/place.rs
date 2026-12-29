@@ -88,7 +88,7 @@ fn a_settings_page_is_drawn_whatever_was_read_so_far() {
 
 #[test]
 fn the_tab_the_time_the_project_the_search_and_the_run_are_kept_too() {
-    let mut s = at("7 v v t");
+    let mut s = at("7 >* v v t");
     s.press("n");
     let mut then = later(&last(&s));
     let scope = |s: &mut Stage| (s.app().scope.look.tab, s.app().scope.range);

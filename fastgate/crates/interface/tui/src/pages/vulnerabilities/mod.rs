@@ -10,9 +10,10 @@ mod tests;
 mod tiles;
 
 use crate::cx::{Cx, Gap, Width};
+use crate::pages::projects;
 use crate::pages::{
-    Column, Copied, Detail, Drawn, Enter, Fixed, Item, Page, PageModel, Room, RowKey, Section,
-    Sort, Tile, Val,
+    Column, Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Sort,
+    Tile, Val,
 };
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -71,9 +72,8 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
 
 /// How many open findings of high severity or worse the menu shows beside the page.
 pub(crate) fn needs_a_look(cx: &Cx<'_>) -> Result<usize, Gap> {
-    let shown = cx.vulnerabilities()?.projects.iter();
-    let shown = shown.filter(|p| cx.shows(&p.project));
-    Ok(shown
+    let every = cx.vulnerabilities()?.projects.iter();
+    Ok(every
         .flat_map(|p| p.open())
         .filter(|f| rows::high(f))
         .count())
@@ -83,7 +83,7 @@ fn item(at: usize, row: &Row) -> Item {
     let num = |n: usize| Val::Num(n as u64);
     let (key, find, vals) = match row {
         Row::Project(p) => (
-            format!("project:{}", p.id),
+            RowKey::opens(&p.id).0,
             format!("{} {}", p.name, p.open.words()),
             vec![
                 Val::Text(p.name.clone()),
@@ -179,12 +179,23 @@ impl Shown {
     fn columns(&self, cx: &Cx<'_>) -> Vec<Column> {
         match self.one {
             true => findings(cx),
-            false => projects(cx),
+            false => of_projects(cx, &self.rows),
         }
+    }
+
+    /// The projects that the list does not have: those nobody checked, and the temporary ones.
+    fn not_listed(&self, cx: &Cx<'_>) -> Option<String> {
+        let unchecked = projects::shown(cx).count().saturating_sub(self.rows.len());
+        let unchecked = (unchecked > 0).then(|| format!("{unchecked} not checked yet"));
+        let said: Vec<String> = unchecked
+            .into_iter()
+            .chain(projects::left_out(cx))
+            .collect();
+        (!said.is_empty()).then(|| said.join(", "))
     }
 }
 
-fn projects(cx: &Cx<'_>) -> Vec<Column> {
+fn of_projects(cx: &Cx<'_>, rows: &[Row]) -> Vec<Column> {
     if cx.narrow() {
         return vec![
             Column::rest(PROJECT),
@@ -193,8 +204,12 @@ fn projects(cx: &Cx<'_>) -> Vec<Column> {
             Column::right(UNKNOWN, 7),
         ];
     }
+    let names = rows.iter().filter_map(|row| match row {
+        Row::Project(p) => Some(p.name.clone()),
+        _ => None,
+    });
     let mut columns = vec![
-        Column::left(PROJECT, if cx.width == Width::Wide { 24 } else { 16 }),
+        Column::left(PROJECT, projects::name_cells(cx, names)),
         Column::left(WORST, 8),
         Column::right(OPEN, 5),
         Column::right(UNKNOWN, 7),
@@ -230,8 +245,15 @@ impl PageModel for Shown {
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        let title = if self.one { "Findings" } else { "Projects" };
-        vec![Section::new(Some(title.into()), true, self.columns(cx))]
+        let columns = self.columns(cx);
+        if self.one {
+            return vec![Section::new(Some("Findings".into()), true, columns)];
+        }
+        vec![Section {
+            note: Some(projects::counted(cx, self.rows.len())),
+            left_out: self.not_listed(cx),
+            ..Section::new(Some("Projects".into()), true, columns)
+        }]
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
@@ -257,12 +279,7 @@ impl PageModel for Shown {
     /// A project's own findings.
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
         match at.map(|at| &self.rows[at]) {
-            Some(Row::Project(project)) => Enter::Go {
-                page: Page::Vulnerabilities,
-                project: Some(project.id.clone()),
-                find: String::new(),
-                row: None,
-            },
+            Some(Row::Project(project)) => Enter::Project(project.id.clone()),
             _ => Enter::Nothing,
         }
     }

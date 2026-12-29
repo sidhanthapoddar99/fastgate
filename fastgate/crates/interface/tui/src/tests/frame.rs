@@ -236,10 +236,11 @@ fn the_menu_counts_what_needs_a_person_and_stays_whole() {
     s.document(story());
     assert!(menu(&s, 120, 36).iter().any(|e| e == "Errors ✗2 4"));
     s.press("3 >lumen");
-    assert!(
-        menu(&s, 120, 36).iter().any(|e| e == "Errors ✗2 4"),
-        "the counts are of every project, whichever is open"
-    );
+    let inside = menu(&s, 120, 36);
+    for entry in ["Now ●3 1", "Errors ✗2 4", "Vulnerable !2 ·"] {
+        let kept = inside.iter().any(|e| e == entry);
+        assert!(kept, "{entry} counts every project: {inside:?}");
+    }
 }
 
 #[test]
@@ -262,7 +263,7 @@ fn without_any_colour_everything_can_still_be_told_apart() {
     );
     let text = s.screen(120, 40);
     assert!(text.contains("│▌Runs"), "the open page has its mark");
-    s.press("4 / rename enter enter / panicked enter");
+    s.press("4 >harbor / rename enter enter / panicked enter");
     assert!(
         s.screen(120, 40).contains('▸'),
         "the current match has a mark"

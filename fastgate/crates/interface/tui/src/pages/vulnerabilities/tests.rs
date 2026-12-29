@@ -39,11 +39,18 @@ const WIDE: (u16, u16) = (160, 48);
 fn a_project_nobody_checked_has_no_numbers() {
     let mut doc = story();
     seen(&mut doc).projects.retain(|p| p.project != HARBOR);
-    let screen = at(doc, Some("harbor"), "", (120, 40));
-    let tiles: Vec<&str> = screen.lines().skip(4).take(3).collect();
+    // Its last check went while it was open: the list of projects has no row of it.
+    let mut s = stage(story(), Some("harbor"), "", (120, 40));
+    s.document(doc);
+    let screen = s.screen(120, 40);
+    let tiles = screen
+        .lines()
+        .skip_while(|l| !l.contains("╭ Open findings"));
+    let tiles: Vec<&str> = tiles.take(3).collect();
     let tiles = tiles.join("\n");
     assert!(!tiles.contains(" 0 "), "{tiles}");
-    assert_eq!(tiles.matches("none checked").count(), 3, "{tiles}");
+    let none = ["none checked", "no project was checked"].map(|w| tiles.matches(w).count());
+    assert_eq!(none.iter().sum::<usize>(), 3, "{tiles}");
     assert!(screen.contains("harbor was not checked yet"), "{screen}");
 }
 
@@ -98,7 +105,7 @@ fn it_fits_at_every_size_in_every_theme() {
     harbor.findings[0].title = "a long title ".repeat(20);
     for doc in [story(), blank(), fresh(), deep] {
         fits(&doc, OPEN);
-        fits(&doc, &format!("{OPEN} enter"));
+        fits(&doc, &format!("{OPEN} home enter"));
     }
 }
 
@@ -134,7 +141,7 @@ fn nothing_unknown_reads_as_safe() {
 
 #[test]
 fn enter_shows_a_projects_findings_and_esc_every_project_again() {
-    let mut s = stage(story(), None, "enter", WIDE);
+    let mut s = stage(story(), None, "home enter", WIDE);
     assert_eq!(s.app().scope.project(), Some(HARBOR));
     let screen = s.screen(WIDE.0, WIDE.1);
     assert!(screen.contains("GHSA-aaaa-2222-bbbb"), "{screen}");

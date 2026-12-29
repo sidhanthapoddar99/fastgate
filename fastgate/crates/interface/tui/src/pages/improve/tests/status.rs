@@ -17,6 +17,7 @@ fn row(screen: &str, what: &str) -> String {
 fn a_row_has_a_sign_only_where_somebody_set_a_status() {
     let screen = at(&story(), "");
     assert!(row(&screen, SPLIT).starts_with("▸ "), "{screen}");
+    let screen = at(&story(), ">harbor");
     assert!(row(&screen, "api: slower").starts_with("! "), "{screen}");
     for what in ["api: set the end", "delete its builds"] {
         let row = row(&screen, what);
@@ -38,7 +39,7 @@ fn a_row_has_a_sign_only_where_somebody_set_a_status() {
 
 #[test]
 fn x_moves_a_stored_status_on_and_the_row_shows_it() {
-    let mut stage = marked(&story(), SPLIT);
+    let mut stage = marked(&story(), "fastgate", SPLIT);
     for (want, words) in [
         ("fixed", "fixed"),
         ("dropped", "dropped"),
@@ -91,7 +92,7 @@ fn alone(status: &str) -> fastgate_status::Status {
 fn one_that_a_person_closed_stays_at_the_end_until_no_gate_finds_it() {
     for closed in ["fixed", "dropped"] {
         let mut doc = alone(closed);
-        let screen = at(&doc, "");
+        let screen = at(&doc, ">harbor");
         let rows = signed(&screen);
         let last = rows.last().expect("rows");
         assert!(last.contains("web: review its slowest cases"), "{screen}");
@@ -101,11 +102,11 @@ fn one_that_a_person_closed_stays_at_the_end_until_no_gate_finds_it() {
         for project in &mut stored(&mut doc).projects {
             project.suggestions.clear();
         }
-        let screen = at(&doc, "end");
+        let screen = at(&doc, ">harbor end");
         assert!(!screen.contains("web: review"), "{screen}");
         let why = "1 that the last gate did not find any more";
         assert!(said(&screen).contains(why), "{screen}");
-        assert!(said(&at(&doc, "?")).contains(why), "{screen}");
+        assert!(said(&at(&doc, ">harbor ?")).contains(why), "{screen}");
     }
 }
 
@@ -115,7 +116,7 @@ fn an_open_one_that_the_last_analysis_missed_has_words_and_no_key() {
     for project in &mut stored(&mut doc).projects {
         project.suggestions.clear();
     }
-    let screen = at(&doc, "l end");
+    let screen = at(&doc, ">harbor l end");
     row(&screen, "web: review its slowest cases");
     assert!(!screen.contains("FG69"), "{screen}");
     let says = "Last gate did not find it any more";
@@ -124,7 +125,7 @@ fn an_open_one_that_the_last_analysis_missed_has_words_and_no_key() {
 
 #[test]
 fn x_on_one_that_the_runs_show_says_why_it_has_no_status() {
-    let mut stage = marked(&story(), "delete its builds");
+    let mut stage = marked(&story(), "harbor", "delete its builds");
     stage.did.clear();
     stage.press("x");
     let marks = |effect: &Effect| matches!(effect, Effect::Work(Work::Mark { .. }));
@@ -165,7 +166,7 @@ fn a_status_word_this_view_does_not_know_reads_unknown() {
 
 #[test]
 fn the_detail_has_a_line_for_each_fact_of_its_history() {
-    let screen = marked(&story(), SPLIT).screen(ROOMY.0, ROOMY.1);
+    let screen = marked(&story(), "fastgate", SPLIT).screen(ROOMY.0, ROOMY.1);
     for says in [
         "│ Status     in progress. x sets it",
         "│ Its ID     5a1c09e2",

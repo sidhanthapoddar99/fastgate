@@ -64,7 +64,7 @@ fn by_target<'a>(cx: &Cx<'a>, c: &'a Commands) -> ByTarget<'a> {
         days.entry(key_of(d)).or_default().push(d);
     }
     let mut newest = BTreeMap::new();
-    for run in &c.runs {
+    for run in cx.runs() {
         for t in &run.targets {
             let key = (run.project.as_str(), t.kind.as_str(), t.target.as_str());
             newest.entry(key).or_insert(run);
@@ -207,9 +207,8 @@ pub(super) fn item(row: &Row) -> Item {
     Item {
         key: RowKey::target(&s.project, &s.kind, &s.target),
         group: usize::from(!row.is_test()),
-        find: format!("{} {} {}", row.project, s.target, s.kind).to_lowercase(),
+        find: format!("{} {}", s.target, s.kind).to_lowercase(),
         vals: vec![
-            Val::Text(format!("{} {}", row.project, s.target)),
             Val::Text(s.target.clone()),
             s.usual.map_or(Val::Missing, Val::Num),
             match s.change {

@@ -391,9 +391,27 @@ impl Stage {
         }
     }
 
-    /// Nothing where the page is in its only project already.
+    /// Opens the page with this key in `project`, or in the one that `keys` open first, and presses
+    /// the keys there.
+    pub(crate) fn within(&mut self, page: &str, project: &str, keys: &str) {
+        self.press(page);
+        if !keys.starts_with('>') {
+            self.press(&format!(">{project}"));
+        }
+        self.press(keys);
+    }
+
+    /// `*`: all projects as one, which is the first row. Nothing where the page is in its only
+    /// project already.
     fn open(&mut self, name: &str) {
-        if !self.app.get_mut().scope.opened() {
+        // A page without a project has nothing to open.
+        let any = |shown: &crate::app::Shown| !shown.rows.is_empty();
+        if !self.app.get_mut().shown.as_ref().is_some_and(any) {
+            return;
+        }
+        if name == "*" {
+            self.press("home enter");
+        } else if !self.app.get_mut().scope.opened() {
             self.press(&format!("/ ctrl+u {name} enter enter"));
         }
     }

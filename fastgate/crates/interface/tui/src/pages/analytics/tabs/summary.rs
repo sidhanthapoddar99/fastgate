@@ -136,7 +136,10 @@ fn findings(here: &Here<'_>, worth: &Worth) -> List {
             more: improve::more(here.cx, finding, next),
             // Improve has the findings of the last 7 days here, whatever days this page shows.
             goes: match here.is_here() {
-                true => Goes::Finding(key.clone()),
+                true => Goes::Finding {
+                    project: finding.project.clone(),
+                    key: key.clone(),
+                },
                 false => Goes::Nowhere,
             },
             key,

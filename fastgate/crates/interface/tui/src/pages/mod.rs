@@ -214,7 +214,22 @@ impl Page {
 
     /// Whether the page lists projects first and shows the rows of one once it is opened.
     pub(crate) fn has_projects(self) -> bool {
-        matches!(self, Self::Runs)
+        matches!(
+            self,
+            Self::Runs
+                | Self::Errors
+                | Self::Speed
+                | Self::Disk
+                | Self::Activity
+                | Self::Analytics
+                | Self::Improve
+                | Self::Vulnerabilities
+        )
+    }
+
+    /// Whether what it opens is told in tabs.
+    pub(crate) fn has_tabs(self) -> bool {
+        matches!(self, Self::Activity | Self::Analytics)
     }
 
     /// Whether the page shows every run, whatever the other pages leave out. It has no filter line
@@ -392,6 +407,7 @@ const SETTING: &str = "setting:";
 const FILE: &str = "file:";
 const PROJECT: &str = "project:";
 const OPENS: &str = "opens:";
+const ALL: &str = "opens-all";
 
 impl RowKey {
     /// Speed's rows, which Improve opens.
@@ -422,6 +438,26 @@ impl RowKey {
     /// The row of a project that opens it.
     pub(crate) fn opens(id: &str) -> Self {
         Self(format!("{OPENS}{id}"))
+    }
+
+    /// The row that opens every project as one. It keeps its place on top, however the projects
+    /// are sorted.
+    pub(crate) fn opens_all() -> Self {
+        Self(ALL.into())
+    }
+
+    pub(crate) fn is_all(&self) -> bool {
+        self.0 == ALL
+    }
+
+    /// The row of a list of projects that opens the page this deep.
+    pub(crate) fn opens_at(depth: &crate::model::scope::Depth) -> Option<Self> {
+        use crate::model::scope::Depth;
+        match depth {
+            Depth::Projects => None,
+            Depth::One(id) => Some(Self::opens(id)),
+            Depth::All => Some(Self::opens_all()),
+        }
     }
 
     /// Whether the row is a project, their sum, or what chooses and removes them.
@@ -631,6 +667,7 @@ impl Drawn<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Column {
     /// What a sort calls it.
     pub(crate) name: &'static str,
@@ -774,14 +811,15 @@ impl Detail {
 pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     match page {
         Page::Now => now::model(cx),
+        // These two list the projects themselves, each with more than a table of them.
+        Page::Disk => disk::model(cx),
+        Page::Vulnerabilities => vulnerabilities::model(cx),
         _ if cx.lists_projects() => projects::model(cx),
         Page::Recent => recent::model(cx),
         Page::Runs => runs::model(cx),
         Page::Errors => errors::model(cx),
         Page::Speed => speed::model(cx),
-        Page::Disk => disk::model(cx),
         Page::Improve => improve::model(cx),
-        Page::Vulnerabilities => vulnerabilities::model(cx),
         Page::Global => setup::model(cx, setup::Shelf::Machine),
         Page::Project => setup::model(cx, setup::Shelf::Project),
         Page::Local => setup::model(cx, setup::Shelf::Local),
@@ -797,6 +835,8 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
 /// What the page needs of `fastgate analyze` or `fastgate improve`, if anything.
 pub(crate) fn asks(page: Page, cx: &Cx<'_>) -> Option<Ask> {
     match page {
+        // The list of projects is made of the sums that Activity has.
+        Page::Analytics if cx.lists_projects() => None,
         Page::Analytics => Some(analytics::asks(cx)),
         Page::Improve => Some(improve::asks(cx)),
         _ => None,

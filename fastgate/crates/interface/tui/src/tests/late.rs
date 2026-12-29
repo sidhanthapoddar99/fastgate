@@ -91,7 +91,8 @@ fn a_day_at_rest_draws_at_most_once_a_second() {
 #[test]
 fn the_case_lists_are_read_only_while_speed_is_open() {
     let mut s = Stage::new(story());
-    s.press("5 6");
+    // The list of projects shows no case.
+    s.press("5 >harbor 6");
     let asked: Vec<&Effect> = s
         .did
         .iter()

@@ -296,8 +296,8 @@ impl App {
 
     /// A change of how Activity is looked at. The keys mean nothing on the other pages.
     fn look(&mut self, change: impl FnOnce(&mut crate::model::look::Look)) {
-        if self.page != Page::Activity {
-            self.say("Only Activity has graphs to switch.");
+        if self.page != Page::Activity || !self.scope.opened() {
+            self.say("Only Activity has graphs to switch, once a project or all of them are open.");
             return;
         }
         change(&mut self.scope.look);
@@ -307,6 +307,9 @@ impl App {
     fn turn_tab(&mut self, by: i8) {
         if self.page == Page::Improve {
             return self.turn_way(by);
+        }
+        if self.page.has_tabs() && !self.scope.opened() {
+            return self.say("The tabs are in a project, or in all of them. Enter opens a row.");
         }
         let (look, study) = (&mut self.scope.look, &mut self.scope.study);
         match self.page {
@@ -340,6 +343,10 @@ impl App {
             self.say("Only Improve leaves something out of its list.");
             return;
         }
+        if !self.scope.opened() {
+            self.say("Open a project first. l shows there what its list leaves out.");
+            return;
+        }
         self.scope.worth.all = !self.scope.worth.all;
         self.say(match self.scope.worth.all {
             true => "What the last gates did not find any more, or what has no measured gain, is shown too. l hides it.",
@@ -362,6 +369,9 @@ impl App {
             let why = match self.page {
                 Page::Now => "Now shows this moment.",
                 Page::Recent => "Recent shows the newest runs, whenever they were.",
+                Page::Vulnerabilities => {
+                    "Vulnerabilities shows what the lists say now, so it has no time range."
+                }
                 page if page.has_projects() && !self.scope.opened() => {
                     "The list of projects always counts 7 days. A project has its own days."
                 }
@@ -370,9 +380,6 @@ impl App {
                 }
                 Page::Improve => {
                     "Improve always looks at 7 days, because one day holds too few runs."
-                }
-                Page::Vulnerabilities => {
-                    "Vulnerabilities shows what the lists say now, so it has no time range."
                 }
                 page if page.is_setup() => "Settings have no time range.",
                 _ => "This page is coming soon and has no time range.",

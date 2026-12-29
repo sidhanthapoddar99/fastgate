@@ -24,8 +24,44 @@ fn project(s: &mut Stage) -> Option<String> {
     place(s).1
 }
 
+/// Every page about projects, by the keys that open it.
+const PAGES: [(&str, Page); 8] = [
+    ("3", Page::Runs),
+    ("4", Page::Errors),
+    ("5", Page::Speed),
+    ("6", Page::Disk),
+    ("7", Page::Activity),
+    ("8", Page::Improve),
+    ("@Analytics", Page::Analytics),
+    ("@Vulnerable", Page::Vulnerabilities),
+];
+
+#[test]
+fn every_page_about_projects_goes_into_one_and_back() {
+    let about = Page::ALL.into_iter().filter(|page| page.has_projects());
+    assert_eq!(about.count(), PAGES.len());
+    for (keys, page) in PAGES {
+        let mut s = on(story(), keys);
+        assert_eq!(place(&mut s).0, page);
+        let list = s.screen(SIZE.0, SIZE.1);
+        let row = format!("opens:{HARBOR}");
+        assert!(listed(&mut s).contains(&row), "{list}");
+        assert!(!list.contains("‹ Projects"), "{list}");
+        s.press(">harbor");
+        assert_eq!(project(&mut s).as_deref(), Some(HARBOR), "{page:?}");
+        let inside = s.screen(SIZE.0, SIZE.1);
+        let title = format!("{} › harbor", page.title());
+        assert!(inside.contains(&title), "{title}\n{inside}");
+        assert!(inside.contains("‹ Projects"), "{inside}");
+        assert!(!inside.contains(" PROJECT "), "{inside}");
+        s.press("esc");
+        assert_eq!(project(&mut s), None, "{page:?}");
+        assert_eq!(chosen(&mut s), format!("opens:{HARBOR}"), "{page:?}");
+    }
+}
+
 /// The story as a computer with fastgate alone would give it.
-fn alone() -> Status {
+pub(super) fn alone() -> Status {
     let mut doc = story();
     let own = |id: &str| id.starts_with("fastgate-");
     if let Part::Read(c) = &mut doc.commands {
@@ -131,7 +167,7 @@ fn a_list_of_projects_always_counts_seven_days_and_keeps_the_days_of_a_project()
 
 #[test]
 fn a_person_who_goes_to_a_run_from_another_page_is_in_its_project() {
-    let mut s = on(story(), "4");
+    let mut s = on(story(), "4 >harbor");
     s.press("o");
     assert_eq!(s.app().page, Page::Runs);
     assert!(project(&mut s).is_some());
@@ -144,11 +180,17 @@ fn a_person_who_goes_to_a_run_from_another_page_is_in_its_project() {
 #[test]
 fn arrowing_through_the_rows_never_moves_the_list_or_the_detail() {
     for doc in [story(), long()] {
-        for keys in ["3", "3 >harbor"] {
+        let inside = PAGES.map(|(keys, _)| format!("{keys} >harbor"));
+        let lists = PAGES.map(|(keys, _)| keys.to_owned());
+        for keys in lists.iter().chain(&inside) {
             for size in [(80, 24), (120, 40), (160, 48)] {
                 let mut s = Stage::new(doc.clone());
                 s.styled(size.0, size.1);
                 s.press(keys);
+                // A page that has nothing to list has no box of rows.
+                if listed(&mut s).is_empty() {
+                    continue;
+                }
                 // A small window changes which boxes of the list it shows, inside the same rows.
                 let areas = |s: &mut Stage| {
                     let body = Body::of(s.app()).expect("a page");

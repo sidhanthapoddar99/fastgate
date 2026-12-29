@@ -342,9 +342,11 @@ pub(crate) fn left_out(app: &App) -> Option<String> {
     Some(fmt::number(count))
 }
 
-/// The names of the page's tabs, and the place of the open one. `None` on a page without tabs.
+/// The names of the page's tabs, and the place of the open one. `None` on a page without tabs, and
+/// at a list of projects.
 pub(crate) fn tabs_of(app: &App) -> Option<(Vec<&'static str>, usize)> {
     let place = |at: Option<usize>| at.unwrap_or(0);
+    app.scope.opened().then_some(())?;
     Some(match app.page {
         Page::Activity => (
             Tab::ALL.iter().map(|tab| tab.name()).collect(),
@@ -362,18 +364,35 @@ pub(crate) fn tabs_of(app: &App) -> Option<(Vec<&'static str>, usize)> {
     })
 }
 
-/// The page's tabs as chips, for the title line. They stand as far in as the key letter sets the
-/// days in, so the first tab starts over the first day.
-pub(crate) fn tab_pieces(app: &App) -> Vec<(String, Style, Option<Chip>)> {
+/// The page's tabs as chips, for a title line of `width` cells. What is open stands before them,
+/// with the page's name where there is room for both.
+pub(crate) fn tab_pieces(app: &App, width: u16) -> Vec<(String, Style, Option<Chip>)> {
     let t = &app.theme;
     let Some((names, open)) = tabs_of(app) else {
         return Vec::new();
     };
     let tabs = (names.iter().enumerate())
         .map(|(at, name)| chip(t, name, at == open, (Chip::Tab(at), Look::Tab)));
-    let indent: usize = key(t, "t").iter().map(|p| fmt_cells(&p.text)).sum();
-    std::iter::once(gap(indent))
-        .chain(apart(tabs))
+    let tabs = apart(tabs);
+    let taken: usize = tabs.iter().map(|p| fmt_cells(&p.text)).sum();
+    let room = usize::from(width).saturating_sub(taken + 2);
+    let mut line = Vec::new();
+    if let Some(of) = super::in_project(app) {
+        let bold = |text: &str| Piece {
+            text: text.to_owned(),
+            style: t.bold(),
+            chip: None,
+        };
+        let (page, arrow, space) = (app.page.title(), " › ", 2);
+        if fmt_cells(page) + fmt_cells(arrow) + fmt_cells(&of) + space <= room {
+            line.extend([bold(page), words(t, Role::Dim, arrow)]);
+        }
+        if fmt_cells(&of) + space <= room {
+            line.extend([bold(&of), gap(space)]);
+        }
+    }
+    line.into_iter()
+        .chain(tabs)
         .map(|p| (p.text, p.style, p.chip))
         .collect()
 }
@@ -424,7 +443,7 @@ pub(crate) fn chip_at(app: &App, row: Rect, at: Position) -> Option<Chip> {
 
 /// Each tab of the page's title in `row` with the cells it takes. None on a page without tabs.
 pub(crate) fn tab_chips(app: &App, row: Rect) -> Vec<(Rect, Chip)> {
-    let pieces = tab_pieces(app)
+    let pieces = tab_pieces(app, row.width)
         .into_iter()
         .map(|(text, style, chip)| Piece { text, style, chip })
         .collect();

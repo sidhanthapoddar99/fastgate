@@ -60,8 +60,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
 /// The newest run that met it, while the document lists it.
 pub(super) fn newest_run<'a>(cx: &Cx<'a>, row: &Row) -> Option<&'a CommandRun> {
     let id = &row.cause.newest().last_command;
-    let runs = cx.commands().ok()?.runs.iter();
-    runs.into_iter().find(|run| run.id == *id)
+    cx.runs().iter().find(|run| run.id == *id)
 }
 
 /// `Open the run`, and under it the run: when, what ran and where, with its button.

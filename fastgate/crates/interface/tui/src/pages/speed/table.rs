@@ -9,11 +9,10 @@ use crate::model::totals::{Range, Split, target_threads};
 use crate::pages::{Column, Drawn, Section, Size, Sort};
 use crate::say::fitting;
 use crate::theme::{Phase, Role};
-use crate::widgets::{bar, dash, dotted, label, strip};
+use crate::widgets::{bar, dash, label, strip};
 use ratatui::text::{Line, Span};
 
 pub(super) const SORTS: &[Sort] = &[
-    Sort::up("Project"),
     Sort::up("Check"),
     Sort::down("Usual"),
     Sort::down("Against before"),
@@ -47,12 +46,11 @@ fn holds(columns: &[Column], room: u16) -> bool {
     fixed.sum::<u16>() + gaps <= room
 }
 
-/// The cells inside its box the list needs for its core columns: the names, the usual time, the
+/// The cells inside its box the list needs for its core columns: the name, the usual time, the
 /// week and the change. The split is a bar, which goes first. A target keeps 12 cells, which hold
 /// most targets' names whole. The detail stands beside the list only where the list keeps them.
 pub(super) fn least() -> u16 {
     let core = [
-        Column::left("Project", 11),
         Column::left("Check", 12),
         Column::right("Usual", 6),
         Column::left("7 days", 7),
@@ -61,11 +59,10 @@ pub(super) fn least() -> u16 {
     crate::shell::layout::needs(&core)
 }
 
-/// The names, the usual time, the week and the change in a sign and a time, and where there is
+/// The name, the usual time, the week and the change in a sign and a time, and where there is
 /// room the split. The detail says the rest.
 fn short_columns(cx: &Cx<'_>) -> Vec<Column> {
     let mut columns = vec![
-        Column::left("Project", 11),
         Column::rest("Check"),
         Column::right("Usual", 6),
         Column::left("7 days", 7),
@@ -96,8 +93,7 @@ fn full(cx: &Cx<'_>, wide: bool) -> Vec<Column> {
         Range::Month => "Against 30 days before",
     };
     let mut columns = vec![
-        Column::left("Project", if wide { 12 } else { 9 }),
-        Column::left("Check", if wide { 22 } else { 14 }),
+        Column::left("Check", if wide { 30 } else { 22 }),
         Column::right("Usual", 7),
         Column::right("Slow runs", 9),
         Column::left("7 days", 7),
@@ -117,10 +113,7 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, drawn: Drawn<'_>) -> Vec<Line<'stati
     let t = cx.theme;
     let s = &row.speed;
     let took = |ms: Option<u64>| ms.map(fmt::took).map(Line::raw);
-    let short = drawn.has("Change");
     drawn.row(|name, width| match name {
-        "Project" if short => dotted(Some(t.project(&s.project)), row.project.clone()),
-        "Project" => Line::raw(row.project.clone()),
         "Check" => Line::raw(s.target.clone()),
         "Usual" => took(s.usual).unwrap_or_else(|| {
             Line::from(match s.whole_runs {

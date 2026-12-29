@@ -14,12 +14,12 @@ fn esc_after_a_jump_puts_everything_back() {
     let mut s = Stage::new(story());
     s.press("3 >harbor / gate enter down");
     let runs = s.app().state().clone();
-    s.press("6 t down");
+    s.press("6 >fastgate t down");
     let (disk, row) = (place(&mut s), chosen(&mut s));
     let range = s.app().scope.range;
     s.press("enter");
     let (page, project, find) = place(&mut s);
-    assert_eq!((page, find.as_str()), (Page::Runs, ""));
+    assert_eq!((page, find.as_str()), (Page::Runs, "slot-4"));
     assert!(project.is_some(), "the project came along");
     s.press("esc");
     assert_eq!((place(&mut s), chosen(&mut s)), (disk, row));
@@ -35,7 +35,7 @@ fn esc_after_a_jump_puts_everything_back() {
 #[test]
 fn esc_clears_your_own_find_before_it_goes_back() {
     let mut s = Stage::new(story());
-    s.press("5 down enter");
+    s.press("5 >harbor enter");
     let (_, project, brought) = place(&mut s);
     assert_eq!(
         (project.as_deref(), brought.as_str()),
@@ -49,7 +49,10 @@ fn esc_clears_your_own_find_before_it_goes_back() {
         "the jump's own text is back"
     );
     s.press("esc");
-    assert_eq!(place(&mut s), (Page::Speed, None, String::new()));
+    assert_eq!(
+        place(&mut s),
+        (Page::Speed, Some(HARBOR.into()), String::new())
+    );
 }
 
 #[test]
@@ -94,7 +97,7 @@ fn an_opened_run_stays_when_its_record_goes() {
 #[test]
 fn a_cause_opens_its_run_at_its_own_failure_and_without_the_run_its_log() {
     let mut s = Stage::new(story());
-    s.press("4 / create enter enter");
+    s.press("4 >harbor / create enter enter");
     let run = s.app().mode.opened().expect("opened");
     assert!(matches!(&run.what, What::Run(r) if r.id == "1a2416f2a10-41d07"));
     assert_eq!(run.failure, Some(0));
@@ -103,7 +106,7 @@ fn a_cause_opens_its_run_at_its_own_failure_and_without_the_run_its_log() {
         c.runs.clear();
     }
     let mut s = Stage::new(doc);
-    s.press("4 / create enter enter");
+    s.press("4 >harbor / create enter enter");
     let run = s.app().mode.opened().expect("opened");
     assert!(matches!(run.what, What::Cause(_)));
     assert!(run.log.read().is_some(), "its log is still there");

@@ -15,21 +15,23 @@ use ratatui::text::Line;
 
 const ALL: u16 = crate::pages::Room::ALL;
 
-/// Every page with a list beside or under its detail, and each tab of Activity and Analytics, as
-/// the keys that open it.
+/// Every page with a list beside or under its detail, at its projects and in one of them, and each
+/// tab of Activity and Analytics, as the keys that open it.
 fn every_page() -> Vec<String> {
     // Analytics has no digit: it stands over Improve in the menu.
-    let analytics = |tabs: usize| format!("8 esc up enter{}", " tab".repeat(tabs));
-    let mut keys: Vec<String> = (0..View::ALL.len()).map(analytics).collect();
+    let analytics = |tabs: usize| format!("8 esc up enter >*{}", " tab".repeat(tabs));
+    let mut keys = vec!["8 esc up enter".to_owned()];
+    keys.extend((0..View::ALL.len()).map(analytics));
     for page in Page::ALL.into_iter().filter(|p| !p.is_setup()) {
         let Some(digit) = page.key() else { continue };
         if page == Page::Activity {
             for n in 0..Tab::ALL.len() {
-                keys.push(format!("{digit}{}", " tab".repeat(n)));
+                keys.push(format!("{digit} >*{}", " tab".repeat(n)));
             }
-        } else {
-            keys.push(digit.to_string());
+        } else if page.has_projects() {
+            keys.push(format!("{digit} >harbor"));
         }
+        keys.push(digit.to_string());
     }
     keys
 }
@@ -288,6 +290,7 @@ fn the_detail_of_every_run_that_ended_shows_the_id_that_i_copies() {
         Page::Analytics,
         Page::Now,
         Page::Recent,
+        Page::Runs,
         Page::Errors,
         Page::Improve,
     ];

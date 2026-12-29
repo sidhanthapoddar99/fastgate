@@ -2,6 +2,7 @@
 //! in view against the days before, each starter, and the week by hour.
 
 use super::sums::{self, Slot, Sums};
+use super::tiles::Numbers;
 use super::timeline;
 use crate::cx::Cx;
 use crate::model::look::{Days, Measure};
@@ -78,6 +79,16 @@ impl Data {
             threads: machine.map(|m| m.threads),
             memory: machine.map(|m| m.memory_total),
             bar_rows: std::cell::Cell::new(0),
+        }
+    }
+
+    pub(super) fn numbers(&self, cx: &Cx<'_>) -> Numbers<'_> {
+        Numbers {
+            days: cx.scope.look.days,
+            now: &self.now,
+            before: self.before.as_ref(),
+            oldest: self.oldest,
+            kept: self.kept,
         }
     }
 

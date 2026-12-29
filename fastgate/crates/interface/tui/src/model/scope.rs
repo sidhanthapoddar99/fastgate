@@ -11,6 +11,8 @@ pub(crate) enum Depth {
     Projects,
     /// One project, by its ID.
     One(String),
+    /// Every project as one, on the pages that add them up.
+    All,
 }
 
 /// What every page is narrowed to.
@@ -51,11 +53,11 @@ impl Default for Scope {
 }
 
 impl Scope {
-    /// The project that is open, or every project.
+    /// The project that is open. `None` for every project.
     pub(crate) fn project(&self) -> Option<&str> {
         match &self.depth {
             Depth::One(id) => Some(id),
-            Depth::Projects => None,
+            Depth::Projects | Depth::All => None,
         }
     }
 

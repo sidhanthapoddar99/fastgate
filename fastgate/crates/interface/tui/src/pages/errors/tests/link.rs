@@ -10,8 +10,7 @@ use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 fn opened(doc: Status, keys: &str) -> Stage {
     let mut stage = Stage::new(doc);
     stage.styled(WIDE.0, WIDE.1);
-    stage.press("4");
-    stage.press(keys);
+    stage.within("4", "harbor", keys);
     stage
 }
 
@@ -91,7 +90,7 @@ fn a_run_older_than_the_days_shown_is_said_not_stood_in_for() {
         friday.now = CauseState::Failing;
         friday.places[0].passed_ms = None;
     });
-    let mut stage = opened(doc, "t t / lint enter");
+    let mut stage = opened(doc, ">fastgate t t / lint enter");
     let run = newest(&mut stage);
     stage.press("o");
     let screen = stage.screen(WIDE.0, WIDE.1);

@@ -46,7 +46,7 @@ const WIDE: (u16, u16) = (240, 50);
 
 /// The cells of a row of the table, without its name.
 fn numbers(screen: &str, name: &str) -> Vec<String> {
-    let table = screen.lines().skip_while(|l| !l.contains("Who wrote"));
+    let table = screen.lines().skip_while(|l| !l.contains("WHO WROTE"));
     let rest = table.flat_map(|l| row_rest(l, name)).next();
     let rest = rest.unwrap_or_else(|| panic!("no row {name:?} in\n{screen}"));
     let cells = rest.split("  ").map(str::trim).filter(|c| !c.is_empty());
@@ -105,10 +105,19 @@ fn the_screens_are_as_committed() {
             one(&blank(), "blank", (80, 24)),
             one(&fresh(), "fresh", (80, 24)),
             ("the whole disk 80x24".into(), at(&full, "6 end", (80, 24))),
+            ("one project 80x24".into(), at(&full, "6 >harbor", (80, 24))),
+            (
+                "one project 120x40".into(),
+                at(&full, "6 >harbor", (120, 40)),
+            ),
+            (
+                "one project 160x48".into(),
+                at(&full, "6 >harbor", (160, 48)),
+            ),
             one(&honest::small(), "small projects", (80, 24)),
             (
                 "after two days without a run 120x40".into(),
-                at(&honest::after_a_rest(), "6 t t", (120, 40)),
+                at(&honest::after_a_rest(), "6", (120, 40)),
             ),
         ],
     );
@@ -165,20 +174,26 @@ fn a_day_that_was_counted_in_part_is_at_least_and_gives_no_rest() {
 
 #[test]
 fn a_disk_that_is_counted_later_than_the_runs_gives_no_rest() {
-    let screen = at(&story(), "6", WIDE);
-    assert_eq!(numbers(&screen, "everything else")[2], "unknown");
-    assert_eq!(numbers(&screen, "the whole disk")[2], "4,870 GB+");
-    let says = at(&story(), "6 end up ?", (120, 40));
-    assert!(says.contains("the disk is counted since 6 Dec"), "{says}");
+    let mut doc = story();
+    disk(&mut doc).days.retain(|day| day.age < 5);
+    let screen = at(&doc, "6", WIDE);
+    assert_eq!(numbers(&screen, "everything else")[1], "unknown");
+    let says = at(&doc, "6 end up ?", (120, 40));
+    assert!(says.contains("the disk is counted since 8 Dec"), "{says}");
 }
 
 #[test]
-fn both_last_rows_stay_however_many_projects_there_are() {
+fn both_last_rows_are_in_view_or_said_however_many_projects_there_are() {
     for keys in ["6", "6 end", "6 down down down down down down"] {
         let screen = at(&busy(), keys, (80, 24));
-        assert!(screen.contains("everything else"), "{keys}\n{screen}");
-        assert!(screen.contains("the whole disk"), "{keys}\n{screen}");
+        let both = ["everything else", "the whole disk"];
+        let shown = both.iter().all(|row| screen.contains(row));
+        assert!(
+            shown || screen.contains("↓ This disk 2"),
+            "{keys}\n{screen}"
+        );
     }
+    assert!(at(&busy(), "6", (80, 40)).contains("the whole disk"));
 }
 
 #[test]

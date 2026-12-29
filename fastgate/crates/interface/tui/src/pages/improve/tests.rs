@@ -34,11 +34,11 @@ fn stored(doc: &mut Status) -> &mut ProjectInsights {
     }
 }
 
+/// The page in fastgate, or in the project that the keys open.
 fn on(doc: &Status, keys: &str) -> Stage {
     let mut stage = Stage::new(doc.clone());
     stage.styled(ROOMY.0, ROOMY.1);
-    stage.press("8");
-    stage.press(keys);
+    stage.within("8", "fastgate", keys);
     stage
 }
 
@@ -46,9 +46,9 @@ fn at(doc: &Status, keys: &str) -> String {
     on(doc, keys).screen(ROOMY.0, ROOMY.1)
 }
 
-/// The page with the row marked whose text holds `what`.
-fn marked(doc: &Status, what: &str) -> Stage {
-    let mut stage = on(doc, "");
+/// The page in `project` with the row marked whose text holds `what`.
+fn marked(doc: &Status, project: &str, what: &str) -> Stage {
+    let mut stage = on(doc, &format!(">{project}"));
     let screen = stage.screen(ROOMY.0, ROOMY.1);
     let rows = rows(&screen);
     let row = rows.iter().position(|row| row.contains(what));
@@ -102,7 +102,7 @@ fn the_screens_are_as_committed() {
     let one = |doc: &Status, name: &str, size: (u16, u16)| {
         let mut stage = Stage::new(doc.clone());
         stage.styled(size.0, size.1);
-        stage.press("8");
+        stage.press("8 >fastgate");
         let screen = stage.screen(size.0, size.1);
         (format!("{name} {}x{}", size.0, size.1), screen)
     };
@@ -110,7 +110,7 @@ fn the_screens_are_as_committed() {
     let reading = {
         let mut stage = Stage::new(full.clone());
         stage.slow_analysis = true;
-        stage.press("8");
+        stage.press("8 >fastgate");
         stage.screen(120, 40)
     };
     committed(

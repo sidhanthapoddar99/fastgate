@@ -1,6 +1,7 @@
 //! What the box under a list of projects says of one, on every page the same: its folder, what
 //! runs in it now, what fails, and how the last run of each of its worktrees went.
 
+use super::Who;
 use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::model::causes::{cause_rows, state};
@@ -19,22 +20,30 @@ const NAME: u16 = 12;
 /// More of its newest runs than any window has rows for.
 const MOST: usize = 60;
 
-pub(super) fn detail(cx: &Cx<'_>, id: &str, room: Room) -> Detail {
+/// `first`: what the page itself says of it.
+pub(super) fn detail(cx: &Cx<'_>, who: &Who, first: Option<Part>, room: Room) -> Detail {
     let t = cx.theme;
     let names = &cx.facts.names;
-    let folder = names.folder(id).map(|folder| names.path(folder));
-    let folder = folder.unwrap_or_else(|| fmt::UNKNOWN.to_owned());
-    let mut lines = vec![label(t, "Folder", NAME, vec![Span::raw(folder)])];
-    lines.extend(live(cx, id));
-    let parts = [failing(cx, id, room), worktrees(cx, id, room)];
+    let mut lines = Vec::new();
+    let mut parts: Vec<Part> = first.into_iter().collect();
+    let mut spare = Vec::new();
+    if let Who::Project(id) = who {
+        let folder = names.folder(id).map(|folder| names.path(folder));
+        let folder = folder.unwrap_or_else(|| fmt::UNKNOWN.to_owned());
+        lines.push(label(t, "Folder", NAME, vec![Span::raw(folder)]));
+        lines.extend(live(cx, id));
+        parts.extend([failing(cx, id, room), worktrees(cx, id, room)]);
+        spare = newest(cx, id, room);
+    }
+    let last = parts.len().saturating_sub(1);
     for (at, (name, part)) in parts.into_iter().enumerate() {
         if room.scrolls() {
             lines.push(Line::default());
             lines.push(heading(t, name, room.width));
             lines.extend(part);
         } else {
-            // In a few rows each part gives its first line, and the worktrees take the rest.
-            let most = if at == 0 { 1 } else { usize::MAX };
+            // In a few rows each part gives its first line, and the last one takes the rest.
+            let most = if at < last { 1 } else { usize::MAX };
             let part = part.into_iter().take(most).enumerate();
             lines.extend(part.map(|(n, line)| {
                 let name = if n == 0 { name } else { "" };
@@ -43,8 +52,8 @@ pub(super) fn detail(cx: &Cx<'_>, id: &str, room: Room) -> Detail {
         }
     }
     Detail {
-        spare: newest(cx, id, room),
-        ..Detail::named(cx, &names.project(id), "", lines, room)
+        spare,
+        ..Detail::named(cx, &who.name(cx), "", lines, room)
     }
 }
 
@@ -87,7 +96,8 @@ fn live(cx: &Cx<'_>, id: &str) -> Vec<Line<'static>> {
     runs.chain(waits).map(line).collect()
 }
 
-type Part = (&'static str, Vec<Line<'static>>);
+/// A heading, and what stands under it.
+pub(super) type Part = (&'static str, Vec<Line<'static>>);
 
 /// What fails in it now, met last first.
 fn failing(cx: &Cx<'_>, id: &str, room: Room) -> Part {

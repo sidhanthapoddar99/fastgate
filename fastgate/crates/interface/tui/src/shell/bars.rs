@@ -5,6 +5,7 @@
 use crate::app::App;
 use crate::cx::Cx;
 use crate::fmt;
+use crate::model::scope::Depth;
 use crate::model::totals::Range;
 use crate::pages::{Page, Tile};
 use crate::shell::{lines_at, put};
@@ -125,8 +126,9 @@ pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     let inner = Rect::new(row.x + 1, row.y, row.width.saturating_sub(2), 1);
     let mut left = Line::from(Span::styled(name.to_owned(), t.bold()));
     match app.page {
-        // The tabs are the title, and the menu says the page's name.
-        Page::Activity | Page::Analytics => left = Line::from(tabs(app)),
+        page if page.has_tabs() && app.scope.opened() => {
+            left = Line::from(tabs(app, row.width));
+        }
         page => {
             if let Some(project) = in_project(app) {
                 left.push_span(t.span(Role::Dim, " › "));
@@ -156,15 +158,27 @@ fn question(page: Page, room: usize) -> String {
     }
 }
 
-/// The name of the project that is open.
+/// The name of what is open: a project, all of them, or an export.
 fn in_project(app: &App) -> Option<String> {
-    let id = app.scope.project()?;
-    Some(app.cx()?.facts.names.project(id))
+    if let Some(export) = app
+        .scope
+        .study
+        .export
+        .as_ref()
+        .filter(|_| app.page == Page::Analytics)
+    {
+        return Some(crate::app::trail::export_name(&export.path));
+    }
+    match &app.scope.depth {
+        Depth::Projects => None,
+        Depth::One(id) => Some(app.cx()?.facts.names.project(id)),
+        Depth::All => Some(crate::pages::projects::ALL.to_owned()),
+    }
 }
 
-/// The tabs of the page as chips, where a click picks one.
-fn tabs(app: &App) -> Vec<Span<'static>> {
-    filter::tab_pieces(app)
+/// What is open and the tabs of the page as chips, where a click picks one.
+fn tabs(app: &App, width: u16) -> Vec<Span<'static>> {
+    filter::tab_pieces(app, width)
         .into_iter()
         .map(|(text, style, _)| Span::styled(text, style))
         .collect()
@@ -200,9 +214,10 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let said = match (app.page, stale(cx)) {
         _ if newer => Some(t.span(Role::Dim, "reading newer runs…")),
         (Page::Now, Some(old)) => Some(t.span(Role::Warn, format!("read {} ago", fmt::took(old)))),
-        (Page::Now | Page::Recent, _) => None,
+        // These have no days: they say what is so now, or ran last.
+        (Page::Now | Page::Recent | Page::Vulnerabilities, _) => None,
         _ if cx.lists_projects() => Some(t.span(Role::Dim, week(app, cx))),
-        (Page::Activity | Page::Analytics | Page::Vulnerabilities, _) => None,
+        (Page::Activity | Page::Analytics, _) => None,
         (page, _) if page.is_soon() => Some(t.span(Role::Dim, "coming soon")),
         (Page::Improve, _) => since(cx, Range::Week).map(|s| t.span(Role::Dim, s)),
         _ => since(cx, cx.range()).map(|s| t.span(Role::Dim, s)),

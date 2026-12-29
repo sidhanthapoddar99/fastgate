@@ -34,7 +34,16 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "A run",
-        "One run is one command, such as one gate. A stopped run counts too, because it wrote.",
+        "What one command wrote on average, such as one gate. A stopped run counts too, because \
+         it wrote.",
+    ),
+    (
+        "Ran, Each",
+        "How often the checks ran in these days, and what one of them wrote each time on average.",
+    ),
+    (
+        "Reused",
+        "How often an earlier pass answered in place of the check, which then wrote nothing.",
     ),
     (
         "Folders",

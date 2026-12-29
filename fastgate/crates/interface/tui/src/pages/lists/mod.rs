@@ -172,9 +172,10 @@ impl Lists {
         let Some(row) = at.and_then(|at| self.row_at(at)) else {
             return Enter::Nothing;
         };
-        let go = |page, row| Enter::Go {
+        // Under all projects as one, a row still goes into its own project.
+        let go = |page, project: &str, row| Enter::Go {
             page,
-            project: cx.scope.project().map(str::to_owned),
+            project: Some(project.to_owned()),
             find: String::new(),
             row: Some(row),
         };
@@ -185,9 +186,9 @@ impl Lists {
                 kind,
                 target,
             } if on_speed(cx, (project, kind, target)) => {
-                go(Page::Speed, RowKey::target(project, kind, target))
+                go(Page::Speed, project, RowKey::target(project, kind, target))
             }
-            Goes::Finding(key) => go(Page::Improve, RowKey(key.clone())),
+            Goes::Finding { project, key } => go(Page::Improve, project, RowKey(key.clone())),
             Goes::LeftOut => Enter::LeftOut,
             // The lists of the other pages hold less than what was read here. The command tells of
             // every kept run.

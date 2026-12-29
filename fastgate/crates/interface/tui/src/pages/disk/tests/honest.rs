@@ -13,14 +13,10 @@ pub(super) fn commands(doc: &mut Status) -> &mut Commands {
     }
 }
 
-/// The sentence that opens the selected row's detail, in the box beside the table.
+/// The sentence that opens the selected row's detail.
 pub(super) fn title(screen: &str) -> String {
-    let mut rows = screen.lines().skip_while(|l| !l.contains("╭ Who wrote"));
-    let head = rows.next();
-    assert!(
-        head.is_some_and(|l| l.contains("╮ ╭ Details")),
-        "a detail beside the table in\n{screen}"
-    );
+    let mut rows = screen.lines().skip_while(|l| !l.contains("╭ Details"));
+    assert!(rows.next().is_some(), "no details in\n{screen}");
     // The detail's own text on each row: what stands between the last two edges.
     let text = |l: &str| {
         let parts: Vec<&str> = l.split('│').collect();
@@ -50,11 +46,13 @@ pub(super) fn day<'a>(screen: &'a str, name: &str) -> &'a str {
 
 #[test]
 fn a_day_of_the_whole_disk_is_over_the_days_it_was_counted() {
-    let screen = at(&story(), "6 t end", WIDE);
-    let says = "The whole disk took 4,870 GB in the 7 days it was counted, 695 GB a day";
-    assert!(title(&screen).contains(says), "{screen}");
     let week = at(&story(), "6 end", WIDE);
     assert!(title(&week).contains("took 4,870 GB in 7 days, 695 GB a day"));
+    let mut doc = story();
+    disk(&mut doc).days.retain(|day| day.age < 2);
+    let screen = at(&doc, "6 end", WIDE);
+    let says = "The whole disk took 1,248 GB in the 2 days it was counted, 624 GB a day";
+    assert!(title(&screen).contains(says), "{screen}");
 }
 
 #[test]
@@ -68,10 +66,10 @@ fn a_disk_with_a_part_of_a_day_missing_has_no_average() {
 
 #[test]
 fn the_average_of_a_floor_is_a_floor() {
-    let screen = at(&story(), "6", WIDE);
+    let screen = at(&story(), "6 home", WIDE);
     let says = "harbor wrote at least 902 GB in 7 days, at least 128 GB a day";
     assert!(title(&screen).contains(says), "{screen}");
-    let exact = at(&story(), "6 down", WIDE);
+    let exact = at(&story(), "6 home down", WIDE);
     assert!(title(&exact).contains("fastgate wrote 411 GB in 7 days, 58.7 GB a day"));
 }
 
@@ -90,7 +88,7 @@ pub(super) fn after_a_rest() -> Status {
 #[test]
 fn today_with_earlier_days_in_it_says_since_when_and_gives_no_share() {
     let doc = after_a_rest();
-    let screen = at(&doc, "6 t t", WIDE);
+    let screen = at(&doc, "6", WIDE);
     assert!(screen.contains("since Wed 19:00"), "{screen}");
     let head = line(&screen, "WHO WROTE");
     assert!(
@@ -101,24 +99,30 @@ fn today_with_earlier_days_in_it_says_since_when_and_gives_no_share() {
         screen.contains("share unknown: older days"),
         "no share of today\n{screen}"
     );
-    assert!(
-        !numbers(&screen, "harbor").join(" ").contains('%'),
-        "{screen}"
-    );
     assert_eq!(numbers(&screen, "everything else")[0], "unknown");
     assert!(day(&screen, "since Wed").contains("611"), "{screen}");
-    let whole = at(&doc, "6 t t end", WIDE);
-    let says = "The whole disk took 611 GB since Wed 19:00, 203 GB a day";
-    assert!(title(&whole).contains(says), "{whole}");
-    let why = at(&doc, "6 t t end up ?", WIDE);
+    let why = at(&doc, "6 end up ?", WIDE);
     assert!(why.contains("so earlier days are in it"), "{why}");
+}
+
+/// The disk's first day has the bytes since the evening of the last run before it.
+#[test]
+fn a_disk_counted_from_an_evening_before_the_week_says_so() {
+    let mut doc = story();
+    let first = disk(&mut doc).days.iter_mut().max_by_key(|day| day.age);
+    first.expect("a day").since_ms -= 5 * HOUR;
+    let whole = at(&doc, "6 end", WIDE);
+    let said = title(&whole);
+    assert!(said.contains("took 4,870 GB since 5 Dec"), "{whole}");
+    let says = at(&doc, "6 end ?", WIDE);
+    assert!(says.contains("are counted since 5 Dec"), "{says}");
 }
 
 #[test]
 fn a_column_is_since_an_earlier_day_only_when_no_run_wrote_in_between() {
     let mut doc = after_a_rest();
     commands(&mut doc).targets = commands(&mut story()).targets.clone();
-    let screen = at(&doc, "6 t t", WIDE);
+    let screen = at(&doc, "6", WIDE);
     assert!(line(&screen, "WHO WROTE").contains(" TODAY "), "{screen}");
 }
 
@@ -141,45 +145,37 @@ fn an_evening_before_today_is_named_beside_the_share() {
     assert!(screen.contains("30% of the disk since Fri"), "{screen}");
     assert!(screen.contains("since Fri 19:00"), "{screen}");
     assert!(line(&screen, "WHO WROTE").contains("TODAY"), "{screen}");
-    let whole = at(&doc, "6 t t end", WIDE);
-    let took = "The whole disk took 611 GB since Fri 19:00";
-    // Nothing follows the time in the sentence: no share and no amount a day.
-    let said = title(&whole);
-    assert!(
-        said.contains(took) && !said.contains(&format!("{took},")),
-        "{whole}"
-    );
-    let says = at(&doc, "6 t t end ?", WIDE);
-    assert!(says.contains("are counted since Fri 19:00"), "{says}");
 }
 
 #[test]
 fn a_stopped_run_counts_in_what_one_run_writes() {
     let mut doc = story();
-    let runs = |doc: &Status| {
-        let cells = numbers(&at(doc, "6", WIDE), "fastgate");
-        (
-            cells[cells.len() - 3].clone(),
-            cells[cells.len() - 2].clone(),
-        )
+    let says = |doc: &Status| {
+        let screen = at(doc, "6 home down", WIDE);
+        line(&screen, "│ A run ").to_owned()
     };
-    let before = runs(&doc).0.parse::<u32>().expect("a count");
+    let before = says(&doc);
+    assert!(
+        before.contains("3.3 GB on average, over 122 runs"),
+        "{before}"
+    );
     let fastgate = commands(&mut doc).days.iter_mut();
     let mut today = fastgate.filter(|d| d.age == 0 && d.project.starts_with("fastgate"));
     today.next().expect("today").interrupted += 100;
-    let (count, each) = runs(&doc);
-    assert_eq!(count, (before + 100).to_string());
-    let down = (4110.0 / f64::from(before + 100)).floor() / 10.0;
-    assert_eq!(each, format!("{down:.1} GB"));
+    let after = says(&doc);
+    assert!(
+        after.contains("1.8 GB on average, over 222 runs"),
+        "{after}"
+    );
 }
 
 #[test]
 fn a_day_of_reused_passes_is_not_a_day_without_a_run() {
     let mut doc = story();
-    for day in commands(&mut doc).targets.iter_mut().filter(|d| d.age == 0) {
+    for day in &mut commands(&mut doc).targets {
         (day.runs, day.reused, day.write_bytes, day.write_unknown) = (0, 5, 0, 0);
     }
-    let screen = at(&doc, "6 t t", WIDE);
+    let screen = at(&doc, "6", WIDE);
     assert!(screen.contains("every pass was reused "), "{screen}");
     assert!(screen.contains("every pass was reused, so nothing was written"));
     assert!(!screen.contains("no run in this time"), "{screen}");
@@ -203,10 +199,10 @@ fn the_first_day_is_not_called_a_whole_one() {
     assert!(screen.contains("╭ 1 day, fastgate "), "{screen}");
     assert!(screen.contains("counted since 00:17"), "{screen}");
     assert!(!screen.contains("the whole day"), "{screen}");
-    let today = at(&first_day(), "6 t t", WIDE);
+    let today = at(&first_day(), "6 >harbor t t", WIDE);
     assert!(today.contains("not counted yet"), "{today}");
-    let story = at(&story(), "6 t t", WIDE);
-    assert!(story.contains("╭ Yesterday, fastgate ") && story.contains("the whole day"));
+    let story = at(&story(), "6 >harbor t t", WIDE);
+    assert!(story.contains("╭ Yesterday, harbor ") && story.contains("the whole day"));
 }
 
 #[test]
@@ -215,7 +211,12 @@ fn the_key_numbers_name_the_chosen_project() {
     assert!(screen.contains("╭ Today, harbor "), "{screen}");
     assert!(screen.contains("╭ 7 days, harbor "), "{screen}");
     assert!(!screen.contains("╭ Today, fastgate "), "{screen}");
-    assert!(screen.contains("╭ All folders "), "{screen}");
+    for (tile, says) in [
+        ("╭ Unused builds ", "in 1 worktree "),
+        ("╭ Build folders ", "in 4 worktrees"),
+    ] {
+        assert!(screen.contains(tile) && screen.contains(says), "{screen}");
+    }
 }
 
 #[test]
@@ -264,7 +265,7 @@ fn a_very_large_machine_fits() {
     builds(&mut doc).worktrees = folders.collect();
     fits(&doc, "6");
     fits(&doc, "6 end");
-    let screen = at(&doc, "6", WIDE);
+    let screen = at(&doc, "6 home", WIDE);
     assert!(screen.contains("unused for"), "{screen}");
 }
 

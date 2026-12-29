@@ -36,7 +36,11 @@ impl App {
         match self.enter() {
             Enter::Nothing => Vec::new(),
             Enter::Project(id) => {
-                self.open_project(id);
+                self.open_project(Depth::One(id));
+                Vec::new()
+            }
+            Enter::AllProjects => {
+                self.open_project(Depth::All);
                 Vec::new()
             }
             Enter::Run(id) => self.open_run(&id),

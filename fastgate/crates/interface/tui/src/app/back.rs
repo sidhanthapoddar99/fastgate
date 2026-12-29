@@ -81,6 +81,9 @@ impl App {
             said.push(("before", found.have.clone()));
         }
         said.extend(scope.project().map(|id| ("project", id.to_owned())));
+        if scope.depth == Depth::All {
+            said.push(("projects", "all".to_owned()));
+        }
         said.extend(scope.study.handed());
         if scope.narrowed {
             said.push(("narrowed", "shown".to_owned()));
@@ -170,7 +173,7 @@ impl App {
         // The rows, the text and the run are of the page.
         if let Some(page) = known(&Page::ALL, Page::handed_name, said("page")) {
             self.page = page;
-            self.come_into(owned("project"));
+            self.come_into(owned("project"), said("projects") == Some("all"));
             self.state_mut().find = owned("find").unwrap_or_default();
             if said("in") == Some("page") {
                 // A new view is in the menu, from where this step always goes.
@@ -191,12 +194,16 @@ impl App {
     }
 
     /// A page of projects opens in the one the view was in. Another page shows every project, also
-    /// one that an older fastgate narrowed to a project; that one is then the last opened.
-    fn come_into(&mut self, project: Option<String>) {
+    /// one that an older fastgate narrowed to a project; that one is then the last opened. `all`:
+    /// the page added every project up. An export is always read so.
+    fn come_into(&mut self, project: Option<String>, all: bool) {
         self.last.clone_from(&project);
-        let depth = project
-            .filter(|_| self.page.has_projects())
-            .map_or(Depth::Projects, Depth::One);
+        let all = all || self.scope.study.export.is_some();
+        let depth = match project {
+            Some(id) if self.page.has_projects() => Depth::One(id),
+            _ if all && self.page.has_tabs() => Depth::All,
+            _ => Depth::Projects,
+        };
         self.pages[self.page.place()].open(&depth);
         self.scope.depth = depth;
     }

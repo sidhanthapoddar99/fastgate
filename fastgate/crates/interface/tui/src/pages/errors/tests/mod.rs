@@ -72,12 +72,11 @@ fn run_again(change: fn(&mut Commands)) -> Status {
     })
 }
 
-/// The page of a document, after these keys.
+/// The page of a document in harbor, or in the project that the keys open, after these keys.
 fn page(doc: Status, (width, height): (u16, u16), keys: &str) -> String {
     let mut stage = Stage::new(doc);
     stage.screen(width, height);
-    stage.press("4");
-    stage.press(keys);
+    stage.within("4", "harbor", keys);
     stage.screen(width, height)
 }
 
@@ -131,31 +130,32 @@ fn the_page_at_each_size() {
         ("some tests passed since", run_again(|_| ()), FULL, "down"),
         ("nothing could be read", blank(), SMALL, ""),
         ("a new machine", fresh(), SMALL, ""),
-        ("a printed value", story(), SMALL, "t / unix_wait"),
-        ("a printed value", story(), FULL, "t / unix_wait"),
-        ("a printed value", story(), WIDE, "t / unix_wait"),
-        ("a printed value", story(), ROOMY, "t / unix_wait"),
-        ("two lists compared", story(), ROOMY, "/ spelled"),
+        ("a printed value", story(), SMALL, ">fastgate t / unix_wait"),
+        ("a printed value", story(), FULL, ">fastgate t / unix_wait"),
+        ("a printed value", story(), WIDE, ">fastgate t / unix_wait"),
+        ("a printed value", story(), ROOMY, ">fastgate t / unix_wait"),
+        ("two lists compared", story(), ROOMY, ">fastgate / spelled"),
         ("a JSON document", story(), FULL, "/ contract"),
-        ("an error value", story(), FULL, "t / FG2013"),
+        ("an error value", story(), FULL, ">fastgate t / FG2013"),
     ] {
         screens.push((format!("{name}, {}", size(at)), page(doc, at, keys)));
     }
     committed("errors", &screens);
     fits(&broken(), "4");
+    fits(&broken(), "4 >harbor");
 }
 
 #[test]
 fn the_cause_keeps_its_gist_and_where_keeps_its_target_at_every_size() {
     for size in [SMALL, FULL, WIDE, ROOMY] {
-        let screen = page(story(), size, "t / unix_wait");
+        let screen = page(story(), size, ">fastgate t / unix_wait");
         let row = line(&screen, "▌✓");
         assert!(row.contains("assertion  "), "{size:?}: {row}");
         assert!(row.contains("an_interrupted"), "{size:?}: {row}");
         assert!(row.contains("cli-tests"), "{size:?}: {row}");
     }
     // The detail keeps the file, its line and the target, not the folders.
-    let screen = page(story(), WIDE, "t / unix_wait");
+    let screen = page(story(), WIDE, ">fastgate t / unix_wait");
     line(&screen, "interrupted.rs:28:5");
     told(&screen, &["cli-tests"]);
 }
@@ -168,10 +168,10 @@ fn on_the_first_day_of_counting_nothing_is_called_new() {
     };
     let first = began(6 * 3_600_000);
     assert!(!first.contains("new 1"), "{first}");
-    assert!(line(&first, "of 338").contains("│ —  "), "{first}");
+    assert!(line(&first, "of 138").contains("│ —  "), "{first}");
     let second = began(DAY + 2 * 3_600_000);
     line(&second, "new 14:24");
-    line(&second, "3 causes ");
+    line(&second, "2 causes ");
 }
 
 #[test]
@@ -182,39 +182,36 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
         friday.now = CauseState::Failing;
         friday.places[0].passed_ms = None;
     });
-    let screen = page(doc, FULL, "t t");
+    let screen = page(doc, FULL, ">fastgate t t");
     // `t` went from 7 days to 30 and round to today, on the filter line under the title.
     line(&screen, " t [Today]  7 days   30 days");
-    line(&screen, "fastgate · lint");
+    line(&screen, "unused variable: `grant`");
     assert!(
         !screen.contains("connection refused"),
         "that one passes again:\n{screen}"
     );
     assert!(line(&screen, "▌Errors").contains("✗3 4"), "{screen}");
-    line(&screen, "✗ 3 causes");
+    line(&screen, "✗ 1 cause ");
 }
 
 #[test]
 fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
-    // The test keeps its cells first, so the place gives up the other names, then the project.
+    // The test keeps its cells first, so the place gives up the other names.
     let screen = page(broken(), ROOMY, "");
-    line(&screen, "● harbor · api +3 ");
+    line(&screen, "api and 3 more ");
     line(
         &screen,
         "crates/core/src/lib.rs:12:5 · api, web, worker and cli",
     );
     assert!(line(&screen, "▌✗").contains(" 5+ "), "a floor");
     line(&screen, "in at least 5 runs");
-    line(&page(broken(), WIDEST, ""), "harbor · api and 3 more");
-    line(&page(broken(), ROOMY, "/ worker"), "● harbor · api +3 ");
-    // Beside the detail the list names the project and the target, and the detail the file and
+    line(&page(broken(), WIDEST, ""), "api and 3 more ");
+    line(&page(broken(), ROOMY, "/ worker"), "api and 3 more ");
+    // Beside the detail the list names the target, and the detail the file and
     // line on one line and every target on the next, and the floor.
     let screen = page(broken(), WIDE, "");
     selected(&screen, "✗", "failing");
-    assert!(
-        line(&screen, "▌✗").contains("● harbor · api +3"),
-        "{screen}"
-    );
+    assert!(line(&screen, "▌✗").contains("api and 3 more"), "{screen}");
     told(
         &screen,
         &["crates/core/src/lib.rs:12:5", "api, web, worker and cli"],
@@ -291,13 +288,16 @@ fn the_end_of_a_long_list_claims_only_what_is_true() {
         let note = top.rsplit("── ").next().unwrap_or_default();
         note.trim_end_matches(['─', '╮', ' ']).to_owned()
     };
-    assert_eq!(more(story()), "6 of 15, all passing now");
+    assert_eq!(more(story()), "6 of 7, all passing now");
     let one_gone = changed(|c| {
         let last = c.causes.iter_mut().rev().find(|c| c.target == "vector");
         last.expect("an old cause").now = CauseState::Gone;
     });
-    assert_eq!(more(one_gone), "6 of 15");
-    assert!(more(busy()).ends_with("the newest 100 causes are listed"));
+    assert_eq!(more(one_gone), "6 of 7");
+    // A project with room for all of its causes can still lack older ones.
+    let help = page(busy(), ROOMY, "?");
+    let says = "Only the 100 causes that were met last are listed";
+    assert!(said(&help).contains(says), "{help}");
 }
 
 #[test]

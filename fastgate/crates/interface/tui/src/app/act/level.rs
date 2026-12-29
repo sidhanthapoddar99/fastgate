@@ -39,7 +39,7 @@ impl App {
         let hidden = &held.facts.aside;
         let mut shown = projects.iter().filter(|id| !hidden.hides(id));
         if let (Some(only), None) = (shown.next().cloned(), shown.next()) {
-            self.open_project(only);
+            self.open_project(Depth::One(only));
         } else if self.state().is_new() {
             let lead = self.last.as_ref().or(held.facts.here.as_ref());
             let lead = lead.map(|id| RowKey::opens(id));
@@ -47,14 +47,16 @@ impl App {
         }
     }
 
-    /// Into the project, on this page.
-    pub(super) fn open_project(&mut self, id: String) {
+    /// Into the project, or into all of them as one, on this page.
+    pub(super) fn open_project(&mut self, depth: Depth) {
         // The text that found it did its job: the way back is to every project.
         self.pages[self.page.place()]
             .at_mut(&Depth::Projects)
             .find
             .clear();
-        self.open_at(Depth::One(id));
+        // The projects of this machine have nothing in an export.
+        self.scope.study.export = None;
+        self.open_at(depth);
     }
 
     pub(super) fn open_at(&mut self, depth: Depth) {
@@ -81,8 +83,10 @@ impl App {
 
     /// Back to the page's projects, with the one that was open selected.
     pub(super) fn up(&mut self) {
-        let was = self.scope.project().map(RowKey::opens);
+        let was = RowKey::opens_at(&self.scope.depth);
         self.scope.depth = Depth::Projects;
+        // The list is of this machine.
+        self.scope.study.export = None;
         self.need = Need::Person;
         let state = self.state_mut();
         if let Some(key) = was {

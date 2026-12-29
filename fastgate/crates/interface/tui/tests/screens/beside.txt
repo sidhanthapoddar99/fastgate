@@ -1,44 +1,44 @@
-=== Runs at 100 by 40 ===
-  ◆ fastgate  0.1.230                       read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+=== Runs at 80 by 40 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor   How did each run go, and where did its time go?
  │ 1 ●3  │
  │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │▌3     │
- │ 4 ✗2  │ ╭ Last run ────────╮ ╭ Runs ─────────────╮ ╭ Usual time ─────────╮ ╭ Written ──────────╮
- │       │ │ ✓ 2m 41s, gate   │ │ 138, 81% passed   │ │ 2m 12s              │ │ at least 902 GB   │
- │       │ │ 2 minutes ago    │ │ ✗ 24  ! 2  – 3    │ │ was 1m 54s before   │ │ 3 not measured    │
- │ 5     │ ╰──────────────────╯ ╰───────────────────╯ ╰─────────────────────╯ ╰───────────────────╯
- │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────╮
- │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   WHERE THE TIME WENT           │
- │ ·     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ │
- │       │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓▓▓▓▓██████████▒ ✗ 1 of 183 │
- │       │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓██████▒ ✗ 3 of 1,212 │
- │ ·     │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒ │
- │ 8     │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓██████▒ ✗ 3 of 1,212 │
- │ · !2  │ │ Fri 18:20  ✓ passed    vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████▒ │
- │ ·     │ │ Fri 16:48  ✗ failed !  gate        slot-3     3m 26s   ·░▓▓▓▓▓▓▓▓█████▒ ✗ 3 of 1,395 │
- │ ·     │ │ Thu 17:05  ✓ passed    gate        slot-3     2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │
- │       │ │ Thu 16:40  ✓ passed    gate        slot-3     2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████▒ │
- │       │ │ Thu 15:20  ✓ passed    gate        slot-3     2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████▒ │
- │ 9     │ ╰──────────────────────────────────────────────────────────────────────────────────────╯
- │ · !1  │ ╭ Details ─────────────────────────────────────────────────────────────────────────────╮
- │ ·     │ │ Time         2m 41s  no usual time yet    Reused       4 of 5                        ▐
- │ ·     │ │                                                                                      ▐
- │ ·     │ │ Started      14:27, by Claude Code        Ran on       this machine, dev-desktop     ▐
- │       │ │ Run ID       d993cdafc3d6  ⧉ i            Fastgate     0.1.230                       ▐
- │ ?     │ │ Project ID   harbor-3c1d2e4f5a6b          System       Ubuntu 24.04.1 LTS · x86_64   ▐
- │ ·     │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                     ▐
- │       │ │ ──────────────────────────────────────────────────────────────────────────────────── │
- │       │ │ Run it again                                                                         │
- │       │ │ fastgate gate --all  ⧉ c                                                             │
- │       │ │ ──────────────────────────────────────────────────────────────────────────────────── │
- │       │ │ What it used                                                                         │
- │       │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                     │
- │       │ │ Idle         60% of the thread time it held, 32m 23s in all                          │
- │       │ │ Memory       ━━━━━━━━━━───────────  6.9 GiB on average, 11.6 GiB at most of 24.0 GiB │
- ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 17 below, J or the wheel ─╯
+ │ 4 ✗2  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
+ │       │ │ ✓ 2m 41s       │ │ 138, 81% ok  │ │ 2m 12s       │ │ 902 GB+     │
+ │       │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
+ │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────╮
+ │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
+ │ ·     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
+ │       │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
+ │       │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
+ │ ·     │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░▒▒ │
+ │ 8     │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
+ │ · !2  │ │ Fri 18:20  ✓ passed    vector      slot-1     1m 44s   ░▓▓▓▓▓██▒ │
+ │ ·     │ │ Fri 16:48  ✗ failed !  gate        slot-3     3m 26s   ·░▓▓██▒ ✗ │
+ │ ·     │ │ Thu 17:05  ✓ passed    gate        slot-3     2m 50s   ·░▓▓▓███▒ │
+ │       │ │ Thu 16:40  ✓ passed    gate        slot-3     2m 44s   ░▓▓▓▓███▒ │
+ │       │ │ Thu 15:20  ✓ passed    gate        slot-3     2m 40s   ░▓▓▓▓███▒ │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !1  │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ·     │ │ Time         2m 41s  no usual time yet                           ▐
+ │ ·     │ │ Reused       4 of 5                                              ▐
+ │ ·     │ │                                                                  ▐
+ │       │ │ Started      14:27, by Claude Code                               ▐
+ │ ?     │ │ Ran on       this machine, dev-desktop                           ▐
+ │ ·     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
+ │       │ │ Fastgate     0.1.230                                             │
+ │       │ │ Project ID   harbor-3c1d2e4f5a6b                                 │
+ │       │ │ System       Ubuntu 24.04.1 LTS · x86_64                         │
+ │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
+ │       │ │ ──────────────────────────────────────────────────────────────── │
+ │       │ │ Run it again                                                     │
+ │       │ │ fastgate gate --all  ⧉ c                                         │
+ │       │ │ ──────────────────────────────────────────────────────────────── │
+ ╰───────╯ ╰───────────────────────────────────── ↓ 22 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  Tab graph  t days  Esc projects   ? explain  q quit
+ ↑↓ select  Enter open  / find  c copy  t days  Esc projects  ? explain  q quit
 === Runs at 150 by 45 ===
   ◆ fastgate  0.1.230                                                                         read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor   How did each run go, and where did its time go?
@@ -146,74 +146,74 @@
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  t days  Esc projects                                                                                                                ? explain  q quit
-=== Errors at 100 by 40 ===
-  ◆ fastgate  0.1.230                       read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Errors   What fails, how often, and since when?
+=== Errors at 80 by 40 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Errors › harbor   What fails, how often, and since when?
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days
+ │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │ 3     │
- │▌4 ✗2  │ ╭ Failing now ──────╮ ╭ New today ───────╮ ╭ Failed runs ──────╮ ╭ Could not run ──────╮
- │       │ │ ✗ 2 causes        │ │ 3 causes         │ │ 41 of 338, 12%    │ │ ! 3 runs            │
- │       │ │ both in harbor    │ │ in 2 projects    │ │ was 9% ▲          │ │ 1 today             │
- │ 5     │ ╰───────────────────╯ ╰──────────────────╯ ╰───────────────────╯ ╰─────────────────────╯
- │ 6     │ ╭ Causes ────────────────────────────────────────────────── 13 of 15, all passing now ─╮
- │ 7     │ │ NOW           SINCE      KIND       TEST                WHERE                   LAST │
- │ ·     │ │▌✗ failing     new 14:24  failed     sidebar: keeps it…  ● harbor · web         14:24 │
- │       │ │ ✗ failing     new 13:12  assertion  create_returns_201  ● harbor · api         14:02 │
- │       │ │ ! not run     new 13:48  not run    uv was not found …  ● lumen · gate         13:48 │
- │ ·     │ │ ~ sometimes   2 Dec      failed     a_full_machine_wa…  ● fastgate             11:08 │
- │ 8     │ │ ~ sometimes   9 Dec      failed     binds_once          ● lumen · unit           Thu │
- │ · !2  │ │ ✓ passes now  11 Dec     assertion  rename_returns_200  ● harbor · api           Fri │
- │ ·     │ │ ✓ passes now  11 Dec     failed     unused variable: …  ● fastgate · lint        Fri │
- │ ·     │ │ ✓ passes now  7 Dec      failed     reindex_while_rea…  ● harbor · api           Fri │
- │       │ │ ✓ passes now  11 Dec     assertion  a_prefix_matches_…  ● fastgate               Fri │
- │       │ │ ✓ passes now  10 Dec     failed     case                ● harbor · types         Thu │
- │ 9     │ │ ✓ passes now  10 Dec     failed     case                ● docs-site · build      Thu │
- │ · !1  │ │ ✓ passes now  9 Dec      failed     case                ● harbor · web           Wed │
- │ ·     │ │ ✓ passes now  8 Dec      failed     case                ● fastgate · lint        Tue │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ───────────────────────────────────────────────────────────────── ✗ failing ─╮
- │       │ │ Test      sidebar: keeps its width                                                   │
- │ ?     │ │ Kind      failed                                                                     │
- │ ·     │ │ Why                                                                                  │
- │       │ │ │ timed out after 30s waiting for .sidebar                                           │
- │       │ │ Where     tests/sidebar.spec.ts:31:5 · web                                           │
- │       │ │ slot-3    failed 14:24, and no pass is kept                                          │
- │       │ │ Met       once                                                                       │
- │       │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                                              │
- │       │ │ Run it again                                                                         │
- │       │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'  ⧉ c               │
- │       │ │                                                                                      │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────────────────────────╯
+ │▌4 ✗2  │ ╭ Failing now ─╮ ╭ New today ──╮ ╭ Failed runs ─╮ ╭ Could not run ─╮
+ │       │ │ ✗ 2 causes   │ │ 2 causes    │ │ 24, 17%      │ │ 2 runs         │
+ │       │ │ in 2 checks  │ │ in 2 checks │ │ was 10% ▲    │ │ none today     │
+ │ 5     │ ╰──────────────╯ ╰─────────────╯ ╰──────────────╯ ╰────────────────╯
+ │ 6     │ ╭ Causes ──────────────────────────────────────────────────────────╮
+ │ 7     │ │    SINCE      KIND       TEST                  WHERE        LAST │
+ │ ·     │ │▌✗  new 14:24  failed     sidebar: keeps its …  web         14:24 │
+ │       │ │ ✗  new 13:12  assertion  create_returns_201    api         14:02 │
+ │       │ │ ✓  11 Dec     assertion  rename_returns_200    api           Fri │
+ │ ·     │ │ ✓  7 Dec      failed     reindex_while_readi…  api           Fri │
+ │ 8     │ │ ✓  10 Dec     failed     case                  types         Thu │
+ │ · !2  │ │ ✓  9 Dec      failed     case                  web           Wed │
+ │ ·     │ │ ✓  8 Dec      failed     names_no_change       vector        Tue │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │       │ ╭ Details ───────────────────────────────────────────── ✗ failing ─╮
+ │       │ │ Test      sidebar: keeps its width                               ▐
+ │ 9     │ │ Kind      failed                                                 ▐
+ │ · !1  │ │ ──────────────────────────────────────────────────────────────── ▐
+ │ ·     │ │ Why                                                              ▐
+ │ ·     │ │ │ timed out after 30s waiting for .sidebar                       ▐
+ │ ·     │ │                                                                  ▐
+ │       │ │ Where     tests/sidebar.spec.ts:31:5 · web                       ▐
+ │ ?     │ │                                                                  ▐
+ │ ·     │ │ slot-3    failed 14:24, and no pass is kept                      ▐
+ │       │ │                                                                  ▐
+ │       │ │ Met       once                                                   ▐
+ │       │ │                                                                  ▐
+ │       │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                          ▐
+ │       │ │                                                                  │
+ │       │ │ Log       …te/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │       │ │ ──────────────────────────────────────────────────────────────── │
+ │       │ │ Run it again                                                     │
+ ╰───────╯ ╰────────────────────────────────────── ↓ 5 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  t days  ? explain  q quit
+ ↑↓ select  Enter open log  c copy  t days  Esc projects      ? explain  q quit
 === Errors at 150 by 45 ===
   ◆ fastgate  0.1.230                                                                         read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Errors   What fails, how often, and since when?
+ ╭────────────────────╮  Errors › harbor   What fails, how often, and since when?
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days
  │ Runs             3 │
- │▌Errors        ✗2 4 │ ╭ Failing now ───────────────╮ ╭ New today ────────────────╮ ╭ Failed runs ───────────────╮ ╭ Could not run ────────────────╮
- │                    │ │ ✗ 2 causes                 │ │ 3 causes                  │ │ 41 of 338, 12%             │ │ ! 3 runs                      │
- │ Resources          │ │ both in harbor             │ │ in 2 projects             │ │ was 9% ▲                   │ │ 1 today                       │
- │ Speed            5 │ ╰────────────────────────────╯ ╰───────────────────────────╯ ╰────────────────────────────╯ ╰───────────────────────────────╯
+ │▌Errors        ✗2 4 │ ╭ Failing now ───────────────╮ ╭ New today ─────────────────╮ ╭ Failed runs ───────────────╮ ╭ Could not run ───────────────╮
+ │                    │ │ ✗ 2 causes                 │ │ 2 causes                   │ │ 24 of 138, 17%             │ │ 2 runs                       │
+ │ Resources          │ │ in web and api             │ │ in web and api             │ │ was 10% ▲                  │ │ none today                   │
+ │ Speed            5 │ ╰────────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────╯
  │ Disk             6 │ ╭ Causes ──────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────── ✗ failing ─╮
- │ Activity         7 │ │    SINCE      KIND       TEST                WHERE          LAST │ │ Test      sidebar: keeps its width                   │
- │ Remote CI        · │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● web         14:24 │ │ Kind      failed                                     │
- │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │ │ ──────────────────────────────────────────────────── │
- │ Analytics          │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │ │ Why                                                  │
- │ Analytics        · │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate    11:08 │ │ │ timed out after 30s waiting for .sidebar           │
- │ Improve          8 │ │ ~  9 Dec      failed     binds_once          ● unit          Thu │ │                                                      │
- │ Vulnerable    !2 · │ │ ✓  11 Dec     assertion  rename_returns_200  ● api           Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web           │
- │ AI slop guard    · │ │ ✓  11 Dec     failed     unused variable: …  ● lint          Fri │ │                                                      │
- │ Code quality     · │ │ ✓  7 Dec      failed     reindex_while_rea…  ● api           Fri │ │ slot-3    failed 14:24, and no pass is kept          │
- │                    │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate      Fri │ │                                                      │
- │ Settings           │ │ ✓  10 Dec     failed     case                ● types         Thu │ │ Met       once                                       │
- │ In force         9 │ │ ✓  10 Dec     failed     case                ● build         Thu │ │                                                      │
- │ Global        !1 · │ │ ✓  9 Dec      failed     case                ● web           Wed │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230              │
- │ Project          · │ │ ✓  8 Dec      failed     case                ● lint          Tue │ │                                                      │
- │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
- │ Export           · │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │ ──────────────────────────────────────────────────── │
+ │ Activity         7 │ │    SINCE      KIND       TEST                  WHERE        LAST │ │ Test      sidebar: keeps its width                   │
+ │ Remote CI        · │ │▌✗  new 14:24  failed     sidebar: keeps its …  web         14:24 │ │ Kind      failed                                     │
+ │                    │ │ ✗  new 13:12  assertion  create_returns_201    api         14:02 │ │ ──────────────────────────────────────────────────── │
+ │ Analytics          │ │ ✓  11 Dec     assertion  rename_returns_200    api           Fri │ │ Why                                                  │
+ │ Analytics        · │ │ ✓  7 Dec      failed     reindex_while_readi…  api           Fri │ │ │ timed out after 30s waiting for .sidebar           │
+ │ Improve          8 │ │ ✓  10 Dec     failed     case                  types         Thu │ │                                                      │
+ │ Vulnerable    !2 · │ │ ✓  9 Dec      failed     case                  web           Wed │ │ Where     tests/sidebar.spec.ts:31:5 · web           │
+ │ AI slop guard    · │ │ ✓  8 Dec      failed     names_no_change       vector        Tue │ │                                                      │
+ │ Code quality     · │ │                                                                  │ │ slot-3    failed 14:24, and no pass is kept          │
+ │                    │ │                                                                  │ │                                                      │
+ │ Settings           │ │                                                                  │ │ Met       once                                       │
+ │ In force         9 │ │                                                                  │ │                                                      │
+ │ Global        !1 · │ │                                                                  │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230              │
+ │ Project          · │ │                                                                  │ │                                                      │
+ │ Project local    · │ │                                                                  │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Export           · │ │                                                                  │ │ ──────────────────────────────────────────────────── │
  │                    │ │                                                                  │ │ Run it again                                         │
  │ Help             ? │ │                                                                  │ │ fastgate run --no-fail-fast web --case 'sidebar:     │
  │ Integrations     · │ │                                                                  │ │ keeps its width'  ⧉ c                                │
@@ -232,34 +232,34 @@
  │ fastgate slot-3    │ │                                                                  │ │                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  t days                                                    ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  t days  Esc projects                                      ? explain  q quit
 === Errors at 220 by 60 ===
   ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Errors   What fails, how often, and since when?
+ ╭────────────────────╮  Errors › harbor   What fails, how often, and since when?
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days
  │ Runs             3 │
- │▌Errors        ✗2 4 │ ╭ Failing now ───────────────────╮ ╭ New today ──────────────────────────╮ ╭ Failed runs ───────────────────────────╮ ╭ Sometimes fails ───────────────────────╮ ╭ Could not run ─────────────────╮
- │                    │ │ ✗ 2 causes                     │ │ 3 causes                            │ │ 41 of 338, 12%                         │ │ 2 tests                                │ │ ! 3 runs                       │
- │ Resources          │ │ both in harbor                 │ │ in harbor and lumen                 │ │ a day ▃▆▅▆▅▆▅ was 9% ▲                 │ │ came back after a pass                 │ │ 1 today                        │
- │ Speed            5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────╯
+ │▌Errors        ✗2 4 │ ╭ Failing now ─────────────────────╮ ╭ New today ───────────────────────╮ ╭ Failed runs ──────────────────────────────╮ ╭ Sometimes fails ───────────────────╮ ╭ Could not run ───────────────────╮
+ │                    │ │ ✗ 2 causes                       │ │ 2 causes                         │ │ 24 of 138, 17%                            │ │ none                               │ │ 2 runs                           │
+ │ Resources          │ │ in web and api                   │ │ in web and api                   │ │ a day ▂▅▄▅▄▅▆ was 10% ▲                   │ │                                    │ │ none today                       │
+ │ Speed            5 │ ╰──────────────────────────────────╯ ╰──────────────────────────────────╯ ╰───────────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰──────────────────────────────────╯
  │ Disk             6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────────────── ✗ failing ─╮
- │ Activity         7 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      sidebar: keeps its width                                                  │
- │ Remote CI        · │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web         sidebar.spec.ts           1   14:24 │ │ Kind      failed                                                                    │
- │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api         projects.rs:118           4   14:02 │ │ ─────────────────────────────────────────────────────────────────────────────────── │
- │ Analytics          │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate         —                         1   13:48 │ │ Why                                                                                 │
- │ Analytics        · │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate · fastgate  src/lock.rs:204           5   11:08 │ │ │ timed out after 30s waiting for .sidebar                                          │
- │ Improve          8 │ │ ~  9 Dec      failed     binds_once          ● lumen · unit         —                         2     Thu │ │                                                                                     │
- │ Vulnerable    !2 · │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api         projects.rs:161           1     Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web                                          │
- │ AI slop guard    · │ │ ✓  11 Dec     failed     unused variable: …  ● fastgate · lint      src/plan.rs:88            3     Fri │ │                                                                                     │
- │ Code quality     · │ │ ✓  7 Dec      failed     reindex_while_rea…  ● harbor · api         —                         9     Fri │ │ slot-3    failed 14:24, and no pass is kept                                         │
- │                    │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │                                                                                     │
- │ Settings           │ │ ✓  10 Dec     failed     case                ● harbor · types       —                         2     Thu │ │ Met       once                                                                      │
- │ In force         9 │ │ ✓  10 Dec     failed     case                ● docs-site · build    —                         1     Thu │ │                                                                                     │
- │ Global        !1 · │ │ ✓  9 Dec      failed     case                ● harbor · web         —                         3     Wed │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                                             │
- │ Project          · │ │ ✓  8 Dec      failed     case                ● fastgate · lint      —                         1     Tue │ │                                                                                     │
- │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
- │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Activity         7 │ │    SINCE      KIND       TEST                            WHERE      FILE              RUNS EVER    LAST │ │ Test      sidebar: keeps its width                                                  │
+ │ Remote CI        · │ │▌✗  new 14:24  failed     sidebar: keeps its width        web        sidebar.spec.ts           1   14:24 │ │ Kind      failed                                                                    │
+ │                    │ │ ✗  new 13:12  assertion  create_returns_201              api        projects.rs:118           4   14:02 │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Analytics          │ │ ✓  11 Dec     assertion  rename_returns_200              api        projects.rs:161           1     Fri │ │ Why                                                                                 │
+ │ Analytics        · │ │ ✓  7 Dec      failed     reindex_while_reading           api        —                         9     Fri │ │ │ timed out after 30s waiting for .sidebar                                          │
+ │ Improve          8 │ │ ✓  10 Dec     failed     case                            types      —                         2     Thu │ │                                                                                     │
+ │ Vulnerable    !2 · │ │ ✓  9 Dec      failed     case                            web        —                         3     Wed │ │ Where     tests/sidebar.spec.ts:31:5 · web                                          │
+ │ AI slop guard    · │ │ ✓  8 Dec      failed     names_no_change                 vector     contract.rs:99            1     Tue │ │                                                                                     │
+ │ Code quality     · │ │                                                                                                         │ │ slot-3    failed 14:24, and no pass is kept                                         │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Settings           │ │                                                                                                         │ │ Met       once                                                                      │
+ │ In force         9 │ │                                                                                                         │ │                                                                                     │
+ │ Global        !1 · │ │                                                                                                         │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                                             │
+ │ Project          · │ │                                                                                                         │ │                                                                                     │
+ │ Project local    · │ │                                                                                                         │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
+ │ Export           · │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ Run it again                                                                        │
  │ Help             ? │ │                                                                                                         │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'  ⧉ c              │
  │ Integrations     · │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
@@ -293,138 +293,138 @@
  │ fastgate slot-3    │ │                                                                                                         │ │                                                                                     │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  t days                                                                                                                          ? explain  q quit
-=== Speed at 100 by 40 ===
-  ◆ fastgate  0.1.230                       read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Speed   What is slow, and is it getting slower?
+ ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  t days  Esc projects                                                                                                            ? explain  q quit
+=== Speed at 80 by 40 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Speed › harbor   What is slow, and is it getting slower?
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days
+ │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │ 3     │
- │ 4 ✗2  │ ╭ Usual run ─────────╮ ╭ Getting slower ──╮ ╭ Build, test ──╮ ╭ Tests not repeated ────╮
- │       │ │ 1m 48s             │ │ ▲ 2 checks       │ │ 56%, 40%      │ │ 6h 40m                 │
- │       │ │ was 1m 31s before  │ │ fastgate +1      │ │ 4% other      │ │ from 507 passes        │
- │▌5     │ ╰────────────────────╯ ╰──────────────────╯ ╰───────────────╯ ╰────────────────────────╯
- │ 6     │ ╭ Tests ───────────────────────────────────────────────────────────────────────────────╮
- │ 7     │ │ PROJECT      CHECK                             USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │
- │ ·     │ │▌● fastgate   fastgate                         2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │
- │       │ │ ● harbor     api                              2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │
- │       │ │ ● harbor     vector                           1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │
- │ ·     │ │ ● harbor     web                                 58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │
- │ 8     │ │ ● harbor     db-migrations                       49s  ▃▃▃▃▃·▃  ≈        ███████████─ │
- │ · !2  │ │ ● notebook   rust                                30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │
- │ ·     │ │ ● lumen      unit                                12s  ▃▃▃▃▃▃▃  ≈        ████████████ │
- │ ·     │ │ ● docs-site  build                                8s  ▃··▃▃▃▃  ≈        ████████████ │
- │       │ ╰──────────────────────────────────────────────────────────────────────────────────────╯
- │       │ ╭ Checks ──────────────────────────────────────────────────────────────────────────────╮
- │ 9     │ │ ● fastgate   typecheck                           25s  ▃▃▃▃▃▃▃  ≈        —            │
- │ · !1  │ │ ● fastgate   lint                                18s  ▃▃▃▃▃▃▃  ≈        —            │
- │ ·     │ │ ● harbor     lint                                 9s  ▃▃▃▃▃▃▃  ≈        —            │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ───────────────────────────────────────────────────────── ▲ 41s slower, 31% ─╮
- │       │ │ Project   ● fastgate                                                                 │
- │ ?     │ │ Check     fastgate                                                                   │
- │ ·     │ │ Usual     2m 52s                                                                     │
- │       │ │ Last ran  14:19 in slot-4                                                            │
- │       │ │ Threads   keeps 14.2 of 32 busy                                                      │
- │       │ │                                                                                      │
- │       │ │ Against   ▲ 41s slower, 31%                                                          │
- │       │ │ Slow runs 4m 10s                                                                     │
- │       │ │                                                                                      │
- │       │ │                                                                                      │
- │       │ │ See all  fastgate times --slowest 20 -- fastgate  ⧉ c                                │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────────────────────────╯
+ │ 4 ✗2  │ ╭ Usual run ─╮ ╭ Getting slo… ╮ ╭ Build, te… ╮ ╭ Tests not repeat… ╮
+ │       │ │ 2m 12s     │ │ ▲ 1 check    │ │ 57%, 39%   │ │ 2h 55m            │
+ │       │ │ was 1m 54s │ │ api          │ │ 4% other   │ │ 124 passes        │
+ │▌5     │ ╰────────────╯ ╰──────────────╯ ╰────────────╯ ╰───────────────────╯
+ │ 6     │ ╭ Tests ───────────────────────────────────────────────────────────╮
+ │ 7     │ │ CHECK                      USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │
+ │ ·     │ │▌api                       2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │
+ │       │ │ vector                    1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │
+ │       │ │ web                          58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │
+ │ ·     │ │ db-migrations                49s  ▃▃▃▃▃·▃  ≈        ███████████─ │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Checks ──────────────────────────────────────────────────────────╮
+ │ ·     │ │ lint                          9s  ▃▃▃▃▃▃▃  ≈        —            │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │       │ ╭ Details ───────────────────────────────────── ▲ 25s slower, 22% ─╮
+ │       │ │ Check     api                                                    │
+ │ 9     │ │ Usual     2m 20s                                                 │
+ │ · !1  │ │ Last ran  14:27 in slot-2                                        │
+ │ ·     │ │ Threads   keeps 9.4 of 32 busy                                   │
+ │ ·     │ │                                                                  │
+ │ ·     │ │ Against   ▲ 25s slower, 22%                                      │
+ │       │ │ Slow runs 3m 05s                                                 │
+ │ ?     │ │ Runs      52                                                     │
+ │ ·     │ │ Saved     1h 10m                                                 │
+ │       │ │                                                                  │
+ │       │ │ Each day                          the week before ▾              │
+ │       │ │ Sun      1m 58s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████─             │
+ │       │ │ Mon      2m 01s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████─            │
+ │       │ │ Tue      2m 08s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─          │
+ │       │ │ Wed      2m 18s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─       │
+ │       │ │ See all                                                          │
+ │       │ │ fastgate times --slowest 20 -- api  ⧉ c                          │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  s sort  c copy  t days                        ? explain  q quit
+ ↑↓ select  Enter its runs  c copy  t days  Esc projects      ? explain  q quit
 === Speed at 150 by 45 ===
   ◆ fastgate  0.1.230                                                                         read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Speed   What is slow, and is it getting slower?
+ ╭────────────────────╮  Speed › harbor   What is slow, and is it getting slower?
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days
  │ Runs             3 │
- │ Errors        ✗2 4 │ ╭ Usual run ─────────────────╮ ╭ Getting slower ───────────────╮ ╭ Build, test ──────────╮ ╭ Tests not repeated ────────────╮
- │                    │ │ 1m 48s                     │ │ ▲ 2 checks                    │ │ 56%, 40%              │ │ 6h 40m                         │
- │ Resources          │ │ was 1m 31s before          │ │ fastgate, harbor api          │ │ 4% other              │ │ from 507 passes                │
- │▌Speed            5 │ ╰────────────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────╯ ╰────────────────────────────────╯
- │ Disk             6 │ ╭ Tests ───────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────── ▲ 41s slower, 31% ─╮
- │ Activity         7 │ │ PROJECT      CHECK         USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Project   ● fastgate                                 │
- │ Remote CI        · │ │▌● fastgate   fastgate     2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Check     fastgate                                   │
- │                    │ │ ● harbor     api          2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Usual     2m 52s                                     │
- │ Analytics          │ │ ● harbor     vector       1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Last ran  14:19 in slot-4                            │
- │ Analytics        · │ │ ● harbor     web             58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │ Threads   keeps 14.2 of 32 busy                      │
- │ Improve          8 │ │ ● harbor     db-migrati…     49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │                                                      │
- │ Vulnerable    !2 · │ │ ● notebook   rust            30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Against   ▲ 41s slower, 31%                          │
- │ AI slop guard    · │ │ ● lumen      unit            12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Slow runs 4m 10s                                     │
- │ Code quality     · │ │ ● docs-site  build            8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Runs      63                                         │
- │                    │ ╰──────────────────────────────────────────────────────────────────╯ │ Saved     2h 05m                                     │
- │ Settings           │ ╭ Checks ──────────────────────────────────────────────────────────╮ │                                                      │
- │ In force         9 │ │ ● fastgate   typecheck       25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Each day                the week before ▾            │
- │ Global        !1 · │ │ ● fastgate   lint            18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████─         │
- │ Project          · │ │ ● harbor     lint             9s  ▃▃▃▃▃▃▃  ≈        —            │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████─        │
- │ Project local    · │ │                                                                  │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─       │
- │ Export           · │ │                                                                  │ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─      │
- │                    │ │                                                                  │ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████─  │
- │ Help             ? │ │                                                                  │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████─ │
- │ Integrations     · │ │                                                                  │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████─ │
+ │ Errors        ✗2 4 │ ╭ Usual run ──────────────────╮ ╭ Getting slower ───────────╮ ╭ Build, test ───────────╮ ╭ Tests not repeated ──────────────╮
+ │                    │ │ 2m 12s                      │ │ ▲ 1 check                 │ │ 57%, 39%               │ │ 2h 55m                           │
+ │ Resources          │ │ was 1m 54s before           │ │ api                       │ │ 4% other               │ │ from 124 passes                  │
+ │▌Speed            5 │ ╰─────────────────────────────╯ ╰───────────────────────────╯ ╰────────────────────────╯ ╰──────────────────────────────────╯
+ │ Disk             6 │ ╭ Tests ───────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────── ▲ 25s slower, 22% ─╮
+ │ Activity         7 │ │ CHECK                      USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Check     api                                        │
+ │ Remote CI        · │ │▌api                       2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Usual     2m 20s                                     │
+ │                    │ │ vector                    1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Last ran  14:27 in slot-2                            │
+ │ Analytics          │ │ web                          58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │ Threads   keeps 9.4 of 32 busy                       │
+ │ Analytics        · │ │ db-migrations                49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │                                                      │
+ │ Improve          8 │ ╰──────────────────────────────────────────────────────────────────╯ │ Against   ▲ 25s slower, 22%                          │
+ │ Vulnerable    !2 · │ ╭ Checks ──────────────────────────────────────────────────────────╮ │ Slow runs 3m 05s                                     │
+ │ AI slop guard    · │ │ lint                          9s  ▃▃▃▃▃▃▃  ≈        —            │ │ Runs      52                                         │
+ │ Code quality     · │ │                                                                  │ │ Saved     1h 10m                                     │
  │                    │ │                                                                  │ │                                                      │
- │ Machine            │ │                                                                  │ │ Slowest tests                                        │
- │ Processor      72% │ │                                                                  │ │ queue::admission::a_full_machine_waits               │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                  │ │   usual 14s  newest 14s                              │
- │ 18.8/23.1/32       │ │                                                                  │ │ gate::ladder::the_whole_ladder_is_green              │
- │                    │ │                                                                  │ │   usual 11s  newest 11s                              │
- │ Memory         65% │ │                                                                  │ │ store::concurrent::sixteen_writers                   │
- │ ━━━━━━━━━━━╸────── │ │                                                                  │ │   usual 9.9s  newest 9.9s                            │
- │ 18.6/41.3/64.0 GiB │ │                                                                  │ │ run::reuse::a_changed_input_runs_fresh               │
- │                    │ │                                                                  │ │   usual 7.4s  newest 7.4s                            │
- │ Writes    212 MB/s │ │                                                                  │ │ ──────────────────────────────────────────────────── │
- │                    │ │                                                                  │ │ See all                                              │
- │ fastgate slot-3    │ │                                                                  │ │ fastgate times --slowest 20 -- fastgate  ⧉ c         │
+ │ Settings           │ │                                                                  │ │ Each day                 the week before ▾           │
+ │ In force         9 │ │                                                                  │ │ Sun      1m 58s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████─          │
+ │ Global        !1 · │ │                                                                  │ │ Mon      2m 01s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████─         │
+ │ Project          · │ │                                                                  │ │ Tue      2m 08s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████─        │
+ │ Project local    · │ │                                                                  │ │ Wed      2m 18s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████─     │
+ │ Export           · │ │                                                                  │ │ Thu      2m 28s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████─   │
+ │                    │ │                                                                  │ │ Fri      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████─ │
+ │ Help             ? │ │                                                                  │ │ Today    2m 26s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████─    │
+ │ Integrations     · │ │                                                                  │ │                                                      │
+ │                    │ │                                                                  │ │ Slowest tests                                        │
+ │ Machine            │ │                                                                  │ │ search::reindex_while_reading                        │
+ │ Processor      72% │ │                                                                  │ │   usual 8.1s  newest 8.1s                            │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                  │ │ projects::import_ten_thousand                        │
+ │ 18.8/23.1/32       │ │                                                                  │ │   usual 5.8s  newest 5.8s                            │
+ │                    │ │                                                                  │ │ billing::closes_a_month                              │
+ │ Memory         65% │ │                                                                  │ │   usual 4.4s  newest 4.4s                            │
+ │ ━━━━━━━━━━━╸────── │ │                                                                  │ │ projects::archive_hides_it                           │
+ │ 18.6/41.3/64.0 GiB │ │                                                                  │ │   usual 3.3s  newest 3.3s                            │
+ │                    │ │                                                                  │ │ ──────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │                                                                  │ │ See all                                              │
+ │                    │ │                                                                  │ │ fastgate times --slowest 20 -- api  ⧉ c              │
+ │ fastgate slot-3    │ │                                                                  │ │                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  s sort  c copy  t days                                                                          ? explain  q quit
+ ↑↓ select  Enter its runs  / find  s sort  c copy  t days  Esc projects                                                            ? explain  q quit
 === Speed at 220 by 60 ===
   ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Speed   What is slow, and is it getting slower?
+ ╭────────────────────╮  Speed › harbor   What is slow, and is it getting slower?
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days
  │ Runs             3 │
- │ Errors        ✗2 4 │ ╭ Usual run ───────────────────────╮ ╭ Getting slower ─────────────────────╮ ╭ Build against test ──────────────────╮ ╭ Threads kept busy ────────────────╮ ╭ Tests not repeated ─────────────────╮
- │                    │ │ 1m 48s                           │ │ ▲ 2 checks                          │ │ 56% building                         │ │ 8.9 of 32                         │ │ 6h 40m                              │
- │ Resources          │ │ was 1m 31s before                │ │ fastgate, harbor api                │ │ 40% testing, 4% other                │ │ while a run works                 │ │ from 507 passes                     │
- │▌Speed            5 │ ╰──────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰──────────────────────────────────────╯ ╰───────────────────────────────────╯ ╰─────────────────────────────────────╯
- │ Disk             6 │ ╭ Tests ──────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────── ▲ 41s slower, 31% ─╮
- │ Activity         7 │ │ PROJECT      CHECK                                                USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Project   ● fastgate                                                                │
- │ Remote CI        · │ │▌● fastgate   fastgate                                            2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Check     fastgate                                                                  │
- │                    │ │ ● harbor     api                                                 2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Usual     2m 52s                                                                    │
- │ Analytics          │ │ ● harbor     vector                                              1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Last ran  14:19 in slot-4                                                           │
- │ Analytics        · │ │ ● harbor     web                                                    58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │ Threads   keeps 14.2 of 32 busy                                                     │
- │ Improve          8 │ │ ● harbor     db-migrations                                          49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │                                                                                     │
- │ Vulnerable    !2 · │ │ ● notebook   rust                                                   30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Against   ▲ 41s slower, 31%                                                         │
- │ AI slop guard    · │ │ ● lumen      unit                                                   12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Slow runs 4m 10s                                                                    │
- │ Code quality     · │ │ ● docs-site  build                                                   8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Runs      63                                                                        │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ │ Saved     2h 05m                                                                    │
- │ Settings           │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────────────────╮ │                                                                                     │
- │ In force         9 │ │ ● fastgate   typecheck                                              25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Each day                                the week before ▾                           │
- │ Global        !1 · │ │ ● fastgate   lint                                                   18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─                     │
- │ Project          · │ │ ● harbor     lint                                                    9s  ▃▃▃▃▃▃▃  ≈        —            │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─                    │
- │ Project local    · │ │                                                                                                         │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████─                   │
- │ Export           · │ │                                                                                                         │ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████─                │
- │                    │ │                                                                                                         │ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████████─         │
- │ Help             ? │ │                                                                                                         │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████████─        │
- │ Integrations     · │ │                                                                                                         │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████████─         │
+ │ Errors        ✗2 4 │ ╭ Usual run ────────────────────────╮ ╭ Getting slower ─────────────────╮ ╭ Build against test ───────────────────╮ ╭ Threads kept busy ─────────────────╮ ╭ Tests not repeated ──────────────────╮
+ │                    │ │ 2m 12s                            │ │ ▲ 1 check                       │ │ 57% building                          │ │ 6.4 of 32                          │ │ 2h 55m                               │
+ │ Resources          │ │ was 1m 54s before                 │ │ api                             │ │ 39% testing, 4% other                 │ │ while a run works                  │ │ from 124 passes                      │
+ │▌Speed            5 │ ╰───────────────────────────────────╯ ╰─────────────────────────────────╯ ╰───────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰──────────────────────────────────────╯
+ │ Disk             6 │ ╭ Tests ──────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────── ▲ 25s slower, 22% ─╮
+ │ Activity         7 │ │ CHECK                                                             USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Check     api                                                                       │
+ │ Remote CI        · │ │▌api                                                              2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Usual     2m 20s                                                                    │
+ │                    │ │ vector                                                           1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Last ran  14:27 in slot-2                                                           │
+ │ Analytics          │ │ web                                                                 58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │ Threads   keeps 9.4 of 32 busy                                                      │
+ │ Analytics        · │ │ db-migrations                                                       49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │                                                                                     │
+ │ Improve          8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ │ Against   ▲ 25s slower, 22%                                                         │
+ │ Vulnerable    !2 · │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────────────────╮ │ Slow runs 3m 05s                                                                    │
+ │ AI slop guard    · │ │ lint                                                                 9s  ▃▃▃▃▃▃▃  ≈        —            │ │ Runs      52                                                                        │
+ │ Code quality     · │ │                                                                                                         │ │ Saved     1h 10m                                                                    │
  │                    │ │                                                                                                         │ │                                                                                     │
+ │ Settings           │ │                                                                                                         │ │ Each day                                   the week before ▾                        │
+ │ In force         9 │ │                                                                                                         │ │ Sun      1m 58s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████─                       │
+ │ Global        !1 · │ │                                                                                                         │ │ Mon      2m 01s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████─                      │
+ │ Project          · │ │                                                                                                         │ │ Tue      2m 08s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████─                   │
+ │ Project local    · │ │                                                                                                         │ │ Wed      2m 18s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████─               │
+ │ Export           · │ │                                                                                                         │ │ Thu      2m 28s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████─            │
+ │                    │ │                                                                                                         │ │ Fri      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─        │
+ │ Help             ? │ │                                                                                                         │ │ Today    2m 26s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████─            │
+ │ Integrations     · │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ Slowest tests                                              Usual   Newest           │
- │                    │ │                                                                                                         │ │ queue::admission::a_full_machine_waits                       14s      14s           │
- │                    │ │                                                                                                         │ │ gate::ladder::the_whole_ladder_is_green                      11s      11s           │
- │                    │ │                                                                                                         │ │ store::concurrent::sixteen_writers                          9.9s     9.9s           │
- │                    │ │                                                                                                         │ │ run::reuse::a_changed_input_runs_fresh                      7.4s     7.4s           │
- │                    │ │                                                                                                         │ │ exec::launch::a_cancel_ends_the_tree                        6.6s     6.6s           │
- │                    │ │                                                                                                         │ │ store::migrates_from_every_version                          5.1s     5.1s           │
- │                    │ │                                                                                                         │ │ queue::lease::a_dead_holder_is_retired                      4.8s     4.8s           │
- │                    │ │                                                                                                         │ │ cache::sampling::finds_a_wrong_pass                         3.1s     3.1s           │
- │                    │ │                                                                                                         │ │ lint::changed_files_only                                    1.9s     1.9s           │
+ │                    │ │                                                                                                         │ │ search::reindex_while_reading                               8.1s     8.1s           │
+ │                    │ │                                                                                                         │ │ projects::import_ten_thousand                               5.8s     5.8s           │
+ │                    │ │                                                                                                         │ │ billing::closes_a_month                                     4.4s     4.4s           │
+ │                    │ │                                                                                                         │ │ projects::archive_hides_it                                  3.3s     3.3s           │
+ │                    │ │                                                                                                         │ │ search::filters_by_label                                    2.7s     2.7s           │
  │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ See all                                                                             │
- │                    │ │                                                                                                         │ │ fastgate times --slowest 20 -- fastgate  ⧉ c                                        │
+ │                    │ │                                                                                                         │ │ fastgate times --slowest 20 -- api  ⧉ c                                             │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
@@ -441,4 +441,4 @@
  │ fastgate slot-3    │ │                                                                                                         │ │                                                                                     │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  s sort  c copy  t days                                                                                                                                                ? explain  q quit
+ ↑↓ select  Enter its runs  / find  s sort  c copy  t days  Esc projects                                                                                                                                  ? explain  q quit

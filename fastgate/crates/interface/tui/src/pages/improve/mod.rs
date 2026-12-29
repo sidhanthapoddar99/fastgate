@@ -42,8 +42,7 @@ struct Improve {
     left_out: Option<(usize, String)>,
 }
 
-const SORTS: &[Sort] = &[Sort::up(PROJECT), Sort::up(STATUS)];
-const PROJECT: &str = "Project";
+const SORTS: &[Sort] = &[Sort::up(STATUS)];
 const STATUS: &str = "Status";
 
 /// What the page asks of the program for the project in view.
@@ -53,7 +52,17 @@ pub(super) fn asks(cx: &Cx<'_>) -> Ask {
     }
 }
 
-pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
+/// What there is to change in the open project, or in every one, worked out from the answer.
+struct Read {
+    rows: rows::Rows,
+    numbers: Vec<Number>,
+    /// What stands in place of the list.
+    nothing: String,
+    /// Why the runs say nothing.
+    gap: Option<Gap>,
+}
+
+fn read(cx: &Cx<'_>) -> Read {
     let answer = cx.analyses.answer(&asks(cx));
     let improved = answer.as_ref().map(|answer| match &**answer {
         Answer::Improved(improved) => Some(&**improved),
@@ -66,20 +75,25 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         (None, Err(gap)) => Err(gap),
         (None, Ok(_)) => Err(&Gap::Reading),
     };
+    let rows = rows::rows(cx, known);
+    Read {
+        numbers: numbers(cx, &rows.all, improved),
+        nothing: nothing(cx, found, answer.as_ref().err()),
+        rows,
+        gap: answer.err(),
+    }
+}
+
+pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
+    let read = read(cx);
     let rows::Rows {
         all: rows,
         left_out,
-    } = rows::rows(cx, known);
-    let numbers = numbers(cx, &rows, improved);
-    let nothing = nothing(cx, found, answer.as_ref().err());
-    let lists = Lists::new(vec![list(cx, &rows)]);
+    } = read.rows;
+    let lists = Lists::new(vec![list(&rows)]);
     let mut items = lists.items(cx);
     for (item, s) in items.iter_mut().zip(&rows) {
-        let project = s.project.as_deref().map(|id| cx.facts.names.project(id));
-        item.vals = vec![
-            project.map_or(Val::Missing, Val::Text),
-            s.state.map_or(Val::Missing, |state| Val::Num(state.rank())),
-        ];
+        item.vals = vec![s.state.map_or(Val::Missing, |state| Val::Num(state.rank()))];
     }
     let fixed = Fixed {
         items,
@@ -89,26 +103,75 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     };
     let improve = Improve {
         lists,
-        numbers,
-        nothing,
-        gap: answer.err(),
+        numbers: read.numbers,
+        nothing: read.nothing,
+        gap: read.gap,
         left_out,
         followed: rows.into_iter().map(|s| (s.followed, s.ways)).collect(),
     };
     (fixed, Box::new(improve))
 }
 
-/// The list keeps this many cells, or the detail goes under it: room for a sentence, a project
+/// A suggestion that somebody still has to follow, as a list of projects tells it.
+pub(in crate::pages) struct Open {
+    /// `None` for a build folder of no project that is known.
+    pub(in crate::pages) project: Option<String>,
+    pub(in crate::pages) title: String,
+    /// What it wins, in words.
+    pub(in crate::pages) wins: Cell,
+    /// The time that it wins, when it is known.
+    pub(in crate::pages) time_ms: Option<u64>,
+    pub(in crate::pages) sure: Option<&'static str>,
+}
+
+/// What there is to change in every project.
+pub(in crate::pages) struct Every {
+    /// The one that wins the most time first.
+    pub(in crate::pages) open: Vec<Open>,
+    numbers: Vec<Number>,
+    /// Why the runs say nothing.
+    pub(in crate::pages) gap: Option<Gap>,
+    left_out: Option<(usize, String)>,
+}
+
+impl Every {
+    pub(in crate::pages) fn read(cx: &Cx<'_>) -> Self {
+        let read = read(cx);
+        let listed = read.rows.all.into_iter();
+        let open = listed.filter(|s| s.open && !s.aside).map(|s| Open {
+            wins: wins(&s),
+            time_ms: match s.wins {
+                Wins::Time(ms) => Some(ms).filter(|ms| *ms > 0),
+                _ => None,
+            },
+            sure: s.sure.map(Sure::word),
+            project: s.project,
+            title: s.title,
+        });
+        Self {
+            open: open.collect(),
+            numbers: read.numbers,
+            gap: read.gap,
+            left_out: read.rows.left_out,
+        }
+    }
+
+    pub(in crate::pages) fn numbers(&self, cx: &Cx<'_>) -> Vec<Tile> {
+        Number::tiles(cx, &self.numbers, self.numbers.len())
+    }
+
+    pub(in crate::pages) fn explain(&self, cx: &Cx<'_>) -> Vec<(String, String)> {
+        explain::of(cx, self.gap.as_ref(), self.left_out.as_ref())
+    }
+}
+
+/// The list keeps this many cells, or the detail goes under it: room for a sentence, how sure it is
 /// and a time.
 pub(super) fn least_list() -> u16 {
     72
 }
 
-/// A project's name takes no more cells than this, its dot with them.
-const NAMES: usize = 24;
-
-fn list(cx: &Cx<'_>, rows: &[Suggestion]) -> List {
-    let several = cx.scope.project().is_none();
+fn list(rows: &[Suggestion]) -> List {
     let marks = rows.iter().any(|s| s.state.is_some());
     let row = |s: &Suggestion| {
         let is_line = s.key == LEFT_OUT;
@@ -129,10 +192,6 @@ fn list(cx: &Cx<'_>, rows: &[Suggestion]) -> List {
             );
             cells.insert(0, sign);
         }
-        if several {
-            let project = s.project.clone();
-            cells.push(project.map_or_else(none, Cell::Project));
-        }
         cells.push(s.sure.map_or_else(none, |sure| Cell::dim(sure.word())));
         cells.push(if is_line { none() } else { wins(s) });
         Row {
@@ -148,13 +207,6 @@ fn list(cx: &Cx<'_>, rows: &[Suggestion]) -> List {
     let mut columns = vec![Head::sentence("Suggestion")];
     if marks {
         columns.insert(0, Head::words(SIGN, 1, 0));
-    }
-    if several {
-        let ids = rows.iter().filter_map(|s| s.project.as_deref());
-        let names = ids.map(|id| fmt::cells(&cx.facts.names.project(id)) + 2);
-        let names = names.max().unwrap_or(0).clamp(PROJECT.len(), NAMES);
-        let names = u16::try_from(names).unwrap_or(u16::MAX);
-        columns.push(Head::words(PROJECT, names, 1));
     }
     columns.push(Head::words("Sure", 8, 2));
     let comparisons = rows.iter().any(|s| matches!(s.wins, Wins::Comparison(_)));
@@ -219,11 +271,17 @@ fn numbers(
                 Wins::Time(ms) => fmt::took(ms),
                 _ => fmt::UNKNOWN.to_owned(),
             };
-            let project = best.project.as_deref().map(|id| cx.facts.names.project(id));
-            let project = project.unwrap_or_default();
-            let place = match best.about.is_empty() {
-                true => project.clone(),
-                false => format!("{project} · {}", best.about),
+            // The title names the open project.
+            let of = best
+                .project
+                .as_deref()
+                .filter(|_| cx.scope.project().is_none());
+            let project = of.map(|id| cx.facts.names.project(id)).unwrap_or_default();
+            let place = match (project.is_empty(), best.about.is_empty()) {
+                (true, _) => best.about.clone(),
+                _ if project == best.about => project.clone(),
+                (false, true) => project.clone(),
+                (false, false) => format!("{project} · {}", best.about),
             };
             Number::new(
                 "Best single change",

@@ -101,14 +101,7 @@ impl App {
         self.runs_asked = self.runs_window();
         self.remake_now();
         self.scroll();
-        let cases = self.page == Page::Speed;
-        if cases != (before == Page::Speed) {
-            effects.push(Effect::Ask(Ask::Cases(cases)));
-        }
-        let activity = self.page == Page::Activity;
-        if activity != (before == Page::Activity) {
-            effects.push(Effect::Ask(Ask::Activity(activity)));
-        }
+        self.ask_details(effects);
         let hidden = self.held.as_ref().map(|held| held.facts.aside.hidden());
         let wanted = RunsWanted {
             without: hidden.into_iter().flatten().cloned().collect(),
@@ -123,6 +116,24 @@ impl App {
         self.runs_asked = self.runs_window();
         if self.runs_asked != asked {
             effects.push(Effect::Ask(Ask::RunsWindow(self.runs_asked.clone())));
+        }
+    }
+
+    /// Asks for what one page alone shows while that page is open: the slowest cases of a project,
+    /// and the sums of its days or of every project.
+    fn ask_details(&mut self, effects: &mut Vec<Effect>) {
+        let opened = self.scope.opened();
+        let cases = self.page == Page::Speed && opened;
+        if std::mem::replace(&mut self.cases_asked, cases) != cases {
+            effects.push(Effect::Ask(Ask::Cases(cases)));
+        }
+        let activity = match self.page {
+            Page::Activity => true,
+            Page::Analytics => !opened,
+            _ => false,
+        };
+        if std::mem::replace(&mut self.activity_asked, activity) != activity {
+            effects.push(Effect::Ask(Ask::Activity(activity)));
         }
     }
 
@@ -214,7 +225,12 @@ impl App {
             model,
         };
         // A list that is not read yet has no row to choose, so the choice waits for its rows.
-        let unread = self.page == Page::Runs && self.scope.opened() && !cx.runs_listed_here();
+        let runs_unread = self.page == Page::Runs && self.scope.opened() && !cx.runs_listed_here();
+        let analysis_unread = || {
+            let ask = crate::pages::asks(self.page, &cx);
+            ask.is_some_and(|ask| matches!(self.analyses.answer(&ask), Err(Gap::Reading)))
+        };
+        let unread = runs_unread || analysis_unread();
         let need = if self.unread { Need::Person } else { need };
         let mut choice = state.choice.clone();
         let bottom = self.runs_end

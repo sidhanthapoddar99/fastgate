@@ -28,7 +28,7 @@ fn the_same_bytes_read_the_same_in_the_title_the_row_and_the_day() {
         (344_900_000_000, 1, "at least 344 GB", "344 GB+"),
     ] {
         let doc = one_floor(bytes, missing);
-        let screen = at(&doc, "6 t t", WIDE);
+        let screen = at(&doc, "6 home", WIDE);
         assert!(title(&screen).contains(title_says), "{screen}");
         assert_eq!(numbers(&screen, "harbor")[0], cell, "{screen}");
         let cells = day(&screen, "Today").split("  ").map(str::trim);
@@ -39,10 +39,10 @@ fn the_same_bytes_read_the_same_in_the_title_the_row_and_the_day() {
 
 #[test]
 fn a_share_that_is_a_floor_is_not_rounded_up() {
-    // 119.9 of 611 GB is 19.6 %.
-    let floor = numbers(&at(&one_floor(119_900_000_000, 1), "6 t t", WIDE), "harbor");
+    // 954.9 of 4,870 GB is 19.6 %.
+    let floor = numbers(&at(&one_floor(954_900_000_000, 1), "6", WIDE), "harbor");
     assert!(floor.iter().any(|cell| cell.ends_with("19%+")), "{floor:?}");
-    let exact = numbers(&at(&one_floor(119_900_000_000, 0), "6 t t", WIDE), "harbor");
+    let exact = numbers(&at(&one_floor(954_900_000_000, 0), "6", WIDE), "harbor");
     assert!(exact.iter().any(|cell| cell.ends_with("20%")), "{exact:?}");
 }
 
@@ -56,7 +56,7 @@ fn no_number_of_the_whole_disk_is_cut() {
                 day.partial = floor;
             }
             for size in [(80, 20), (80, 24), (100, 30), WIDE, (160, 48), (200, 60)] {
-                for keys in ["6", "6 end", "6 t", "6 t t"] {
+                for keys in ["6", "6 end", "6 >harbor", "6 >harbor t", "6 >harbor t t"] {
                     let screen = at(&doc, keys, size);
                     let signs: Vec<char> = screen.chars().collect();
                     let cut = signs
@@ -70,8 +70,8 @@ fn no_number_of_the_whole_disk_is_cut() {
     // Just under the step to TB is the longest text of all.
     let mut doc = small();
     let days = disk(&mut doc).days.iter_mut();
-    days.for_each(|day| day.bytes = 9_999_999_999_999);
-    let screen = at(&doc, "6 t t", (80, 24));
+    days.for_each(|day| day.bytes = 9_999_999_999_999 / 7);
+    let screen = at(&doc, "6 end", (80, 24));
     assert!(
         line(&screen, "│   everything else ").contains("~9,999 GB "),
         "{screen}"
@@ -91,7 +91,8 @@ fn a_share_never_passes_its_whole() {
     c.oldest_ms = Some(NOW - 64_500);
     // The disk is counted since midnight, and still it took less than the runs.
     let mut less = story();
-    disk(&mut less).days[0].bytes = 12_000_000;
+    let days = disk(&mut less).days.iter_mut();
+    days.for_each(|day| day.bytes = 12_000_000);
     for (doc, few, why) in [
         (
             first,
@@ -104,11 +105,11 @@ fn a_share_never_passes_its_whole() {
             "the runs count more than the whole disk took",
         ),
     ] {
-        let screen = at(&doc, "6 t t", WIDE);
+        let screen = at(&doc, "6 home", WIDE);
         assert!(screen.contains(few), "{screen}");
         assert!(!line(&screen, "▌● harbor").contains('%'), "{screen}");
         assert_eq!(numbers(&screen, "everything else")[0], "unknown");
-        let says = at(&doc, "6 t t ?", WIDE);
+        let says = at(&doc, "6 home ?", WIDE);
         assert!(says.contains(why), "{says}");
     }
 }

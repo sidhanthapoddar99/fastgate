@@ -8,7 +8,7 @@ use crate::model::time::DAY_MS;
 use crate::pages::{Item, RowKey, Val};
 use crate::say;
 use fastgate_status::outcome;
-use fastgate_status::{CausePlace, CauseState, Commands, FailureCause};
+use fastgate_status::{CausePlace, CauseState, CommandRun, Commands, FailureCause};
 use std::path::Path;
 
 pub(super) struct Row {
@@ -78,7 +78,7 @@ impl Row {
 pub(super) fn row(cx: &Cx<'_>, c: &Commands, cause: CauseRow) -> Row {
     Row {
         fresh: fresh(cx, c, cause.earliest().first_ms),
-        places: places(c, &cause.parts),
+        places: places(cx.runs(), &cause.parts),
         cause,
     }
 }
@@ -93,7 +93,7 @@ fn fresh(cx: &Cx<'_>, c: &Commands, first_ms: i64) -> bool {
 }
 
 /// Each worktree once. Where several targets met the cause, the one that still fails speaks.
-fn places(c: &Commands, parts: &[FailureCause]) -> Vec<Place> {
+fn places(runs: &[CommandRun], parts: &[FailureCause]) -> Vec<Place> {
     let mut places: Vec<Place> = Vec::new();
     let all = parts
         .iter()
@@ -104,7 +104,7 @@ fn places(c: &Commands, parts: &[FailureCause]) -> Vec<Place> {
         let place = Place {
             at: at.clone(),
             stands,
-            some_passed: fails.then(|| some_passed(c, part, at)).flatten(),
+            some_passed: fails.then(|| some_passed(runs, part, at)).flatten(),
         };
         let known = places.iter_mut().find(|p| p.at.worktree == at.worktree);
         match known {
@@ -118,8 +118,8 @@ fn places(c: &Commands, parts: &[FailureCause]) -> Vec<Place> {
 }
 
 /// The newest run of only some tests in which the target passed here after its last failure.
-fn some_passed(c: &Commands, part: &FailureCause, place: &CausePlace) -> Option<i64> {
-    let since = c.runs.iter().take_while(|r| r.started_ms > place.last_ms);
+fn some_passed(runs: &[CommandRun], part: &FailureCause, place: &CausePlace) -> Option<i64> {
+    let since = runs.iter().take_while(|r| r.started_ms > place.last_ms);
     let mut passed = since.filter(|r| {
         r.filter.is_some()
             && r.project == part.project
@@ -132,10 +132,10 @@ fn some_passed(c: &Commands, part: &FailureCause, place: &CausePlace) -> Option<
 /// What find and sort need. Find also looks in what only the detail shows: every line of the
 /// cause, its tests and its worktrees.
 pub(super) fn item(cx: &Cx<'_>, row: &Row) -> Item {
-    let (cause, project) = (&row.cause, row.project(cx));
+    let cause = &row.cause;
     let (first, last) = (cause.earliest(), cause.newest());
     let headline = say::cause::line(&last.cause);
-    let mut find = vec![state(cause.now()).1, &project];
+    let mut find = vec![state(cause.now()).1];
     find.extend(cause.targets());
     find.extend(headline.as_deref());
     find.extend(row.fresh.then_some("new"));
@@ -161,7 +161,7 @@ pub(super) fn item(cx: &Cx<'_>, row: &Row) -> Item {
         vals: vec![
             Val::Num(u64::from(order(cause.now()))),
             time(first.first_ms),
-            Val::Text(format!("{project} {}", row.target())),
+            Val::Text(row.target()),
             Val::Num(u64::from(cause.runs().0)),
             time(last.last_ms),
         ],

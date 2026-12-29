@@ -1,7 +1,7 @@
 //! The projects on Runs: what runs in each now, how its last run went, and its week.
 
 use super::week::{Week, weeks};
-use super::{Row, Table, shown};
+use super::{Row, Table, Who, shown};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::{outcome, run_ended, run_name};
@@ -46,6 +46,7 @@ const USUAL: &str = "Usual";
 
 impl Table for Runs {
     type Of = Of;
+    type Sums = ();
 
     fn sorts() -> &'static [Sort] {
         const SORTS: &[Sort] = &[
@@ -86,7 +87,7 @@ impl Table for Runs {
          Enter opens a project with all its runs."
     }
 
-    fn rows(cx: &Cx<'_>) -> Vec<Row<Of>> {
+    fn read(cx: &Cx<'_>) -> (Vec<Row<Of>>, ()) {
         let mut weeks = cx.commands().map_or_else(|_| BTreeMap::new(), weeks);
         let live = live(cx);
         let last = last(cx);
@@ -102,7 +103,7 @@ impl Table for Runs {
                     week,
                 };
                 Row {
-                    id: id.clone(),
+                    who: Who::Project(id.clone()),
                     group: if running + waiting > 0 {
                         RUNNING
                     } else {
@@ -115,10 +116,10 @@ impl Table for Runs {
             .collect();
         let ended = |row: &Row<Of>| row.of.last.as_ref().map(|last| last.ended_ms);
         rows.sort_by_key(|row| (row.group, Reverse(ended(row))));
-        rows
+        (rows, ())
     }
 
-    fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
+    fn tiles(cx: &Cx<'_>, (): &()) -> Vec<Tile> {
         crate::pages::runs::tiles(cx)
     }
 

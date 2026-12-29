@@ -138,7 +138,7 @@ fn the_screens_are_the_committed_ones() {
     ));
     let mut stage = Stage::new(story());
     stage.styled(120, 40);
-    stage.press("4 end enter");
+    stage.press("4 >notebook end enter");
     screens.push((
         "a cause whose run is gone at 120 by 40".into(),
         stage.screen(120, 40),
@@ -236,7 +236,7 @@ fn fourteen_targets_leave_the_failed_one_and_the_log_in_sight() {
 fn the_title_names_the_page_that_the_way_back_leads_to() {
     let mut stage = Stage::new(story());
     stage.styled(120, 40);
-    stage.press("4 enter");
+    stage.press("4 >harbor enter");
     says(&stage.screen(120, 40), &["Errors › harbor"]);
     stage.press("esc 3 >harbor enter");
     says(&stage.screen(120, 40), &["Runs › harbor"]);

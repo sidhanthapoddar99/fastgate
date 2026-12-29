@@ -11,6 +11,8 @@ const FULL: (u16, u16) = (240, 50);
 /// And the threads and what a run wrote from about 300.
 const WIDE: (u16, u16) = (300, 60);
 
+const FASTGATE: &str = "fastgate-77ab01cd23ef";
+
 /// The story with its kept commands changed.
 fn changed(change: impl FnOnce(&mut Commands)) -> Status {
     let mut doc = story();
@@ -30,12 +32,11 @@ fn fastgate(mut change: impl FnMut(&mut TargetDay)) -> Status {
     })
 }
 
-/// The page of a document, after these keys.
+/// The page of a document in fastgate, or in the project that the keys open, after these keys.
 fn page(doc: Status, (width, height): (u16, u16), keys: &str) -> String {
     let mut stage = Stage::new(doc);
     stage.screen(width, height);
-    stage.press("5");
-    stage.press(keys);
+    stage.within("5", "fastgate", keys);
     stage.screen(width, height)
 }
 
@@ -44,16 +45,15 @@ fn line<'a>(screen: &'a str, with: &str) -> &'a str {
     found.unwrap_or_else(|| panic!("no line has {with:?}:\n{screen}"))
 }
 
-/// The selected row of a project, with its project's dot where the list draws one, and
-/// without the menu and the detail that stand on the same line.
-fn selected<'a>(screen: &'a str, project: &str) -> &'a str {
-    let (plain, dotted) = (format!("▌{project} "), format!("▌● {project} "));
-    let row = |l: &'a str| l.contains(&plain) || l.contains(&dotted);
+/// The selected row of a check, without the menu and the detail that stand on the same line.
+fn selected<'a>(screen: &'a str, check: &str) -> &'a str {
+    let start = format!("▌{check} ");
+    let row = |l: &'a str| l.contains(&start);
     let found = screen
         .lines()
         .find(|l| row(l))
         .and_then(|l| l.split('│').find(|c| row(c)));
-    found.unwrap_or_else(|| panic!("no selected row of {project}:\n{screen}"))
+    found.unwrap_or_else(|| panic!("no selected row of {check}:\n{screen}"))
 }
 
 /// The first row of the list: the selected one.
@@ -160,7 +160,7 @@ fn sums_that_miss_runs_are_floors() {
     let row = first(&screen);
     assert!(row.contains("2h 05m+") || row.contains("2h+"), "{row}");
     assert!(row.trim_end().ends_with('+'), "{row}");
-    line(&screen, "at least 6h 40m");
+    line(&screen, "at least 2h 05m");
     let help = page(doc, WIDE, "?");
     line(&help, "is no longer kept.");
     line(&help, "wrote was not measured.");
@@ -178,7 +178,7 @@ fn each_range_names_what_it_compares_with() {
     let month = page(story(), FULL, "t");
     line(&month, "Each week");
     line(&month, "—  before fastgate counted");
-    assert!(line(&month, " rust ").contains("not counted"));
+    assert!(line(&month, " typecheck ").contains("not counted"));
     assert!(
         !month.contains("did not run"),
         "it was not counted:\n{month}"
@@ -193,12 +193,12 @@ fn too_few_runs_have_no_usual_time_and_say_how_many_there_are() {
         _ => d.full = Spread::default(),
     });
     let screen = page(doc, FULL, "/ fastgate enter");
-    let row = line(&screen, "fastgate   fastgate");
+    let row = selected(&screen, "fastgate");
     assert!(
         row.contains("2 runs") && row.contains("too few runs"),
         "{row}"
     );
-    let today = page(story(), FULL, "t t down down down down down down down ?");
+    let today = page(story(), FULL, ">harbor t t / vector enter ?");
     line(&today, "Every pass today was reused, so it did not run.");
 }
 
@@ -210,17 +210,14 @@ fn enter_shows_the_runs_of_the_selected_target() {
 
 #[test]
 fn it_sorts_by_what_got_slower_most() {
-    let keys = "s s s s";
+    let keys = ">harbor s s s";
     let screen = page(story(), FULL, keys);
     // The rows of the list, not the edge of the detail, which says the selected one's change.
     let rows: Vec<&str> = screen
         .lines()
         .filter(|l| l.contains("slower, ") && !l.contains("Details"))
         .collect();
-    assert!(
-        rows[0].contains("41s") && rows[1].contains("25s"),
-        "{screen}"
-    );
+    assert!(rows[0].contains("25s"), "{screen}");
     let at = |with: &str| screen.find(with).unwrap_or(usize::MAX);
     assert!(at("25s slower, ") < at("about the same"));
     assert!(at("about the same") < at("7s faster, "), "{screen}");
@@ -231,7 +228,7 @@ fn an_empty_page_says_why() {
     let screen = page(fresh(), FULL, "");
     line(
         &screen,
-        "No check has run 3 times yet, so there is no usual time",
+        "No run is kept yet. `fastgate run` in a project starts one.",
     );
     assert!(!screen.contains('✓'), "nothing was compared:\n{screen}");
     let some = changed(|c| c.targets.retain(|d| (7..13).contains(&d.age)));

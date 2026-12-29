@@ -1,8 +1,8 @@
 === summary, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮    [Summary]  Runs   Machine   Agents   Calendar
+ ╭───────╮  All projects  [Summary]  Runs   Machine   Agents   Calendar
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   All days
+ │ 2     │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ 3     │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
  │ 4 ✗2  │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
  │       │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
@@ -22,12 +22,12 @@
  │ ·     │ │ Red runs      50 of 1013                                         │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  t days  Tab tab           ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  Esc projects     ? explain  q quit
 === summary, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮    [Summary]  Runs   Machine   Agents   Calendar
+ ╭────────────────────╮  Activity › All projects  [Summary]  Runs   Machine   Agents   Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
  │                    │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
@@ -63,12 +63,12 @@
  │ fastgate slot-3    │ │ Sun 6 Dec                        now             │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  t days  Tab tab                                                   ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  t days  Tab tab  Esc projects                                     ? explain  q quit
 === summary, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮    [Summary]  Runs   Machine   Agents   Calendar
+ ╭────────────────────╮  Activity › All projects  [Summary]  Runs   Machine   Agents   Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
  │                    │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
@@ -112,12 +112,12 @@
  │ fastgate slot-3    │ │ Sun 6 Dec                                              now             │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  t days  Tab tab                                                                                           ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  t days  Tab tab  Esc projects                                                                             ? explain  q quit
 === runs, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮     Summary  [Runs]  Machine   Agents   Calendar
+ ╭───────╮  All projects   Summary  [Runs]  Machine   Agents   Calendar
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   All days
+ │ 2     │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ 3     │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
  │ 4 ✗2  │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
  │       │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
@@ -137,12 +137,12 @@
  │ ·     │ │ Tests run   57,023                                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t days  Tab tab  m count          ? explain  q quit
+ ↑↓ select  c copy  t days  Tab tab  m count  Esc projects    ? explain  q quit
 === runs, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary  [Runs]  Machine   Agents   Calendar
+ ╭────────────────────╮  Activity › All projects   Summary  [Runs]  Machine   Agents   Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
  │                    │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
@@ -178,12 +178,12 @@
  │ fastgate slot-3    │ │                                                  │ │ ● Antigravity         14  ━────  17%   │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t days  Tab tab  m count  b colours                                       ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  m count  b colours  Esc projects                         ? explain  q quit
 === runs, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary  [Runs]  Machine   Agents   Calendar
+ ╭────────────────────╮  Activity › All projects   Summary  [Runs]  Machine   Agents   Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
  │                    │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
@@ -227,12 +227,12 @@
  │ fastgate slot-3    │ │                                                                        │ │ ● lumen               15  ━━━━───────────────────  18%   │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t days  Tab tab  m count  b colours                                                                               ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  m count  b colours  Esc projects                                                                 ? explain  q quit
 === machine, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮     Summary   Runs  [Machine]  Agents   Calendar
+ ╭───────╮  All projects   Summary   Runs  [Machine]  Agents   Calendar
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   All days
+ │ 2     │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ 3     │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
  │ 4 ✗2  │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
  │       │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
@@ -252,12 +252,12 @@
  │ ·     │ │ While running 4.1                                                │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t days  Tab tab                   ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  Esc projects     ? explain  q quit
 === machine, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Runs  [Machine]  Agents   Calendar
+ ╭────────────────────╮  Activity › All projects   Summary   Runs  [Machine]  Agents   Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
  │                    │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
@@ -293,12 +293,12 @@
  │ fastgate slot-3    │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t days  Tab tab                                                           ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  Esc projects                                             ? explain  q quit
 === machine, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Runs  [Machine]  Agents   Calendar
+ ╭────────────────────╮  Activity › All projects   Summary   Runs  [Machine]  Agents   Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
  │                    │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
@@ -342,12 +342,12 @@
  │ fastgate slot-3    │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t days  Tab tab                                                                                                   ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  Esc projects                                                                                     ? explain  q quit
 === agents, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮     Summary   Runs   Machine  [Agents]  Calendar
+ ╭───────╮  All projects   Summary   Runs   Machine  [Agents]  Calendar
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   All days
+ │ 2     │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ 3     │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
  │ 4 ✗2  │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
  │       │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
@@ -367,12 +367,12 @@
  │ ·     │ │ A session     ━━━━━━━━━━━━━━━━━━━━━━━━  8.9 runs                 │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  t days  Tab tab  m count  ? explain  q quit
+ ↑↓ select  c copy  t days  Tab tab  m count  Esc projects    ? explain  q quit
 === agents, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Runs   Machine  [Agents]  Calendar
+ ╭────────────────────╮  Activity › All projects   Summary   Runs   Machine  [Agents]  Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
  │                    │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
@@ -408,12 +408,12 @@
  │ fastgate slot-3    │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  t days  Tab tab  m count                                          ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  t days  Tab tab  m count  Esc projects                            ? explain  q quit
 === agents, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Runs   Machine  [Agents]  Calendar
+ ╭────────────────────╮  Activity › All projects   Summary   Runs   Machine  [Agents]  Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
  │                    │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
@@ -457,12 +457,12 @@
  │ fastgate slot-3    │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  t days  Tab tab  m count                                                                                  ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  t days  Tab tab  m count  Esc projects                                                                    ? explain  q quit
 === calendar over 30 days, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Runs   Machine   Agents  [Calendar]
+ ╭────────────────────╮  Activity › All projects   Summary   Runs   Machine   Agents  [Calendar]
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today   7 days   30 days  [All days]
+ │ Recent           2 │   ‹ Projects     t  Today   7 days   30 days  [All days]
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
  │                    │ │ 4,105          │ │ 2,697,551      │ │ 133h 36m       │ │ 4.4 of 32     │ │ 16h 44m          │
@@ -498,12 +498,12 @@
  │ fastgate slot-3    │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t days  Tab tab  m count                                                  ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  m count  Esc projects                                    ? explain  q quit
 === the first day, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary  [Runs]  Machine   Agents   Calendar
+ ╭────────────────────╮  Activity › All projects   Summary  [Runs]  Machine   Agents   Calendar
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
  │                    │ │ 82             │ │ 57,023         │ │ 2h 34m         │ │ 4.1 of 32     │ │ 20m 40s          │
@@ -539,12 +539,12 @@
  │ fastgate slot-3    │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t days  Tab tab  m count  b colours                                       ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  m count  b colours  Esc projects                         ? explain  q quit
 === the first day, summary, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮    [Summary]  Runs   Machine   Agents   Calendar
+ ╭───────╮  All projects  [Summary]  Runs   Machine   Agents   Calendar
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   All days
+ │ 2     │   ‹ Projects     t  Today  [7 days]  30 days   All days
  │ 3     │ ╭ Runs ───────╮ ╭ Tests run ──╮ ╭ Time spent ─╮ ╭ Threads busy ────╮
  │ 4 ✗2  │ │ 82          │ │ 57,023      │ │ 2h 34m      │ │ 4.1 of 32        │
  │       │ │ none before │ │ none before │ │ none before │ │ 10.6 h           │
@@ -564,17 +564,17 @@
  │ ·     │ │ Red runs      1 of 38                                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  t days  Tab tab           ? explain  q quit
+ ↑↓ select  / find  c copy  t days  Tab tab  Esc projects     ? explain  q quit
 === nothing read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
- ╭───────╮    [Summary]  Runs   Machine   Agents   Calendar
+ ╭───────╮  Activity   Who runs fastgate, how often, and what?     last 7 days
  │ 1 ?   │
- │ 2     │  t  Today  [7 days]  30 days   All days
- │ 3     │ ╭ Who runs tests ──────────────────────────────────────────────────╮
- │ 4 ?   │ │ The sums could not be read: the store is locked.                 │
- │       │ │                                                                  │
- │ 5     │ │                                                                  │
- │ 6     │ │                                                                  │
+ │ 2     │ ╭ Runs ─────╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ───╮
+ │ 3     │ │ unknown   │ │ unknown      │ │ unknown       │ │ unknown         │
+ │ 4 ?   │ │           │ │              │ │               │ │                 │
+ │       │ ╰───────────╯ ╰──────────────╯ ╰───────────────╯ ╰─────────────────╯
+ │ 5     │ ╭ Projects ────────────────────────────────────────────────────────╮
+ │ 6     │ │ The kept runs are unknown: the store is locked.                  │
  │▌7     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
@@ -589,17 +589,17 @@
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- t days  Tab tab                                              ? explain  q quit
+                                                              ? explain  q quit
 === nothing kept yet, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary  [Runs]  Machine   Agents   Calendar
+ ╭────────────────────╮  Activity   Who runs fastgate, how often, and what?                                last 7 days
  │ Now              1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days
- │ Runs             3 │
- │ Errors           4 │ ╭ Each one ───────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ No run is kept yet. Every `fastgate run` adds to these numbers.                             │
- │ Resources          │ │                                                                                             │
- │ Speed            5 │ │                                                                                             │
+ │ Recent           2 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
+ │ Runs             3 │ │ 0              │ │ 0              │ │ 0ms            │ │ unknown       │ │ 0ms              │
+ │ Errors           4 │ │ no days before │ │ no days before │ │ no days before │ │ not kept      │ │ 0 passes         │
+ │                    │ ╰────────────────╯ ╰────────────────╯ ╰────────────────╯ ╰───────────────╯ ╰──────────────────╯
+ │ Resources          │ ╭ Projects ───────────────────────────────────────────────────────────────────────────────────╮
+ │ Speed            5 │ │ No run is kept yet. `fastgate run` in a project starts one.                                 │
  │ Disk             6 │ │                                                                                             │
  │▌Activity         7 │ │                                                                                             │
  │ Remote CI        · │ │                                                                                             │
@@ -629,5 +629,5 @@
  │                    │ │                                                                                             │
  │ slot-3             │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-
- t days  Tab tab  m count  b colours                                                                  ? explain  q quit
+ The tabs are in a project, or in all of them. Enter opens a row.
+                                                                                                      ? explain  q quit

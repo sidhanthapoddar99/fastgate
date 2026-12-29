@@ -127,12 +127,12 @@ fn a_click_on_a_days_chip_sets_the_days_on_every_page() {
     use crate::model::look::Days;
     use crate::model::totals::Range;
     let mut s = Stage::new(story());
-    s.press("5");
+    s.press("5 >harbor");
     let filter = Frame::of((120, 40)).filter.y;
     let month = chip(&mut s, filter, "30 days");
     s.mouse(CLICK, month);
     assert_eq!(s.app().scope.range, Range::Month);
-    s.press("7");
+    s.press("7 >*");
     assert_eq!(
         s.app().scope.look.days,
         Days::Month,
@@ -152,7 +152,7 @@ fn a_click_on_a_days_chip_sets_the_days_on_every_page() {
 fn activity_tabs_turn_by_click_and_by_tab() {
     use crate::model::look::Tab;
     let mut s = Stage::new(story());
-    s.press("7");
+    s.press("7 >*");
     let title = Frame::of((120, 40)).title.y;
     let machine = chip(&mut s, title, "Machine");
     s.mouse(CLICK, machine);
@@ -171,11 +171,11 @@ const FILTERED: [(&str, Page); 4] = [
     ("Activity", Page::Activity),
 ];
 
-/// A new view on `page`, with the menu holding the keys: reached by a click on its entry, after
+/// A new view of the only project on `page`, so its days are there at once, with the menu holding the keys: reached by a click on its entry, after
 /// a click on another one, because a click on the open page's entry gives the page the keys; or
 /// by the menu's arrow keys from Runs, after Esc gives the menu the keys.
 fn in_menu(page: (&str, Page), click: bool) -> Stage {
-    let mut s = Stage::new(story());
+    let mut s = Stage::new(crate::tests::levels::alone());
     if click {
         let other = if page.1 == Page::Runs {
             "Errors"

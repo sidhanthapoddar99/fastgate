@@ -14,8 +14,8 @@ fn a_folder_without_a_known_size_makes_the_sum_a_floor() {
     builds(&mut doc)
         .unknown
         .push("slot-1/target: no right to read it".into());
-    let screen = at(&doc, "6", WIDE);
-    assert_eq!(numbers(&screen, "harbor").last().unwrap(), "117 GB+");
+    let screen = at(&doc, "6 home", WIDE);
+    assert_eq!(numbers(&screen, "harbor").last().unwrap(), "! 117 GB+");
     assert!(
         line(&screen, "│ Folders ").contains("slot-1 unknown"),
         "{screen}"
@@ -31,19 +31,19 @@ fn a_folder_without_a_known_size_makes_the_sum_a_floor() {
 #[test]
 fn a_folder_is_unused_only_when_nothing_runs_or_waits_there() {
     let unused = "! slot-4 31 GB unused for 9 days";
-    assert!(at(&story(), "6", (80, 24)).contains(unused));
+    assert!(at(&story(), "6 home", (80, 24)).contains(unused));
     let mut doc = story();
     let Part::Read(queue) = &mut doc.queue else {
         panic!("the story has a queue");
     };
     queue.waiting[0].worktree = "/home/dev/projects/harbor/.worktrees/slot-4".into();
-    let screen = at(&doc, "6", (120, 40));
+    let screen = at(&doc, "6 home", (120, 40));
     assert!(!screen.contains("unused"), "{screen}");
     // Without the queue nobody knows what runs there.
     doc.queue = Part::Unknown {
         why: "the queue is locked".into(),
     };
-    let screen = at(&doc, "6", (120, 40));
+    let screen = at(&doc, "6 home", (120, 40));
     assert!(!screen.contains("unused"), "{screen}");
 }
 
@@ -59,7 +59,7 @@ fn a_folder_of_no_known_project_has_a_row_of_its_own() {
     let row = numbers(&screen, "no project known");
     assert_eq!(
         (row[0].as_str(), row.last().unwrap().as_str()),
-        ("—", "12 GB")
+        ("—", "! 12 GB")
     );
     assert!(screen.contains("unused for 13+ days"), "{screen}");
 }
@@ -111,7 +111,7 @@ fn each_key_number_says_what_is_missing() {
 
 #[test]
 fn help_gives_the_reason_of_every_unknown_of_the_row() {
-    let says = at(&story(), "6 ?", (120, 40));
+    let says = at(&story(), "6 home ?", (120, 40));
     assert!(says.contains("check runs were not measured"), "{says}");
     let says = at(&sample(), "6 end up ?", (120, 40));
     assert!(
@@ -139,15 +139,29 @@ fn in_the_first_days_no_column_repeats_another() {
 }
 
 #[test]
-fn enter_opens_the_runs_of_a_project_and_copy_gives_the_command() {
+fn enter_opens_a_project_and_then_the_runs_of_a_worktree_or_a_check() {
     let mut s = Stage::new(story());
-    s.press("6 down enter");
-    assert_eq!(s.app().page, Page::Runs);
-    assert!(s.screen(120, 40).contains("fastgate"));
+    s.press("6 home enter");
+    assert_eq!(
+        (s.app().page, s.app().scope.project().is_some()),
+        (Page::Disk, true)
+    );
+    for (find, with) in [("slot-3", "slot-3"), ("vector", "vector")] {
+        s.press(&format!("/ {find} enter enter"));
+        assert_eq!(s.app().page, Page::Runs);
+        assert_eq!(s.app().state().find, with);
+        s.press("esc esc");
+        assert_eq!(s.app().page, Page::Disk);
+    }
     let mut s = Stage::new(story());
     s.press("6 end enter");
-    assert_eq!(s.app().page, Page::Disk);
-    s.press("c");
+    assert_eq!((s.app().page, s.app().scope.opened()), (Page::Disk, false));
+}
+
+#[test]
+fn c_copies_the_command_for_the_space_where_there_is_one() {
+    let mut s = Stage::new(story());
+    s.press("6 c");
     assert!(s.screen(120, 40).contains("Nothing to do"));
     let mut doc = story();
     let level = Some(fastgate_status::SpaceLevel::Watch);
@@ -167,26 +181,37 @@ fn enter_opens_the_runs_of_a_project_and_copy_gives_the_command() {
     let first = &mut storage.projects[0];
     let command = format!("fastgate cache prune --project {}", first.project);
     first.command = Some(command.clone());
-    let mut s = Stage::new(doc);
-    s.press("6 c");
-    assert!(s.screen(120, 40).contains(&command));
-    assert!(format!("{:?}", s.did).contains(&command));
+    // On the project's row, and on any row inside it.
+    for keys in ["6 home c", "6 home enter down c"] {
+        let mut s = Stage::new(doc.clone());
+        s.press(keys);
+        assert!(s.screen(120, 40).contains(&command), "{keys}");
+        assert!(format!("{:?}", s.did).contains(&command), "{keys}");
+    }
 }
 
 #[test]
-fn a_filter_keeps_the_machine_whole() {
-    let screen = at(&story(), "6 >harbor", WIDE);
-    assert_eq!(numbers(&screen, "harbor")[..2], ["121 GB", "902 GB+"]);
-    assert_eq!(numbers(&screen, "other projects")[..2], ["61 GB", "500 GB"]);
-    assert_eq!(
-        numbers(&screen, "everything else")[..2],
-        ["~429 GB", "~3,468 GB"]
-    );
-    assert_eq!(
-        numbers(&screen, "the whole disk")[..2],
-        ["611 GB", "4,870 GB"]
-    );
-    assert!(!screen.contains("notebook"), "{screen}");
+fn the_worktrees_and_the_checks_of_a_project_each_add_up_to_it() {
+    let screen = at(&story(), "6 >harbor", (300, 50));
+    let gb = |name: &str| -> f64 {
+        let text = numbers(&screen, name)[1].clone();
+        let digit = |c: &char| c.is_ascii_digit() || *c == '.';
+        text.chars()
+            .filter(digit)
+            .collect::<String>()
+            .parse()
+            .unwrap()
+    };
+    let sum = |names: &[&str]| names.iter().map(|name| gb(name)).sum::<f64>();
+    let trees = sum(&["slot-1", "slot-2", "slot-3", "slot-4"]);
+    let checks = sum(&["api", "web", "db-migrations", "vector", "lint"]);
+    assert!((trees - 902.0).abs() < 4.0, "{trees}\n{screen}");
+    assert!((checks - 902.0).abs() < 4.0, "{checks}\n{screen}");
+    // A worktree without a run stands there for its folder.
+    assert_eq!(numbers(&screen, "slot-4").last().unwrap(), "! 31 GB");
+    for other in ["notebook", "This disk"] {
+        assert!(!screen.contains(other), "{other}\n{screen}");
+    }
 }
 
 #[test]

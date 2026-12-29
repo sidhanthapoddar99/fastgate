@@ -1,8 +1,8 @@
 === summary 80x24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮    [Summary]  Compare   Waits   Reuse   Failures
+ ╭───────╮  All projects  [Summary]  Compare   Waits   Reuse   Failures
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ 2     │   ‹ Projects   t  Today  [7 days]  30 days   All days
  │ 3     │ ╭ Command to verd… ╮ ╭ Core time ──╮ ╭ Threads u… ╮ ╭ Waited in l… ╮
  │ 4 ✗2  │ │ 2h 27m           │ │ 21h 53m     │ │ 87%        │ │ 21m 35s      │
  │       │ │ over 56 runs     │ │ all threads │ │ of granted │ │ 15%          │
@@ -22,12 +22,12 @@
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  c copy  t days  Tab tab   ? explain  q quit
+ ↑↓ select  Enter its runs  c copy  Tab tab  Esc projects     ? explain  q quit
 === summary 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮    [Summary]  Compare   Waits   Reuse   Failures
+ ╭────────────────────╮  Analytics › All projects  [Summary]  Compare   Waits   Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Command to verdict ──╮ ╭ Core time ───╮ ╭ Threads used ──╮ ╭ Waited in line ──╮ ╭ Failed ───╮
  │                    │ │ 2h 27m               │ │ 21h 53m      │ │ 87%            │ │ 21m 35s          │ │ 4 runs    │
@@ -63,12 +63,12 @@
  │ fastgate slot-3    │ │ gate --all                                4m 44s │ │ See more                               │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 3 below, J or the wheel ─╯
 
- ↑↓ select  Enter its runs  / find  c copy  t days  Tab tab  e export                                 ? explain  q quit
+ ↑↓ select  Enter its runs  / find  c copy  t days  Tab tab  e export  Esc projects                   ? explain  q quit
 === summary 190x60 ===
   ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮    [Summary]  Compare   Waits   Reuse   Failures
+ ╭────────────────────╮  Analytics › All projects  [Summary]  Compare   Waits   Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Command to verdict ───────────╮ ╭ Core time ────────────────────────╮ ╭ Threads used ──────────────╮ ╭ Waited in line ───────────╮ ╭ Failed ──────────────────────╮
  │                    │ │ 2h 27m                        │ │ 21h 53m                           │ │ 87%                        │ │ 21m 35s                   │ │ 4 runs                       │
@@ -124,12 +124,12 @@
  │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its runs  / find  c copy  t days  Tab tab  e export                                                                                                       ? explain  q quit
+ ↑↓ select  Enter its runs  / find  c copy  t days  Tab tab  e export  Esc projects                                                                                         ? explain  q quit
 === compare 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary  [Compare]  Waits   Reuse   Failures
+ ╭────────────────────╮  Analytics › All projects   Summary  [Compare]  Waits   Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   w  against the week before ▾   e  this machine ▾
+ │ Recent           2 │   ‹ Projects   t  Today  [7 days]  30 days   All days   w  the days before ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Before ───╮ ╭ After ────╮ ╭ Time ────────────────╮ ╭ Core time ───────╮ ╭ Threads used ─────╮
  │                    │ │ 56 runs   │ │ 56 runs   │ │ 1 faster, 0 slower   │ │ 1 less, 0 more   │ │ 0 less, 0 more    │
@@ -165,12 +165,12 @@
  │ fastgate slot-3    │ │                                                  │ │ Before        6.0                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 6 below, J or the wheel ─╯
 
- ↑↓ select  Enter its times  / find  c copy  t days  Tab tab  w versions  e export                    ? explain  q quit
+ ↑↓ select  Enter its times  / find  c copy  t days  Tab tab  w versions  e export  Esc projects      ? explain  q quit
 === compare 190x60 ===
   ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary  [Compare]  Waits   Reuse   Failures
+ ╭────────────────────╮  Analytics › All projects   Summary  [Compare]  Waits   Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   w  against the week before ▾   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   w  against the week before ▾   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Before ─────────────────╮ ╭ After ──────────────────╮ ╭ Time ──────────────────────────────╮ ╭ Core time ─────────────────────╮ ╭ Threads used ───────────────────╮
  │                    │ │ 56 runs                 │ │ 56 runs                 │ │ 1 faster, 0 slower                 │ │ 1 less, 0 more                 │ │ 0 less, 0 more                  │
@@ -226,12 +226,12 @@
  │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its times  / find  c copy  t days  Tab tab  w versions  e export                                                                                          ? explain  q quit
+ ↑↓ select  Enter its times  / find  c copy  t days  Tab tab  w versions  e export  Esc projects                                                                            ? explain  q quit
 === waits 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Compare  [Waits]  Reuse   Failures
+ ╭────────────────────╮  Analytics › All projects   Summary   Compare  [Waits]  Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Waited in line ╮ ╭ Runs that waited ╮ ╭ Command to verdict ╮ ╭ Core time ──╮ ╭ Threads used ╮
  │                    │ │ 21m 35s        │ │ 42 runs          │ │ 2h 27m             │ │ 21h 53m     │ │ 87%          │
@@ -267,12 +267,12 @@
  │ fastgate slot-3    │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  Enter copy  / find  c copy  t days  Tab tab  e export                                     ? explain  q quit
+ ↑↓ select  Enter copy  / find  c copy  t days  Tab tab  e export  Esc projects                       ? explain  q quit
 === waits 190x60 ===
   ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Compare  [Waits]  Reuse   Failures
+ ╭────────────────────╮  Analytics › All projects   Summary   Compare  [Waits]  Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Waited in line ──────────╮ ╭ Runs that waited ────────────╮ ╭ Command to verdict ──────────╮ ╭ Core time ───────────────────────╮ ╭ Threads used ─────────────────╮
  │                    │ │ 21m 35s                  │ │ 42 runs                      │ │ 2h 27m                       │ │ 21h 53m                          │ │ 87%                           │
@@ -328,12 +328,12 @@
  │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter copy  / find  c copy  t days  Tab tab  e export                                                                                                           ? explain  q quit
+ ↑↓ select  Enter copy  / find  c copy  t days  Tab tab  e export  Esc projects                                                                                             ? explain  q quit
 === reuse 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Compare   Waits  [Reuse]  Failures
+ ╭────────────────────╮  Analytics › All projects   Summary   Compare   Waits  [Reuse]  Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Reused ────────╮ ╭ Time saved ─╮ ╭ Ran ────────────╮ ╭ Time they ran ─╮ ╭ Their core time ──╮
  │                    │ │ 7 times        │ │ 3m 44s      │ │ 70 times        │ │ 2h 09m         │ │ 19h 56m           │
@@ -369,12 +369,12 @@
  │ fastgate slot-3    │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  Enter copy  / find  c copy  t days  Tab tab  e export                                     ? explain  q quit
+ ↑↓ select  Enter copy  / find  c copy  t days  Tab tab  e export  Esc projects                       ? explain  q quit
 === reuse 190x60 ===
   ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Compare   Waits  [Reuse]  Failures
+ ╭────────────────────╮  Analytics › All projects   Summary   Compare   Waits  [Reuse]  Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Reused ────────────────────╮ ╭ Time saved ───────────────────────╮ ╭ Ran ────────────────────────╮ ╭ Time they ran ─────────────╮ ╭ Their core time ──────────────╮
  │                    │ │ 7 times                    │ │ 3m 44s                            │ │ 70 times                    │ │ 2h 09m                     │ │ 19h 56m                       │
@@ -430,12 +430,12 @@
  │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter copy  / find  c copy  t days  Tab tab  e export                                                                                                           ? explain  q quit
+ ↑↓ select  Enter copy  / find  c copy  t days  Tab tab  e export  Esc projects                                                                                             ? explain  q quit
 === failures 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Compare   Waits   Reuse  [Failures]
+ ╭────────────────────╮  Analytics › All projects   Summary   Compare   Waits   Reuse  [Failures]
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Failed ───────╮ ╭ Could not run ─╮ ╭ Time they took ─╮ ╭ Causes ────╮ ╭ Without a cause ────╮
  │                    │ │ 4 runs        │ │ 0 runs         │ │ 9m 02s          │ │ 2          │ │ 0 runs              │
@@ -471,12 +471,12 @@
  │ fastgate slot-3    │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  Enter copy  / find  c copy  i copy ID  t days  Tab tab  e export                          ? explain  q quit
+ ↑↓ select  Enter copy  / find  c copy  i copy ID  t days  Tab tab  e export  Esc projects            ? explain  q quit
 === failures 190x60 ===
   ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary   Compare   Waits   Reuse  [Failures]
+ ╭────────────────────╮  Analytics › All projects   Summary   Compare   Waits   Reuse  [Failures]
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Failed ───────────────────╮ ╭ Could not run ─────────────╮ ╭ Time they took ──────────────────────╮ ╭ Causes ────────────────╮ ╭ Without a cause ─────────────────╮
  │                    │ │ 4 runs                    │ │ 0 runs                     │ │ 9m 02s                               │ │ 2                      │ │ 0 runs                           │
@@ -532,12 +532,12 @@
  │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter copy  / find  c copy  i copy ID  t days  Tab tab  e export                                                                                                ? explain  q quit
+ ↑↓ select  Enter copy  / find  c copy  i copy ID  t days  Tab tab  e export  Esc projects                                                                                  ? explain  q quit
 === two versions 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮     Summary  [Compare]  Waits   Reuse   Failures
+ ╭────────────────────╮  Analytics › All projects   Summary  [Compare]  Waits   Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │  Every kept run  w [0.1.229 against 0.1.230 ▾]  e  this machine ▾
+ │ Recent           2 │   ‹ Projects     Every kept run  w [0.1.229 against 0.1.230 ▾]  e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Before ───╮ ╭ After ────╮ ╭ Time ────────────────╮ ╭ Core time ───────╮ ╭ Threads used ─────╮
  │                    │ │ 80 runs   │ │ 32 runs   │ │ 0 faster, 1 slower   │ │ 0 less, 1 more   │ │ 0 less, 0 more    │
@@ -573,12 +573,12 @@
  │ fastgate slot-3    │ │                                                  │ │ After         22m 48s, usually 22m 39s │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰─────────── ↓ 10 below, J or the wheel ─╯
 
- ↑↓ select  Enter its times  / find  c copy  Tab tab  w versions  e export                            ? explain  q quit
+ ↑↓ select  Enter its times  / find  c copy  Tab tab  w versions  e export  Esc projects              ? explain  q quit
 === while the runs are read 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮    [Summary]  Compare   Waits   Reuse   Failures
+ ╭────────────────────╮  Analytics › All projects  [Summary]  Compare   Waits   Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │  t  Today  [7 days]  30 days   All days   e  this machine ▾
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Command to verdict ──╮ ╭ Core time ──╮ ╭ Threads used ──╮ ╭ Waited in line ──╮ ╭ Failed ────╮
  │                    │ │ reading…             │ │ reading…    │ │ reading…       │ │ reading…         │ │ reading…   │
@@ -614,4 +614,4 @@
  │ fastgate slot-3    │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- t days  Tab tab  e export                                                                            ? explain  q quit
+ t days  Tab tab  e export  Esc projects                                                              ? explain  q quit

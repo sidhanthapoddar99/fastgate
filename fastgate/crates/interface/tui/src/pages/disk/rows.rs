@@ -5,6 +5,8 @@ use super::life::Why;
 use crate::fmt;
 use crate::model::sum::{Ratio, Sum};
 use crate::model::totals::Range;
+use fastgate_status::TargetDay;
+use std::collections::BTreeSet;
 
 /// The three ranges in the order of their columns.
 pub(super) const RANGES: [Range; 3] = [Range::Today, Range::Week, Range::Month];
@@ -22,13 +24,33 @@ pub(super) fn place(range: Range) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum What {
     Project(String),
+    /// A worktree of the open project, by its path.
+    Tree(String),
+    /// A check of the open project.
+    Check {
+        kind: String,
+        target: String,
+    },
     /// Build folders that no project's run ever named.
     Nobody,
-    /// The projects that the filter hides.
-    Others(usize),
     /// What no run wrote.
     Rest,
     Whole,
+}
+
+impl What {
+    /// Whether the row counts the day of a check. `None` for a row that is no part of the runs.
+    pub(super) fn counts(&self, open: Option<&str>, day: &TargetDay) -> Option<bool> {
+        let here = open == Some(day.project.as_str());
+        match self {
+            Self::Project(id) => Some(day.project == *id),
+            Self::Tree(path) => Some(here && day.worktree == *path),
+            Self::Check { kind, target } => {
+                Some(here && day.kind == *kind && day.target == *target)
+            }
+            Self::Nobody | Self::Rest | Self::Whole => None,
+        }
+    }
 }
 
 /// A number of bytes, and what is known of it.
@@ -78,15 +100,20 @@ pub(super) fn together(parts: impl Iterator<Item = Sum>) -> Sum {
     })
 }
 
+/// A part and its whole, or why it is not known.
+pub(super) type Share = Result<(u64, u64), Why>;
+
 pub(super) struct Row {
     pub(super) what: What,
     pub(super) stored: Option<usize>,
     pub(super) name: String,
     /// In the order of [`RANGES`].
     pub(super) wrote: [Amount; 3],
-    /// Its bytes in the range looked at and those of the whole disk, or why one is not known.
-    pub(super) share: Result<(u64, u64), Why>,
-    /// Every command of the range, also a stopped one, because it wrote as well.
+    /// Its bytes in the range looked at and those of the whole disk, or in a project those of the
+    /// project, or why one is not known.
+    pub(super) share: Share,
+    /// Every command of the range, also a stopped one, because it wrote as well. In a project, how
+    /// often its checks ran.
     pub(super) runs: Option<u64>,
     /// How often a target used an earlier pass in the range, and so wrote nothing.
     pub(super) reused: u64,
@@ -98,4 +125,13 @@ pub(super) struct Row {
     pub(super) trees: Vec<(String, Sum)>,
     /// Its build folders with the names of their worktrees, the unused ones first.
     pub(super) held: Vec<(String, Folder)>,
+}
+
+impl Row {
+    /// How many worktrees wrote in the range or hold build folders.
+    pub(super) fn places(&self) -> usize {
+        let wrote = self.trees.iter().map(|(name, _)| name);
+        let held = self.held.iter().map(|(name, _)| name);
+        wrote.chain(held).collect::<BTreeSet<_>>().len()
+    }
 }

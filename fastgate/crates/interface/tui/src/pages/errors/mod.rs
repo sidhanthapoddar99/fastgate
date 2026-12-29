@@ -16,10 +16,8 @@ mod tiles;
 
 use crate::cx::{Cx, Gap};
 use crate::fmt;
-use crate::model::causes::cause_rows;
-use crate::pages::{
-    Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile,
-};
+use crate::model::causes::{CauseRow, cause_rows};
+use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Sort, Tile};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -36,64 +34,78 @@ const SORTS: &[Sort] = &[
     Sort::down("Last"),
 ];
 
-struct Errors {
+pub(in crate::pages) struct Errors {
     rows: Vec<Row>,
     sums: Result<Sums, Gap>,
     /// Older causes can be missing from the document.
     capped: bool,
-    /// The rows name more than one project, so each row names its own.
-    several: bool,
 }
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
-    let (items, rows) = cx.commands().map(|c| read(cx, c)).unwrap_or_default();
+    let errors = Errors::read(cx);
     let fixed = Fixed {
-        items,
+        items: errors.rows.iter().map(|row| row::item(cx, row)).collect(),
         sorts: SORTS,
         words: explain::WORDS,
         about: explain::ABOUT,
     };
-    let first = rows.first().map(|row| &row.cause.newest().project);
-    let several = rows
-        .iter()
-        .any(|row| Some(&row.cause.newest().project) != first);
-    let errors = Errors {
-        several,
-        rows,
-        sums: cx.commands().map(|c| tiles::sums(cx, c)),
-        capped: cx.commands().is_ok_and(|c| c.causes.len() >= CAUSES),
-    };
     (fixed, Box::new(errors))
+}
+
+impl Errors {
+    /// Of the open project, or of every one.
+    pub(in crate::pages) fn read(cx: &Cx<'_>) -> Self {
+        let commands = cx.commands();
+        Self {
+            rows: commands
+                .as_ref()
+                .map_or_else(|_| Vec::new(), |c| rows(cx, c)),
+            capped: commands.as_ref().is_ok_and(|c| c.causes.len() >= CAUSES),
+            sums: commands.map(|c| tiles::sums(cx, c)),
+        }
+    }
+
+    pub(in crate::pages) fn numbers(&self, cx: &Cx<'_>) -> Vec<Tile> {
+        tiles::tiles(cx, self)
+    }
+
+    /// Each cause, and whether today is the first time that it was met.
+    pub(in crate::pages) fn causes(&self) -> impl Iterator<Item = (&CauseRow, bool)> {
+        self.rows.iter().map(|row| (&row.cause, row.fresh))
+    }
+
+    /// What the list lacks, when older causes are left out of it.
+    pub(in crate::pages) fn cut(&self) -> Option<(String, String)> {
+        self.capped.then(explain::cut)
+    }
 }
 
 /// What was met in the range, and whatever still fails: a person who looks at today alone must
 /// not miss what broke yesterday, and the count in the page bar has it too.
-fn read(cx: &Cx<'_>, c: &Commands) -> (Vec<Item>, Vec<Row>) {
+fn rows(cx: &Cx<'_>, c: &Commands) -> Vec<Row> {
     let window = cx.range().window();
     let causes = c.causes.iter().filter(|cause| cx.shows(&cause.project));
-    let (mut items, mut rows) = (Vec::new(), Vec::new());
-    for cause in cause_rows(causes) {
-        let row = row::row(cx, c, cause);
+    let rows = cause_rows(causes)
+        .into_iter()
+        .map(|cause| row::row(cx, c, cause));
+    let shown = |row: &Row| {
         let age = cx.facts.time.age(row.cause.newest().last_ms);
-        if row.is_now() || age.is_none_or(|age| window.holds(age)) {
-            items.push(row::item(cx, &row));
-            rows.push(row);
-        }
-    }
-    (items, rows)
+        row.is_now() || age.is_none_or(|age| window.holds(age))
+    };
+    rows.filter(shown).collect()
 }
 
 impl PageModel for Errors {
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
-        tiles::tiles(cx, self)
+        self.numbers(cx)
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        table::sections(cx, &self.rows, self.several)
+        table::sections(cx, &self.rows)
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
-        table::cells(cx, &self.rows[at], drawn, self.several)
+        table::cells(cx, &self.rows[at], drawn)
     }
 
     fn run_id(&self, _: &Cx<'_>, at: usize) -> Option<String> {

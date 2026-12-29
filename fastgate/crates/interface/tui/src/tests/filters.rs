@@ -63,7 +63,7 @@ fn every_row_of_every_page_has_a_value_for_each_sort() {
 fn t_says_why_where_it_changes_nothing() {
     for (page, why) in [
         ("1", "Now shows"),
-        ("8", "Improve always"),
+        ("8 >harbor", "Improve always"),
         ("9", "Settings have no"),
     ] {
         let mut s = Stage::new(story());
@@ -133,7 +133,7 @@ fn the_open_tab_and_the_chip_in_use_stand_out_and_no_two_chips_touch() {
     use crate::theme::{Scheme, Theme};
     for theme in [Theme::plain(Scheme::Violet), Theme::exact(Scheme::Violet)] {
         let mut s = Stage::new(story()).theme(theme);
-        s.press("7 tab");
+        s.press("7 >* tab");
         let buffer = s.styled(160, 48);
         let text = s.screen(160, 48);
         let frame = Frame::of((160, 48));
@@ -216,23 +216,19 @@ fn one_empty_row_stands_under_the_title_on_every_page() {
 }
 
 #[test]
-fn the_tabs_of_activity_start_where_the_days_do() {
+fn the_name_of_what_is_open_stands_before_the_tabs() {
     use crate::shell::layout::Frame;
     let frame = Frame::of((120, 40));
-    let mut s = Stage::new(story());
-    s.press("7");
-    let screen = s.screen(120, 40);
-    let tabs = right_of_menu(&screen, frame.title.y, frame.title.x);
-    let days = right_of_menu(&screen, frame.filter.y, frame.title.x);
-    let column = |line: &str, word: &str| {
-        line.find(word)
-            .unwrap_or_else(|| panic!("{word}\n{screen}"))
-    };
-    assert_eq!(
-        column(&tabs, "Summary"),
-        column(&days, "Today"),
-        "\n{screen}"
-    );
+    for (keys, name) in [("7 >*", "All projects  ["), ("7 >harbor", "harbor  [")] {
+        let mut s = Stage::new(story());
+        s.press(keys);
+        let screen = s.screen(120, 40);
+        let tabs = right_of_menu(&screen, frame.title.y, frame.title.x);
+        assert!(
+            tabs.contains(&format!("{name}Summary]")),
+            "{keys}\n{screen}"
+        );
+    }
 }
 
 #[test]
@@ -279,7 +275,7 @@ fn narrowed_runs_are_hidden_at_first_and_n_or_a_click_shows_them_on_every_page()
     );
     assert_eq!(counted(&mut s), sums + 2, "and the day sums count them");
     assert!(s.screen(160, 48).contains("n  Full runs  [All runs]"));
-    for page in ["4", "5", "6", "7"] {
+    for page in ["4 >harbor", "5 >harbor", "6 >harbor", "7 >harbor"] {
         s.press(page);
         let screen = s.screen(160, 48);
         assert!(screen.contains("[All runs]"), "page {page}\n{screen}");
@@ -324,11 +320,11 @@ fn help_says_what_hiding_narrowed_runs_leaves_out_on_each_page() {
         ("1", "This page shows every run"),
         ("2", "This page shows every run"),
         ("3 >harbor", "their rows"),
-        ("4", "still a failure"),
-        ("5", "usual time counts full runs only"),
-        ("6", "wrote"),
-        ("7", "every chart"),
-        ("8", "This page counts every run"),
+        ("4 >harbor", "still a failure"),
+        ("5 >harbor", "usual time counts full runs only"),
+        ("6 >harbor", "wrote"),
+        ("7 >*", "every chart"),
+        ("8 >harbor", "This page counts every run"),
     ] {
         let mut s = Stage::new(story());
         s.press(&format!("{page} ?"));
@@ -355,7 +351,7 @@ fn activity_counts_a_starters_full_runs_while_narrowed_runs_hide_and_every_run_a
         }
     }
     let mut s = Stage::new(doc);
-    s.press("7");
+    s.press("7 >*");
     let sessions = |s: &mut Stage| {
         let screen = s.screen(160, 48);
         let line = screen

@@ -293,7 +293,7 @@ fn the_next_view_opens_on_the_page_the_rows_and_the_filters_of_the_one_before() 
 
 #[test]
 fn the_next_view_opens_the_project_the_tab_and_the_run_of_the_one_before() {
-    let mut s = at("7 v v");
+    let mut s = at("7 >* v v");
     let project = "harbor-3c1d2e4f5a6b";
     s.app().scope.depth = crate::model::scope::Depth::One(project.into());
     assert_eq!(s.app().scope.look.tab, Tab::Machine);
@@ -304,7 +304,7 @@ fn the_next_view_opens_the_project_the_tab_and_the_run_of_the_one_before() {
     assert_eq!(s.app().scope.project(), Some(project));
 
     // Another target than the one a run opens at.
-    let mut s = at("3 >harbor down down enter tab tab enter");
+    let mut s = at("3 >harbor down down down down down down enter tab tab enter");
     let app = s.app();
     let opened = app.mode.opened_mut().expect("a run is open");
     let What::Run(run) = &opened.what else {
@@ -375,7 +375,7 @@ fn every_page_and_every_tab_is_opened_again_as_itself() {
         assert_eq!(next(&handed(&s)[0]).app().page, page);
     }
     for turns in 0..Tab::ALL.len() {
-        let mut s = at("7");
+        let mut s = at("7 >*");
         s.press(&"v ".repeat(turns));
         let tab = s.app().scope.look.tab;
         s.press("R");
@@ -392,7 +392,7 @@ fn every_page_and_every_tab_is_opened_again_as_itself() {
     .iter()
     .enumerate()
     {
-        let mut s = at("8 esc up enter");
+        let mut s = at("8 esc up enter >*");
         s.press(&"v ".repeat(turns));
         s.press(chosen);
         let study = s.app().scope.study.clone();
