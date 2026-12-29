@@ -2,14 +2,14 @@
 
 ## Next
 
-- FG6926 shows how to narrow a recipe after repeated measured reruns on files the tests never opened. Even small opportunities appear in Improve. Check that editing a needed input still runs its tests.
-
-- FG6925 identifies repeated misses when only the environment, tools, toolchain or settings changed. `fastgate improve --json` lists their check time and where to look in `misses`.
-
-- FG6924 shows Rust test programs rebuilt on at least five edits in one package over seven days when their combined sizes reached 1 GB. `fastgate improve --json` reports these in `rebuilds`. The sizes are a ceiling on program output. Actual disk writes can differ.
-
-- `fastgate improve` and the Improve page now compare repeated test writes over seven days, separately for passes and failures. FG6923 estimates how many bytes matching a lighter run could save. The JSON field `writes` keeps this estimate separate from time savings.
-- Existing reuse and mixed-result findings now suggest how to isolate live dependencies and check setup differences.
+- `fastgate improve` and its page in the live view now also name what the tests themselves cost, over the last seven days. Each suggestion shows only when it was measured and came back:
+  - FG6923: a group of tests that writes a lot in its runs, such as a fixture copied for each case or a dump on each failure. Green and red runs count apart.
+  - FG6924: edits in one Rust package that build the same test programs again. The sizes are an upper limit, and not measured disk writes.
+  - FG6925: a check that ran again only because a variable, a tool, the toolchain or a setting changed. It says where to look, and never to hide one that can change the result.
+  - FG6926: tests that ran again only because a recipe changed files that they never opened, with the `reads` line to try.
+- `fastgate improve --json` has them in `writes`, `rebuilds`, `misses` and `changes`. `fastgate run --json` has the test programs that a Rust run built, with their sizes, in `targets[].rebuilt`.
+- A check that never reuses its pass, and one that is red and green at the same commit, now come with what to do.
+- The skill has a new page on writing tests that can keep their pass, write little and build little.
 
 ## 0.10.3
 
