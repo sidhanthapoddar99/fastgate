@@ -389,6 +389,25 @@
         }
       }
     },
+    "write_advice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "project", "target", "outcome", "counter", "measured", "unknown", "written_bytes", "baseline_bytes", "potential_bytes", "message", "next"],
+      "properties": {
+        "code": {"const": "FG6923"},
+        "project": {"type": "string"},
+        "target": {"type": "string"},
+        "outcome": {"enum": ["passed", "failed"], "description": "The test group's result, independent of the command result."},
+        "counter": {"type": "string"},
+        "measured": {"type": "integer", "minimum": 3},
+        "unknown": {"type": "integer", "minimum": 0},
+        "written_bytes": {"type": "integer", "minimum": 1000000000},
+        "baseline_bytes": {"type": "integer", "minimum": 1, "description": "The smallest positive reading."},
+        "potential_bytes": {"type": "integer", "minimum": 200000000, "description": "The difference if every larger reading matched that baseline."},
+        "message": {"type": "string"},
+        "next": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "change": {
       "type": "object",
       "additionalProperties": false,

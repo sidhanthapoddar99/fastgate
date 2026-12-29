@@ -9,6 +9,7 @@ mod state;
 mod tests;
 mod told;
 mod unused;
+mod writes;
 
 pub(crate) use rows::LEFT_OUT;
 pub(in crate::pages) use rows::keys;
@@ -177,7 +178,7 @@ fn wins(s: &Suggestion) -> Cell {
     match s.wins {
         Wins::Time(0) => Cell::dim("nothing"),
         Wins::Time(ms) => Cell::new(fmt::took(ms)),
-        Wins::Bytes(bytes) => Cell::new(fmt::disk(bytes)),
+        Wins::Bytes(bytes) | Wins::Writes(bytes) => Cell::new(fmt::disk(bytes)),
         Wins::Reading => Cell::dim("reading…"),
         Wins::Unread => Cell::dim("not read"),
         Wins::Unknown(NoTime::Closed) => Cell::none(),

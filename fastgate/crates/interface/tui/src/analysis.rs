@@ -108,6 +108,7 @@ pub struct Temporary {
 
 #[derive(Debug)]
 pub struct Improved {
+    pub writes: Vec<fastgate_analyze::WriteAdvice>,
     pub read: Read,
     pub cost: Cost,
     /// Every finding.

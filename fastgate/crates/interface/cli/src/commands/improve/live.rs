@@ -55,6 +55,7 @@ pub(super) fn read(project: Option<&str>) -> Result<(Improved, Period), Failure>
 fn without_runs() -> Improved {
     Improved {
         read: Read::of(&[]),
+        writes: Vec::new(),
         cost: Cost::default(),
         worth: Worth {
             first: Vec::new(),

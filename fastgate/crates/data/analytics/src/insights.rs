@@ -11,6 +11,9 @@ mod view;
 pub use detect::{Insight, Most, UnitKind, Wins, most_wins, to_do, wins};
 pub use view::{Current, ReadConfig, View};
 
+/// The write comparison is computed on demand from command records.
+pub const WRITE_CODE: &str = fastgate_diag::codes::run::RECURRING_WRITES.id;
+
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::Path};

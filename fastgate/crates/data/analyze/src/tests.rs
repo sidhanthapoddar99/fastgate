@@ -12,6 +12,7 @@ mod stories;
 mod sums;
 mod trends;
 mod two;
+mod writes;
 
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
 use fastgate_analytics::commands::{Held, Reused, TargetCost, UnitCost, Waits, WhyRan};

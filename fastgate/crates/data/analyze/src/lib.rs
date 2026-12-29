@@ -24,6 +24,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 mod trend;
+mod writes;
 
 pub use advice::{Advice, Aside, Suggested, advice, left_out, to_do};
 pub use compare::{
@@ -50,3 +51,4 @@ pub use summary::{
     Lacking, OfProject, OfResult, OfTarget, Read, RunRow, Summary, Wait, Whole, summary,
 };
 pub use trend::{OfDay, OfVersion, Trend, Turn, trend};
+pub use writes::{WriteAdvice, recurring_writes};

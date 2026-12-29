@@ -173,7 +173,7 @@ fn next(cx: &Cx<'_>, way: &Stored<'_>) -> More {
 
 /// A worktree of the project to run a command in: where it ran last. `None` for the project in
 /// view, whose folder is already right.
-fn folder_of(cx: &Cx<'_>, project: &str) -> Option<PathBuf> {
+pub(super) fn folder_of(cx: &Cx<'_>, project: &str) -> Option<PathBuf> {
     if cx.facts.here.as_deref() == Some(project) {
         return None;
     }
@@ -208,7 +208,7 @@ fn time(wins: Wins) -> Fact {
     let says = match wins {
         Wins::Time(0) => "nothing: no run of the last 7 days waited for its check alone".into(),
         Wins::Time(ms) => fmt::took(ms),
-        Wins::Bytes(bytes) => fmt::disk(bytes),
+        Wins::Bytes(bytes) | Wins::Writes(bytes) => fmt::disk(bytes),
         Wins::Reading => "being read".into(),
         Wins::Unread => "not known: the runs could not be read".into(),
         Wins::Unknown(NoTime::Closed) => "none, because it is closed".into(),

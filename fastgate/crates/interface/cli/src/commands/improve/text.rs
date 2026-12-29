@@ -10,18 +10,23 @@ use std::fmt::Write as _;
 /// Each entry with its time and its suggestions under it, and what is left out. `all`: list that
 /// too. `mine` is the version that is installed.
 pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
-    if list.changes.is_empty() {
+    if list.changes.is_empty() && list.writes.is_empty() {
         return "no suggestions yet: they come from what the runs and gates here measure\n".into();
     }
     let (listed, aside): (Vec<&Change>, _) =
         (list.changes.iter()).partition(|change| change.left_out.is_none());
     let mut body = match listed.is_empty() {
+        true if !list.writes.is_empty() => String::new(),
         true => "nothing to change was found\n".to_owned(),
         false => format!("{:>TIME$}  what to change\n", "time"),
     };
     let mut shown = listed.clone();
     for change in &listed {
         write(&mut body, list, change, all);
+    }
+    for row in &list.writes {
+        let _ = writeln!(body, "{}  {}", row.code, row.message);
+        let _ = writeln!(body, "{:UNDER$}see more: {}", "", row.next.join(" "));
     }
     if let Some((_, words)) = &list.left_out {
         let how = match all {
@@ -59,7 +64,10 @@ const OLDER: &str = "older: its target got slower before the last 7 days. `fastg
 fn write(body: &mut String, list: &List, change: &Change, all: bool) {
     let time = time(change.time_ms, change.no_time);
     let _ = writeln!(body, "{time:>TIME$}  {}", change.title);
-    if matches!(change.cause, Some(Rule::UnopenedRecipe | Rule::RedAndGreen))
+    if matches!(
+        change.cause,
+        Some(Rule::UnopenedRecipe | Rule::RedAndGreen | Rule::NeverReused)
+    )
         && let Some(msg) = &change.message
     {
         let _ = writeln!(body, "{:UNDER$}{msg}", "");

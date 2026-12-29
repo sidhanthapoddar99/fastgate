@@ -49,6 +49,12 @@ fastgate improve                      # suggestions, the most time first
 
 A reason that names the same file again and again, such as one in a copied folder, is a line in the config. A reason that names new files each time is work.
 
+## When a group writes a lot
+
+Read `fastgate improve --json` and look at `writes`. For example, three whole passes of `orders.browser` wrote 100, 400 and 500 MB. Matching the 100 MB pass would save 700 MB. FG6923 gives this comparison in bytes. Check whether the fixture was copied for each case or a trace was saved on every pass. Keep useful failure reports. Compare the same workload again after the change.
+
+`fastgate analyze time --by target --full --target orders.browser` shows the overall total. A group can pass in a failed command, so filtering the command result does not separate group outcomes. A counter covers builds too. It cannot name the files or predict a time saving.
+
 ## Compare fairly
 
 - The same edit, twice before and twice after. The first run after a change of the config builds more than the next ones.

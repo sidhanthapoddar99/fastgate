@@ -240,7 +240,7 @@ fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>
             ),
             message: Box::new(move |time| {
                 format!(
-                    "{target} reused no pass, and set the end of {} in which it ran again after it was green: {time} in which nothing else still ran",
+                    "{target} reused no pass, and set the end of {} in which it ran again after it was green: {time} in which nothing else still ran. If only some tests need live state, separate them so the file-only tests can reuse a pass.",
                     count(n, "run")
                 )
             }),
@@ -337,7 +337,10 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
                     "{same} It set the end of {n} of its {all}: {time} in which nothing else still ran"
                 )
             }),
-            evidence: most_red(about.target, &red),
+            evidence: format!(
+                "{}. Compare setup and inputs on both runs before blaming the test.",
+                most_red(about.target, &red)
+            ),
             sure: Sure::Likely,
             why: format!("{NOT_SAID}. How busy the machine was can be the difference too"),
             next: Next::Run(id(last)),

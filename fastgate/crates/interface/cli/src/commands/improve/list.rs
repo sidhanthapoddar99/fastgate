@@ -56,6 +56,7 @@ pub(super) struct Period {
 }
 
 pub(super) struct List {
+    pub(super) writes: Vec<fastgate_analyze::WriteAdvice>,
     pub(super) period: Period,
     pub(super) changes: Vec<Change>,
     /// How many of them are left out, and why.
@@ -122,6 +123,7 @@ impl List {
             }
         };
         Ok(Self {
+            writes: improved.writes,
             period: Period { since_ms, until_ms },
             changes: advice.into_iter().map(change).collect(),
             left_out,

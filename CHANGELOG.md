@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- `fastgate improve` and the Improve page now compare repeated test writes over seven days, separately for passes and failures. FG6923 estimates how many bytes matching a lighter run could save. The JSON field `writes` keeps this estimate separate from time savings.
+- Existing reuse and mixed-result findings now suggest how to isolate live dependencies and check setup differences.
+
 ## 0.10.3
 
 Changed
