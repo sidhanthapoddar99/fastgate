@@ -178,8 +178,12 @@ pub(crate) fn button_at(
 fn note(app: &App, cx: &Cx<'_>, (shown, body): (&Shown, &Body), boxed: &Boxed) -> Line<'static> {
     let section = &shown.sections[boxed.group];
     let count = counted(app, cx, section, boxed);
-    let more = without_room(shown, body, boxed);
-    let said: Vec<String> = more.into_iter().chain(section.left_out.clone()).collect();
+    let (more, hidden_left) = without_room(shown, body, boxed);
+    let said: Vec<String> = more
+        .into_iter()
+        .chain(section.left_out.clone())
+        .chain(hidden_left)
+        .collect();
     if said.is_empty() {
         return count;
     }
@@ -202,26 +206,33 @@ fn note(app: &App, cx: &Cx<'_>, (shown, body): (&Shown, &Body), boxed: &Boxed) -
 }
 
 /// The boxes that have no room in a small window, on the edge of the last one that has: the way
-/// to them and their rows, as `↓ Not running 2`.
-fn without_room(shown: &Shown, body: &Body, boxed: &Boxed) -> Vec<String> {
+/// to them and their rows, as `↓ Not running 2`, and anything those hidden boxes left out.
+fn without_room(shown: &Shown, body: &Body, boxed: &Boxed) -> (Vec<String>, Vec<String>) {
     if body.sheet.is_some()
         || body
             .boxes
             .last()
             .is_none_or(|last| last.group != boxed.group)
     {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let drawn = |group: usize| body.boxes.iter().any(|b| b.group == group);
-    let left = groups(shown)
+    let mut more = Vec::new();
+    let mut left_out = Vec::new();
+    for (group, rows) in groups(shown)
         .into_iter()
-        .filter(|(group, _)| !drawn(*group));
-    left.filter_map(|(group, rows)| {
-        let way = if group < boxed.group { "↑" } else { "↓" };
-        let title = shown.sections.get(group)?.title.as_deref()?;
-        Some(format!("{way} {title} {}", rows.len()))
-    })
-    .collect()
+        .filter(|(group, _)| !drawn(*group))
+    {
+        let Some(section) = shown.sections.get(group) else {
+            continue;
+        };
+        if let Some(title) = section.title.as_deref() {
+            let way = if group < boxed.group { "↑" } else { "↓" };
+            more.push(format!("{way} {title} {}", rows.len()));
+        }
+        left_out.extend(section.left_out.clone());
+    }
+    (more, left_out)
 }
 
 fn counted(app: &App, cx: &Cx<'_>, section: &Section, boxed: &Boxed) -> Line<'static> {

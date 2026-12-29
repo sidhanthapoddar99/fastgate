@@ -34,7 +34,7 @@ fn earlier(cx: &Cx<'_>, project: &str, label: &str) -> Enter {
     // A step, such as `web · prepare`, has the runs of its target.
     let target = label.split(" · ").next().unwrap_or(label);
     let ran = |r: &CommandRun| r.project == project && has(r, target);
-    let found = cx.commands().is_ok_and(|c| c.runs.iter().any(ran));
+    let found = there.known_runs().any(ran);
     if found && runs::any(&there, target) {
         return Enter::Go {
             page: Page::Runs,

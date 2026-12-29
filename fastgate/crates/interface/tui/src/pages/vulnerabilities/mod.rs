@@ -154,6 +154,9 @@ fn empty(cx: &Cx<'_>, all: &Result<&Vulnerabilities, Gap>) -> Vec<Line<'static>>
 /// Nothing is listed: the project was not checked, or was and has nothing.
 fn nothing(cx: &Cx<'_>, all: &Vulnerabilities) -> String {
     let Some(id) = cx.scope.project() else {
+        if let Some(said) = projects::all_temporary(cx) {
+            return said;
+        }
         return "No project with a lockfile was checked yet. fastgate run checks its own.".into();
     };
     let name = cx.facts.names.project(id);

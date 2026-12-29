@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  All projects  [Summary]  Compare   Waits   Reuse   Failures
  │ 1 ●3  │
- │ 2     │   ‹ Projects   t  Today  [7 days]  30 days   All days
+ │ 2     │   ‹   t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ 3     │ ╭ Command to verd… ╮ ╭ Core time ──╮ ╭ Threads u… ╮ ╭ Waited in l… ╮
  │ 4 ✗2  │ │ 2h 27m           │ │ 21h 53m     │ │ 87%        │ │ 21m 35s      │
  │       │ │ over 56 runs     │ │ all threads │ │ of granted │ │ 15%          │
@@ -129,7 +129,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Analytics › All projects   Summary  [Compare]  Waits   Reuse   Failures
  │ Now           ●3 1 │
- │ Recent           2 │   ‹ Projects   t  Today  [7 days]  30 days   All days   w  the days before ▾
+ │ Recent           2 │   ‹   t  Today  [7 days]  30 days   All days   w  before ▾   e  this machine ▾
  │ Runs             3 │
  │ Errors        ✗2 4 │ ╭ Before ───╮ ╭ After ────╮ ╭ Time ────────────────╮ ╭ Core time ───────╮ ╭ Threads used ─────╮
  │                    │ │ 56 runs   │ │ 56 runs   │ │ 1 faster, 0 slower   │ │ 1 less, 0 more   │ │ 0 less, 0 more    │

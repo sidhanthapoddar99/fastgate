@@ -395,3 +395,69 @@ fn a_find_among_the_projects_counts_what_it_lists() {
         "{screen}"
     );
 }
+
+#[test]
+fn last_runs_waits_for_a_new_checkout_list_after_p_changes_hidden_projects() {
+    use fastgate_status::{Part, RunList, RunsFrom, Shared};
+    let mut doc = with_trials(story());
+    let hidden: Vec<String> = crate::model::temporary(&doc).to_vec();
+    let shown = doc
+        .commands
+        .read()
+        .expect("commands")
+        .runs
+        .iter()
+        .filter(|r| !hidden.contains(&r.project))
+        .cloned()
+        .collect();
+    doc.checkout_runs = Some(Part::Read(Shared::from(RunList {
+        from: RunsFrom::Checkouts { without: hidden },
+        runs: shown,
+    })));
+    let mut s = Stage::new(doc);
+    s.slow_runs = true;
+    s.press("3 P");
+    assert!(s.app().cx().expect("cx").last_runs().is_err());
+    let screen = s.screen(120, 40);
+    let row = screen
+        .lines()
+        .find(|line| line.contains("trial-01"))
+        .expect("trial-01 row");
+    assert!(row.contains("reading…"), "{row}");
+}
+
+#[test]
+fn a_short_window_keeps_the_note_of_hidden_temporary_projects() {
+    let mut s = Stage::new(with_trials(story()));
+    s.press("3");
+    let small = s.screen(80, 20);
+    assert!(small.contains("P shows 12 temporary ones"), "{small}");
+}
+
+#[test]
+fn all_temporary_vulnerabilities_and_disk_say_p_shows_them() {
+    use fastgate_status::{Part, TemporaryProjects};
+    let mut doc = story();
+    doc.folder = "/tmp/other".into();
+    let all = crate::model::names::Names::of(&doc, None)
+        .projects()
+        .to_vec();
+    doc.temporary = Part::Read(TemporaryProjects {
+        projects: all,
+        read_at_ms: 0,
+    });
+    doc.disks = Part::None { why: "none".into() };
+    let mut s = Stage::new(doc);
+    s.press("@Vulnerable");
+    let vuln = s.screen(120, 40);
+    assert!(
+        vuln.contains("Every project here is in a temporary folder."),
+        "{vuln}"
+    );
+    s.press("6");
+    let disk = s.screen(120, 40);
+    assert!(
+        disk.contains("Every project here is in a temporary folder."),
+        "{disk}"
+    );
+}

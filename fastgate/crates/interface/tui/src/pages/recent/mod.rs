@@ -6,7 +6,9 @@ mod cells;
 use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::pages::now::{self, Now, Row};
-use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Sort, Tile};
+use crate::pages::{
+    Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Sort, Tile, Val,
+};
 use crate::say;
 use crate::theme::Role;
 use ratatui::text::Line;
@@ -41,8 +43,14 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Row::Ended(_) => ENDED,
         _ => LIVE,
     };
+    let mut items = now.items(cx, group);
+    for (item, row) in items.iter_mut().zip(now.rows(cx)) {
+        if let Some(ms) = cells::took_ms(row) {
+            item.vals[2] = Val::Num(ms);
+        }
+    }
     let fixed = Fixed {
-        items: now.items(cx, group),
+        items,
         sorts: SORTS,
         words: now::WORDS,
         about: ABOUT,

@@ -135,7 +135,7 @@ pub(crate) fn lists_projects(app: &App) -> bool {
 /// Whether the page counts runs, so leaving out the narrowed ones changes it. Analytics and
 /// Improve count every run, because their numbers are those of a command that does.
 pub(crate) fn counts_runs(page: Page) -> bool {
-    page.has_range() && page != Page::Analytics
+    page.leaves_out_narrowed()
 }
 
 /// What full runs are on `page`, and what counting them alone leaves out, for `?`. `None` on a
@@ -190,18 +190,23 @@ pub(crate) fn temporary_says(page: Page) -> Option<&'static str> {
     )
 }
 
-/// The pieces of the filter line, left to right, with the shorter words where the longer ones
-/// have no `room`.
+/// The pieces of the filter line, left to right, with shorter words where the longer ones have no
+/// `room`.
 fn pieces(app: &App, room: u16) -> Vec<Piece> {
-    let long = pieces_in(app, false);
-    let cells: usize = long.iter().map(|p| fmt_cells(&p.text)).sum();
-    match cells < usize::from(room) {
-        true => long,
-        false => pieces_in(app, true),
-    }
+    let fits =
+        |line: &[Piece]| line.iter().map(|p| fmt_cells(&p.text)).sum::<usize>() < room.into();
+    let forms = [
+        pieces_in(app, false, false),
+        pieces_in(app, true, false),
+        pieces_in(app, true, true),
+    ];
+    forms
+        .into_iter()
+        .find(|line| fits(line))
+        .unwrap_or_else(|| pieces_in(app, true, true))
 }
 
-fn pieces_in(app: &App, short: bool) -> Vec<Piece> {
+fn pieces_in(app: &App, short: bool, brief_days: bool) -> Vec<Piece> {
     let t = &app.theme;
     let mut line = Vec::new();
     if !has_line(app.page, app.scope.opened()) {
@@ -210,7 +215,8 @@ fn pieces_in(app: &App, short: bool) -> Vec<Piece> {
     let between = || gap(if short { 2 } else { 4 });
     let days = days_of(app);
     if app.has_projects_above() {
-        line.push(chip(t, "‹ Projects", false, (Chip::Up, Look::Choice)));
+        let back = if short { "‹" } else { "‹ Projects" };
+        line.push(chip(t, back, false, (Chip::Up, Look::Choice)));
         line.push(between());
     }
     if app.page == Page::Analytics && app.scope.study.export.is_some() {
@@ -226,8 +232,9 @@ fn pieces_in(app: &App, short: bool) -> Vec<Piece> {
             line.extend(key(t, "t"));
             let now = days_now(app);
             let look = |d: &Days| (Chip::Days(*d), Look::Choice);
+            let label = |d: &Days| if brief_days { d.brief() } else { d.short() };
             line.extend(apart(
-                days.iter().map(|d| chip(t, d.short(), *d == now, look(d))),
+                days.iter().map(|d| chip(t, label(d), *d == now, look(d))),
             ));
         }
     }
@@ -250,7 +257,7 @@ fn studied(app: &App, short: bool) -> Vec<Piece> {
     if study.view == View::Compare {
         let with = match &study.versions {
             Some((before, after)) => against(before, after),
-            None if short => "the days before".to_owned(),
+            None if short => "before".to_owned(),
             None => format!("against {}", days_now(app).before_name()),
         };
         line.push(gap(2));
@@ -331,7 +338,7 @@ fn full_or_all(app: &App, short: bool) -> Option<Vec<Piece>> {
 pub(crate) fn left_out(app: &App) -> Option<String> {
     let cx = app.cx()?;
     let days = match app.page {
-        Page::Activity => app.scope.look.days,
+        Page::Activity if !cx.lists_projects() => app.scope.look.days,
         _ => Days::of(cx.range()),
     };
     let window = crate::model::totals::Window {

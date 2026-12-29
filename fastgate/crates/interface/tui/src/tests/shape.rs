@@ -277,3 +277,30 @@ fn an_opened_run_without_a_record_says_so_over_its_time_line() {
     let line = screen.find("whole run");
     assert!(says.is_some() && says < line, "{screen}");
 }
+
+#[test]
+fn recent_turns_its_run_picture_with_tab_and_v_and_folds_with_z() {
+    let mut doc = with_run(graphs::thirteen(false));
+    if let Part::Read(q) = &mut doc.queue {
+        q.running.clear();
+        q.waiting.clear();
+    }
+    let mut s = at(doc, LARGE, "2");
+    let foot = s
+        .screen(LARGE.0, LARGE.1)
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(foot.contains("Tab graph"), "{foot}");
+    s.press("tab");
+    assert_eq!(shows(&mut s), Shows::Graph, "{}", said(s.app()));
+    s.press("z");
+    assert!(
+        !said(s.app()).contains("no run with a graph"),
+        "{}",
+        said(s.app())
+    );
+    s.press("v");
+    assert_eq!(shows(&mut s), Shows::TimeLine, "{}", said(s.app()));
+}
