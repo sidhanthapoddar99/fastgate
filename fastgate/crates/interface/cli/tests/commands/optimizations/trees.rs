@@ -34,6 +34,10 @@ pub(super) const TREE: &[(&str, &str)] = &[
     ("services/api/uv.lock", "version = 1\n"),
     ("services/api/tests/unit/test_a.py", "def test_a(): pass\n"),
     (
+        "services/api/tests/docker/test_d.py",
+        "def test_d(): pass\n",
+    ),
+    (
         "services/api/tests/search/test_s.py",
         "def test_s(): pass\n",
     ),

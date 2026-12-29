@@ -112,6 +112,8 @@ A group whose command names `docker` runs each time, because no file shows what 
 - Make the container a service (`07_services.md`). fastgate starts and ends it, and the tests rest.
 - When the tests start containers themselves, name the images: `container-images: ["postgres:18.1"]`.
 
+When only a few tests of the group need Docker, give them a group of their own, and the others rest: `12_tests-that-keep-their-pass.md` § Keep live tests apart.
+
 ## A warning
 
 A lint or a type check with a warning keeps no pass. Repair the warning, or switch that rule off in the tool's own settings.
