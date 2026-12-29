@@ -2,6 +2,7 @@
 
 use super::fault::{Fault, Kind};
 use super::{CGROUP_ROOT, RetirementError, inactive_without_job, invocation_path, missing};
+use crate::isolation::outcome::COLLECTION_GRACE;
 use crate::isolation::systemd::bus::properties;
 use crate::isolation::systemd::cgroup::{self, unlink::answer_by};
 use crate::isolation::systemd::client::{property, valid_invocation};
@@ -14,6 +15,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub(super) mod events;
+#[cfg(test)]
+mod tests;
 
 /// The name and unique description recorded before submitting a transient slice.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -105,16 +108,31 @@ impl SliceClaim {
 
     /// `observe`, with each failure's kind, as a sweep tells a kept record.
     fn observe_kept(&self, dir: &Path, deadline: Instant) -> Result<Observed, Fault> {
+        self.observe_kept_with(dir, deadline, |end| self.manager_fields(end))
+    }
+
+    fn observe_kept_with(
+        &self,
+        dir: &Path,
+        deadline: Instant,
+        read_fields: impl FnOnce(Instant) -> Result<String, String>,
+    ) -> Result<Observed, Fault> {
         let unchecked = |why| Fault::new(Kind::Unchecked, why);
         self.check().map_err(unchecked)?;
         if missing_until(dir, deadline).map_err(unchecked)? {
             return Ok(Observed::Absent);
         }
-        let fields = self.manager_fields(deadline).map_err(unchecked)?;
-        if property(&fields, "LoadState") == Some("not-found")
-            && missing_until(dir, deadline).map_err(unchecked)?
-        {
-            return Ok(Observed::Absent);
+        let fields = read_fields(deadline).map_err(unchecked)?;
+        // A retired transient slice loads as an inactive placeholder with systemd's default
+        // description; once its cgroup is gone, that is retirement, not another owner.
+        if inactive_without_job(&fields) {
+            return match vanished_until(dir, deadline).map_err(unchecked)? {
+                true => Ok(Observed::Absent),
+                false => Err(unchecked(format!(
+                    "systemd reports {} inactive while its cgroup remains",
+                    self.name
+                ))),
+            };
         }
         if property(&fields, "Description") != Some(self.description().as_str()) {
             let why = format!("systemd reports another owner for {}", self.name);
@@ -128,6 +146,8 @@ impl SliceClaim {
             &self.name,
             &[
                 "LoadState",
+                "ActiveState",
+                "Job",
                 "Description",
                 "ControlGroup",
                 "ControlGroupId",
@@ -143,17 +163,24 @@ impl SliceClaim {
         fields: &str,
         deadline: Instant,
     ) -> Result<Observed, Fault> {
+        let unchecked = |why| Fault::new(Kind::Unchecked, why);
         let group = property(fields, "ControlGroup").unwrap_or_default();
         let same = Path::new(group)
             .strip_prefix("/")
             .is_ok_and(|relative| Path::new(CGROUP_ROOT).join(relative) == dir);
         let invocation = property(fields, "InvocationID").filter(|id| valid_invocation(id));
         let Some(invocation) = invocation.filter(|_| same) else {
+            if missing_until(dir, deadline).map_err(unchecked)? {
+                return Ok(Observed::Absent);
+            }
             let why = format!("systemd did not verify the cgroup for {}", self.name);
             return Err(Fault::new(Kind::Unchecked, why));
         };
-        let (pinned, stat) = pin_until(dir, property(fields, "ControlGroupId"), deadline)
-            .map_err(|why| Fault::new(Kind::Unchecked, why))?;
+        let Some((pinned, stat)) =
+            pin_until(dir, property(fields, "ControlGroupId"), deadline).map_err(unchecked)?
+        else {
+            return Ok(Observed::Absent);
+        };
         let identity = Identity {
             device: stat.st_dev,
             inode: stat.st_ino,
@@ -265,23 +292,60 @@ fn missing_until(dir: &Path, deadline: Instant) -> Result<bool, String> {
         .map_err(|e| format!("could not check the cgroup {}: {e}", dir.display()))
 }
 
+fn open_dir(path: &Path) -> io::Result<OwnedFd> {
+    Ok(rustix::fs::openat2(
+        CWD,
+        path,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )?)
+}
+
+fn open_dir_if_present(dir: &Path, deadline: Instant) -> Result<Option<OwnedFd>, String> {
+    let path = dir.to_path_buf();
+    cgroup::within(deadline, move || match open_dir(&path) {
+        Ok(fd) => Ok(Some(fd)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    })
+    .map_err(|e| format!("could not check the cgroup {}: {e}", dir.display()))
+}
+
+fn vanished_until(dir: &Path, deadline: Instant) -> Result<bool, String> {
+    if missing_until(dir, deadline)? {
+        return Ok(true);
+    }
+    let Some(pin) = open_dir_if_present(dir, deadline)? else {
+        return Ok(true);
+    };
+    let pin = Arc::new(pin);
+    let until = deadline.min(Instant::now() + COLLECTION_GRACE);
+    let gone = events::wait_for_unlink(&pin, until, || {
+        let pin = Arc::clone(&pin);
+        cgroup::within(until, move || cgroup::unlinked(&pin)).unwrap_or(false)
+    });
+    if !gone {
+        return Ok(false);
+    }
+    missing_until(dir, deadline)
+}
+
 fn pin_until(
     dir: &Path,
     group_id: Option<&str>,
     deadline: Instant,
-) -> Result<(OwnedFd, rustix::fs::Stat), String> {
+) -> Result<Option<(OwnedFd, rustix::fs::Stat)>, String> {
     let path = dir.to_path_buf();
     let group_id = group_id.map(str::to_owned);
     cgroup::within(deadline, move || {
-        let pin = rustix::fs::openat2(
-            CWD,
-            path,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-        )?;
+        let pin = match open_dir(&path) {
+            Ok(pin) => pin,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
         let stat = cgroup::verify_id(&pin, group_id.as_deref()).map_err(io::Error::other)?;
-        Ok((pin, stat))
+        Ok(Some((pin, stat)))
     })
     .map_err(|e| format!("could not pin claimed runner slice {}: {e}", dir.display()))
 }
