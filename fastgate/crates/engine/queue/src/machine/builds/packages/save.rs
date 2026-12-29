@@ -385,12 +385,16 @@ mod tests {
         let bucket = parent(&cache.dir).unwrap();
         for name in ["a", "b"] {
             let path = dir.join(name);
-            let _pin = reserve(&path, temp.path(), 4096).unwrap();
+            let pin = reserve(&path, temp.path(), 4096).unwrap();
             fs::create_dir(&path).unwrap();
             fs::write(path.join("work"), b"old").unwrap();
+            // A child started by a parallel test can inherit this compiler
+            // descriptor. End the simulated compiler's lock explicitly.
+            pin.unlock().unwrap();
         }
         usage(bucket, &cache.boot).unwrap();
         let jobs = candidates(parent(bucket).unwrap(), &cache.boot).unwrap();
+        assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].key, Path::new("workspace/a"));
         fn edit(ram: &Path, source: &Path, _: &AtomicU64) -> io::Result<Publish> {
             let _writer = reserve(ram, source, 0)?;
