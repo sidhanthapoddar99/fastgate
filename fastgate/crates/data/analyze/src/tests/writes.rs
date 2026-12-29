@@ -47,13 +47,17 @@ fn rejects_one_spike_small_totals_and_mixed_counters() {
     assert!(recurring_writes(&[&a, &d, &c]).is_empty());
 }
 
-#[test]
-fn failure_and_pass_comparisons_are_ranked_by_bytes() {
+fn both_outcomes() -> Vec<crate::WriteAdvice> {
     let mut runs = [100, 450, 450, 10, 900, 1000].map(|mb| measured(&mb.to_string(), mb));
     for run in &mut runs[3..] {
         run.targets[0].status = outcome::FAILED.into();
     }
-    let rows = recurring_writes(&runs.iter().collect::<Vec<_>>());
+    recurring_writes(&runs.iter().collect::<Vec<_>>())
+}
+
+#[test]
+fn failure_and_pass_comparisons_are_ranked_by_bytes() {
+    let rows = both_outcomes();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].outcome, outcome::FAILED);
     assert!(rows[0].message.contains("failure dumps"));
@@ -67,6 +71,20 @@ fn failure_and_pass_comparisons_are_ranked_by_bytes() {
     assert!(rows[0].message.contains("at most"));
     assert_eq!(rows[1].outcome, outcome::PASSED);
     assert!(rows[1].message.contains("fixture copies"));
+}
+
+#[test]
+fn the_larger_comparison_leads_and_both_outcomes_keep_their_advice() {
+    let rows = both_outcomes();
+    let entries = crate::WriteAdvice::briefs(&rows);
+    assert_eq!(entries.len(), 1);
+    let (_, brief) = &entries[0];
+    assert_eq!(brief.amount, crate::CacheAmount::Output(1_000_000_000));
+    assert!(brief.title.contains("red runs"));
+    assert!(brief.action.contains("failure dumps"));
+    let other = brief.other_outcome.as_deref().unwrap();
+    assert!(other.contains("green runs wrote"));
+    assert!(other.contains("fixture copies"));
 }
 
 #[test]

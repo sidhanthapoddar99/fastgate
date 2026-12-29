@@ -411,7 +411,9 @@ pub const INPUT_CHANGES: Code = Code {
 named the same single category of change. This can be the environment, tools, toolchain or \
 settings. Only the first changed variable is recorded. Forced runs and changes during execution \
 do not count. Compare launchers and tool versions across checkouts. Keep inputs that can affect \
-the result. Check time may overlap other work, so the amount is an upper bound.",
+the result. Check time may overlap other work, so the amount is an upper bound. Improve groups \
+checks by project, input category and first variable. It names the three costliest checks. \
+Groups below 30 seconds of check time appear only in JSON, which keeps every check.",
     next: Some("fastgate analyze reuse"),
 };
 

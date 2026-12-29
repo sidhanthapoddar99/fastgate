@@ -140,14 +140,14 @@ A failing run can say `api.unit: login passed before on the same recorded inputs
 |---|---|---|---|
 | FG6923 | `writes[]` | at least 3 whole runs of a group wrote 1 GB or more together, green and red ones apart | a run had a filter, or its writes were not measured or came from another kind of counter |
 | FG6924 | `rebuilds[]` | at least 5 edits of one Rust package built the same test programs again, 1 GB or more together | the edits lie in several packages, or the run doesn't know what changed, as in a run by name |
-| FG6925 | `misses[]` | a green check missed its pass at least twice, and only the variables, the tools, the toolchain or the settings differed | a file changed too, or nobody recorded the reason |
+| FG6925 | `misses[]` | a green check missed its pass at least twice, and only the variables, the tools, the toolchain or the settings differed. Checks with the same cause make one entry | a file changed too, or nobody recorded the reason. The text also leaves out a cause below 30 seconds of check time, and JSON keeps it |
 | FG6926 | `changes[]` with this `code` | at least 2 commands ran tests again only because a recipe changed files that none of these tests opened. It proposes the `reads` line, when the records allow one | anything else changed too, or the watch on opened files had a gap. Only Linux has that watch |
 
 ```text
  953.7 MiB  FG6924  render: 5 edits rebuilt the same 2 test programs
             Move independent cases to a package that does not depend on render. At most 190.7 MiB per edit on average.
-       48s  FG6925  web.unit: 2 misses after PATH changed
-            Check which shell or task launcher sets it each run. At most 48s of check time.
+       48s  FG6925  PATH changed: 1 check missed its pass 2 times
+            At most 48s of check time across web.unit. Check which shell or task launcher sets it each run.
 ```
 
 The first column is a time or a size, and at most what one change wins. `message` in `--json` holds the evidence and the limits of each.
@@ -156,6 +156,7 @@ The first column is a time or a size, and at most what one change wins. `message
 - `potential_bytes` in `writes[]` is a comparison: green runs with the lightest green one, red runs with the median of the green ones (`pass_median_bytes`). It holds only when the runs did the same work. `0` means that there is nothing lighter to compare with, and not that nothing can be saved.
 - A write counter includes what the build wrote, and it names no file. The sizes in `rebuilds[]` are those of the programs, and not measured writes.
 - After you took over a `reads` line of FG6926, change a file that the tests need and see them run.
+- `misses[]` has one row for each check. Rows with the same `project`, `input` and `first_name` share one cause, and `group_checks`, `group_misses` and `group_check_ms` hold the sums of that cause, so never add them up over the rows.
 - FG6925 is no advice to hide the variable or the tool. Find what sets it anew: a shell start file, a task launcher, a version manager.
 - FG6924 needs some days of runs after an update, because older records hold no program sizes.
 

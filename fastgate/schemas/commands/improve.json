@@ -36,7 +36,7 @@
         "misses": {
           "type": "array",
           "items": {"$ref": "envelope.json#/$defs/miss_advice"},
-          "description": "Repeated misses with a single non-file reason, ordered by measured check time."
+          "description": "One row per check and cause, ordered by measured check time. Includes groups below the 30-second display threshold."
         },
         "tracked": {
           "type": "array",

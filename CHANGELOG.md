@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- `fastgate improve` and the live view group repeated misses by project, input category and first variable. FG6925 names the three costliest checks. Groups below 30 seconds of check time appear only in JSON. Each `misses` row keeps its check and adds `group_checks`, `group_misses` and `group_check_ms`.
+- FG6923 shows green and red writes for the same test group together. JSON keeps the two outcomes separate.
+
 ## 0.10.4
 
 - `fastgate improve` and its page in the live view now also name what the tests themselves cost, over the last seven days. Each suggestion shows only when it was measured and came back:
