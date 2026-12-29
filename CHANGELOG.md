@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.10.4
 
 - `fastgate improve` and its page in the live view now also name what the tests themselves cost, over the last seven days. Each suggestion shows only when it was measured and came back:
   - FG6923: a group of tests that writes a lot in its runs, such as a fixture copied for each case or a dump on each failure. Green and red runs count apart.
