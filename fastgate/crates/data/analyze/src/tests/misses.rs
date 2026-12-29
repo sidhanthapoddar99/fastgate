@@ -47,8 +47,7 @@ fn gate_units_have_their_own_time_and_reuse_is_excluded() {
     assert!(recurring_misses(&[&runs[0], &runs[1]]).is_empty());
 }
 
-#[test]
-fn one_variable_names_only_the_three_costliest_checks() {
+fn shared_path_changes() -> Vec<Command> {
     let mut runs: Vec<_> = (1..=4).map(|n| changed(n, "environment")).collect();
     for (index, run) in runs.iter_mut().enumerate() {
         let why = run.targets.remove(0).why_ran;
@@ -60,6 +59,12 @@ fn one_variable_names_only_the_three_costliest_checks() {
             run.units.push(check);
         }
     }
+    runs
+}
+
+#[test]
+fn one_variable_names_only_the_three_costliest_checks() {
+    let runs = shared_path_changes();
     let rows = recurring_misses(&runs.iter().collect::<Vec<_>>());
     assert_eq!(rows.len(), 16);
     for row in &rows {
@@ -76,7 +81,11 @@ fn one_variable_names_only_the_three_costliest_checks() {
         "FG6925  PATH changed: 16 checks missed their pass 57 times"
     );
     assert!(brief.action.contains("At most 16m34s of check time"));
-    assert!(brief.action.contains("check-1, check-2, check-0 and 13 more"));
+    assert!(
+        brief
+            .action
+            .contains("check-1, check-2, check-0 and 13 more")
+    );
     assert!(!brief.action.contains("check-3"));
     assert_eq!(row.group_next().last().unwrap(), &row.project);
     assert_eq!(row.next.last().unwrap(), "check-1");

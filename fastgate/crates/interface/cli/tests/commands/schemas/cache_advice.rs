@@ -111,14 +111,15 @@ fn check_compact_output(text: &str, doc: &serde_json::Value) {
     assert_eq!(doc["misses"][0]["misses"], 2);
 }
 
-#[test]
-fn improve_groups_by_cause_and_keeps_short_checks_in_json() {
-    let (sample, project) = tracked_sample();
-    let mut runs: Vec<_> = (1..=6).map(|n| cache_history(&project, n)).collect();
+fn three_checks(project: &str) -> Vec<fastgate_analytics::commands::Command> {
+    let mut runs: Vec<_> = (1..=6).map(|n| cache_history(project, n)).collect();
     for (i, run) in runs.iter_mut().enumerate() {
         let check = &mut run.targets[0];
-        let (target, name, seconds) =
-            [("slow", "PATH", 9), ("fast", "PATH", 6), ("tiny", "HOME", 1)][i / 2];
+        let (target, name, seconds) = [
+            ("slow", "PATH", 9),
+            ("fast", "PATH", 6),
+            ("tiny", "HOME", 1),
+        ][i / 2];
         check.target = target.into();
         check.wall = std::time::Duration::from_secs(seconds);
         check.rerun_cause = None;
@@ -127,7 +128,13 @@ fn improve_groups_by_cause_and_keeps_short_checks_in_json() {
         why.name = Some(name.into());
         check.why_ran = Some(why);
     }
-    sample.keep(&runs);
+    runs
+}
+
+#[test]
+fn improve_groups_by_cause_and_keeps_short_checks_in_json() {
+    let (sample, project) = tracked_sample();
+    sample.keep(&three_checks(&project));
     let (doc, out) = sample.json(&["improve"]);
     assert_eq!(code(&out), 0, "{doc}");
     check(&validator(&bundled("improve.json")), &doc, "grouped misses");
