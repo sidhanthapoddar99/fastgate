@@ -4,7 +4,7 @@ use fastgate_base::fs::memory::{self, is_tmpfs_stat};
 use rustix::fs::{self as rx, AtFlags, OFlags};
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -167,7 +167,9 @@ pub(super) fn entry_at(bucket: &tree::Bucket, path: &Path, boot: &str) -> io::Re
 
 pub(super) fn record_at(bucket: &tree::Bucket, key: &str, boot: &str) -> io::Result<Entry> {
     let file = marker(bucket, MARK, OFlags::RDONLY)?;
-    let record: Entry = serde_json::from_reader(file.take(4 * 1024 * 1024))?;
+    // Every compiler checks all owners under the catalogue lock. Without a
+    // buffer the JSON decoder issues one read per byte of each owner's file.
+    let record: Entry = serde_json::from_reader(BufReader::new(file.take(4 * 1024 * 1024)))?;
     let expected = fastgate_store::ProjectId::from_git_common_dir(&record.checkout).folder_name();
     if record.boot != boot || !record.checkout.is_absolute() || expected != key {
         return Err(io::Error::other(
@@ -368,6 +370,33 @@ pub(super) fn take_walks() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_owner_record_takes_only_a_few_reads_under_the_catalogue_lock() {
+        let calls = || {
+            fs::read_to_string("/proc/thread-self/io")
+                .ok()?
+                .lines()
+                .find_map(|line| line.strip_prefix("syscr: "))?
+                .parse::<u64>()
+                .ok()
+        };
+        let temp = super::super::fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).unwrap();
+        let cache = super::super::fixture_cache(&store, temp.path());
+        let bucket = cache.directory().parent().unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(bucket.join(MARK))
+            .unwrap()
+            .write_all(&[b' '; 32 * 1024])
+            .unwrap();
+        let Some(before) = calls() else { return };
+        let owner = entry(bucket, &cache.boot).unwrap();
+        let reads = calls().unwrap() - before;
+        assert_eq!(owner.checkout, temp.path());
+        assert!(reads < 32, "reading one owner took {reads} calls");
+    }
 
     #[test]
     fn ram_builds_leave_a_fifth_of_the_inodes_free() {
