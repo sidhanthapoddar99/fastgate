@@ -1,6 +1,7 @@
 //! The run owns one sleeping saver. Compilers signal pressure without waiting for a reply.
 //! Stage with no catalogue lock. A writer that returns meanwhile invalidates the copy.
 
+use super::trial::{Outputs, Trial};
 use super::{Identity, Slot, Stage, disk, lock, parent, pin, tree, valid};
 use fastgate_base::fs::flock::FileLock;
 use rustix::fs::AtFlags;
@@ -12,18 +13,29 @@ pub(super) struct Work<'a> {
     pub(super) bucket: &'a Path,
     pub(super) boot: &'a str,
     pub(super) written: &'a AtomicU64,
+    pub(super) spilled: &'a AtomicU64,
+    pub(super) trial: Option<Trial>,
     pub(super) stop: &'a AtomicBool,
     pub(super) stage: Stage,
     pub(super) pack: super::Pack,
 }
 
 impl Work<'_> {
-    pub(super) fn reclaim(&self, mut left: u64, mut extend: impl FnMut() -> u64) -> io::Result<()> {
+    pub(super) fn reclaim(
+        &self,
+        mut need: (u64, u64),
+        mut extend: impl FnMut() -> (u64, u64),
+    ) -> io::Result<()> {
         let jobs = candidates(parent(self.bucket)?, self.boot)?;
-        for batch in order(&jobs) {
-            if left == 0 {
-                left = extend();
-                if left == 0 {
+        let batches = match self.trial {
+            Some(trial) => idle_trees(&jobs, trial.outputs),
+            None => order(&jobs),
+        };
+        for batch in batches {
+            let notes = !batch.units[0].slot.output;
+            if need.0 == 0 || (notes && need.1 == 0) {
+                need = extend();
+                if need.0 == 0 || (notes && need.1 == 0) {
                     break;
                 }
             }
@@ -31,16 +43,29 @@ impl Work<'_> {
                 if self.stop.load(Ordering::Acquire) {
                     return Ok(());
                 }
-                let freed = match batch.action {
-                    Action::Pack => job.pack(self.bucket, self.boot, self.pack),
-                    Action::Save => job
-                        .save(self.boot, self.stage, self.written)
-                        .map(|()| job.slot.bytes),
-                };
-                left = left.saturating_sub(freed.unwrap_or_default());
+                let freed = self.free(job, batch.action).unwrap_or_default();
+                need.0 = need.0.saturating_sub(freed);
+                if notes {
+                    need.1 = need.1.saturating_sub(freed);
+                }
             }
         }
         Ok(())
+    }
+
+    fn free(&self, job: &Job, action: Action) -> io::Result<u64> {
+        if matches!(action, Action::Pack) {
+            return job.pack(self.bucket, self.boot, self.pack);
+        }
+        let before = self.written.load(Ordering::Relaxed);
+        job.save(self.boot, self.stage, self.written)?;
+        if job.slot.output {
+            self.spilled.fetch_add(
+                self.written.load(Ordering::Relaxed).saturating_sub(before),
+                Ordering::Relaxed,
+            );
+        }
+        Ok(job.slot.bytes)
     }
 }
 
@@ -52,6 +77,7 @@ struct Job {
     active: bool,
     used_at: u64,
     age: u64,
+    discard: bool,
 }
 
 fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
@@ -63,7 +89,8 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
         let active = disk::pin(&bucket).is_err();
         let mut ages = std::collections::BTreeMap::new();
         for slot in pool.slots.values().filter(|slot| !slot.output) {
-            let age = ages.entry(slot.package.clone()).or_insert(0u64);
+            let (age, work) = ages.entry(slot.package.clone()).or_insert((0u64, 0u64));
+            *work = work.saturating_add(slot.work_us);
             *age = if slot.pending > 0 {
                 u64::MAX
             } else {
@@ -71,8 +98,8 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
             };
         }
         for (key, slot) in pool.slots {
-            let age = if slot.output {
-                slot.stamp
+            let (age, work) = if slot.output {
+                (slot.stamp, 0)
             } else {
                 ages[&slot.package]
             };
@@ -81,6 +108,7 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
                     bucket: bucket.clone(),
                     payload: entry.payload,
                     key,
+                    discard: pool.trial.is_some_and(|trial| !trial.keep(&slot, work)),
                     slot,
                     active,
                     used_at: entry.used_at,
@@ -130,6 +158,44 @@ fn order(jobs: &[Job]) -> Vec<Batch<'_>> {
     plan
 }
 
+/// A trial only retires idle checkouts. A whole checkout's notes form one
+/// batch. Outputs must be materialized, even when the notes are cheap to lose.
+fn idle_trees(jobs: &[Job], mode: Outputs) -> Vec<Batch<'_>> {
+    let mut notes = Vec::new();
+    let mut outputs = Vec::new();
+    for tree in jobs.chunk_by(|a, b| a.bucket == b.bucket) {
+        if tree[0].active {
+            continue;
+        }
+        let (sessions, artifacts) = tree.split_at(tree.partition_point(|j| !j.slot.output));
+        if !sessions.is_empty() {
+            notes.push(Batch {
+                action: Action::Save,
+                units: sessions,
+            });
+        }
+        for unit in artifacts.chunks(1) {
+            if mode == Outputs::AsNow {
+                notes.push(Batch {
+                    action: Action::Pack,
+                    units: unit,
+                });
+                notes.push(Batch {
+                    action: Action::Save,
+                    units: unit,
+                });
+            } else {
+                outputs.push(Batch {
+                    action: Action::Save,
+                    units: unit,
+                });
+            }
+        }
+    }
+    outputs.extend(notes);
+    outputs
+}
+
 impl Job {
     /// Packing removes the output names. Keep using the compiler's original
     /// target kind even when only an archive remains.
@@ -164,7 +230,9 @@ impl Job {
         if Identity::of(&disk.symlink_metadata()?) != self.slot.identity {
             return Err(rustix::io::Errno::STALE.into());
         }
-        let publish = stage(&ram, disk, written)?;
+        let publish = (!self.discard)
+            .then(|| stage(&ram, disk, written))
+            .transpose()?;
         {
             let _lock = lock(&self.bucket)?;
             let entry = disk::entry(&self.bucket, boot)?;
@@ -177,9 +245,20 @@ impl Job {
                 return Err(rustix::io::Errno::STALE.into());
             }
         }
-        publish()?;
+        if let Some(publish) = publish {
+            publish()?;
+        }
         let _lock = lock(&self.bucket)?;
         let mut entry = disk::entry(&self.bucket, boot)?;
+        let _idle =
+            if !self.slot.output && entry.packages.as_ref().is_some_and(|p| p.trial.is_some()) {
+                if entry.used_at != self.used_at {
+                    return Err(rustix::io::Errno::STALE.into());
+                }
+                Some(disk::pin(&self.bucket)?)
+            } else {
+                None
+            };
         let _pin = FileLock::try_exclusive(pin(&self.bucket, &self.key)?)?;
         let slot = entry
             .packages
@@ -195,6 +274,7 @@ impl Job {
         entry.retained = entry.retained.saturating_sub(slot.bytes);
         entry.idle = entry.idle.map(|n| n.saturating_sub(slot.bytes));
         slot.bytes = 0;
+        slot.work_us = 0;
         disk::save(&self.bucket, &entry)
     }
 
@@ -335,69 +415,4 @@ mod tests {
 }
 
 #[cfg(test)]
-mod pressure {
-    use super::*;
-    use crate::builds::packages::Pool;
-
-    fn job(tree: &str, package: &str, age: u64, bytes: u64, output: bool) -> Job {
-        let identity = Identity { dev: 0, ino: 0 };
-        let slot = Slot {
-            source: tree.into(),
-            identity,
-            stamp: age,
-            estimate: bytes,
-            output,
-            program: false,
-            package: package.into(),
-            bytes,
-            pending: 0,
-        };
-        Job {
-            bucket: tree.into(),
-            payload: identity,
-            key: package.into(),
-            slot,
-            active: tree == "a",
-            used_at: if tree == "a" { 1 } else { 2 },
-            age,
-        }
-    }
-
-    #[test]
-    fn shutdown_prefers_recent_worktrees_notes_then_libraries_even_when_packed() {
-        let mut program = job("b", "test", 12, 10, true);
-        program.slot.program = true;
-        let mut jobs = [
-            program,
-            job("a", "lib", 1, 10, true),
-            job("a", "old", 10, 10, false),
-            job("b", "new", 2, 10, false),
-        ];
-        jobs.sort_by_key(Job::shutdown_order);
-        assert_eq!(jobs.map(|j| j.slot.package), ["new", "old", "lib", "test"]);
-    }
-
-    #[test]
-    fn the_idle_tree_gives_up_whole_packages_then_packs_before_active_notes_leave() {
-        let pool = Pool {
-            budget: 12 << 30,
-            ..Pool::default()
-        };
-        let mut jobs = [
-            job("a", "waiting", 1, 5_810_941_952, false),
-            job("b", "lib", 4, 1_041_174_528, true),
-            job("b", "old", 2, 1_000_000_000, false),
-            job("b", "new", 3, 1_991_900_160, false),
-            job("b", "old", 2, 1_000_000_000, false),
-        ];
-        assert!(jobs.iter().map(|j| j.slot.bytes).sum::<u64>() < pool.budget);
-        jobs.sort_by(|a, b| a.rank().cmp(&b.rank()));
-        let plan = order(&jobs);
-        assert_eq!(plan[0].units.len(), 2);
-        assert_eq!(plan[1].units[0].slot.package, "new");
-        assert!(matches!(plan[2].action, Action::Pack));
-        assert_eq!(plan[2].units[0].slot.bytes, 1_041_174_528);
-        assert!(matches!(plan[3].action, Action::Save));
-        assert_eq!(plan[4].units[0].bucket, Path::new("a"));
-    }
-}
+mod pressure;

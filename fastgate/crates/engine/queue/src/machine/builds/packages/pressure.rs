@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub(in crate::machine::builds) struct Saver {
     pub(super) address: String,
     written: Arc<AtomicU64>,
+    spilled: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
 }
 
@@ -40,6 +41,7 @@ impl Saver {
         queue: &Path,
         stage: Stage,
         pack: super::Pack,
+        trial: Option<super::trial::Trial>,
     ) -> io::Result<Self> {
         let name = format!(
             "fastgate-{}-{}",
@@ -48,10 +50,12 @@ impl Saver {
         );
         let socket = UnixDatagram::bind_addr(&address(&name)?)?;
         let written = Arc::new(AtomicU64::new(0));
+        let spilled = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let saver = Self {
             address: name,
             written: written.clone(),
+            spilled: spilled.clone(),
             stop: stop.clone(),
         };
         let bucket = bucket.to_owned();
@@ -64,6 +68,8 @@ impl Saver {
                     bucket: &bucket,
                     boot: &boot,
                     written: &written,
+                    spilled: &spilled,
+                    trial,
                     stop: &stop,
                     stage,
                     pack,
@@ -71,6 +77,10 @@ impl Saver {
                 listen(&work, &socket, &serial);
             })?;
         Ok(saver)
+    }
+
+    pub(super) fn spilled(&self) -> u64 {
+        self.spilled.load(Ordering::Relaxed)
     }
 
     pub(super) fn bytes(&self) -> u64 {
@@ -185,7 +195,7 @@ fn listen(work: &Work<'_>, socket: &UnixDatagram, serial: &Path) {
         };
         let mut next = || need(work, &mut seen).unwrap_or_default();
         let left = next();
-        if left > 0 {
+        if left.0 > 0 {
             let _ = work.reclaim(left, next);
         }
     }
@@ -193,19 +203,20 @@ fn listen(work: &Work<'_>, socket: &UnixDatagram, serial: &Path) {
 
 /// Recheck after freeing whole packages. Another compiler may have raised
 /// the target while this saver was copying. Its live grant is already in usage.
-fn need(work: &Work<'_>, seen: &mut u64) -> io::Result<u64> {
+fn need(work: &Work<'_>, seen: &mut u64) -> io::Result<(u64, u64)> {
     let _lock = lock(work.bucket)?;
     let (usage, entry) = super::usage(work.bucket, work.boot)?;
     let pool = entry.packages.ok_or(rustix::io::Errno::STALE)?;
     if pool.demand.peak <= *seen || work.stop.load(Ordering::Acquire) {
-        return Ok(0);
+        return Ok((0, 0));
     }
     *seen = pool.demand.peak;
-    Ok(usage
+    let needed = usage
         .used
         .saturating_sub(pool.pending()?)
         .saturating_add(*seen)
-        .saturating_sub(pool.budget))
+        .saturating_sub(pool.budget);
+    Ok((needed, needed.saturating_sub(usage.outputs)))
 }
 
 #[cfg(test)]

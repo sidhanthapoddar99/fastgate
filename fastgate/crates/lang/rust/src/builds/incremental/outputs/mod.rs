@@ -66,8 +66,9 @@ pub(super) fn place(dir: &Path, source: &Path, out: &Path, program: bool) -> io:
     };
     let claim = packages::reserve_output(&ram, parent(unit)?, bytes, program);
     if linked && claim.is_err() {
-        materialize(unit, &ram, Mode::Plain, &AtomicU64::new(0))?()?;
-        packages::released(&ram)?;
+        let written = AtomicU64::new(0);
+        materialize(unit, &ram, Mode::Plain, &written)?()?;
+        packages::released(&ram, written.into_inner())?;
     }
     let pin = claim?;
     if !linked {
@@ -176,9 +177,10 @@ pub(in crate::builds) fn restore(unit: &Path, all: bool) -> io::Result<()> {
     if ram.is_some() && !owned(unit, from) {
         return Err(rustix::io::Errno::STALE.into());
     }
-    materialize(unit, from, Mode::Plain, &AtomicU64::new(0))?()?;
+    let written = AtomicU64::new(0);
+    materialize(unit, from, Mode::Plain, &written)?()?;
     if ram.is_some() {
-        packages::released(from)?;
+        packages::released(from, written.into_inner())?;
     }
     Ok(())
 }

@@ -60,7 +60,7 @@ fn finished_growth_is_measured_before_the_next_claim_and_a_hot_hit_reserves_agai
     let entry = disk::entry(parent(&cache.dir).unwrap(), &cache.boot).unwrap();
     assert_eq!(entry.growth, CONTROL + 12288);
     assert_eq!(entry.retained, 8192);
-    assert!(cache.placement_notes()[0].contains("2048 bytes"));
+    assert!(cache.placement_report().0[0].contains("2048 bytes"));
 }
 
 #[test]
@@ -128,4 +128,37 @@ fn a_finished_save_leaves_nothing_to_arm() {
     assert!(save::dirty(root, &cache.boot).unwrap());
     save::shutdown(root, &cache.boot, unchanged).unwrap();
     assert!(!save::dirty(root, &cache.boot).unwrap());
+}
+
+#[test]
+fn notes_first_protects_unclaimed_notes_and_counts_a_promotion_only_once() {
+    let (temp, cache, dir) = fixture();
+    let bucket = parent(&cache.dir).unwrap();
+    let mut entry = disk::entry(bucket, &cache.boot).unwrap();
+    let pool = entry.packages.as_mut().unwrap();
+    pool.trial = trial::parse(Some("5"), Some("notes-first")).unwrap();
+    pool.initial = 4096;
+    pool.budget = CONTROL + 200_000;
+    pool.claim(
+        Path::new("workspace/lib"),
+        temp.path(),
+        120_000,
+        0,
+        Kind::Notes("app".into()),
+    )
+    .unwrap();
+    disk::save(bucket, &entry).unwrap();
+    let output = dir.join("unit-0");
+    assert!(reserve_output(&output, temp.path(), 10_000, false).is_err());
+    assert!(reserve(&dir.join("lib"), temp.path(), 120_000).is_ok());
+    let first = reserve_output(&output, temp.path(), 4096, false).unwrap();
+    fs::create_dir(&output).unwrap();
+    fs::write(output.join("lib"), [0; 4096]).unwrap();
+    drop(first);
+    let again = reserve_output(&output, temp.path(), 0, false).unwrap();
+    drop(again);
+    usage(bucket, &cache.boot).unwrap();
+    assert_eq!(cache.placement_report().1, 4096);
+    released(&output, 1234).unwrap();
+    assert_eq!(cache.placement_report().2, 1234);
 }

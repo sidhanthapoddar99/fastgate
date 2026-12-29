@@ -236,16 +236,11 @@ fn redirect(
     }
     let (key, program) = unit::key(dir, name, words)?;
     let ram = dir.join(&key);
-    let mut artifact = None;
-    let mut notes = None;
-    if !reader {
-        artifact = own
-            .as_ref()
-            .and_then(|_| outputs::place(dir, src, output, program).ok());
-        notes = seed::folder(dir, src, &key, own.as_ref().map(|own| &own.units))
-            .ok()
-            .map(|(_, pin)| pin);
-    }
+    let (notes, artifact) = if reader {
+        (None, None)
+    } else {
+        reserve(dir, src, &key, own.as_ref(), output, program)?
+    };
     if notes.is_none() && artifact.is_none() && !ram.is_dir() {
         return None;
     }
@@ -256,6 +251,38 @@ fn redirect(
         notes,
         output: artifact,
     })
+}
+
+fn reserve(
+    dir: &Path,
+    src: &Path,
+    key: &str,
+    own: Option<&lane::seeds::Seeds>,
+    output: &Path,
+    program: bool,
+) -> Option<(Option<fs::File>, Option<fs::File>)> {
+    let mut artifact = None;
+
+    use fastgate_queue::builds::packages::trial::Outputs;
+    let mode = own.map_or(Outputs::Never, |s| s.outputs);
+    let place = || outputs::place(dir, src, output, program).ok();
+    if mode == Outputs::AsNow {
+        artifact = place();
+    }
+    let notes = seed::folder(dir, src, key, own.map(|own| &own.units))
+        .ok()
+        .map(|(_, pin)| pin);
+    if mode == Outputs::NotesFirst && notes.is_some() {
+        artifact = place();
+    } else if own.is_some()
+        && mode != Outputs::AsNow
+        && let Some(unit) = output.parent()
+        && unit.is_symlink()
+    {
+        outputs::restore(unit, true).ok()?;
+    }
+
+    Some((notes, artifact))
 }
 
 /// Only the transient service invokes this alternate program name.

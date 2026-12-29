@@ -1,10 +1,12 @@
 //! A compiler borrows space until the last descriptor inherited by rustc closes.
 //! The catalogue lock covers accounting only. No claimant waits for a save.
 
+mod claim;
 mod pressure;
 mod save;
 #[cfg(test)]
 mod tests;
+pub mod trial;
 
 use super::{Cache, Entry, Identity, disk, sum, tree};
 use crate::machine::cgroup;
@@ -30,6 +32,13 @@ pub(super) struct Pool {
     notes: Vec<String>,
     #[serde(default)]
     demand: pressure::Demand,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(any(test, feature = "test-queue")), serde(skip))]
+    trial: Option<trial::Trial>,
+    #[serde(default)]
+    admitted: u64,
+    #[serde(default)]
+    spilled: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -46,6 +55,12 @@ struct Slot {
     package: String,
     bytes: u64,
     pending: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    work_us: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// The language stages a durable copy outside the lock. Its last step is
@@ -59,13 +74,17 @@ impl Cache {
     pub fn packages(&mut self, stage: Stage, pack: Pack) -> io::Result<()> {
         let _lock = lock(parent(&self.dir)?)?;
         let (bucket, mut entry) = self.pinned_claim()?;
-        let saver = Saver::start(bucket, &self.boot, self.store.root(), stage, pack)?;
+        let trial = trial::settings()?;
+        let saver = Saver::start(bucket, &self.boot, self.store.root(), stage, pack, trial)?;
         let pool = entry.packages.get_or_insert_with(Pool::default);
         pool.budget = self.budget;
         pool.grant = self.grant;
         pool.initial = self.retained;
         pool.wake.clone_from(&saver.address);
         pool.notes.clear();
+        pool.trial = trial;
+        pool.admitted = 0;
+        pool.spilled = 0;
         pool.demand = pressure::Demand::default();
         // The checkout pin and lease retirement prove that no earlier writer survives.
         for (key, slot) in &mut pool.slots {
@@ -83,12 +102,20 @@ impl Cache {
         self.saver.as_ref().map_or(0, Saver::bytes)
     }
 
-    pub fn placement_notes(&self) -> Vec<String> {
+    pub fn placement_report(&self) -> (Vec<String>, u64, u64) {
         let bucket = self.dir.parent().expect("cache bucket");
         disk::entry(bucket, &self.boot)
             .ok()
             .and_then(|entry| entry.packages)
-            .map_or_else(Vec::new, |pool| pool.notes)
+            .map(|pool| {
+                (
+                    pool.notes,
+                    pool.admitted,
+                    pool.spilled
+                        .saturating_add(self.saver.as_ref().map_or(0, Saver::spilled)),
+                )
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -145,6 +172,9 @@ pub(super) fn reap(bucket: &Path, entry: &mut Entry) -> io::Result<bool> {
             continue;
         };
         let actual = measured(bucket, key)?;
+        if slot.output && slot.bytes == 0 {
+            pool.admitted = pool.admitted.saturating_add(actual);
+        }
         let reserved = sum(slot.bytes, slot.pending)?;
         if actual > reserved {
             pool.notes.push(format!(
@@ -167,6 +197,8 @@ pub(super) fn reap(bucket: &Path, entry: &mut Entry) -> io::Result<bool> {
 
 #[derive(Default)]
 struct Usage {
+    outputs: u64,
+    headroom: u64,
     used: u64,
     pending: u64,
 }
@@ -179,6 +211,15 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
         let mut entry = disk::entry(&path, boot)?;
         if reap(&path, &mut entry)? {
             disk::save(&path, &entry)?;
+        }
+        if let Some(p) = entry.packages.as_ref().filter(|p| p.notes_first()) {
+            usage.headroom = usage.headroom.saturating_add(p.headroom());
+            for slot in p.slots.values().filter(|s| s.output) {
+                usage.outputs = usage
+                    .outputs
+                    .saturating_add(slot.bytes)
+                    .saturating_add(slot.pending);
+            }
         }
         let retained = entry.idle.unwrap_or(entry.retained);
         usage.used = sum(usage.used, sum(retained, entry.growth)?)?;
@@ -258,11 +299,22 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
         .filter(|s| s.pending > 0 || s.bytes > 0)
         .map_or(last, |s| s.estimate);
     let mut growth = sum(size, size.div_ceil(2))?;
-    if matches!(kind, Kind::Output { .. }) {
+    let output = matches!(kind, Kind::Output { .. });
+    if output {
         growth = sum(growth, last)?;
     }
     let free = disk::free_tmpfs(bucket)?;
-    let allowed = if size == 0 {
+    let allowed = if output
+        && pool.notes_first()
+        && (pool.initial == 0
+            || usage
+                .used
+                .saturating_add(growth)
+                .saturating_add(usage.headroom)
+                > pool.budget)
+    {
+        Err(io::Error::other("space kept for compiler notes"))
+    } else if size == 0 {
         Err(io::Error::other("no measured incremental session"))
     } else if sum(usage.pending, growth)? > free {
         Err(io::Error::other("insufficient free tmpfs space"))
@@ -270,7 +322,7 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
         room(&entry, pool, usage, growth)
     };
     let pool = entry.packages.as_mut().expect("verified pool");
-    if let Err(why) = allowed.and_then(|fits| pool.track(key, growth, fits)) {
+    if let Err(why) = allowed.and_then(|fits| pool.track(key, growth, fits, output)) {
         pool.notes.push(format!(
             "{} on SSD: {why}",
             path.file_name().unwrap_or_default().to_string_lossy()
@@ -285,75 +337,6 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
     entry.growth = sum(entry.growth, growth)?;
     disk::save(bucket, &entry)?;
     Ok(held)
-}
-
-impl Pool {
-    fn pending(&self) -> io::Result<u64> {
-        self.slots
-            .values()
-            .try_fold(0, |n, slot| sum(n, slot.pending))
-    }
-
-    fn track(&mut self, key: &Path, growth: u64, fits: bool) -> io::Result<()> {
-        if !fits || self.demand.active() {
-            // A temporary copy for packing is not another compiler.
-            let reserved = self.pending()?;
-            if let Some(peak) =
-                self.demand
-                    .record(key, reserved, growth, fits, self.grant.min(self.budget))
-            {
-                pressure::wake(&self.wake, peak);
-            }
-        }
-        if fits {
-            Ok(())
-        } else {
-            Err(io::Error::other("ram.budget is full"))
-        }
-    }
-
-    fn claim(
-        &mut self,
-        key: &Path,
-        source: &Path,
-        size: u64,
-        growth: u64,
-        kind: Kind,
-    ) -> io::Result<()> {
-        let output = matches!(kind, Kind::Output { .. });
-        let (package, program) = match kind {
-            Kind::Notes(name) => (name, false),
-            Kind::Output { program } => (
-                source
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                program,
-            ),
-        };
-        let identity = Identity::of(&source.symlink_metadata()?);
-        let slot = self.slots.entry(key.to_owned()).or_insert_with(|| Slot {
-            source: source.to_owned(),
-            identity,
-            bytes: 0,
-            pending: 0,
-            stamp: 0,
-            estimate: size,
-            output,
-            package,
-            program,
-        });
-        if slot.identity != identity || slot.source != source || slot.output != output {
-            return Err(io::Error::other("the disk seed was replaced"));
-        }
-        self.clock = sum(self.clock, 1)?.max(fastgate_base::time::now_ms());
-        slot.stamp = self.clock;
-        slot.program = program;
-        slot.estimate = size;
-        slot.pending = sum(slot.pending, growth)?;
-        Ok(())
-    }
 }
 
 /// Only links recorded for this precise package can take part in lane repair.
@@ -373,7 +356,7 @@ pub fn owned(ram: &Path, source: &Path) -> bool {
 }
 
 /// The lane lock is held and the SSD unit is complete.
-pub fn released(ram: &Path) -> io::Result<()> {
+pub fn released(ram: &Path, written: u64) -> io::Result<()> {
     let payload = parent(parent(ram)?)?;
     let bucket = parent(payload)?;
     let key = ram.strip_prefix(payload).map_err(io::Error::other)?;
@@ -392,6 +375,9 @@ pub fn released(ram: &Path) -> io::Result<()> {
     entry.retained = entry.retained.saturating_sub(slot.bytes);
     entry.idle = entry.idle.map(|n| n.saturating_sub(slot.bytes));
     slot.bytes = 0;
+    if let Some(pool) = &mut entry.packages {
+        pool.spilled = pool.spilled.saturating_add(written);
+    }
     disk::save(bucket, &entry)
 }
 

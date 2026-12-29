@@ -1,0 +1,120 @@
+//! Experiments use a private queue. Only its owner reads the settings.
+//! A compiler receives the same choice even if Cargo filtered its environment.
+
+use super::{Pool, Slot, disk, lock, parent, sum};
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outputs {
+    #[default]
+    AsNow,
+    NotesFirst,
+    Never,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(super) struct Trial {
+    pub(super) outputs: Outputs,
+    minimum_us: Option<u64>,
+}
+
+#[cfg(feature = "test-queue")]
+pub(super) fn settings() -> io::Result<Option<Trial>> {
+    if !crate::Store::uses_private_fixture() {
+        return Ok(None);
+    }
+    let get = |name| std::env::var_os(name).map(|s| s.to_string_lossy().into_owned());
+    let seconds = get("FG_TEST_RAM_SECONDS");
+    let outputs = get("FG_TEST_RAM_OUTPUTS");
+    parse(seconds.as_deref(), outputs.as_deref())
+}
+
+#[cfg(not(feature = "test-queue"))]
+pub(super) fn settings() -> io::Result<Option<Trial>> {
+    Ok(None)
+}
+
+#[cfg(any(test, feature = "test-queue"))]
+pub(super) fn parse(seconds: Option<&str>, outputs: Option<&str>) -> io::Result<Option<Trial>> {
+    if seconds.is_none() && outputs.is_none() {
+        return Ok(None);
+    }
+    let minimum_us = match seconds.unwrap_or("0") {
+        "never" => None,
+        n @ ("0" | "5" | "20" | "60") => Some(n.parse::<u64>().unwrap() * 1_000_000),
+        _ => return Err(io::Error::other("invalid FG_TEST_RAM_SECONDS")),
+    };
+    let outputs = match outputs.unwrap_or("as-now") {
+        "as-now" => Outputs::AsNow,
+        "notes-first" => Outputs::NotesFirst,
+        "never" => Outputs::Never,
+        _ => return Err(io::Error::other("invalid FG_TEST_RAM_OUTPUTS")),
+    };
+    Ok(Some(Trial {
+        outputs,
+        minimum_us,
+    }))
+}
+
+pub fn outputs() -> io::Result<Outputs> {
+    Ok(settings()?.map_or(Outputs::AsNow, |trial| trial.outputs))
+}
+
+impl Trial {
+    pub(super) fn keep(self, unit: &Slot, package_us: u64) -> bool {
+        unit.output || (unit.work_us != 0 && self.minimum_us.is_some_and(|t| package_us >= t))
+    }
+}
+
+impl Pool {
+    pub(super) fn notes_first(&self) -> bool {
+        self.trial.is_some_and(|t| t.outputs == Outputs::NotesFirst)
+    }
+
+    /// Leave room for each measured note generation as well as its old
+    /// copy. An in-flight reservation already covers the new generation.
+    pub(super) fn headroom(&self) -> u64 {
+        self.slots
+            .values()
+            .filter(|s| !s.output)
+            .fold(0u64, |n, s| {
+                n.saturating_add(
+                    s.estimate
+                        .saturating_add(s.estimate.div_ceil(2))
+                        .saturating_sub(s.pending),
+                )
+            })
+    }
+}
+
+/// Count successful compiler time against its unit while the writer still
+/// has the pin. A published disk session supersedes this unit's RAM work.
+pub fn compiled(path: &Path, elapsed: Option<Duration>) -> io::Result<()> {
+    if !cfg!(feature = "test-queue") {
+        return Ok(());
+    }
+    let payload = parent(parent(path)?)?;
+    let bucket = parent(payload)?;
+    let key = path.strip_prefix(payload).map_err(io::Error::other)?;
+    let boot = crate::store::boot_id().map_err(|d| io::Error::other(d.cause))?;
+    let _lock = lock(bucket)?;
+    let mut entry = disk::entry(bucket, boot)?;
+    let Some(pool) = entry.packages.as_mut().filter(|p| p.trial.is_some()) else {
+        return Ok(());
+    };
+    let Some(slot) = pool.slots.get_mut(key) else {
+        return Ok(());
+    };
+    slot.work_us = match elapsed {
+        Some(d) => slot
+            .work_us
+            .saturating_add(u64::try_from(d.as_micros()).unwrap_or(u64::MAX).max(1)),
+        None => 0,
+    };
+    pool.clock = sum(pool.clock, 1)?;
+    slot.stamp = pool.clock;
+    disk::save(bucket, &entry)
+}

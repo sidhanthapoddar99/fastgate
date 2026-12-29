@@ -34,22 +34,31 @@ pub(super) fn stage(ram: &Path, disk: &Path, written: &AtomicU64) -> io::Result<
         if !entry.file_type()?.is_dir() {
             return Err(io::Error::other("unexpected incremental unit"));
         }
-        for session in fs::read_dir(entry.path())? {
-            let session = session?;
-            if !session.file_type()?.is_dir() || !seed::complete(&session.path()) {
-                continue;
-            }
-            let unit = rx::openat2(&base, entry.file_name(), DIRECTORY, Mode::empty(), WITHIN)?;
-            let name = PathBuf::from(session.file_name());
-            if !disk.join(entry.file_name()).join(&name).try_exists()? {
-                let copy = Session::copy(unit.into(), name, &session.path(), written)?;
-                sessions.push(copy);
-            }
+        let Some(name) = latest(&entry.path())? else {
+            continue;
+        };
+        let unit = rx::openat2(&base, entry.file_name(), DIRECTORY, Mode::empty(), WITHIN)?;
+        // A compiler refused RAM can already have published a later session.
+        // Saving its predecessor would only give rustc an older choice.
+        if latest(&disk.join(entry.file_name()))?.is_none_or(|current| current < name) {
+            let source = entry.path().join(&name);
+            sessions.push(Session::copy(unit.into(), name, &source, written)?);
         }
     }
     Ok(Box::new(move || {
         sessions.into_iter().try_for_each(Session::publish)
     }))
+}
+
+fn latest(unit: &Path) -> io::Result<Option<PathBuf>> {
+    let mut newest = None;
+    for part in fs::read_dir(unit)? {
+        let part = part?;
+        if part.file_type()?.is_dir() && seed::complete(&part.path()) {
+            newest = newest.max(Some(PathBuf::from(part.file_name())));
+        }
+    }
+    Ok(newest)
 }
 
 impl Session {
@@ -121,6 +130,22 @@ pub(super) fn lock_name(session: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_newer_disk_session_prevents_copying_the_old_ram_generation() {
+        let ram = tempfile::tempdir_in("/dev/shm").unwrap();
+        let disk = tempfile::tempdir().unwrap();
+        let old = ram.path().join("lib-123/s-a-1-hash");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("output"), b"old").unwrap();
+        fs::write(old.with_file_name("s-a-1.lock"), []).unwrap();
+        fs::create_dir_all(disk.path().join("lib-123/s-b-1-hash")).unwrap();
+        fs::write(disk.path().join("lib-123/s-b-1.lock"), []).unwrap();
+        let bytes = AtomicU64::new(0);
+        stage(ram.path(), disk.path(), &bytes).unwrap()().unwrap();
+        assert_eq!(bytes.load(Ordering::Relaxed), 0);
+        assert!(!disk.path().join("lib-123/s-a-1-hash").exists());
+    }
 
     #[test]
     fn save_only_new_complete_sessions_and_count_the_copy_once() {

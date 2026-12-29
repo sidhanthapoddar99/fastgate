@@ -118,7 +118,9 @@ While RAM holds unsaved work, `fastgate doctor` names the temporary systemd user
 
 ### Check a run
 
-In `fastgate run --json`, a target with `build_placement` set to `ram` can still have individual compilers writing to disk. Read `build_placement_reason` for the lane or the reason the build stayed on disk. A custom command, compiler wrapper or target folder can prevent RAM use. Check `ram_builds.notes` for individual fallbacks and reservation overruns. The run’s `ram_builds.save_bytes` counts bytes the background saver copied to disk.
+In `fastgate run --json`, a target with `build_placement` set to `ram` can still have individual compilers writing to disk. Read `build_placement_reason` for the lane or the reason the build stayed on disk. A custom command, compiler wrapper or target folder can prevent RAM use. Check `ram_builds.notes` for individual fallbacks and reservation overruns. The run’s `ram_builds.save_bytes` counts bytes the background saver copied to disk. It skips compiler files when the disk copy is as new or newer.
+
+Use `ram_builds.output_admitted_bytes` to see the size of libraries and programs newly kept in RAM. Reusing an output adds nothing. `ram_builds.output_spilled_bytes` counts bytes written when outputs move back to disk. A program may be compressed, and an output moved to disk today may have entered RAM on an earlier run. Background copies also appear in `save_bytes`, so do not add the counters together.
 
 ## Run another command in the queue
 

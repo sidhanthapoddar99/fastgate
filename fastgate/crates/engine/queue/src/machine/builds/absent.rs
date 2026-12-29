@@ -47,7 +47,7 @@ impl Cache {
     pub fn saved_bytes(&self) -> u64 {
         match *self {}
     }
-    pub fn placement_notes(&self) -> Vec<String> {
+    pub fn placement_report(&self) -> (Vec<String>, u64, u64) {
         match *self {}
     }
     pub fn directory(&self) -> &std::path::Path {

@@ -12,6 +12,8 @@
           "type": "object",
           "description": "Incremental cache activity when the run claimed a RAM folder.",
           "properties": {
+            "output_admitted_bytes": { "type": "integer", "minimum": 0 },
+            "output_spilled_bytes": { "type": "integer", "minimum": 0 },
             "save_bytes": { "type": "integer", "minimum": 0 },
             "notes": { "type": "array", "items": { "type": "string" } }
           },

@@ -283,3 +283,33 @@ fn a_restart_without_the_ram_disk_rebuilds_the_missing_units() {
     build(&lab, &tree).built_in(1, 1);
     assert!(!linked());
 }
+
+#[test]
+fn private_trial_keeps_outputs_on_disk_and_times_each_rustc() {
+    let Some(lab) = lab() else { return };
+    budget(&lab, 2);
+    let tree = lab.checkout("a", 2);
+    build(&lab, &tree).built_in(1, 0);
+    Lab::give(&tree, 3, 3);
+    let mut cmd = lab.command(&tree, &RUN);
+    let report = Report::of(
+        cmd.env_remove("CI")
+            .env("FG_TEST_COLD_MEMORY_MIB", "2048")
+            .env("FG_TEST_RAM_SECONDS", "20")
+            .env("FG_TEST_RAM_OUTPUTS", "never"),
+    );
+    report.went(0, "ram", "build lane 1");
+    assert_eq!(report.doc["ram_builds"]["output_admitted_bytes"], 0);
+    assert_eq!(report.doc["ram_builds"]["output_spilled_bytes"], 0);
+    let path = ram(&lab, &tree).parent().unwrap().join("owner-v3.json");
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let pool = &record["packages"];
+    assert_eq!(pool["trial"]["minimum_us"], 20_000_000);
+    let units = pool["slots"].as_object().unwrap();
+    assert!(!units.is_empty());
+    assert!(
+        units
+            .values()
+            .all(|s| s["output"] == false && s["work_us"].as_u64() > Some(0))
+    );
+}

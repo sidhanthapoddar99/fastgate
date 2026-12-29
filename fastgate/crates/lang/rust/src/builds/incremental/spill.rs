@@ -48,7 +48,8 @@ impl Spill {
         self.stage.path()
     }
 
-    pub(super) fn finish(self) -> io::Result<()> {
+    pub(super) fn finish(self) -> io::Result<bool> {
+        let mut published = false;
         for entry in fs::read_dir(self.stage.path())? {
             let entry = entry?;
             let unit = self.source.join(entry.file_name());
@@ -69,9 +70,10 @@ impl Spill {
                 let lock = lock_name(&session.path())?;
                 move_new(&entry.path().join(&lock), &unit.join(lock))?;
                 move_new(&session.path(), &unit.join(session.file_name()))?;
+                published = true;
             }
         }
-        Ok(())
+        Ok(published)
     }
 }
 

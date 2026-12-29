@@ -26,6 +26,7 @@ impl Session {
         }
         let mut run = Command::new(compiler);
         run.args(&*words);
+        let started = std::time::Instant::now();
         let status = if self.output.is_some() || self.notes.is_some() {
             retry(&mut run, || {
                 let _ = fastgate_queue::builds::packages::retry(&self.ram);
@@ -42,10 +43,19 @@ impl Session {
         } else {
             fastgate_base::launch::status(&mut run)?
         };
-        if let Some(spill) = spill
-            && let Err(why) = spill.finish()
-        {
-            eprintln!("fastgate: could not keep new notes: {why}");
+        let elapsed = started.elapsed();
+        let published = match spill.map(Spill::finish).transpose() {
+            Ok(result) => result.unwrap_or(false),
+            Err(why) => {
+                eprintln!("fastgate: could not keep new notes: {why}");
+                false
+            }
+        };
+        if status.success() && (self.notes.is_some() || published) {
+            fastgate_queue::builds::packages::trial::compiled(
+                &self.ram,
+                self.notes.is_some().then_some(elapsed),
+            )?;
         }
         Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
     }

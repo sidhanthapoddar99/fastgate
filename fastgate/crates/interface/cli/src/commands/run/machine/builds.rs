@@ -329,8 +329,11 @@ pub(in crate::commands::run) fn settle(cache: &Cache, passed: bool) -> Option<Di
 pub(in crate::commands::run) fn account(mut outcome: Outcome, cache: Option<&Cache>) -> Outcome {
     if let Some(cache) = cache {
         let bytes = cache.saved_bytes();
-        let notes = cache.placement_notes();
-        let value = serde_json::json!({"save_bytes":bytes,"notes":notes});
+        let (notes, admitted, spilled) = cache.placement_report();
+        let value = serde_json::json!({
+            "save_bytes":bytes,"notes":notes,
+            "output_admitted_bytes":admitted,"output_spilled_bytes":spilled
+        });
         if let Some(output) = outcome.supervised_output()
             && let Some(doc) = &mut output.run_document
         {
