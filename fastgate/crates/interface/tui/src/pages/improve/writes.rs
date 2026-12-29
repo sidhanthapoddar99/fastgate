@@ -101,3 +101,37 @@ pub(super) fn programs(cx: &Cx<'_>, row: &fastgate_analyze::RebuildAdvice) -> Su
         goes: Goes::Nowhere,
     }
 }
+
+pub(super) fn miss(cx: &Cx<'_>, row: &fastgate_analyze::MissAdvice) -> Suggestion {
+    let project = &row.project;
+    let target = &row.target;
+    let name = row.first_name.as_deref().unwrap_or(&row.input);
+    Suggestion {
+        key: format!("improve:misses:{project}:{}:{target}:{}:{name}", row.kind, row.input),
+        title: format!("{target}: check why {name} changed on {} misses", row.misses),
+        name: row.message.clone(),
+        project: Some(project.clone()),
+        about: target.clone(),
+        wins: Wins::Unknown(fastgate_analyze::NoTime::Unknown),
+        sure: None,
+        open: true,
+        state: None,
+        aside: false,
+        followed: None,
+        ways: Default::default(),
+        parts: Vec::new(),
+        facts: vec![vec![
+            Fact::new("Code", row.code),
+            Fact::new("Project", cx.facts.names.project(project)),
+            Fact::new("Check", target),
+            Fact::new("Input", &row.input),
+            Fact::new("Check time", fmt::took(row.check_ms)),
+        ]],
+        more: More::command(&row.next, folder_of(cx, project)),
+        goes: Goes::Target {
+            project: project.clone(),
+            kind: row.kind.clone(),
+            target: target.clone(),
+        },
+    }
+}

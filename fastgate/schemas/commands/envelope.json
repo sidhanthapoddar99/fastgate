@@ -411,6 +411,23 @@
         "next": {"type": "array", "items": {"type": "string"}}
       }
     },
+    "miss_advice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "project", "kind", "target", "input", "first_name", "misses", "check_ms", "message", "next"],
+      "properties": {
+        "code": {"const": "FG6925"},
+        "project": {"type": "string"},
+        "kind": {"type": "string"},
+        "target": {"type": "string"},
+        "input": {"enum": ["environment", "tools", "toolchain", "settings"]},
+        "first_name": {"type": ["string", "null"], "description": "The first environment variable named, when recorded."},
+        "misses": {"type": "integer", "minimum": 2},
+        "check_ms": {"type": "integer", "minimum": 1, "description": "Check time, which may overlap other work."},
+        "message": {"type": "string"},
+        "next": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "write_advice": {
       "type": "object",
       "additionalProperties": false,

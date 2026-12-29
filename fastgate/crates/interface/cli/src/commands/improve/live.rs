@@ -57,6 +57,7 @@ fn without_runs() -> Improved {
         read: Read::of(&[]),
         writes: Vec::new(),
         rebuilds: Vec::new(),
+        misses: Vec::new(),
         cost: Cost::default(),
         worth: Worth {
             first: Vec::new(),

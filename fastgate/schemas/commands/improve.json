@@ -33,6 +33,11 @@
           "items": {"$ref": "envelope.json#/$defs/rebuild_advice"},
           "description": "Repeated rebuilds of the same Rust test programs over seven days, largest total executable sizes first."
         },
+        "misses": {
+          "type": "array",
+          "items": {"$ref": "envelope.json#/$defs/miss_advice"},
+          "description": "Repeated misses with a single non-file reason, ordered by measured check time."
+        },
         "tracked": {
           "type": "array",
           "items": {

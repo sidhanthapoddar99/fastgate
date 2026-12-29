@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 /// Each entry with its time and its suggestions under it, and what is left out. `all`: list that
 /// too. `mine` is the version that is installed.
 pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
-    let comparisons = !list.writes.is_empty() || !list.rebuilds.is_empty();
+    let comparisons = !list.writes.is_empty() || !list.rebuilds.is_empty() || !list.misses.is_empty();
     if list.changes.is_empty() && !comparisons {
         return "no suggestions yet: they come from what the runs and gates here measure\n".into();
     }
@@ -27,7 +27,8 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
     }
     let writes = list.writes.iter().map(|r| (r.code, &r.message, &r.next));
     let builds = list.rebuilds.iter().map(|r| (r.code, &r.message, &r.next));
-    for (code, message, next) in writes.chain(builds) {
+    let misses = list.misses.iter().map(|r| (r.code, &r.message, &r.next));
+    for (code, message, next) in writes.chain(builds).chain(misses) {
         let _ = writeln!(body, "{code}  {message}");
         let _ = writeln!(body, "{:UNDER$}see more: {}", "", next.join(" "));
     }

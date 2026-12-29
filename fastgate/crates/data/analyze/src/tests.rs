@@ -7,6 +7,7 @@ mod filters;
 mod findings;
 mod hours;
 mod machine;
+mod misses;
 mod rebuilds;
 mod reuse;
 mod stories;

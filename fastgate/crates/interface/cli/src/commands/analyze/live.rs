@@ -107,6 +107,7 @@ pub(in crate::commands) fn every_finding(
         cost: many.found.cost,
         writes: std::mem::take(&mut findings.writes),
         rebuilds: std::mem::take(&mut findings.rebuilds),
+        misses: std::mem::take(&mut findings.misses),
         worth: worth(findings),
         wins: BTreeMap::new(),
     };

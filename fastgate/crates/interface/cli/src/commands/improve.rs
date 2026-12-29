@@ -159,6 +159,7 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("changes", &list.changes)
         .field("writes", &list.writes)
         .field("rebuilds", &list.rebuilds)
+        .field("misses", &list.misses)
         .field("tracked", &list.rows)
         .field("set", set)
         .diagnostics(loaded.warnings.clone()))

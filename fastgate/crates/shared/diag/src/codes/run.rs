@@ -398,6 +398,14 @@ package can live in a package that does not depend on it.",
     next: Some("fastgate improve"),
 };
 
+pub const INPUT_CHANGES: Code = Code {
+    id: "FG6925",
+    exit: ExitClass::Warning,
+    title: "a check ran again after the same kind of input changed",
+    explain: "The only change the check named on repeated misses was its environment, tools, toolchain or settings. Compare how the check starts in each checkout. Keep inputs that can affect its result. Check time can overlap other work, so it is only a ceiling on the time at stake.",
+    next: Some("fastgate analyze reuse"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -435,4 +443,5 @@ pub const ALL: &[&Code] = &[
     &PROGRAM_REPLACED,
     &RECURRING_WRITES,
     &REBUILT_PROGRAMS,
+    &INPUT_CHANGES,
 ];
