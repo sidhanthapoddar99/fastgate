@@ -1,7 +1,6 @@
 //! The run owns one sleeping saver. Compilers signal pressure without waiting for a reply.
 //! Stage with no catalogue lock. A writer that returns meanwhile invalidates the copy.
 
-use super::trial::{Outputs, Trial};
 use super::{Identity, Slot, Stage, disk, lock, parent, pin, tree, valid};
 use fastgate_base::fs::flock::FileLock;
 use rustix::fs::AtFlags;
@@ -14,10 +13,8 @@ pub(super) struct Work<'a> {
     pub(super) boot: &'a str,
     pub(super) written: &'a AtomicU64,
     pub(super) spilled: &'a AtomicU64,
-    pub(super) trial: Option<Trial>,
     pub(super) stop: &'a AtomicBool,
     pub(super) stage: Stage,
-    pub(super) pack: super::Pack,
 }
 
 impl Work<'_> {
@@ -27,23 +24,19 @@ impl Work<'_> {
         mut extend: impl FnMut() -> (u64, u64),
     ) -> io::Result<()> {
         let jobs = candidates(parent(self.bucket)?, self.boot)?;
-        let batches = match self.trial {
-            Some(trial) => idle_trees(&jobs, trial.outputs),
-            None => order(&jobs),
-        };
-        for batch in batches {
-            let notes = !batch.units[0].slot.output;
+        for batch in idle_trees(&jobs) {
+            let notes = !batch[0].slot.output;
             if need.0 == 0 || (notes && need.1 == 0) {
                 need = extend();
                 if need.0 == 0 || (notes && need.1 == 0) {
                     break;
                 }
             }
-            for job in batch.units {
+            for job in batch {
                 if self.stop.load(Ordering::Acquire) {
                     return Ok(());
                 }
-                let freed = self.free(job, batch.action).unwrap_or_default();
+                let freed = self.free(job).unwrap_or_default();
                 need.0 = need.0.saturating_sub(freed);
                 if notes {
                     need.1 = need.1.saturating_sub(freed);
@@ -53,10 +46,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn free(&self, job: &Job, action: Action) -> io::Result<u64> {
-        if matches!(action, Action::Pack) {
-            return job.pack(self.bucket, self.boot, self.pack);
-        }
+    fn free(&self, job: &Job) -> io::Result<u64> {
         let before = self.written.load(Ordering::Relaxed);
         job.save(self.boot, self.stage, self.written)?;
         if job.slot.output {
@@ -102,7 +92,7 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
                     bucket: bucket.clone(),
                     payload: entry.payload,
                     key,
-                    discard: pool.trial.is_some_and(|trial| !trial.keep(&slot, work)),
+                    discard: !pool.policy.keep(&slot, work),
                     slot,
                     active,
                     used_at: entry.used_at,
@@ -115,46 +105,9 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
     Ok(jobs)
 }
 
-#[derive(Clone, Copy)]
-enum Action {
-    Save,
-    Pack,
-}
-
-struct Batch<'a> {
-    action: Action,
-    units: &'a [Job],
-}
-
-/// Exhaust idle worktrees before touching a live one's finished packages.
-/// All notes of one package leave together, even across several targets.
-fn order(jobs: &[Job]) -> Vec<Batch<'_>> {
-    let mut plan = Vec::new();
-    for tree in jobs.chunk_by(|a, b| a.bucket == b.bucket) {
-        let (notes, outputs) = tree.split_at(tree.partition_point(|job| !job.slot.output));
-        for units in notes.chunk_by(|a, b| a.slot.package == b.slot.package) {
-            plan.push(Batch {
-                action: Action::Save,
-                units,
-            });
-        }
-        if !tree[0].active {
-            for action in [Action::Pack, Action::Save] {
-                for unit in outputs.chunks(1) {
-                    plan.push(Batch {
-                        action,
-                        units: unit,
-                    });
-                }
-            }
-        }
-    }
-    plan
-}
-
-/// A trial only retires idle checkouts. A whole checkout's notes form one
-/// batch. Outputs must be materialized, even when the notes are cheap to lose.
-fn idle_trees(jobs: &[Job], mode: Outputs) -> Vec<Batch<'_>> {
+/// Spill idle outputs first, one unit at a time. If that is not enough,
+/// take all notes from the least recently used idle checkout together.
+fn idle_trees(jobs: &[Job]) -> Vec<&[Job]> {
     let mut notes = Vec::new();
     let mut outputs = Vec::new();
     for tree in jobs.chunk_by(|a, b| a.bucket == b.bucket) {
@@ -163,36 +116,15 @@ fn idle_trees(jobs: &[Job], mode: Outputs) -> Vec<Batch<'_>> {
         }
         let (sessions, artifacts) = tree.split_at(tree.partition_point(|j| !j.slot.output));
         if !sessions.is_empty() {
-            notes.push(Batch {
-                action: Action::Save,
-                units: sessions,
-            });
+            notes.push(sessions);
         }
-        for unit in artifacts.chunks(1) {
-            if mode == Outputs::AsNow {
-                notes.push(Batch {
-                    action: Action::Pack,
-                    units: unit,
-                });
-                notes.push(Batch {
-                    action: Action::Save,
-                    units: unit,
-                });
-            } else {
-                outputs.push(Batch {
-                    action: Action::Save,
-                    units: unit,
-                });
-            }
-        }
+        outputs.extend(artifacts.chunks(1));
     }
     outputs.extend(notes);
     outputs
 }
 
 impl Job {
-    /// Packing removes the output names. Keep using the compiler's original
-    /// target kind even when only an archive remains.
     fn shutdown_order(&self) -> (bool, bool, std::cmp::Reverse<(u64, u64)>) {
         (
             self.slot.output,
@@ -244,15 +176,14 @@ impl Job {
         }
         let _lock = lock(&self.bucket)?;
         let mut entry = disk::entry(&self.bucket, boot)?;
-        let _idle =
-            if !self.slot.output && entry.packages.as_ref().is_some_and(|p| p.trial.is_some()) {
-                if entry.used_at != self.used_at {
-                    return Err(rustix::io::Errno::STALE.into());
-                }
-                Some(disk::pin(&self.bucket)?)
-            } else {
-                None
-            };
+        let _idle = if self.slot.output {
+            None
+        } else {
+            if entry.used_at != self.used_at {
+                return Err(rustix::io::Errno::STALE.into());
+            }
+            Some(disk::pin(&self.bucket)?)
+        };
         let _pin = FileLock::try_exclusive(pin(&self.bucket, &self.key)?)?;
         let slot = entry
             .packages
@@ -270,44 +201,6 @@ impl Job {
         slot.bytes = 0;
         slot.work_us = 0;
         disk::save(&self.bucket, &entry)
-    }
-
-    fn pack(&self, caller: &Path, boot: &str, pack: super::Pack) -> io::Result<u64> {
-        let _owner = disk::pin(&self.bucket)?;
-        let ram = self.bucket.join(disk::PAYLOAD).join(&self.key);
-        let extra = self.slot.bytes;
-        {
-            let _lock = lock(caller)?;
-            let (usage, mut entry) = super::usage(caller, boot)?;
-            let pool = entry.packages.as_ref().ok_or(rustix::io::Errno::INVAL)?;
-            if usage.pending.saturating_add(extra) > disk::free(caller)? {
-                return Ok(0);
-            }
-            if !super::room(&entry, pool, &usage, extra)? {
-                return Ok(0);
-            }
-            entry.growth = super::sum(entry.growth, extra)?;
-            disk::save(caller, &entry)?;
-        }
-        let packed = pack(&ram, &self.slot.source);
-        let _lock = lock(caller)?;
-        let mut entry = disk::entry(caller, boot)?;
-        entry.growth = entry.growth.saturating_sub(extra);
-        disk::save(caller, &entry)?;
-        packed?;
-        let bytes = super::measured(&self.bucket, &self.key)?;
-        let mut entry = disk::entry(&self.bucket, boot)?;
-        let slot = entry
-            .packages
-            .as_mut()
-            .and_then(|p| p.slots.get_mut(&self.key))
-            .ok_or(rustix::io::Errno::STALE)?;
-        let freed = slot.bytes.saturating_sub(bytes);
-        slot.bytes = bytes;
-        entry.retained = entry.retained.saturating_sub(freed);
-        entry.idle = entry.idle.map(|size| size.saturating_sub(freed));
-        disk::save(&self.bucket, &entry)?;
-        Ok(freed)
     }
 
     fn remove(&self) -> io::Result<()> {
@@ -376,7 +269,7 @@ pub(super) fn dirty(root: &Path, boot: &str) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builds::packages::{Publish, reserve, tests::fixture, usage};
+    use crate::builds::packages::{Publish, policy, reserve, tests::fixture, usage};
     use std::fs;
 
     #[test]
@@ -388,12 +281,17 @@ mod tests {
             let pin = reserve(&path, temp.path(), 4096).unwrap();
             fs::create_dir(&path).unwrap();
             fs::write(path.join("work"), b"old").unwrap();
+            let work = std::time::Duration::from_micros(policy::SAVE_AFTER_US);
+            policy::compiled(&path, Some(work)).unwrap();
             // A child started by a parallel test can inherit this compiler
             // descriptor. End the simulated compiler's lock explicitly.
             pin.unlock().unwrap();
         }
         usage(bucket, &cache.boot).unwrap();
-        let jobs = candidates(parent(bucket).unwrap(), &cache.boot).unwrap();
+        let boot = cache.boot.clone();
+        let root = parent(bucket).unwrap().to_owned();
+        drop(cache);
+        let jobs = candidates(&root, &boot).unwrap();
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].key, Path::new("workspace/a"));
         fn edit(ram: &Path, source: &Path, _: &AtomicU64) -> io::Result<Publish> {
@@ -402,17 +300,17 @@ mod tests {
             Ok(Box::new(|| panic!("a late save published")))
         }
         let written = AtomicU64::new(0);
-        let error = jobs[0].save(&cache.boot, edit, &written).unwrap_err();
+        let error = jobs[0].save(&boot, edit, &written).unwrap_err();
         assert_eq!(
             error.raw_os_error(),
             Some(rustix::io::Errno::STALE.raw_os_error())
         );
         assert_eq!(fs::read(dir.join("a/work")).unwrap(), b"new");
         jobs[1]
-            .save(&cache.boot, |_, _, _| Ok(Box::new(|| Ok(()))), &written)
+            .save(&boot, |_, _, _| Ok(Box::new(|| Ok(()))), &written)
             .unwrap();
         assert!(!dir.join("b").exists());
-        assert!(cache.directory().is_dir());
+        assert!(dir.is_dir());
     }
 }
 

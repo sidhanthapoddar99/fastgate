@@ -1,5 +1,7 @@
 use super::*;
-use crate::builds::packages::{self, CONTROL, Cache, Kind, journal, parent, tests::fixture, trial};
+use crate::builds::packages::{
+    self, CONTROL, Cache, Kind, journal, parent, policy, tests::fixture,
+};
 use crate::builds::{fixture_cache, inventory};
 use fastgate_base::test_wait::HUNG;
 use std::fs::{self, File};
@@ -19,10 +21,10 @@ struct Pair {
 
 impl Pair {
     fn new() -> Self {
-        Self::with_threshold("5")
+        Self::with_threshold(None)
     }
 
-    fn with_threshold(threshold: &str) -> Self {
+    fn with_threshold(threshold: Option<&str>) -> Self {
         let (root, mut current, dir) = fixture();
         // No slower fallback may hide a refusal in these tests.
         drop(current.saver.take());
@@ -31,7 +33,7 @@ impl Pair {
         let mut entry = disk::entry(bucket, &current.boot).unwrap();
         let pool = entry.packages.as_mut().unwrap();
         pool.budget = CONTROL + OLD;
-        pool.trial = trial::parse(Some(threshold), Some("notes-first")).unwrap();
+        pool.policy = policy::parse(threshold, None).unwrap();
         disk::save(bucket, &entry).unwrap();
         Self {
             root,
@@ -71,7 +73,7 @@ impl Pair {
     }
 }
 
-fn idle(cache: &Cache, root: &Path, threshold: &str) -> PathBuf {
+fn idle(cache: &Cache, root: &Path, threshold: Option<&str>) -> PathBuf {
     let checkout = root.join("old");
     fs::create_dir(&checkout).unwrap();
     let b = fixture_cache(&cache.store, &checkout);
@@ -81,7 +83,7 @@ fn idle(cache: &Cache, root: &Path, threshold: &str) -> PathBuf {
     fs::write(b.dir.join(key).join("object"), vec![1; OLD as usize]).unwrap();
     let mut entry = disk::entry(bucket, &cache.boot).unwrap();
     let mut pool = Pool {
-        trial: trial::parse(Some(threshold), Some("notes-first")).unwrap(),
+        policy: policy::parse(threshold, None).unwrap(),
         ..Pool::default()
     };
     pool.claim(key, root, OLD, 0, Kind::Notes("app".into()))
@@ -119,7 +121,7 @@ fn first_claim_uses_the_slot_before_any_files_are_unlinked() {
 
 #[test]
 fn three_simultaneous_claims_share_one_detachment() {
-    let pair = Pair::with_threshold("never");
+    let pair = Pair::with_threshold(Some("never"));
     let start = Barrier::new(3);
     let (entered, waiting) = mpsc::channel();
     let held = std::thread::scope(|scope| {
@@ -175,7 +177,7 @@ fn a_crash_after_detach_never_exposes_the_retired_generation() {
 fn a_tree_with_valuable_notes_or_an_output_needs_the_saver() {
     let pair = Pair::new();
     let mut entry = disk::entry(&pair.old, &pair.current.boot).unwrap();
-    for (output, work_us) in [(false, 5_000_000), (true, 0)] {
+    for (output, work_us) in [(false, policy::SAVE_AFTER_US), (true, 0)] {
         let slot = entry
             .packages
             .as_mut()

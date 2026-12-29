@@ -145,7 +145,7 @@ impl Cache {
 
     /// The cache's writers have ended. Keep the owner proof until the enclosing lease retires, and
     /// record the folder's size and the combined build-and-test high-water mark of a run that
-    /// `passed`. Package caches retain their only current copy until a save succeeds.
+    /// `passed`. A cached output stays in RAM until its disk copy is ready.
     pub fn complete(&self, passed: bool) -> io::Result<()> {
         let deadline = MonotonicDeadline::after(SETTLE);
         let result = bounded_io::within_cutoff(deadline, || self.measure(passed));

@@ -44,7 +44,7 @@ impl Session {
             fastgate_base::launch::status(&mut run)?
         };
         let elapsed = started.elapsed();
-        let published = match spill.map(Spill::finish).transpose() {
+        let published = match spill.as_ref().map(Spill::finish).transpose() {
             Ok(result) => result.unwrap_or(false),
             Err(why) => {
                 eprintln!("fastgate: could not keep new notes: {why}");
@@ -52,7 +52,7 @@ impl Session {
             }
         };
         if status.success() && (self.notes.is_some() || published) {
-            fastgate_queue::builds::packages::trial::compiled(
+            fastgate_queue::builds::packages::policy::compiled(
                 &self.ram,
                 self.notes.is_some().then_some(elapsed),
             )?;

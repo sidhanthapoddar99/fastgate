@@ -22,7 +22,6 @@ impl Usage {
         output: bool,
     ) -> io::Result<Option<Vec<disk::Removal>>> {
         if output
-            && pool.notes_first()
             && (pool.initial == 0
                 || self
                     .used
@@ -39,7 +38,7 @@ impl Usage {
             return Ok(Some(Vec::new()));
         }
         let need = sum(self.live(), growth)?.saturating_sub(pool.budget);
-        if output || pool.trial.is_none() || need <= self.outputs {
+        if output || need <= self.outputs {
             return Ok(None);
         }
         let Some((bytes, jobs)) = self.prepare(need) else {
@@ -86,9 +85,6 @@ impl Usage {
 
 impl Pool {
     fn discardable(&self) -> bool {
-        let Some(trial) = self.trial else {
-            return false;
-        };
         if self
             .slots
             .values()
@@ -100,7 +96,7 @@ impl Pool {
         self.slots
             .values()
             .filter(|s| s.bytes != 0)
-            .all(|s| !trial.keep(s, activity[&s.package].1))
+            .all(|s| !self.policy.keep(s, activity[&s.package].1))
     }
 
     /// The checkout pin excludes a new writer but a compiler writing to

@@ -16,7 +16,6 @@ pub(super) const PACKED: &str = ".fastgate-packed";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Plain,
-    Pack,
     Spill,
 }
 
@@ -88,14 +87,14 @@ pub(super) fn copy(from: &Path, to: &Path, mode: Mode, written: &AtomicU64) -> i
             let entry = entry?;
             let path = entry.path();
             if path == from.join(PACKED) {
-                unpack(&path, to, mode, written)?;
+                unpack(&path, to, written)?;
             } else if entry.file_type()?.is_dir() {
                 let below = path.strip_prefix(from).map_err(io::Error::other)?;
                 fs::create_dir_all(to.join(below))?;
                 pending.push(path);
             } else {
                 let item = Item::at(from, &path)?;
-                if pack_it(mode, &item) {
+                if mode == Mode::Spill && item.program() {
                     pack.push((item, path));
                 } else {
                     item.copy(to, File::open(path)?, written)?;
@@ -113,10 +112,6 @@ pub(super) fn copy(from: &Path, to: &Path, mode: Mode, written: &AtomicU64) -> i
         }
     }
     File::open(to)?.sync_all()
-}
-
-fn pack_it(mode: Mode, item: &Item) -> bool {
-    mode == Mode::Pack && item.path.starts_with("out") || mode == Mode::Spill && item.program()
 }
 
 fn archive(to: &Path, files: &[(Item, PathBuf)], written: &AtomicU64) -> io::Result<()> {
@@ -138,32 +133,15 @@ fn archive(to: &Path, files: &[(Item, PathBuf)], written: &AtomicU64) -> io::Res
     file.sync_all()
 }
 
-fn unpack(path: &Path, to: &Path, mode: Mode, written: &AtomicU64) -> io::Result<()> {
+fn unpack(path: &Path, to: &Path, written: &AtomicU64) -> io::Result<()> {
     let mut archive = ZipArchive::new(File::open(path)?).map_err(io::Error::other)?;
-    let mut program = None;
     for i in 0..archive.len() {
         let mut input = archive.by_index(i).map_err(io::Error::other)?;
         let item: Item = serde_json::from_str(&input.name().map_err(io::Error::other)?)?;
         if !item.path.starts_with("out") || item.size != input.size() {
             return Err(io::Error::other("invalid packed output"));
         }
-        if pack_it(mode, &item) {
-            if program.is_none() {
-                program = Some(ZipWriter::new(File::create_new(to.join(PACKED))?));
-            }
-            program
-                .as_mut()
-                .expect("open archive")
-                .raw_copy_file(input)
-                .map_err(io::Error::other)?;
-        } else {
-            item.copy(to, &mut input, written)?;
-        }
-    }
-    if let Some(program) = program {
-        let file = program.finish().map_err(io::Error::other)?;
-        written.fetch_add(file.metadata()?.len(), Ordering::Relaxed);
-        file.sync_all()?;
+        item.copy(to, &mut input, written)?;
     }
     Ok(())
 }
@@ -174,7 +152,7 @@ mod tests {
 
     #[test]
     fn packed_units_keep_the_program_mode_time_and_matching_record() {
-        let [original, packed, disk, plain] = std::array::from_fn(|_| tempfile::tempdir().unwrap());
+        let [original, disk, plain] = std::array::from_fn(|_| tempfile::tempdir().unwrap());
         let program = original.path().join("out/program");
         fs::create_dir(original.path().join("out")).unwrap();
         fs::write(&program, vec![7; 32768]).unwrap();
@@ -182,10 +160,8 @@ mod tests {
         fs::write(original.path().join("out/lib.rlib"), vec![1; 65536]).unwrap();
         fs::write(original.path().join("record"), "matched").unwrap();
         let written = AtomicU64::new(0);
-        copy(original.path(), packed.path(), Mode::Pack, &written).unwrap();
-        assert!(packed.path().join(PACKED).is_file());
-        assert!(!packed.path().join("out/program").exists());
-        copy(packed.path(), disk.path(), Mode::Spill, &written).unwrap();
+        copy(original.path(), disk.path(), Mode::Spill, &written).unwrap();
+        assert!(disk.path().join(PACKED).is_file());
         assert!(disk.path().join("out/lib.rlib").is_file());
         assert!(!disk.path().join("out/program").exists());
         copy(disk.path(), plain.path(), Mode::Plain, &written).unwrap();

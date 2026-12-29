@@ -7,9 +7,8 @@ const PAGE: u64 = 4096;
 const BUDGET: u64 = (12 << 30) / PAGE;
 const IDLE: u64 = 5_866_565_632 / PAGE;
 const ACTIVE: u64 = 5_983_281_152 / PAGE;
-const SAVED: u64 = 1_633_071_104 / PAGE;
 
-fn idle(cache: &Cache, source: &Path) {
+fn idle(cache: &Cache, source: &Path) -> u64 {
     let other = source.join("idle");
     fs::create_dir(&other).unwrap();
     let b = crate::builds::claim(&cache.store, BUDGET, BUDGET / 2, &other, None).unwrap();
@@ -19,7 +18,7 @@ fn idle(cache: &Cache, source: &Path) {
     entry.growth = 0;
     entry.idle = Some(IDLE);
     let mut pool = Pool::default();
-    // Group the earlier packages, leaving one more than the edit needs.
+    // The last package leaves with the tree, even if the others suffice.
     let groups = [
         527_572_992,
         629_436_416,
@@ -32,10 +31,13 @@ fn idle(cache: &Cache, source: &Path) {
         fs::create_dir_all(b.dir.join(&key)).unwrap();
         pool.claim(&key, source, bytes / PAGE, 0, Kind::Notes(format!("p{i}")))
             .unwrap();
-        pool.slots.get_mut(&key).unwrap().bytes = bytes / PAGE;
+        let slot = pool.slots.get_mut(&key).unwrap();
+        slot.bytes = bytes / PAGE;
+        slot.work_us = packages::policy::SAVE_AFTER_US;
     }
     entry.packages = Some(pool);
     disk::save(bucket, &entry).unwrap();
+    groups.into_iter().map(|n| n / PAGE).sum()
 }
 
 fn start(cache: &Cache) {
@@ -106,7 +108,7 @@ fn copy(ram: &Path, source: &Path, _: &AtomicU64) -> io::Result<packages::Publis
 fn one_pass_takes_the_second_edit_from_two_units_in_ram_to_all_five() {
     let (temp, cache, dir) = super::super::tests::with_stage(copy);
     let source = temp.path();
-    idle(&cache, source);
+    let saved = idle(&cache, source);
     let bucket = parent(&cache.dir).unwrap();
     let queue = cache.store.root();
     let started = UnixDatagram::bind(source.join("started")).unwrap();
@@ -123,7 +125,7 @@ fn one_pass_takes_the_second_edit_from_two_units_in_ram_to_all_five() {
     let _finished = FileLock::exclusive(serial).unwrap();
     assert_eq!(count, 2);
     let (usage, _) = packages::usage(bucket, &cache.boot).unwrap();
-    assert_eq!(usage.used, ACTIVE + IDLE - SAVED);
+    assert_eq!(usage.used, ACTIVE + IDLE - saved);
     start(&cache);
     assert_eq!(edit(source, &dir, || panic!("second refusal")), 5);
 }

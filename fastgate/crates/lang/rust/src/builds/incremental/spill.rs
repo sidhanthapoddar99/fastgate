@@ -48,7 +48,8 @@ impl Spill {
         self.stage.path()
     }
 
-    pub(super) fn finish(self) -> io::Result<bool> {
+    // The caller keeps the reader pin through the catalogue update.
+    pub(super) fn finish(&self) -> io::Result<bool> {
         let mut published = false;
         for entry in fs::read_dir(self.stage.path())? {
             let entry = entry?;

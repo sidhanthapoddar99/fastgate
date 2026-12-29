@@ -7,7 +7,7 @@ impl Pool {
     pub(super) fn pending(&self) -> io::Result<u64> {
         self.slots
             .values()
-            .filter(|slot| !self.notes_first() || !slot.output)
+            .filter(|slot| !slot.output)
             .try_fold(0, |n, slot| sum(n, slot.pending))
     }
 
@@ -18,8 +18,7 @@ impl Pool {
         fits: bool,
         output: bool,
     ) -> io::Result<()> {
-        if !(output && self.notes_first()) && (!fits || self.demand.active()) {
-            // A temporary copy for packing is not another compiler.
+        if !output && (!fits || self.demand.active()) {
             let reserved = self.pending()?;
             if let Some(peak) =
                 self.demand

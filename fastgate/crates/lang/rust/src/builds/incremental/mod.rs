@@ -60,7 +60,7 @@ impl Seeds {
     pub fn start(self, mut cache: Cache) -> Result<Cache, String> {
         let result = self
             .record(cache.directory())
-            .and_then(|()| cache.packages(save::stage, outputs::pack));
+            .and_then(|()| cache.packages(save::stage));
         if let Err(reason) = result {
             cache.decline().map_err(|e| e.to_string())?;
             return Err(reason.to_string());
@@ -261,27 +261,21 @@ fn reserve(
     output: &Path,
     program: bool,
 ) -> Option<(Option<fs::File>, Option<fs::File>)> {
-    let mut artifact = None;
-
-    use fastgate_queue::builds::packages::trial::Outputs;
-    let mode = own.map_or(Outputs::Never, |s| s.outputs);
-    let place = || outputs::place(dir, src, output, program).ok();
-    if mode == Outputs::AsNow {
-        artifact = place();
-    }
+    use fastgate_queue::builds::packages::policy::Outputs;
     let notes = seed::folder(dir, src, key, own.map(|own| &own.units))
         .ok()
         .map(|(_, pin)| pin);
-    if mode == Outputs::NotesFirst && notes.is_some() {
-        artifact = place();
-    } else if own.is_some()
-        && mode != Outputs::AsNow
-        && let Some(unit) = output.parent()
-        && unit.is_symlink()
-    {
-        outputs::restore(unit, true).ok()?;
-    }
-
+    let artifact = if notes.is_some() && own.is_some_and(|s| s.outputs == Outputs::NotesFirst) {
+        outputs::place(dir, src, output, program).ok()
+    } else {
+        if own.is_some()
+            && let Some(unit) = output.parent()
+            && unit.is_symlink()
+        {
+            outputs::restore(unit, true).ok()?;
+        }
+        None
+    };
     Some((notes, artifact))
 }
 

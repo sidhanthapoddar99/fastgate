@@ -21,7 +21,10 @@ fn budget(lab: &Lab, gib: u32) {
 /// Runs the tests as most people's shells do, whose new folders others may read. Cargo keeps no
 /// incremental files where `CI` is set.
 fn build(lab: &Lab, tree: &Path) -> Report {
-    let run = lab.command(tree, &RUN);
+    build_with(lab.command(tree, &RUN), tree)
+}
+
+fn build_with(run: Command, tree: &Path) -> Report {
     let mut shell = Command::new("sh");
     shell.args(["-c", "umask 022; exec \"$0\" \"$@\""]);
     shell.arg(run.get_program()).args(run.get_args());
@@ -204,7 +207,10 @@ fn pressure_saves_the_current_session_before_a_worktree_returns() {
     build(&lab, &a).built_in(1, 0);
     build(&lab, &b).built_in(1, 0);
     Lab::give(&a, 6, 6);
-    build(&lab, &a).went(0, "ram", "build lane 1");
+    // This tiny package needs a lower threshold to exercise a real save.
+    let mut cmd = lab.command(&a, &RUN);
+    cmd.env("FG_TEST_RAM_SECONDS", "0");
+    build_with(cmd, &a).went(0, "ram", "build lane 1");
     let root = ram(&lab, &a);
     let newest = sessions(&root)
         .into_iter()
@@ -234,13 +240,21 @@ fn pressure_saves_the_current_session_before_a_worktree_returns() {
     build(&lab, &a).went(1, "ram", "build lane 1");
 }
 
+fn measure_notes(lab: &Lab, tree: &Path) {
+    build(lab, tree).built_in(1, 0);
+    Lab::give(tree, 3, 3);
+    let first = build(lab, tree);
+    first.went(0, "ram", "build lane 1");
+    assert_eq!(first.doc["ram_builds"]["output_admitted_bytes"], 0);
+}
+
 #[test]
 fn a_unit_link_survives_handoff_and_a_red_test_stays_red() {
     let Some(lab) = lab() else { return };
     budget(&lab, 2);
     let a = lab.checkout("a", 2);
     let b = lab.checkout("b", 3);
-    build(&lab, &a).built_in(1, 0);
+    measure_notes(&lab, &a);
     Lab::give(&a, 4, 5);
     let report = build(&lab, &a);
     report.went(1, "ram", "build lane 1");
@@ -265,7 +279,7 @@ fn a_restart_without_the_ram_disk_rebuilds_the_missing_units() {
     let Some(lab) = lab() else { return };
     budget(&lab, 2);
     let tree = lab.checkout("a", 2);
-    build(&lab, &tree).built_in(1, 0);
+    measure_notes(&lab, &tree);
     Lab::give(&tree, 4, 4);
     build(&lab, &tree).went(0, "ram", "build lane 1");
     let package = disk(&lab).parent().unwrap().join("build/app");
@@ -289,15 +303,12 @@ fn private_trial_keeps_outputs_on_disk_and_times_each_rustc() {
     let Some(lab) = lab() else { return };
     budget(&lab, 2);
     let tree = lab.checkout("a", 2);
-    build(&lab, &tree).built_in(1, 0);
-    Lab::give(&tree, 3, 3);
+    measure_notes(&lab, &tree);
+    Lab::give(&tree, 4, 4);
     let mut cmd = lab.command(&tree, &RUN);
-    let report = Report::of(
-        cmd.env_remove("CI")
-            .env("FG_TEST_COLD_MEMORY_MIB", "2048")
-            .env("FG_TEST_RAM_SECONDS", "20")
-            .env("FG_TEST_RAM_OUTPUTS", "never"),
-    );
+    cmd.env("FG_TEST_RAM_SECONDS", "20")
+        .env("FG_TEST_RAM_OUTPUTS", "never");
+    let report = build_with(cmd, &tree);
     report.went(0, "ram", "build lane 1");
     assert_eq!(report.doc["ram_builds"]["output_admitted_bytes"], 0);
     assert_eq!(report.doc["ram_builds"]["output_spilled_bytes"], 0);

@@ -139,26 +139,6 @@ pub(super) fn save(ram: &Path, package: &Path, written: &AtomicU64) -> io::Resul
     }))
 }
 
-pub(super) fn pack(ram: &Path, package: &Path) -> io::Result<()> {
-    let unit = index(ram, package)?;
-    let lane = package.ancestors().nth(4).ok_or(rustix::io::Errno::INVAL)?;
-    let (held, id) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
-    if fs::read_link(&unit)? != ram || !directory(ram, true) || ram.join(PACKED).exists() {
-        return Err(rustix::io::Errno::STALE.into());
-    }
-    drop(held);
-    let stage = temporary(parent(ram)?)?;
-    files::copy(ram, stage.path(), Mode::Pack, &AtomicU64::new(0))?;
-    if size::allocated(stage.path())? >= size::allocated(ram)? {
-        return Err(io::Error::other("packing would not save space"));
-    }
-    let (_held, now) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
-    if id != now || fs::read_link(&unit)? != ram {
-        return Err(rustix::io::Errno::STALE.into());
-    }
-    exchange(stage.path(), ram)
-}
-
 /// Before handing the lane to Cargo, restore packed units as ordinary units.
 pub(in crate::builds) fn restore(unit: &Path, all: bool) -> io::Result<()> {
     let ram = fs::read_link(unit).ok();

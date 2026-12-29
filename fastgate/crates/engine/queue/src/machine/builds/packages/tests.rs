@@ -14,7 +14,7 @@ pub(super) fn with_stage(stage: Stage) -> (tempfile::TempDir, Cache, PathBuf) {
     let temp = fixture_tmpfs();
     let store = Store::at(&temp.path().join("queue")).unwrap();
     let mut cache = fixture_cache(&store, temp.path());
-    cache.packages(stage, |_, _| Ok(())).unwrap();
+    cache.packages(stage).unwrap();
     let bucket = parent(&cache.dir).unwrap();
     let mut entry = disk::entry(bucket, &cache.boot).unwrap();
     entry.growth = CONTROL;
@@ -114,7 +114,7 @@ fn each_compiler_reserves_only_its_unit_with_the_old_generation_already_counted(
 }
 
 #[test]
-fn a_finished_save_leaves_nothing_to_arm() {
+fn shutdown_discards_cheap_notes_and_leaves_nothing_to_arm() {
     let (temp, cache, dir) = fixture();
     let bucket = parent(&cache.dir).unwrap();
     let root = parent(bucket).unwrap();
@@ -123,11 +123,15 @@ fn a_finished_save_leaves_nothing_to_arm() {
     let pin = reserve(&unit, temp.path(), 4096).unwrap();
     fs::create_dir(&unit).unwrap();
     fs::write(unit.join("part"), b"new").unwrap();
-    drop(pin);
+    policy::compiled(&unit, Some(std::time::Duration::from_secs(1))).unwrap();
+    pin.unlock().unwrap();
     usage(bucket, &cache.boot).unwrap();
     assert!(save::dirty(root, &cache.boot).unwrap());
-    save::shutdown(root, &cache.boot, unchanged).unwrap();
-    assert!(!save::dirty(root, &cache.boot).unwrap());
+    let root = root.to_owned();
+    let boot = cache.boot.clone();
+    drop(cache);
+    save::shutdown(&root, &boot, |_, _, _| panic!("saved cheap notes")).unwrap();
+    assert!(!save::dirty(&root, &boot).unwrap());
 }
 
 #[test]
@@ -136,7 +140,6 @@ fn notes_first_protects_unclaimed_notes_and_counts_a_promotion_only_once() {
     let bucket = parent(&cache.dir).unwrap();
     let mut entry = disk::entry(bucket, &cache.boot).unwrap();
     let pool = entry.packages.as_mut().unwrap();
-    pool.trial = trial::parse(Some("5"), Some("notes-first")).unwrap();
     pool.initial = 4096;
     pool.budget = CONTROL + 200_000;
     pool.claim(

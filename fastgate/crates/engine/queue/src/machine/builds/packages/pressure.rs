@@ -35,14 +35,7 @@ pub(super) fn wake(name: &str, amount: u64) {
 }
 
 impl Saver {
-    pub(super) fn start(
-        bucket: &Path,
-        boot: &str,
-        queue: &Path,
-        stage: Stage,
-        pack: super::Pack,
-        trial: Option<super::trial::Trial>,
-    ) -> io::Result<Self> {
+    pub(super) fn start(bucket: &Path, boot: &str, queue: &Path, stage: Stage) -> io::Result<Self> {
         let name = format!(
             "fastgate-{}-{}",
             std::process::id(),
@@ -69,10 +62,8 @@ impl Saver {
                     boot: &boot,
                     written: &written,
                     spilled: &spilled,
-                    trial,
                     stop: &stop,
                     stage,
-                    pack,
                 };
                 listen(&work, &socket, &serial);
             })?;

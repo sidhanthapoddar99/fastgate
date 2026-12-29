@@ -3,11 +3,11 @@
 
 mod claim;
 mod detach;
+pub mod policy;
 mod pressure;
 mod save;
 #[cfg(test)]
 mod tests;
-pub mod trial;
 
 use super::{Cache, Entry, Identity, disk, journal, sum, tree};
 use crate::machine::cgroup;
@@ -33,9 +33,9 @@ pub(super) struct Pool {
     notes: Vec<String>,
     #[serde(default)]
     demand: pressure::Demand,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "trial")]
     #[cfg_attr(not(any(test, feature = "test-queue")), serde(skip))]
-    trial: Option<trial::Trial>,
+    policy: policy::Policy,
     #[serde(default)]
     admitted: u64,
     #[serde(default)]
@@ -69,21 +69,19 @@ fn is_zero(value: &u64) -> bool {
 pub type Publish = Box<dyn FnOnce() -> io::Result<()>>;
 pub type Stage = fn(&Path, &Path, &std::sync::atomic::AtomicU64) -> io::Result<Publish>;
 
-pub type Pack = fn(&Path, &Path) -> io::Result<()>;
-
 impl Cache {
-    pub fn packages(&mut self, stage: Stage, pack: Pack) -> io::Result<()> {
+    pub fn packages(&mut self, stage: Stage) -> io::Result<()> {
         let _lock = lock(parent(&self.dir)?)?;
         let (bucket, mut entry) = self.pinned_claim()?;
-        let trial = trial::settings()?;
-        let saver = Saver::start(bucket, &self.boot, self.store.root(), stage, pack, trial)?;
+        let policy = policy::settings()?;
+        let saver = Saver::start(bucket, &self.boot, self.store.root(), stage)?;
         let pool = entry.packages.get_or_insert_with(Pool::default);
         pool.budget = self.budget;
         pool.grant = self.grant;
         pool.initial = self.retained;
         pool.wake.clone_from(&saver.address);
         pool.notes.clear();
-        pool.trial = trial;
+        pool.policy = policy;
         pool.admitted = 0;
         pool.spilled = 0;
         pool.demand = pressure::Demand::default();
@@ -225,7 +223,7 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
         if reap(&path, &mut entry)? {
             disk::save(&path, &entry)?;
         }
-        if let Some(p) = entry.packages.as_ref().filter(|p| p.notes_first()) {
+        if let Some(p) = &entry.packages {
             usage.headroom = usage.headroom.saturating_add(p.headroom());
             for slot in p.slots.values().filter(|s| s.output) {
                 usage.outputs = usage
@@ -239,9 +237,7 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
         usage.pending = sum(usage.pending, entry.growth)?;
         if path == bucket {
             mine = Some(entry);
-        } else if entry.growth == 0
-            && entry.idle.is_some_and(|n| n > 0)
-            && entry.packages.as_ref().is_some_and(|p| p.trial.is_some())
+        } else if entry.growth == 0 && entry.idle.is_some_and(|n| n > 0) && entry.packages.is_some()
         {
             usage.idle.push((path, entry));
         }

@@ -90,7 +90,7 @@ reserve:
 
 ## Rust test builds in RAM on Linux
 
-Recommend this when someone often edits and tests Rust code and wants fewer SSD writes. It uses spare memory between runs. Saving, packing and unpacking files take CPU time, so an edit can be slower. Leave it off if builds already use nearly all the available memory.
+Recommend this when someone often edits and tests Rust code and wants fewer SSD writes. It uses spare memory between runs. Saving files and compressing or unpacking test programs take CPU time, so an edit can be slower. Leave it off if builds already use nearly all the available memory.
 
 **8 GiB is the smallest useful budget.** Smaller settings are accepted, but a busy cache may keep writing files back to disk. On a machine with 32 GiB and one active worktree, start with the example below if `fastgate doctor` shows enough room. Only the user sets this budget. It is off by default.
 
@@ -105,14 +105,16 @@ Set `ram.budget` to `0GiB` to turn it off. All worktrees share the budget. Each 
 ### What stays in RAM
 
 - The first build of a worktree stays on disk. The first run at a new compiler job count also stays on disk to measure memory. The queue leaves room for the highest recent build peak at that job count plus 25%.
-- Later builds can keep incremental compiler files in RAM, both in a checkout’s own `target` and in a shared build lane. In a lane, fastgate can also keep workspace libraries, test programs and their Cargo records in RAM if the memory disk allows execution. Outside dependencies stay on disk.
+- Later builds can keep incremental compiler files in RAM, both in a checkout’s own `target` and in a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. Outside dependencies stay on disk.
 - Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
 
 ### When space runs short
 
-When a request would exceed the budget, fastgate starts one low-priority saver. The saver makes room for the compilers that run at the same time. No compiler waits for the save. If the memory disk fills while a compiler is writing, fastgate retries just that compiler on disk once.
+Before sending a compiler to disk, fastgate can free room immediately by dropping whole idle worktrees from the cache, oldest first. This works when nothing in those worktrees needs saving. Fastgate clears the files in the background.
 
-The saver starts with the least recently used idle worktree and its oldest packages. It saves changed compiler files, then packs idle outputs in RAM if both copies fit. If it still needs room, it saves libraries on disk and compresses test programs before writing them to disk. It unpacks the programs before listing or running tests. Active worktrees give up idle packages last.
+When a save is needed, one low-priority worker moves idle outputs to disk first. It compresses test programs and restores them before listing or running tests. It then takes the compiler files of one idle worktree at a time. Compilers can keep working on disk without waiting for a save. If the memory disk fills mid-build, only that compiler retries on disk.
+
+Fastgate saves changed compiler files only for packages with at least a minute of compiler time since their last disk copy. It adds the time across the package’s compilers. The same rule applies at shutdown. When you return to an older worktree, the first edit can take longer because Cargo has to redo work that fell below the cutoff.
 
 While RAM holds unsaved work, `fastgate doctor` names the temporary systemd user unit `fastgate-save-ram.service`, which can spend up to 30 seconds saving it at logout or shutdown. After a restart, Cargo reuses the saved files. After a crash, an interrupted save or a restart without a user manager, Cargo rebuilds what is missing.
 

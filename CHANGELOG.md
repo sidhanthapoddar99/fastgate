@@ -4,8 +4,9 @@
 
 Changed
 
-- On Linux, repeated Rust test builds can write less to the SSD by keeping the compiler’s work in RAM. Linked worktrees can also keep libraries and test programs there. The cache is off by default. If you have at least 8 GiB to spare, start with `ram.budget` set to `8GiB`. Saving and packing files take CPU time and can make an edit slower.
-  - When the cache fills, the next compiler writes to disk without waiting. It can still read its latest work from RAM. In the background, fastgate saves changes from the oldest idle worktrees first. It skips compiler files when the disk copy is as new or newer. If a compiler runs out of space mid-build, only that compiler retries on disk.
+- On Linux, repeated Rust test builds can write less to the SSD by keeping the compiler’s work in RAM. The cache is off by default. If you have at least 8 GiB to spare, start with `ram.budget` set to `8GiB`. Compilers get room first. Linked worktrees can use spare room for libraries and test programs.
+  - When the cache fills, fastgate frees space immediately from idle worktrees that need no save, oldest first. It saves changed compiler files only when a package has accumulated at least a minute of compiler time since its disk copy. The first edit after returning to an older worktree can take longer while Cargo rebuilds what was discarded.
+  - Saving files and compressing test programs take CPU time. Compilers keep going on disk while a save runs and can still read their latest work in RAM. If the memory disk fills mid-build, only that compiler retries on disk.
   - At logout or shutdown, fastgate can spend up to 30 seconds saving work through systemd. After a restart, Cargo reuses what was saved. After a crash or an interrupted save, it rebuilds anything missing.
   - `fastgate run --json` reports how many bytes of libraries and programs went into RAM and how many were written back to disk.
 
