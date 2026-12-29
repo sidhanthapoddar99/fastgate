@@ -85,9 +85,40 @@ reserve:
 `fastgate doctor` shows what fastgate can measure here: disk writes, the memory that Rust builds may keep, and the space of each checkout. Run it when a run stops for memory or disk, and tell the user its advice.
 
 - `fastgate doctor --ram-retained-mib <n> --ram-peak-mib <n> --ram-checkouts <n>` helps to choose `ram.budget`, which only the user sets.
-- For example, `ram: { budget: 8GiB }` in the user's `~/.fastgate/fastgate.yaml` lets Cargo test builds on Linux keep incremental files in RAM, so edits write less to the disk. Expect no faster builds. It is off by default. It works in a checkout's own `target` and in the build lanes of linked worktrees. Each worktree has RAM files of its own, and all share the one budget. The first build of each worktree stays on disk. In a shared build lane on executable tmpfs, an edit can keep a previously measured workspace unit’s libraries, programs and Cargo records together in RAM. Outside dependencies and ordinary checkout outputs stay on disk. After idle compiler notes, fastgate packs idle outputs in RAM when both copies fit, then saves libraries plain and programs packed on disk. It restores packed programs before Cargo or the test runner uses them. After a restart rustc reads the old session from disk and writes a new one in RAM only for crates it builds. The first run at a new compiler job count stays on disk to measure memory. The queue keeps the highest recent disk peak at that job count plus a quarter for the build. Each compiler reserves one and a half times the last measured size of its own unit. A library and its test harness reserve separately. An unknown size or too little space sends that compiler straight to disk. Actual growth can exceed this estimate. The next claim counts the real size. At the first refusal for lack of budget, one background saver makes room for all overlapping compiler requests as Cargo starts them. It runs at low priority and saves changed incremental sessions before clearing idle packages. It starts with the least recently used idle worktree and its oldest idle packages before reclaiming from active worktrees. A new compiler does not wait for a save. Disk writers also read the most recent finished notes in RAM, even while another run has the checkout. If the RAM folder fills during compilation, fastgate retries only that compiler on disk once. In `fastgate run --json`, `ram_builds.save_bytes` counts session bytes copied by the run and `ram_builds.notes` lists disk fallbacks and reservation overruns. A custom command or compiler wrapper, a custom target folder or too little room can keep builds on disk. The report's `build_placement` is `ram` when a build used it, also in a lane, which `build_placement_reason` then names. On a computer with 32 GB, `8GiB` is a sensible start for one worktree at a time. A build that needs nearly all of its grant for itself gains little there. Set the budget to `0GiB` to turn it off. With unsaved builds, `fastgate doctor` names the temporary systemd user unit `fastgate-save-ram.service` that has up to 30 seconds at logout or shutdown to save them, and without that unit Cargo rebuilds missing units after a restart.
 - Under a Linux memory limit, the queue counts clean inactive file pages as available. Dirty pages, pages being written and active files stay charged. For example, a 4 GiB request can fit with 1 GiB free and 4 GiB of clean inactive files. If the slice still lacks room, the queue skips RAM builds last written outside it. When ownership is unclear, it stops at the first folder that releases no room in that slice. A grant needs a fresh reading.
 - `fastgate doctor --fix io-accounting` lets systemd count what each run writes. It asks for a yes and the password, so only the user runs it.
+
+## Rust test builds in RAM on Linux
+
+Recommend this when someone often edits and tests Rust code and wants fewer SSD writes. It uses spare memory between runs. Saving, packing and unpacking files take CPU time, so an edit can be slower. Leave it off if builds already use nearly all the available memory.
+
+**8 GiB is the smallest useful budget.** Smaller settings are accepted, but a busy cache may keep writing files back to disk. On a machine with 32 GiB and one active worktree, start with the example below if `fastgate doctor` shows enough room. Only the user sets this budget. It is off by default.
+
+```yaml
+# ~/.fastgate/fastgate.yaml
+ram:
+  budget: 8GiB
+```
+
+Set `ram.budget` to `0GiB` to turn it off. All worktrees share the budget. Each keeps its own compiler files.
+
+### What stays in RAM
+
+- The first build of a worktree stays on disk. The first run at a new compiler job count also stays on disk to measure memory. The queue leaves room for the highest recent build peak at that job count plus 25%.
+- Later builds can keep incremental compiler files in RAM, both in a checkout’s own `target` and in a shared build lane. In a lane, fastgate can also keep workspace libraries, test programs and their Cargo records in RAM if the memory disk allows execution. Outside dependencies stay on disk.
+- Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
+
+### When space runs short
+
+When a request would exceed the budget, fastgate starts one low-priority saver. The saver makes room for the compilers that run at the same time. No compiler waits for the save. If the memory disk fills while a compiler is writing, fastgate retries just that compiler on disk once.
+
+The saver starts with the least recently used idle worktree and its oldest packages. It saves changed compiler files, then packs idle outputs in RAM if both copies fit. If it still needs room, it saves libraries on disk and compresses test programs before writing them to disk. It unpacks the programs before listing or running tests. Active worktrees give up idle packages last.
+
+While RAM holds unsaved work, `fastgate doctor` names the temporary systemd user unit `fastgate-save-ram.service`, which can spend up to 30 seconds saving it at logout or shutdown. After a restart, Cargo reuses the saved files. After a crash, an interrupted save or a restart without a user manager, Cargo rebuilds what is missing.
+
+### Check a run
+
+In `fastgate run --json`, a target with `build_placement` set to `ram` can still have individual compilers writing to disk. Read `build_placement_reason` for the lane or the reason the build stayed on disk. A custom command, compiler wrapper or target folder can prevent RAM use. Check `ram_builds.notes` for individual fallbacks and reservation overruns. The run’s `ram_builds.save_bytes` counts bytes the background saver copied to disk.
 
 ## Run another command in the queue
 
