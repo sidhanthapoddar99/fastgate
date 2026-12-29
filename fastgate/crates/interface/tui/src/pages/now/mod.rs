@@ -222,7 +222,7 @@ impl PageModel for Now {
             title: Line::raw("Last finished"),
             right: Line::default(),
             lines: unread(cx, &gap),
-            hints: Vec::new(),
+            ..Detail::default()
         })
     }
 

@@ -380,11 +380,11 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
     let mut runs = stage(story(), low);
     runs.press("3 >harbor");
     let top = runs.screen(low.0, low.1);
-    has(&top, &["│ Project ID   harbor", "below, J or the wheel"]);
+    has(&top, &["│ Time         2m 41s", "below, J or the wheel"]);
     let at = place(&top, "│ Ran on ");
     runs.mouse(MouseEventKind::ScrollDown, at);
     let on = runs.screen(low.0, low.1);
-    assert!(!on.contains("│ Project ID   harbor"), "{on}");
+    assert!(!on.contains("│ Time         2m 41s"), "{on}");
     runs.mouse(MouseEventKind::ScrollUp, at);
     assert_eq!(runs.screen(low.0, low.1), top);
     runs.press("J J J J J J");
@@ -393,7 +393,7 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
     runs.press("K K K K K K");
     assert_eq!(runs.screen(low.0, low.1), top);
     runs.press("J j");
-    has(&runs.screen(low.0, low.1), &["│ Project      harbor"]);
+    has(&runs.screen(low.0, low.1), &["│ Time         58s"]);
 }
 
 #[test]
@@ -592,7 +592,7 @@ fn a_narrow_box_gives_up_the_total_then_what_was_written() {
             run.targets.push(more);
         }
     };
-    let order = ["Total", "Written", "Memory", "Others"];
+    let order = ["Total", "Written", "Memory", "Other"];
     let mut before = 0;
     for width in (41..=140).rev() {
         let lines = time_line(twelve, width);

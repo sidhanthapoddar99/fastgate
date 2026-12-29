@@ -250,6 +250,55 @@ fn a_page_asks_only_for_the_runs_it_shows() {
 }
 
 #[test]
+fn recent_keeps_rows_for_what_ended_and_enter_opens_such_a_run() {
+    let mut s = Stage::new(with_trials(story()));
+    s.styled(80, 24);
+    s.press("2");
+    let screen = s.screen(80, 24);
+    let ended = screen.lines().skip_while(|l| !l.contains("╭ Last 16 runs"));
+    let ended = ended.skip(2).take_while(|l| !l.contains('╰')).count();
+    assert!(ended >= 4, "{screen}");
+    // The first that ended stands under the five that run and wait.
+    s.press("down down down down down enter");
+    assert!(s.app().mode.opened().is_some(), "{}", s.screen(80, 24));
+}
+
+#[test]
+fn a_high_window_fills_the_details_of_a_project_with_its_newest_runs() {
+    let mut s = Stage::new(with_trials(story()));
+    s.styled(115, 60);
+    s.press("3");
+    let screen = s.screen(115, 60);
+    let place = |text: &str| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}\n{screen}"))
+    };
+    assert!(place("Worktrees") < place("Newest runs"), "{screen}");
+    // Nothing is left out for them, and nothing scrolls because of them.
+    assert!(!screen.contains("J or the wheel"), "{screen}");
+}
+
+#[test]
+fn the_head_over_the_bars_says_their_colours_in_words_or_not_at_all() {
+    for width in 80..=220 {
+        let mut s = Stage::new(story());
+        s.styled(width, 40);
+        s.press("3 >harbor");
+        let screen = s.screen(width, 40);
+        let head = screen
+            .lines()
+            .find(|l| l.contains("STARTED"))
+            .expect("heads");
+        let words = ["· Wait", "▓ Build", "█ Test", "░▒ Other"];
+        let said = words.iter().filter(|word| head.contains(*word)).count();
+        assert!(said == words.len() || said == 0, "{width}: {head}");
+        let signs = head.contains(['▓', '░', '▒']);
+        assert_eq!(signs, said > 0, "{width}: {head}");
+    }
+}
+
+#[test]
 fn the_screens_are_as_committed() {
     let pages = [
         ("Now", "1"),

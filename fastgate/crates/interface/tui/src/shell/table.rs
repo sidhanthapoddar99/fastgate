@@ -9,9 +9,9 @@ use crate::pages::{Column, Drawn, Section};
 use crate::shell::layout::{Body, Boxed, Piece, gap, groups, widths};
 use crate::theme::{Role, Theme};
 use crate::widgets::details::{self, Button};
-use crate::widgets::filled;
 use crate::widgets::highlight::{self, Why};
 use crate::widgets::panel::{self, Head, count};
+use crate::widgets::{filled, legend};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
@@ -279,6 +279,9 @@ fn heads(
 ) -> Line<'static> {
     let style = t.style(Role::Dim).add_modifier(Modifier::BOLD);
     let cells = columns.iter().zip(widths).map(|(column, width)| {
+        if let Some(legend) = legend::line(t, *width).filter(|_| column.bars) {
+            return legend;
+        }
         let mark = match sorted {
             Some((head, true)) if head == column.name => "▾",
             Some((head, false)) if head == column.name => "▴",

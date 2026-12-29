@@ -16,6 +16,8 @@ use ratatui::text::{Line, Span};
 
 /// The cells of the names beside the facts.
 const NAME: u16 = 12;
+/// More of its newest runs than any window has rows for.
+const MOST: usize = 60;
 
 pub(super) fn detail(cx: &Cx<'_>, id: &str, room: Room) -> Detail {
     let t = cx.theme;
@@ -40,7 +42,22 @@ pub(super) fn detail(cx: &Cx<'_>, id: &str, room: Room) -> Detail {
             }));
         }
     }
-    Detail::named(cx, &names.project(id), "", lines, room)
+    Detail {
+        spare: newest(cx, id, room),
+        ..Detail::named(cx, &names.project(id), "", lines, room)
+    }
+}
+
+/// Its newest runs under their heading, for the rows that the rest leaves.
+fn newest(cx: &Cx<'_>, id: &str, room: Room) -> Vec<Line<'static>> {
+    let Ok(commands) = cx.commands() else {
+        return Vec::new();
+    };
+    let runs = commands.runs.iter().filter(|run| run.project == id);
+    let runs: Vec<&CommandRun> = runs.take(MOST).collect();
+    let lines = table(cx, &runs, [When, Result, Ran, Tree, Took, By], room.width);
+    let head = heading(cx.theme, "Newest runs", room.width);
+    std::iter::once(head).chain(lines).collect()
 }
 
 /// What runs and what waits in it, each on a line.
@@ -119,46 +136,71 @@ fn worktrees(cx: &Cx<'_>, id: &str, room: Room) -> Part {
     if runs.is_empty() {
         return (name, vec![Line::from(dash(t))]);
     }
+    let width = match room.scrolls() {
+        true => room.width,
+        false => room.width.saturating_sub(NAME),
+    };
+    let columns = [Tree, Result, When, Ran, Took, By];
+    (name, table(cx, &runs, columns, width))
+}
+
+/// What a line says of a run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Says {
+    Tree,
+    Result,
+    When,
+    Ran,
+    Took,
+    By,
+}
+use Says::{By, Ran, Result, Took, Tree, When};
+
+/// The runs, each on a line, in columns two cells apart. Who started them goes first where there
+/// is no room for all.
+fn table(cx: &Cx<'_>, runs: &[&CommandRun], columns: [Says; 6], room: u16) -> Vec<Line<'static>> {
+    let t = cx.theme;
     let tree = |run: &CommandRun| cx.facts.names.worktree(&run.worktree);
     let longest = |text: &dyn Fn(&CommandRun) -> String, most: u16| {
         let cells = runs.iter().map(|run| fmt::cells(&text(run))).max();
         u16::try_from(cells.unwrap_or(0)).unwrap_or(most).min(most)
     };
-    let trees = longest(&tree, room.width / 3);
-    let ran = longest(&|run| run_name(run), room.width / 4);
-    let room = match room.scrolls() {
-        true => room.width,
-        false => room.width.saturating_sub(NAME),
+    let trees = longest(&tree, room / 3);
+    let ran = longest(&|run| run_name(run), room / 4);
+    let width = |says| match says {
+        Tree => trees,
+        Ran => ran,
+        Result | When => 9,
+        Took => 7,
+        By => starter::CELLS,
     };
-    // The columns before the last, and two cells between each.
-    let by = trees + ran + 9 + 9 + 7 + 5 * 2 + starter::CELLS <= room;
+    let cell = |run: &CommandRun, says| match says {
+        Tree => Line::raw(tree(run)),
+        Ran => Line::raw(run_name(run)),
+        Result => {
+            let (sign, word, role) = outcome(&run.result);
+            Line::from(t.span(role, format!("{sign} {word}")))
+        }
+        When => Line::raw(cx.facts.time.when(run_ended(run))),
+        Took => Line::raw(fmt::took(run.whole_ms)),
+        By => starter::cell(t, &run.started_by),
+    };
+    let whole = columns.iter().map(|says| width(*says)).sum::<u16>() + 5 * 2;
+    let shown = |says: &&Says| **says != By || whole <= room;
     let line = |run: &&CommandRun| {
-        let (sign, word, role) = outcome(&run.result);
-        let when = cx.facts.time.when(run_ended(run));
-        let cells = [
-            (Line::raw(tree(run)), trees, Side::Left),
-            (
-                Line::from(t.span(role, format!("{sign} {word}"))),
-                9,
-                Side::Left,
-            ),
-            (Line::raw(when), 9, Side::Left),
-            (Line::raw(run_name(run)), ran, Side::Left),
-            (Line::raw(fmt::took(run.whole_ms)), 7, Side::Right),
-            (
-                starter::cell(t, &run.started_by),
-                starter::CELLS,
-                Side::Left,
-            ),
-        ];
         let mut line = Line::default();
-        for (cell, width, side) in cells.into_iter().take(if by { 6 } else { 5 }) {
+        for says in columns.iter().filter(shown) {
             if !line.spans.is_empty() {
                 line.push_span(Span::raw("  "));
             }
-            line.extend(filled(cell, width, side).spans);
+            let side = if *says == Took {
+                Side::Right
+            } else {
+                Side::Left
+            };
+            line.extend(filled(cell(run, *says), width(*says), side).spans);
         }
         line
     };
-    (name, runs.iter().map(line).collect())
+    runs.iter().map(line).collect()
 }

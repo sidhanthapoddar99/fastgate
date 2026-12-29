@@ -15,6 +15,9 @@ use ratatui::text::Line;
 const LIVE: usize = 0;
 const ENDED: usize = 1;
 
+/// What runs and waits has at most this part of the list, in percent, while the runs that ended
+/// need the rows, because those are what a person comes for.
+const LIVE_SHARE: u16 = 40;
 /// How many of the runs that ended are listed. Older ones are on the page of their project.
 const MOST: usize = 100;
 
@@ -79,7 +82,10 @@ impl PageModel for Recent {
         });
         let columns = |live| self.columns.columns(cx, live);
         vec![
-            Section::new(Some("Running and waiting".into()), true, columns(true)),
+            Section {
+                share: Some(LIVE_SHARE),
+                ..Section::new(Some("Running and waiting".into()), true, columns(true))
+            },
             Section {
                 left_out,
                 ..Section::new(Some(title), true, columns(false))

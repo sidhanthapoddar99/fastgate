@@ -176,11 +176,11 @@
  │ Help             ? │ │ Worktrees                                                                                   │
  │ Integrations     · │ │ slot-4  ✓ passed   14:22      gate   3m 12s  ● Claude                                       │
  │                    │ │ slot-1  ✗ failed   Fri 15:21  lint      21s  ● Codex                                        │
- │                    │ │                                                                                             │
- │ Machine            │ │                                                                                             │
- │ Processor      72% │ │                                                                                             │
- │ Memory         65% │ │                                                                                             │
- │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Machine            │ │ Newest runs                                                                                 │
+ │ Processor      72% │ │ 14:22      ✓ passed   gate      slot-4   3m 12s  ● Claude                                   │
+ │ Memory         65% │ │ 14:13      ✓ passed   fastgate  slot-4   2m 52s  ● Claude                                   │
+ │ Writes    212 MB/s │ │ Fri 15:21  ✗ failed   lint      slot-1      21s  ● Codex                                    │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -220,10 +220,10 @@
  │                    │ │ Fails now   nothing                                                                         │
  │ Machine            │ │ Worktrees   slot-4  ✓ passed   14:22      gate   3m 12s  ● Claude                           │
  │ Processor      72% │ │             slot-1  ✗ failed   Fri 15:21  lint      21s  ● Codex                            │
- │ Memory         65% │ │                                                                                             │
- │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │                                                                                             │
- │ fastgate slot-3    │ │                                                                                             │
+ │ Memory         65% │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ Newest runs                                                                                 │
+ │                    │ │ 14:22      ✓ passed   gate      slot-4   3m 12s  ● Claude                                   │
+ │ fastgate slot-3    │ │ 14:13      ✓ passed   fastgate  slot-4   2m 52s  ● Claude                                   │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  Listed and counted now: 12 temporary projects. P hides them.
  ↑↓ select  Enter open  / find  s sort  c copy  P hide temporary                                      ? explain  q quit
@@ -463,11 +463,11 @@
  │ Help             ? │ │ Worktrees                                                                                                                           │
  │ Integrations     · │ │ slot-4  ✓ passed   14:22      gate   3m 12s  ● Claude                                                                               │
  │                    │ │ slot-1  ✗ failed   Fri 15:21  lint      21s  ● Codex                                                                                │
- │                    │ │                                                                                                                                     │
- │                    │ │                                                                                                                                     │
- │                    │ │                                                                                                                                     │
- │ Machine            │ │                                                                                                                                     │
- │ Processor      72% │ │                                                                                                                                     │
+ │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Newest runs                                                                                                                         │
+ │                    │ │ 14:22      ✓ passed   gate      slot-4   3m 12s  ● Claude                                                                           │
+ │ Machine            │ │ 14:13      ✓ passed   fastgate  slot-4   2m 52s  ● Claude                                                                           │
+ │ Processor      72% │ │ Fri 15:21  ✗ failed   lint      slot-1      21s  ● Codex                                                                            │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                                                     │
  │ 18.8/23.1/32       │ │                                                                                                                                     │
  │                    │ │                                                                                                                                     │
@@ -523,10 +523,10 @@
  │ Memory         65% │ │ Worktrees                                                                                                                           │
  │ ━━━━━━━━━━━╸────── │ │ slot-4  ✓ passed   14:22      gate   3m 12s  ● Claude                                                                               │
  │ 18.6/41.3/64.0 GiB │ │ slot-1  ✗ failed   Fri 15:21  lint      21s  ● Codex                                                                                │
- │                    │ │                                                                                                                                     │
- │ Writes    212 MB/s │ │                                                                                                                                     │
- │                    │ │                                                                                                                                     │
- │ fastgate slot-3    │ │                                                                                                                                     │
+ │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ Newest runs                                                                                                                         │
+ │                    │ │ 14:22      ✓ passed   gate      slot-4   3m 12s  ● Claude                                                                           │
+ │ fastgate slot-3    │ │ 14:13      ✓ passed   fastgate  slot-4   2m 52s  ● Claude                                                                           │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  Listed and counted now: 12 temporary projects. P hides them.
  ↑↓ select  Enter open  / find  s sort  c copy  P hide temporary                                                                              ? explain  q quit

@@ -415,7 +415,9 @@ fn the_bar_goes_before_any_core_column() {
         let screen = screen(story(), (width, 40), "");
         let head = boxes(&screen).find(|l| l.contains("STARTED"));
         let head = head.unwrap_or_else(|| panic!("no head at {width}\n{screen}"));
-        let bar = head.contains(super::row::BARS[0]) || head.contains("WHERE THE TIME WENT");
+        let bar = ["Wait", "WHERE THE TIME WENT", "SPLIT"]
+            .iter()
+            .any(|said| head.contains(said));
         if bar {
             for name in core {
                 assert!(

@@ -92,7 +92,7 @@ fn the_heading_is_the_legend_and_every_row_adds_up() {
     let row = |n: usize| words(&table[n].1);
     let head = ["Checks", "Threads", "· Wait", "▓ Build", "█ Test"];
     assert_eq!(row(0)[..5], head, "{screen}");
-    let rest = ["░▒ Others", "Total", "Memory", "Written", "Note"];
+    let rest = ["░▒ Other", "Total", "Memory", "Written", "Note"];
     assert_eq!(row(0)[5..], rest, "{screen}");
     let rows: Vec<_> = (1..table.len()).map(row).collect();
     let api = ["api", "9.4", "—", "1m 52s", "1m 04s", "—", "2m 56s"];

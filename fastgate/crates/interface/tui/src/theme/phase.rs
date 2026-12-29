@@ -94,7 +94,7 @@ impl Activity {
     ];
 
     pub(crate) fn word(self) -> &'static str {
-        ["Wait", "Build", "Test", "Others"][self.place()]
+        ["Wait", "Build", "Test", "Other"][self.place()]
     }
 
     /// The parts of a run that count under it.

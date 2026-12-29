@@ -575,6 +575,8 @@ pub(crate) struct Section {
     /// What the list leaves out, said at the right of the top edge however many rows are in view.
     pub(crate) left_out: Option<String>,
     pub(crate) columns: Vec<Column>,
+    /// At most this part of the list, in percent, while a box after it needs the rows.
+    pub(crate) share: Option<u16>,
     /// At most so many rows are in view, and the last row, their sum, always is. For a box on a
     /// page that scrolls as a whole.
     pub(crate) limit: Option<usize>,
@@ -604,6 +606,7 @@ impl Section {
             note: None,
             left_out: None,
             columns,
+            share: None,
             limit: None,
         }
     }
@@ -634,6 +637,8 @@ pub(crate) struct Column {
     pub(crate) head: String,
     pub(crate) size: Size,
     pub(crate) side: Side,
+    /// It holds bars, so its head says what their colours mean where that fits.
+    pub(crate) bars: bool,
 }
 
 /// Exactly one `Rest` in a section. It takes what the others leave.
@@ -668,7 +673,12 @@ impl Column {
             head: name.to_owned(),
             size,
             side,
+            bars: false,
         }
+    }
+
+    pub(crate) fn of_bars(self) -> Self {
+        Self { bars: true, ..self }
     }
 
     /// The head, where it says more than the name, such as a unit.
@@ -700,6 +710,9 @@ pub(crate) struct Detail {
     pub(crate) title: Line<'static>,
     pub(crate) right: Line<'static>,
     pub(crate) lines: Vec<Line<'static>>,
+    /// What stands under them in the rows that they leave, a heading first and as many of the
+    /// others as fit.
+    pub(crate) spare: Vec<Line<'static>>,
     /// What the mouse reads in them.
     pub(crate) hints: Vec<Hint>,
 }
@@ -712,7 +725,7 @@ impl Detail {
             title: Line::raw(crate::widgets::details::TITLE),
             right,
             lines,
-            hints: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -753,7 +766,7 @@ impl Detail {
             title: Line::raw(title.into()),
             right: Line::from(cx.theme.span(Role::Dim, right)),
             lines,
-            hints: Vec::new(),
+            ..Self::default()
         }
     }
 }

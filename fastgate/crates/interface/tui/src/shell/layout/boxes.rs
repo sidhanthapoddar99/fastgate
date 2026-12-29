@@ -85,7 +85,13 @@ pub(super) fn stack_all(
         let last = n + 1 == groups.len();
         let height = match last {
             true => left,
-            false => need(group).min(left.saturating_sub(after)),
+            false => {
+                let whole: u16 = groups[n + 1..].iter().map(need).sum();
+                let share = shown.sections.get(group.0).and_then(|s| s.share);
+                let share = share.map_or(left, |part| area.height * part / 100);
+                let most = share.max(left.saturating_sub(whole)).max(least(group));
+                need(group).min(left.saturating_sub(after)).min(most)
+            }
         };
         if height < least(group) {
             break;

@@ -274,7 +274,7 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
     stage.screen(120, 40);
     // The list leads with the first in line; the last running run stands above it.
     stage.press("up");
-    let running = stage.screen(120, 40);
+    let running = stage.screens(120, 40);
     for said in [
         "╭ Details",
         "Project      fastgate",
@@ -312,5 +312,5 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
         .unwrap_or_default()
         .to_owned();
     assert!(line(&failed, "Time  ").contains(&took), "{took}\n{failed}");
-    assert!(failed.contains("this machine, dev-desktop"), "{failed}");
+    assert!(told.contains("this machine, dev-desktop"), "{told}");
 }

@@ -102,10 +102,12 @@ pub(super) enum Set {
     Few,
 }
 
-/// What the column of the bars is called, in a small list and in a wide one.
-pub(super) const BARS: [&str; 2] = ["· ░ ▓ █ ▒", "Where the time went"];
+/// What the column of the bars is called. Where they are long, its head explains their colours.
+pub(super) const BARS: &str = "Where the time went";
+/// The same where the bars are short.
+const SPLIT: &str = "Split";
 
-/// The cells a bar needs to say anything, and its head of five signs to be whole.
+/// The cells a bar needs to say anything.
 const BAR: u16 = 9;
 
 /// The most columns the list holds with `BAR` cells left for the bar. Wide sets wait for a wide
@@ -148,7 +150,14 @@ pub(super) fn least() -> u16 {
 }
 
 pub(super) fn columns(cx: &Cx<'_>, old: bool) -> Vec<Column> {
-    of(set(cx, old), old)
+    let mut columns = of(set(cx, old), old);
+    let bar = crate::shell::layout::widths(&columns, cx.list);
+    for (column, cells) in columns.iter_mut().zip(bar).filter(|(c, _)| c.bars) {
+        if usize::from(cells) < fmt::cells(BARS) {
+            column.head = SPLIT.into();
+        }
+    }
+    columns
 }
 
 fn of(set: Set, old: bool) -> Vec<Column> {
@@ -174,7 +183,7 @@ fn of(set: Set, old: bool) -> Vec<Column> {
                 Column::right("Time ", 8),
             ];
             if !bare {
-                columns.push(Column::rest(BARS[0]));
+                columns.push(Column::rest(BARS).of_bars());
             }
             columns
         }
@@ -196,7 +205,7 @@ fn full(wide: bool, old: bool) -> Vec<Column> {
             // One for the mark of a slow run.
             Column::right("Time ", 8)
         },
-        Column::rest(BARS[1]),
+        Column::rest(BARS).of_bars(),
         Column::right("Wrote", 8),
         Column::right("Reused", 8),
     ];

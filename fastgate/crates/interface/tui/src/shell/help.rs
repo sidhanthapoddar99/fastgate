@@ -256,7 +256,7 @@ const RUN: &[(&str, &str)] = &[
          its check, and the wheel moves the rows.",
     ),
     (
-        "Others",
+        "Other",
         "Getting ready, finishing up, and time that was neither a wait, a build nor a test.",
     ),
     (

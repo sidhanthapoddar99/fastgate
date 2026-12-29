@@ -126,7 +126,7 @@ impl Copied {
             title: Line::raw(name.to_owned()),
             right,
             lines: self.shown().lines(cx.theme, width),
-            hints: Vec::new(),
+            ..Detail::default()
         }
     }
 

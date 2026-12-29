@@ -99,7 +99,7 @@
  │       │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
  │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
  │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒ │
+ │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
  │ ·     │ │▌14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
  │ 8     │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
  │ · !2  │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
@@ -124,7 +124,7 @@
  │       │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
  │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
  │ 6     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
- │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒ │
+ │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
  │ ·     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
  │ 8     │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
  │ · !2  │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
@@ -132,9 +132,9 @@
  │ · !1  │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
- │ ·     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
+ │ ·     │ │ Time         2m 41s  no usual time yet                           │
  │       │ │ Wrote        8.4 GB                                              │
- │ ?     │ │ Time         2m 41s  no usual time yet                           │
+ │ ?     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
  │ ·     │ │ Run it again  fastgate gate --all  ⧉ c                           │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
  cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all

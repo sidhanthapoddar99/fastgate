@@ -175,7 +175,7 @@ impl PageModel for Runs {
 
     /// The bar of a row, part by part.
     fn tip(&self, cx: &Cx<'_>, at: usize, column: &str) -> Option<Tip> {
-        let run = self.run(cx, at).filter(|_| row::BARS.contains(&column))?;
+        let run = self.run(cx, at).filter(|_| column == row::BARS)?;
         crate::pages::ran::whole(run)
     }
 

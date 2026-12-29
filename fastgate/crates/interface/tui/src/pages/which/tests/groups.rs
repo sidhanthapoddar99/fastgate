@@ -1,5 +1,5 @@
-//! The facts of a run stand in groups, the same on every page: what names the run, where it ran,
-//! what only some runs have, and what it took.
+//! The facts of a run stand in groups, the same on every page: what it took, what only some runs
+//! have, and what names the run and where it ran. In a wide box two short ones share a row.
 
 use crate::pages::opened::tests::stopped;
 use crate::pages::{Page, Room};
@@ -7,9 +7,18 @@ use crate::testing::{Stage, story};
 use fastgate_status::{Part, Status};
 use std::collections::BTreeSet;
 
-const RUN: [&str; 4] = ["Project ID", "Fastgate", "Run ID", "Started"];
-const PLACE: [&str; 4] = ["Project", "Folder", "Ran on", "System"];
 const TOOK: [&str; 2] = ["Time", "Reused"];
+/// `Project` stands only where the title does not name it.
+const NAMES: [&str; 8] = [
+    "Started",
+    "Ran on",
+    "Run ID",
+    "Fastgate",
+    "Project ID",
+    "System",
+    "Project",
+    "Folder",
+];
 /// What stays the longest in a box with few rows comes first.
 const STAYS: [&str; 10] = [
     "Run ID",
@@ -105,17 +114,22 @@ fn groups(lines: &[String]) -> Vec<Vec<&str>> {
 }
 
 /// Checks the groups of one run and gives back the names of what only some runs have.
-fn checked(ended: bool, lines: &[String]) -> Vec<&str> {
+fn checked(page: Page, ended: bool, lines: &[String]) -> Vec<&str> {
     let mut groups = groups(lines);
-    let names = RUN.iter().copied().filter(|n| ended || *n != "Run ID");
-    assert_eq!(groups.remove(0), names.collect::<Vec<_>>(), "{lines:#?}");
-    assert_eq!(groups.remove(0), PLACE, "{lines:#?}");
+    // One empty line before the next part.
+    let next = groups.pop_if(|group| group.is_empty());
+    assert!(next.is_some() || !ended, "{lines:#?}");
     if ended {
-        // One empty line before the next part.
-        assert_eq!(groups.pop(), Some(Vec::new()), "{lines:#?}");
-        let took = groups.pop().expect("the time");
+        let took = groups.remove(0);
         assert!(took == TOOK || took == TOOK[..1], "{lines:#?}");
     }
+    let is_said = |name: &&str| match *name {
+        "Run ID" => ended,
+        "Project" => page != Page::Runs,
+        _ => true,
+    };
+    let names: Vec<&str> = NAMES.into_iter().filter(is_said).collect();
+    assert_eq!(groups.pop(), Some(names), "{lines:#?}");
     let others = groups.concat();
     assert!(others.iter().all(|n| !is_common(n)), "{lines:#?}");
     others
@@ -125,14 +139,14 @@ fn checked(ended: bool, lines: &[String]) -> Vec<&str> {
 fn the_facts_of_every_run_stand_in_the_same_groups_one_empty_line_apart() {
     let mut others = BTreeSet::new();
     for (keys, page) in [("1", Page::Now), ("3 >harbor", Page::Runs)] {
-        for width in [41, 70, 130] {
+        for width in [41, 70, 79] {
             let runs = facts(&doc(), keys, (width, Room::ALL));
             // Only a run that recorded no target with tests does not say how many it reused.
             let ended = runs.iter().filter(|(ended, _)| *ended);
             let says = ended.filter(|(_, l)| l.contains(&"Reused".to_owned()));
             assert!(says.count() > 5, "{page:?} {width}");
             for (ended, lines) in &runs {
-                others.extend(checked(*ended, lines).into_iter().map(str::to_owned));
+                others.extend(checked(page, *ended, lines).into_iter().map(str::to_owned));
             }
         }
     }
@@ -162,7 +176,7 @@ fn a_fact_that_a_run_does_not_have_leaves_no_gap() {
         .iter_mut()
         .for_each(|r| r.project = "plain".into());
     for (_, lines) in facts(&own, "3 >harbor", (70, Room::ALL)) {
-        assert_eq!(lines[0], "Fastgate", "{lines:#?}");
+        assert!(!lines.contains(&"Project ID".to_owned()), "{lines:#?}");
     }
 }
 
@@ -181,7 +195,7 @@ fn in_a_low_box_the_empty_lines_go_first_and_then_the_facts_that_stay_the_shorte
                 let (all, left) = (has(all), has(&lines));
                 assert_eq!(left[0], "Run ID", "{keys} {rows}: {lines:#?}");
                 assert_eq!(left, all[..left.len()], "{keys} {rows}: {lines:#?}");
-                let order = RUN.iter().chain(&PLACE).chain(&TOOK);
+                let order = TOOK.iter().chain(&NAMES);
                 let order: Vec<&str> = order.copied().filter(|n| left.contains(n)).collect();
                 let shown = lines.iter().map(String::as_str);
                 let shown: Vec<&str> = shown.filter(|n| is_common(n)).collect();
@@ -192,6 +206,33 @@ fn in_a_low_box_the_empty_lines_go_first_and_then_the_facts_that_stay_the_shorte
                     assert!(!gap, "{keys} {rows}: {lines:#?}");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn from_80_cells_on_two_short_facts_share_a_row_and_no_word_is_cut() {
+    let pairs = [
+        ("Started", "Ran on"),
+        ("Run ID", "Fastgate"),
+        ("Project ID", "System"),
+    ];
+    for width in 80..=140 {
+        let rows = whole(&doc(), "3 >harbor", (width, Room::ALL));
+        let narrow = whole(&doc(), "3 >harbor", (79, Room::ALL));
+        for (rows, narrow) in rows.iter().zip(&narrow) {
+            assert!(rows.iter().all(|l| crate::fmt::cells(l) <= width.into()));
+            for (left, right) in pairs {
+                let row = rows.iter().find(|l| l.starts_with(left)).expect("the fact");
+                let of = |name: &str| {
+                    let alone = narrow.iter().find(|l| l.starts_with(name));
+                    alone.expect("the fact alone").trim_end().to_owned()
+                };
+                let shared = row.contains(&of(left)) && row.contains(&of(right));
+                assert!(shared, "{width}: {row}");
+            }
+            // The title names the project.
+            assert!(!rows.iter().any(|l| l.starts_with("Project  ")));
         }
     }
 }
