@@ -50,7 +50,7 @@ pub(super) struct Data {
 impl Data {
     pub(super) fn of(cx: &Cx<'_>, a: &Activity) -> Self {
         let look = cx.scope.look;
-        let project = cx.scope.project.as_deref();
+        let project = cx.scope.project();
         let time = &cx.facts.time;
         let oldest = a.oldest_ms.and_then(|ms| time.age(ms));
         let count = match look.days {

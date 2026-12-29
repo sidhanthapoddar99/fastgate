@@ -19,7 +19,7 @@ fn sent(s: &Stage) -> Vec<&str> {
 #[test]
 fn a_command_for_another_worktree_goes_there_first() {
     let mut s = Stage::new(story());
-    s.press("2 down c");
+    s.press("3 >harbor down c");
     let text = "cd /home/dev/projects/harbor/.worktrees/slot-3 && fastgate run web";
     assert_eq!(sent(&s), [text]);
     let screen = s.screen(120, 40);
@@ -86,7 +86,7 @@ fn a_long_command_is_shown_with_its_end_marked() {
 fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     let mut s = Stage::new(story());
     // Setup's theme row opens its pop-up; the next theme is picked and saved.
-    s.press("9 / colours enter enter down enter");
+    s.press("@Global / colours enter enter down enter");
     let blue = Scheme::ALL.iter().position(|s| *s == Scheme::Blue);
     let saved = Effect::Work(Work::SaveSetup {
         key: "theme".into(),
@@ -99,7 +99,7 @@ fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     );
     let exact = Theme::exact(Scheme::Violet);
     let mut s = Stage::new(story()).theme(exact);
-    s.press("9 / colours enter enter down enter");
+    s.press("@Global / colours enter enter down enter");
     assert_eq!(said(s.app()), "blue is saved in ~/.fastgate/tui.toml.");
     assert_eq!(s.app().theme.scheme, Scheme::Blue);
 }
@@ -111,7 +111,7 @@ fn an_opened_run_of_a_worktree_that_is_gone_is_copied_without_its_folder() {
         c.runs.iter_mut().for_each(|r| r.worktree_gone = true);
     }
     let mut s = Stage::new(doc);
-    s.press("2 / web enter enter c");
+    s.press("3 >harbor / web enter enter c");
     let sent = sent(&s);
     assert!(sent[0].starts_with("fastgate "), "{sent:?}");
     let screen = s.screen(120, 40);

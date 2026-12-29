@@ -14,7 +14,7 @@ use crate::analysis::{Analyzed, Answer, Ask, Says};
 use crate::cx::{Cx, Gap, Width};
 use crate::model::study::View;
 use crate::pages::lists::{Lists, Number};
-use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, Page, PageModel, Room, Section, Tile};
+use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Tile};
 use crate::theme::Role;
 use crate::widgets::wrapped;
 pub(super) use tabs::summary::three_numbers;
@@ -43,7 +43,11 @@ struct Read {
 /// What the page asks of `fastgate analyze` for these choices.
 pub(in crate::pages) fn asks(cx: &Cx<'_>) -> Ask {
     let scope = cx.scope;
-    let project = scope.project_on(Page::Analytics).map(String::as_str);
+    // An export has projects of its own.
+    let project = match &scope.study.export {
+        Some(export) => export.project.as_deref(),
+        None => scope.project(),
+    };
     scope.study.ask(project, scope.look.days, &cx.facts.time)
 }
 

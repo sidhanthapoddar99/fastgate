@@ -198,7 +198,7 @@ fn another_program_put_in_place_from_elsewhere_offers_the_restart_on_every_page(
             .expect("a foot")
             .contains("R restart now")
     };
-    for keys in ["1", "2", "3", "2 enter", "?"] {
+    for keys in ["1", "3 >harbor", "4", "3 >harbor enter", "?"] {
         stage.press("esc esc");
         stage.press(keys);
         for (width, height) in [SIZE, (80, 24)] {

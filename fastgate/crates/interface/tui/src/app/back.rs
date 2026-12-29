@@ -8,6 +8,7 @@ use super::opened::{Opened, Pane, What};
 use super::trail::Choice;
 use super::{App, Effect, Need};
 use crate::model::look::{Colour, Days, Measure, Tab};
+use crate::model::scope::Depth;
 use crate::model::shape::Shows;
 use crate::model::study::Study;
 use crate::model::totals::Range;
@@ -79,7 +80,7 @@ impl App {
         if let Upgrade::Installed { found, .. } = &self.upgrade {
             said.push(("before", found.have.clone()));
         }
-        said.extend(scope.project.clone().map(|id| ("project", id)));
+        said.extend(scope.project().map(|id| ("project", id.to_owned())));
         said.extend(scope.study.handed());
         if scope.narrowed {
             said.push(("narrowed", "shown".to_owned()));
@@ -150,7 +151,6 @@ impl App {
         let owned = |name: &str| said(name).map(str::to_owned);
         let count = |name: &str| said(name).and_then(|n| n.parse::<usize>().ok());
         let scope = &mut self.scope;
-        scope.project = owned("project");
         scope.narrowed = said("narrowed") == Some("shown");
         scope.temporary = said("temporary") == Some("shown");
         scope.range = known(&RANGES, range, said("days")).unwrap_or(scope.range);
@@ -165,18 +165,19 @@ impl App {
         look.colour = known(&COLOURS, Colour::name, said("colour")).unwrap_or(look.colour);
         let mut back = Back {
             before: owned("before"),
-            project: owned("project"),
             ..Back::default()
         };
         // The rows, the text and the run are of the page.
         if let Some(page) = known(&Page::ALL, Page::handed_name, said("page")) {
             self.page = page;
+            self.come_into(owned("project"));
             self.state_mut().find = owned("find").unwrap_or_default();
             if said("in") == Some("page") {
                 // A new view is in the menu, from where this step always goes.
                 let _ = self.mode.advance(Step::Into);
             }
             let read = count("read").unwrap_or(0);
+            back.project = self.scope.project().map(str::to_owned);
             back.row = owned("row").map(|key| (RowKey(key), read));
             back.run = owned("run").map(|id| OpenRun {
                 id,
@@ -187,6 +188,17 @@ impl App {
         }
         self.back = Some(back);
         self.need = Need::Person;
+    }
+
+    /// A page of projects opens in the one the view was in. Another page shows every project, also
+    /// one that an older fastgate narrowed to a project; that one is then the last opened.
+    fn come_into(&mut self, project: Option<String>) {
+        self.last.clone_from(&project);
+        let depth = project
+            .filter(|_| self.page.has_projects())
+            .map_or(Depth::Projects, Depth::One);
+        self.pages[self.page.place()].open(&depth);
+        self.scope.depth = depth;
     }
 
     /// Puts back what the document in view holds. `whole`: a whole document just came. A key or a
@@ -209,8 +221,8 @@ impl App {
             && !self.names_project(&project)
         {
             // Its records are gone, and its pages would all be empty.
-            self.scope.project = None;
-            self.need = Need::Person;
+            self.last = None;
+            self.start();
             self.follow(self.page, &mut effects);
         }
         if let Some((key, read)) = back.row.take_if(|(key, _)| self.place_of(key).is_some()) {

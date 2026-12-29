@@ -22,7 +22,7 @@ const ELSEWHERE: &str = "? says why";
 const LITTLE: f64 = 0.05;
 
 pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
-    let range = cx.scope.range;
+    let range = cx.range();
     let before = match range {
         Range::Today => "Yesterday".to_owned(),
         _ => head(cx, range),
@@ -33,7 +33,7 @@ pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
         None => "Today, whole disk".to_owned(),
     };
     // The sizes are those of every project, also while one is chosen.
-    let held = match cx.scope.project {
+    let held = match cx.scope.project() {
         None => "Build folders",
         Some(_) => "All folders",
     };
@@ -104,7 +104,7 @@ fn written(cx: &Cx<'_>, w: Window, room: usize, context: impl FnOnce(u64) -> Str
         Ok(c) => c,
         Err(gap) => return lost(cx, &gap, room),
     };
-    let all = total(days(c, cx.scope.project.as_deref(), w));
+    let all = total(days(c, cx.scope.project(), w));
     if all.written.of == 0 {
         let why = match all.reused {
             0 => ["no run in this time", "no run"],
@@ -119,7 +119,7 @@ fn written(cx: &Cx<'_>, w: Window, room: usize, context: impl FnOnce(u64) -> Str
 /// Whose numbers these are, and of which days: `fastgate today`, or the chosen project's.
 /// `Today, fastgate`, or the chosen project's name in place of fastgate.
 fn label(cx: &Cx<'_>, when: &str, room: usize) -> String {
-    let project = cx.scope.project.as_deref();
+    let project = cx.scope.project();
     let name = project.map_or_else(|| "fastgate".into(), |id| cx.facts.names.project(id));
     let when = format!("{when}, ");
     when.clone() + &fmt::fit(&name, room.saturating_sub(fmt::cells(&when)))

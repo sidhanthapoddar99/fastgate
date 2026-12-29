@@ -94,15 +94,6 @@ pub(crate) enum Msg {
     },
 }
 
-/// Whose newest runs a document lists.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct RunsOf {
-    /// The project the view shows, or every project.
-    pub(crate) project: Option<String>,
-    /// The projects it hides, whose runs take no place in the list.
-    pub(crate) without: Vec<String>,
-}
-
 /// What the thread that reads the documents is asked.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
@@ -110,7 +101,8 @@ pub(crate) enum Ask {
     /// The case lists are read only while a page shows them.
     Cases(bool),
     Activity(bool),
-    RunsOf(RunsOf),
+    /// The runs the view shows beside the newest of every project.
+    Runs(fastgate_status::RunsWanted),
     /// The window of the list of runs the Runs page shows, or `None` when it does not show.
     RunsWindow(Option<fastgate_status::RunsAsk>),
 }

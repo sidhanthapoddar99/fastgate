@@ -114,7 +114,7 @@ impl Project {
 
 /// The project the page shows alone, or every one.
 pub(super) fn of(cx: &Cx<'_>, all: &Vulnerabilities) -> Vec<Row> {
-    if cx.scope.project.is_none() {
+    if cx.scope.project().is_none() {
         let mut projects: Vec<_> = all.projects.iter().map(|p| Project::of(cx, p)).collect();
         projects.sort_by_cached_key(Project::order);
         return projects
@@ -136,7 +136,7 @@ pub(super) fn of(cx: &Cx<'_>, all: &Vulnerabilities) -> Vec<Row> {
 
 /// The project in view, when it was checked.
 pub(super) fn one<'a>(cx: &Cx<'_>, all: &'a Vulnerabilities) -> Option<&'a ProjectVulnerabilities> {
-    let id = cx.scope.project.as_deref()?;
+    let id = cx.scope.project()?;
     all.projects.iter().find(|p| p.project == id)
 }
 

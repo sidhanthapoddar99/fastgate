@@ -76,7 +76,7 @@ fn run_again(change: fn(&mut Commands)) -> Status {
 fn page(doc: Status, (width, height): (u16, u16), keys: &str) -> String {
     let mut stage = Stage::new(doc);
     stage.screen(width, height);
-    stage.press("3");
+    stage.press("4");
     stage.press(keys);
     stage.screen(width, height)
 }
@@ -142,7 +142,7 @@ fn the_page_at_each_size() {
         screens.push((format!("{name}, {}", size(at)), page(doc, at, keys)));
     }
     committed("errors", &screens);
-    fits(&broken(), "3");
+    fits(&broken(), "4");
 }
 
 #[test]
@@ -184,13 +184,13 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
     });
     let screen = page(doc, FULL, "t t");
     // `t` went from 7 days to 30 and round to today, on the filter line under the title.
-    line(&screen, " t [Today]  7 days   30 days ");
+    line(&screen, " t [Today]  7 days   30 days");
     line(&screen, "fastgate · lint");
     assert!(
         !screen.contains("connection refused"),
         "that one passes again:\n{screen}"
     );
-    assert!(line(&screen, "▌Errors").contains("✗3 3"), "{screen}");
+    assert!(line(&screen, "▌Errors").contains("✗3 4"), "{screen}");
     line(&screen, "✗ 3 causes");
 }
 
@@ -286,17 +286,17 @@ fn it_says_in_which_worktree_it_still_fails() {
 fn the_end_of_a_long_list_claims_only_what_is_true() {
     // The list's note, on the top of its box.
     let more = |doc| {
-        // One row taller than the smallest window, so five causes stand above the detail.
+        // One row taller than the smallest window, so six causes stand above the detail.
         let top = line(&page(doc, (SMALL.0, SMALL.1 + 1), ""), "╭ Causes").to_owned();
         let note = top.rsplit("── ").next().unwrap_or_default();
         note.trim_end_matches(['─', '╮', ' ']).to_owned()
     };
-    assert_eq!(more(story()), "5 of 15, all passing now");
+    assert_eq!(more(story()), "6 of 15, all passing now");
     let one_gone = changed(|c| {
         let last = c.causes.iter_mut().rev().find(|c| c.target == "vector");
         last.expect("an old cause").now = CauseState::Gone;
     });
-    assert_eq!(more(one_gone), "5 of 15");
+    assert_eq!(more(one_gone), "6 of 15");
     assert!(more(busy()).ends_with("the newest 100 causes are listed"));
 }
 

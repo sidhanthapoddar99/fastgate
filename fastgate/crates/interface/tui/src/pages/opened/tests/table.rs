@@ -433,7 +433,7 @@ fn a_run_stopped_too_early_has_no_table_and_one_with_a_result_has() {
 fn the_run_of_the_story_shows_its_table_at_a_common_size() {
     let mut stage = Stage::new(story());
     stage.styled(FULL.0, FULL.1);
-    stage.press(&format!("2 {} enter", "down ".repeat(11)));
+    stage.press(&format!("3 >harbor {} enter", "down ".repeat(6)));
     let screen = stage.screen(FULL.0, FULL.1);
     assert!((4..=10).contains(&rows(&screen)), "{screen}");
 }

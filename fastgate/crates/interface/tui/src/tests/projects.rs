@@ -53,14 +53,13 @@ fn the_screens_say_how_many_projects_are_hidden_and_ask_before_a_removal() {
     let mut screens = Vec::new();
     for size in [(80, 20), (120, 40), (160, 48)] {
         let steps = [
-            ("hidden", "2"),
-            ("shown", "2 P"),
-            ("the list of projects", "2 p"),
-            ("Global", "9 / trial enter down"),
-            ("chosen", "9 a"),
-            ("the box that asks", "9 a X"),
-            ("remove is picked", "9 a X down"),
-            ("removed", "9 a X down enter"),
+            ("hidden", "3"),
+            ("shown", "3 P"),
+            ("Global", "@Global / trial enter down"),
+            ("chosen", "@Global a"),
+            ("the box that asks", "@Global a X"),
+            ("remove is picked", "@Global a X down"),
+            ("removed", "@Global a X down enter"),
         ];
         for (name, keys) in steps {
             let mut s = stage();
@@ -76,12 +75,16 @@ fn the_screens_say_how_many_projects_are_hidden_and_ask_before_a_removal() {
 #[test]
 fn every_screen_of_the_projects_fits_at_every_size() {
     let doc = with_trials(story());
-    for keys in ["2", "2 P", "1 P", "2 p", "9 a", "5 ?"] {
+    for keys in ["3", "3 P", "1 P", "@Global a", "6 ?"] {
         fits(&doc, keys);
     }
     // Behind a box the terminal's own colours are all one, so it is drawn in the view's own.
     for theme in [Theme::exact(Scheme::Violet), Theme::plain(Scheme::Violet)] {
-        for keys in ["9 a X", "9 a X down", "9 / trial enter enter"] {
+        for keys in [
+            "@Global a X",
+            "@Global a X down",
+            "@Global / trial enter enter",
+        ] {
             fits_in(theme, &doc, keys);
         }
     }
@@ -93,22 +96,22 @@ fn named(s: &Stage) -> usize {
 }
 
 #[test]
-fn no_page_shows_a_temporary_project_until_a_key_or_a_click_shows_them() {
+fn no_page_shows_a_temporary_project_until_the_key_shows_them() {
     let mut s = stage();
-    s.press("2");
+    s.press("3");
+    assert!(s.screen(200, 60).contains("P shows 12 temporary ones"));
     let (all, hidden) = (s.screen(200, 60), named(&s));
     assert_eq!(hidden, 0, "{all}");
     let mut runs = Stage::new(story());
-    runs.press("2");
+    runs.press("3");
     let sums = |text: &str| text.lines().nth(5).map(str::to_owned);
     assert_eq!(sums(&all), sums(&runs.screen(200, 60)), "the sums too");
     s.press("P");
-    assert!(named(&s) > 0 && s.screen(200, 60).contains("12 temporary shown"));
+    assert!(named(&s) > 0, "{}", s.screen(200, 60));
     assert_ne!(sums(&s.screen(200, 60)), sums(&all));
-    let at = find(&s, (200, 60), "12 temporary shown");
-    s.mouse(CLICK, at);
-    assert_eq!(s.screen(200, 60).lines().nth(5), all.lines().nth(5));
-    assert_eq!(named(&s), 0, "a click hides them again");
+    s.press("P");
+    assert_eq!(sums(&s.screen(200, 60)), sums(&all));
+    assert_eq!(named(&s), 0, "the same key hides them again");
 }
 
 #[test]
@@ -116,13 +119,13 @@ fn the_reader_leaves_out_what_is_hidden_and_lists_it_again_once_it_is_shown() {
     let mut s = stage();
     let without = |s: &Stage| {
         let asks = s.did.iter().rev().find_map(|effect| match effect {
-            Effect::Ask(Ask::RunsOf(of)) => Some(of.without.len()),
+            Effect::Ask(Ask::Runs(wanted)) => Some(wanted.without.len()),
             _ => None,
         });
         asks.expect("the reader was asked")
     };
     assert_eq!(without(&s), 12);
-    s.press("2 P");
+    s.press("3 P");
     assert_eq!(without(&s), 0);
 }
 
@@ -133,18 +136,18 @@ fn a_project_the_person_picked_or_works_in_is_never_hidden() {
         panic!("the story has temporary projects");
     };
     let mut s = stage();
-    s.press("2");
-    s.app().scope.project = Some(trial.projects[0].clone());
+    s.press("3");
+    let id = trial.projects[0].clone();
+    s.app().scope.depth = crate::model::scope::Depth::One(id);
     s.press("t");
     assert!(named(&s) > 0, "its runs are listed");
-    assert!(s.screen(200, 60).contains("11 temporary hidden"));
     let mut doc = with_trials(story());
     doc.folder = "/tmp/fg-trials/03/shop".into();
     let mut s = Stage::new(doc);
-    s.press("2");
+    s.press("3");
     let screen = s.screen(200, 60);
     assert!(
-        screen.contains("trial-03") && screen.contains("11 temporary hidden"),
+        screen.contains("trial-03") && screen.contains("P shows 11 temporary ones"),
         "{screen}"
     );
 }
@@ -153,7 +156,7 @@ fn a_project_the_person_picked_or_works_in_is_never_hidden() {
 fn a_document_that_does_not_know_them_says_so_and_one_without_any_says_nothing() {
     let mut doc = story();
     let mut s = Stage::new(doc.clone());
-    s.press("2");
+    s.press("3");
     assert!(!s.screen(160, 48).contains("temporary"));
     s.press("P");
     assert_eq!(
@@ -163,19 +166,9 @@ fn a_document_that_does_not_know_them_says_so_and_one_without_any_says_nothing()
     let why = "the store is locked".to_owned();
     doc.temporary = fastgate_status::Part::Unknown { why };
     s.document(doc);
-    assert!(s.screen(160, 48).contains("temporary unknown"));
-}
-
-#[test]
-fn the_list_of_projects_leaves_them_out_and_its_last_row_shows_them() {
-    let mut s = stage();
-    s.press("2 p");
-    assert!(!s.screen(160, 48).contains("trial-01"));
-    s.press("pgdn enter");
     let screen = s.screen(160, 48);
-    assert!(matches!(s.app().mode, Mode::Picking(_)), "it is open again");
     assert!(
-        screen.contains("trial-01") && screen.contains("Enter hides them"),
+        screen.contains("which ones are temporary is unknown"),
         "{screen}"
     );
 }
@@ -185,7 +178,7 @@ fn space_and_a_click_on_the_mark_choose_a_project_and_an_active_one_says_why_not
     let size = (120, 40);
     let mut s = stage();
     s.screen(size.0, size.1);
-    s.press("9 space");
+    s.press("@Global space");
     assert_eq!(
         notice(&mut s),
         "Select a project first. They are in the box Projects."
@@ -207,7 +200,7 @@ fn space_and_a_click_on_the_mark_choose_a_project_and_an_active_one_says_why_not
 fn one_key_never_removes_and_the_box_opens_on_cancel() {
     let mut s = stage();
     s.screen(120, 40);
-    s.press("9 X");
+    s.press("@Global X");
     assert!(notice(&mut s).starts_with("No project is chosen."));
     s.press("a X enter");
     assert_eq!(notice(&mut s), "Nothing was removed.");
@@ -228,7 +221,7 @@ fn each_step_has_a_click_and_remove_takes_two() {
     let size = (160, 48);
     let mut s = stage();
     s.screen(size.0, size.1);
-    s.press("9 a");
+    s.press("@Global a");
     let row = find(&s, size, "Remove the chosen ones");
     s.mouse(CLICK, row);
     if !matches!(s.app().mode, Mode::Setting(_)) {
@@ -257,7 +250,7 @@ fn what_could_not_go_says_why_in_the_notice_and_on_its_row() {
     let id = id.expect("a trial").project.clone();
     let why = "a run of it is alive".to_owned();
     s.projects.refuses.push((id.clone(), why));
-    s.press("9 a X down enter");
+    s.press("@Global a X down enter");
     let said = notice(&mut s);
     assert!(matches!(s.app().notice, Some(Notice::Failed(_))));
     assert_eq!(
@@ -276,7 +269,7 @@ fn what_could_not_go_says_why_in_the_notice_and_on_its_row() {
 fn only_what_the_box_showed_goes_and_nothing_goes_while_that_is_not_known() {
     let mut s = stage();
     s.screen(120, 40);
-    s.press("9 a");
+    s.press("@Global a");
     s.projects.fails = Some("the store is locked".into());
     s.press("X down enter");
     assert!(removals(&s).is_empty());
@@ -290,7 +283,7 @@ fn only_what_the_box_showed_goes_and_nothing_goes_while_that_is_not_known() {
 fn one_that_ran_again_while_the_box_was_open_stays() {
     let mut s = stage();
     s.screen(120, 40);
-    s.press("9 a X down");
+    s.press("@Global a X down");
     let trials = s.projects.all.iter_mut();
     let one = trials
         .into_iter()
@@ -312,7 +305,7 @@ fn one_that_ran_again_while_the_box_was_open_stays() {
 fn a_list_that_could_not_be_read_says_why() {
     let mut s = stage();
     s.projects.fails = Some("the store is locked".into());
-    s.press("9 / projects enter");
+    s.press("@Global / projects enter");
     let screen = s.screen(160, 48);
     assert!(
         screen.contains("The projects could not be read: the store is locked"),
@@ -328,7 +321,7 @@ fn ten_projects_are_in_view_and_the_wheel_turns_them_before_the_page() {
     let size = (120, 40);
     let mut s = stage();
     s.screen(size.0, size.1);
-    s.press("9 a");
+    s.press("@Global a");
     let shown = |s: &Stage| s.screen(120, 40).matches("trial-").count();
     let first = |s: &Stage| s.screen(120, 40).contains("harbor  ");
     assert!(first(&s));
@@ -355,7 +348,7 @@ fn ten_projects_are_in_view_and_the_wheel_turns_them_before_the_page() {
 #[test]
 fn the_place_that_is_kept_says_that_they_are_shown() {
     let mut s = stage();
-    s.press("2 P");
+    s.press("3 P");
     let kept = s.did.iter().rev().find_map(|effect| match effect {
         Effect::KeepPlace(place) => Some(place.clone()),
         _ => None,
@@ -372,7 +365,7 @@ fn the_place_that_is_kept_says_that_they_are_shown() {
 fn a_list_from_before_a_removal_does_not_bring_back_what_went() {
     let mut s = stage();
     s.screen(120, 40);
-    s.press("9");
+    s.press("@Global");
     let old = s.projects.list(true);
     // A read that takes long is still under way.
     s.app().projects.reading = true;
@@ -392,7 +385,7 @@ fn a_list_from_before_a_removal_does_not_bring_back_what_went() {
 fn a_find_among_the_projects_counts_what_it_lists() {
     let mut s = stage();
     s.screen(120, 40);
-    s.press("9 / /tmp/fg-trials enter");
+    s.press("@Global / /tmp/fg-trials enter");
     let screen = s.screen(120, 40);
     assert!(screen.contains("10 of 12"), "{screen}");
     s.press("end");

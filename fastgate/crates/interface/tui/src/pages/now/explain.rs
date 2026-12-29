@@ -11,7 +11,7 @@ use fastgate_status::{QueueView, Running, Waiting};
 pub(super) const ABOUT: &str = "What runs on this machine right now, from every project and \
     worktree, and what waits in line. The numbers are read again about once a second.";
 
-pub(super) const WORDS: &[(&str, &str)] = &[
+pub(in crate::pages) const WORDS: &[(&str, &str)] = &[
     (
         "Usual time",
         "The middle of the check's last full runs, or of those with the same filter for a run \

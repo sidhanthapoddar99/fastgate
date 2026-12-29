@@ -42,7 +42,7 @@ fn holds(s: &mut Stage) -> (usize, usize, usize) {
 #[test]
 fn every_run_is_counted_and_only_a_window_of_them_is_held() {
     let mut s = Stage::new(many());
-    s.press("2");
+    s.press("3 >harbor");
     assert_eq!(holds(&mut s), (2 * AROUND + 1, 0, RUNS));
     let screen = s.screen(120, 40);
     assert!(screen.contains("of 500"), "{screen}");
@@ -52,7 +52,7 @@ fn every_run_is_counted_and_only_a_window_of_them_is_held() {
 #[test]
 fn end_selects_the_oldest_run_of_the_whole_list() {
     let mut s = Stage::new(many());
-    s.press("2 end");
+    s.press("3 >harbor end");
     assert_eq!(selected(&mut s), format!("run:w{}", RUNS - 1));
     let (rows, offset, total) = holds(&mut s);
     assert_eq!(offset + rows, total, "the window reaches the bottom");
@@ -64,7 +64,7 @@ fn end_selects_the_oldest_run_of_the_whole_list() {
 #[test]
 fn moving_down_past_the_runs_read_keeps_each_run_in_its_place() {
     let mut s = Stage::new(many());
-    s.press("2");
+    s.press("3 >harbor");
     for n in 1..=300 {
         s.press("down");
         assert_eq!(selected(&mut s), format!("run:w{n}"), "after {n} rows down");
@@ -82,7 +82,7 @@ fn moving_down_past_the_runs_read_keeps_each_run_in_its_place() {
 #[test]
 fn find_asks_the_store_and_counts_against_every_run() {
     let mut s = Stage::new(many());
-    s.press("2 / k49 enter");
+    s.press("3 >harbor / k49 enter");
     // k49 and k490 to k499.
     assert_eq!(holds(&mut s), (11, 0, 11));
     let screen = s.screen(120, 40);
@@ -94,7 +94,7 @@ fn enter_opens_a_run_past_the_newest_the_document_lists() {
     let mut doc = many();
     commands(&mut doc).listed.limit = 10;
     let mut s = Stage::new(doc);
-    s.press("2 end enter");
+    s.press("3 >harbor end enter");
     let crate::app::mode::Mode::Opened(opened) = &s.app().mode else {
         panic!("the run opens: {:?}", s.app().notice);
     };
@@ -116,7 +116,7 @@ fn a_failure_text_of_the_window_has_no_colour_codes_in_the_list_and_in_the_run()
     first.cause = vec!["#x1B[31mexpected 1#x1B[0m, got 2".into()];
     c.runs = vec![run];
     let mut s = Stage::new(doc);
-    s.press("2");
+    s.press("3 >harbor");
     let list = s.screens(160, 48);
     s.press("enter");
     for screen in [list, s.screen(160, 48)] {

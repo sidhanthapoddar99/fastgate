@@ -19,7 +19,7 @@ const ALL: u16 = crate::pages::Room::ALL;
 /// the keys that open it.
 fn every_page() -> Vec<String> {
     // Analytics has no digit: it stands over Improve in the menu.
-    let analytics = |tabs: usize| format!("7 esc up enter{}", " tab".repeat(tabs));
+    let analytics = |tabs: usize| format!("8 esc up enter{}", " tab".repeat(tabs));
     let mut keys: Vec<String> = (0..View::ALL.len()).map(analytics).collect();
     for page in Page::ALL.into_iter().filter(|p| !p.is_setup()) {
         let Some(digit) = page.key() else { continue };
@@ -142,12 +142,12 @@ fn a_part_of_the_details_has_its_name_alone_under_a_rule() {
 
 /// The setup pages, whose rows open a pop-up with the row's own title, as the keys that open them.
 const SHEETS: [&str; 6] = [
-    "8",
     "9",
-    "9 esc down enter",
-    "9 esc down down enter",
-    "9 esc down down down enter",
-    "9 esc down down down down enter",
+    "@Global",
+    "@Global esc down enter",
+    "@Global esc down down enter",
+    "@Global esc down down down enter",
+    "@Global esc down down down down enter",
 ];
 
 #[test]
@@ -214,7 +214,7 @@ fn a_command_before_its_button_is_what_c_copies() {
 #[test]
 fn a_click_on_the_copy_button_copies_as_c_does() {
     let mut s = Stage::new(story());
-    s.press("2 down");
+    s.press("3 >harbor down");
     let (width, height) = (160, 48);
     let screen = s.screen(width, height);
     let body = Body::of(s.app()).expect("a body");
@@ -287,7 +287,7 @@ fn the_detail_of_every_run_that_ended_shows_the_id_that_i_copies() {
     let all = [
         Page::Analytics,
         Page::Now,
-        Page::Runs,
+        Page::Recent,
         Page::Errors,
         Page::Improve,
     ];
@@ -296,7 +296,11 @@ fn the_detail_of_every_run_that_ended_shows_the_id_that_i_copies() {
 
 #[test]
 fn a_click_on_the_button_of_the_id_copies_it_as_i_does() {
-    for keys in ["2 down", "2 down enter", "2 down down down enter"] {
+    for keys in [
+        "3 >harbor down",
+        "3 >harbor down enter",
+        "3 >harbor down down down enter",
+    ] {
         let mut s = Stage::new(story());
         s.press(keys);
         let screen = s.screen(120, 40);

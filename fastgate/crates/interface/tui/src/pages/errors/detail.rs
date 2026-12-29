@@ -40,10 +40,12 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     let (tests, all) = tests(t, row);
     let few = if room.scrolls() { usize::MAX } else { 2 };
     let tests = some_of(t, tests, (all, ("more test", "more tests")), (width, few));
+    // That only some of its tests passed since says more than where in the file it failed.
+    let some_passed = row.places.iter().any(|place| place.some_passed.is_some());
     let parts: Vec<Part> = vec![
         (0, failed),
         (0, why(t, &read, (room.width, most), !short)),
-        (1, place(cx, row, room)),
+        (if some_passed { 2 } else { 1 }, place(cx, row, room)),
         (1, worktrees(cx, row, few, room)),
         (2, told(t, "Met", &met(cx, row), room.width, NAME)),
         (2, runs(t, row)),

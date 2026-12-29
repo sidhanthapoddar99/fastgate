@@ -120,6 +120,8 @@ pub(super) fn status() -> Status {
         recent: live::recent(),
         activity: Part::Read(activity::activity().into()),
         runs_window: None,
+        project_runs: None,
+        checkout_runs: None,
         temporary: Part::Read(fastgate_status::TemporaryProjects {
             projects: Vec::new(),
             read_at_ms: NOW as u64 - 900,

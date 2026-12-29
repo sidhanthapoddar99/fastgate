@@ -7,10 +7,11 @@ use ratatui::buffer::Buffer;
 use std::path::PathBuf;
 
 /// The sizes that every page is drawn at.
-const SIZES: [(u16, u16); 6] = [
+const SIZES: [(u16, u16); 7] = [
     (80, 20),
     (80, 24),
     (100, 30),
+    (115, 60),
     (120, 40),
     (160, 48),
     (200, 60),

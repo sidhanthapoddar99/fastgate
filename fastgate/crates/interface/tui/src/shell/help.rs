@@ -172,7 +172,7 @@ fn about(app: &App, over_run: bool, width: u16) -> (String, Vec<Line<'static>>) 
     let mut said: Vec<(String, String)> = words.iter().map(own).collect();
     let known = app.cx().map_or(0, |cx| cx.temporary());
     let toggle = crate::shell::bars::filter::narrowed_says(app.page).filter(|_| !over_run);
-    said.extend(toggle.map(|says| ("narrowed".to_owned(), says.to_owned())));
+    said.extend(toggle.map(|says| ("Full runs".to_owned(), says.to_owned())));
     let toggle = crate::shell::bars::filter::temporary_says(app.page);
     let toggle = toggle.filter(|_| !over_run && known > 0);
     said.extend(toggle.map(|says| ("temporary".to_owned(), says.to_owned())));

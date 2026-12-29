@@ -8,7 +8,7 @@ fn slow(doc: &Status) -> Stage {
     let mut stage = Stage::new(doc.clone());
     stage.slow_analysis = true;
     stage.styled(ROOMY.0, ROOMY.1);
-    stage.press("7");
+    stage.press("8");
     stage
 }
 
@@ -36,7 +36,7 @@ fn it_opens_at_once_with_what_is_known_and_says_what_is_being_read() {
 fn a_store_that_cannot_be_read_says_why_and_the_stored_ones_still_stand() {
     let mut stage = Stage::new(story());
     stage.analyses.broken = Some("the store is locked");
-    stage.press("7");
+    stage.press("8");
     let screen = stage.screen(ROOMY.0, ROOMY.1);
     let rows = rows(&screen);
     let split = rows
@@ -69,7 +69,7 @@ fn an_empty_page_says_what_was_looked_for_or_could_not_be_read() {
     let empty = |doc: &Status| {
         let mut stage = Stage::new(doc.clone());
         stage.analyses.none = true;
-        stage.press("7");
+        stage.press("8");
         said(&stage.screen(80, 24))
     };
     assert!(empty(&doc).contains("Nothing ran in the last 7 days."));

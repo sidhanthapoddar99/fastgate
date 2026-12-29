@@ -62,7 +62,7 @@ pub(super) fn shown(cx: &Cx<'_>) -> Vec<Range> {
     if !few(cx) {
         return all;
     }
-    let picked = place(cx.scope.range);
+    let picked = place(cx.range());
     let near = all.iter().rposition(|r| place(*r) <= picked).unwrap_or(0);
     vec![all[near]]
 }
@@ -99,7 +99,7 @@ fn of(cx: &Cx<'_>, ranges: &[Range]) -> Vec<Column> {
         columns.push(Column::right(NAMES[place(range)], width).headed(head));
     }
     if cx.width != Width::Compact {
-        let of = head(cx, cx.scope.range).to_lowercase();
+        let of = head(cx, cx.range()).to_lowercase();
         let width = if cx.width == Width::Wide { 36 } else { 22 };
         columns.push(Column::left("Share", width).headed(format!("Share of {of}")));
         columns.push(Column::right("Runs", 5));

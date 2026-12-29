@@ -7,7 +7,7 @@ use fastgate_status::{Part, Status, Vulnerabilities};
 
 const HARBOR: &str = "harbor-3c1d2e4f5a6b";
 /// No digit opens the page: it is the one after Improve.
-const OPEN: &str = "7 esc tab enter";
+const OPEN: &str = "8 esc tab enter";
 
 fn seen(doc: &mut Status) -> &mut Vulnerabilities {
     match &mut doc.vulnerabilities {
@@ -23,7 +23,7 @@ fn stage(doc: Status, project: Option<&str>, keys: &str, size: (u16, u16)) -> St
     s.press(OPEN);
     assert_eq!(s.app().page, Page::Vulnerabilities);
     if let Some(name) = project {
-        s.press(&format!("p {name} enter"));
+        s.press(&format!(">{name}"));
     }
     s.press(keys);
     s
@@ -135,11 +135,11 @@ fn nothing_unknown_reads_as_safe() {
 #[test]
 fn enter_shows_a_projects_findings_and_esc_every_project_again() {
     let mut s = stage(story(), None, "enter", WIDE);
-    assert_eq!(s.app().scope.project.as_deref(), Some(HARBOR));
+    assert_eq!(s.app().scope.project(), Some(HARBOR));
     let screen = s.screen(WIDE.0, WIDE.1);
     assert!(screen.contains("GHSA-aaaa-2222-bbbb"), "{screen}");
     s.press("esc");
-    assert_eq!(s.app().scope.project, None);
+    assert_eq!(s.app().scope.project(), None);
     assert_eq!(s.app().page, Page::Vulnerabilities);
 }
 
@@ -160,7 +160,7 @@ fn u_reads_the_lists_on_this_page_alone() {
     );
     assert!(s.screen(WIDE.0, WIDE.1).contains("Reading the lists again"));
     let mut elsewhere = Stage::new(story());
-    elsewhere.press("2 enter u");
+    elsewhere.press("3 >harbor enter u");
     assert!(!elsewhere.did.contains(&Effect::Work(Work::ReadLists)));
     s.send(crate::app::Msg::ListsNotAsked("no network".into()));
     let screen = s.screen(WIDE.0, WIDE.1);

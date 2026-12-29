@@ -61,10 +61,9 @@ pub trait Source: Send + 'static {
     /// Whether the sums behind Activity are read: only while it shows, because one read adds up
     /// every command the store keeps.
     fn want_activity(&mut self, wanted: bool);
-    /// Whose newest runs the document lists: the project the view shows, or `None` for every
-    /// project `without` those it hides, so other projects' newer runs never push out of the list
-    /// what the view shows.
-    fn want_runs_of(&mut self, project: Option<String>, without: Vec<String>);
+    /// The runs a page shows beside the newest of every project: those of the project it is in, or
+    /// the last run of each checkout, and whose runs no list holds.
+    fn want_runs(&mut self, wanted: fastgate_status::RunsWanted);
     /// The window of the list of runs the Runs page shows, read at once and again as the store
     /// changes; `None` while no list of runs shows.
     fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>);

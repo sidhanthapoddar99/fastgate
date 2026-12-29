@@ -193,7 +193,7 @@ fn habits(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'static>> {
         NAME,
         vec![Span::raw(times(h.same_again))],
     ));
-    if cx.scope.project.is_some() {
+    if cx.scope.project().is_some() {
         lines.push(Line::from(
             t.span(Role::Dim, "Sessions and habits count every project."),
         ));

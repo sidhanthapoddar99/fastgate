@@ -37,7 +37,7 @@ fn stored(doc: &mut Status) -> &mut ProjectInsights {
 fn on(doc: &Status, keys: &str) -> Stage {
     let mut stage = Stage::new(doc.clone());
     stage.styled(ROOMY.0, ROOMY.1);
-    stage.press("7");
+    stage.press("8");
     stage.press(keys);
     stage
 }
@@ -102,7 +102,7 @@ fn the_screens_are_as_committed() {
     let one = |doc: &Status, name: &str, size: (u16, u16)| {
         let mut stage = Stage::new(doc.clone());
         stage.styled(size.0, size.1);
-        stage.press("7");
+        stage.press("8");
         let screen = stage.screen(size.0, size.1);
         (format!("{name} {}x{}", size.0, size.1), screen)
     };
@@ -110,7 +110,7 @@ fn the_screens_are_as_committed() {
     let reading = {
         let mut stage = Stage::new(full.clone());
         stage.slow_analysis = true;
-        stage.press("7");
+        stage.press("8");
         stage.screen(120, 40)
     };
     committed(

@@ -1,24 +1,27 @@
-//! One level deeper, and back: an opened run, a jump to another page, and what Esc undoes.
+//! One level deeper, and back: an opened project, an opened run, a jump to another page, and what
+//! Esc undoes.
 
 use crate::app::log::LogMove;
 use crate::app::mode::{Mode, SettingPage, Step};
 use crate::app::opened::{Opened, What};
-use crate::app::trail::{Choice, Place};
+use crate::app::trail::Place;
 use crate::app::{App, Effect, Need, Work};
+use crate::model::scope::Depth;
 use crate::pages::{Enter, Page, RowKey};
 use fastgate_status::CommandRun;
 
 impl App {
-    /// To a page by its digit or by Tab. The person chose to leave, so nothing is left to go
-    /// back to.
+    /// To a page by its digit, by Tab or from the menu. The person chose to leave, so nothing is
+    /// left to go back to. Its own digit goes back to its projects.
     pub(super) fn go(&mut self, page: Page) {
         self.step(Step::Leave);
         self.trail.clear();
         if page != self.page {
             self.page = page;
-            self.state_mut().choice = Choice::Lead;
-            self.state_mut().top = 0;
-            self.need = Need::Person;
+            self.pages[page.place()].lead(None);
+            self.start();
+        } else if self.has_projects_above() {
+            self.up();
         }
     }
 
@@ -32,6 +35,10 @@ impl App {
         }
         match self.enter() {
             Enter::Nothing => Vec::new(),
+            Enter::Project(id) => {
+                self.open_project(id);
+                Vec::new()
+            }
             Enter::Run(id) => self.open_run(&id),
             Enter::Cause { project, key } => self.open_cause(&project, &key),
             Enter::Go {
@@ -72,13 +79,15 @@ impl App {
         }
     }
 
-    /// A run the document lists, or one of the window of runs the Runs page read.
+    /// A run that any list of the document holds.
     pub(in crate::app) fn run_of(&self, id: &str) -> Option<CommandRun> {
-        let listed = self.commands().map(|c| c.runs.as_slice());
-        let read = self
-            .cx()
-            .and_then(|cx| crate::pages::runs::window::current(&cx));
-        let mut runs = listed.into_iter().chain(read.map(|w| w.runs.as_slice()));
+        let cx = self.cx()?;
+        let window = crate::pages::runs::window::current(&cx).map(|w| w.runs.as_slice());
+        let newest = cx.commands().ok().map(|c| c.runs.as_slice());
+        let last = cx.last_runs().ok();
+        let mut runs = [newest, window, Some(cx.runs()), last]
+            .into_iter()
+            .flatten();
         runs.find_map(|runs| runs.iter().find(|r| r.id == id))
             .cloned()
     }
@@ -149,23 +158,27 @@ impl App {
         self.ask_log()
     }
 
-    /// The run the selected row came from, selected on the Runs page of every project. A run the
+    /// The run the selected row came from, selected on the Runs page of its project. A run the
     /// page does not list, such as one older than the days shown, is said, never stood in for by
     /// another row.
     pub(super) fn open_linked_run(&mut self) {
         let found = self.cx().zip(self.shown.as_ref()).zip(self.selected());
         let id = found.and_then(|((cx, shown), at)| shown.model.linked_run(&cx, at));
-        let Some(id) = id else {
+        let Some(run) = id.and_then(|id| self.run_of(&id)) else {
             self.say("This row has no run in the list.");
             return;
         };
-        let key = RowKey(format!("run:{id}"));
-        self.jump(Page::Runs, None, String::new(), Some(key.clone()));
-        self.remake_now();
-        let at = self.position().and_then(|at| self.shown.as_ref()?.item(at));
-        if at.is_none_or(|item| item.key != key) {
-            self.say("Its run is older than the days shown; t shows more.");
-        }
+        let key = RowKey(format!("run:{}", run.id));
+        let narrowed = crate::model::runs::narrowed(&run);
+        self.jump(
+            Page::Runs,
+            Some(run.project),
+            String::new(),
+            Some(key.clone()),
+        );
+        // The page would leave it out otherwise.
+        self.scope.narrowed |= narrowed;
+        self.linked = Some(key);
     }
 
     pub(super) fn jump(
@@ -176,6 +189,7 @@ impl App {
         row: Option<RowKey>,
     ) {
         let onto = self.pages[page.place()].clone();
+        let depth = project.map_or(Depth::Projects, Depth::One);
         self.trail.push(Place {
             page: self.page,
             scope: self.scope.clone(),
@@ -183,12 +197,11 @@ impl App {
             brought: find.clone(),
         });
         self.page = page;
-        self.scope.project = project;
+        self.open_at(depth);
         let state = self.state_mut();
         state.find = find;
-        (state.sort, state.top) = (0, 0);
-        state.choice = row.map_or(Choice::Lead, |key| Choice::Row { key, at: 0 });
-        self.need = Need::Person;
+        state.sort = 0;
+        state.lead(row);
     }
 
     /// Undoes one thing, the newest first. It never quits.
@@ -220,15 +233,18 @@ impl App {
         if self.state().find != self.brought() && !self.state().find.is_empty() {
             self.drop_find();
         } else if let Some(place) = self.trail.pop() {
-            *self.state_mut() = place.onto;
+            self.pages[self.page.place()] = place.onto;
             self.page = place.page;
             // How a run is drawn is no part of the place.
             let shape = std::mem::take(&mut self.scope.shape);
             self.scope = place.scope;
             self.scope.shape = shape;
             self.need = Need::Document;
-        } else if self.scope.project_on_mut(self.page).take().is_some() {
-            self.need = Need::Person;
+            if let Some(held) = &mut self.held {
+                held.facts.other_project();
+            }
+        } else if self.has_projects_above() {
+            self.up();
         } else {
             self.step(Step::Out);
         }

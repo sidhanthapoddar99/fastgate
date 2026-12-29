@@ -6,6 +6,7 @@ mod catalogue;
 mod deeper;
 mod export;
 mod file;
+mod level;
 mod mark;
 mod mouse;
 mod moves;
@@ -17,7 +18,7 @@ mod study;
 mod updates;
 
 use super::mode::{Mode, SettingPage, Step};
-use super::trail::{Choice, Pick, Picker};
+use super::trail::{Choice, Pick};
 use super::{App, Ask, Effect, Need, Notice, Work};
 use crate::copy;
 use crate::model::look::{Days, Tab, turned};
@@ -46,6 +47,9 @@ pub(crate) enum Act {
     Type(Edit),
     Keep,
     Sort(i8),
+    /// From a project to the page's list of projects.
+    Up,
+    /// Analytics: one project of an export, or all of them.
     Project,
     Range,
     /// Show or hide the runs given `--filter` or `--case`.
@@ -165,6 +169,12 @@ impl App {
             Act::Type(edit) => self.typed(edit),
             Act::Keep => return self.keep(),
             Act::Sort(by) => self.sort(by),
+            Act::Up => {
+                self.trail.clear();
+                if self.has_projects_above() {
+                    self.up();
+                }
+            }
             Act::Project => self.pick(),
             Act::Range => self.range(),
             Act::Narrowed => self.narrowed(),
@@ -252,15 +262,8 @@ impl App {
         match pick {
             Pick::Source(export) => self.read_from(export),
             Pick::Versions(versions) => self.compare_with(versions),
-            Pick::One(project) => *self.scope.project_on_mut(self.page) = Some(project),
-            Pick::All => *self.scope.project_on_mut(self.page) = None,
-            Pick::Temporary => {
-                // The list opens again with them, or without.
-                self.temporary();
-                self.step(Step::Close);
-                self.pick();
-                return Vec::new();
-            }
+            Pick::One(project) => self.scope.study.of_export(Some(project)),
+            Pick::All => self.scope.study.of_export(None),
         }
         self.need = Need::Person;
         self.step(Step::Close);
@@ -268,19 +271,10 @@ impl App {
     }
 
     fn pick(&mut self) {
-        if let Some(picker) = self.exported() {
-            self.step(Step::Pick(picker));
-            return;
+        match self.exported() {
+            Some(picker) => self.step(Step::Pick(picker)),
+            None => self.say("Only an export on Analytics has a list of projects here."),
         }
-        let Some(cx) = self.cx() else {
-            return;
-        };
-        if cx.facts.names.projects().is_empty() {
-            self.say("No project is known yet. `fastgate run` in one makes it known.");
-            return;
-        }
-        let picker = Picker::projects(&cx);
-        self.step(Step::Pick(picker));
     }
 
     fn sort(&mut self, by: i8) {
@@ -367,6 +361,10 @@ impl App {
         let Some(at) = days.iter().position(|d| *d == filter::days_now(self)) else {
             let why = match self.page {
                 Page::Now => "Now shows this moment.",
+                Page::Recent => "Recent shows the newest runs, whenever they were.",
+                page if page.has_projects() && !self.scope.opened() => {
+                    "The list of projects always counts 7 days. A project has its own days."
+                }
                 Page::Analytics => {
                     "Two versions are compared over every kept run. w compares days again."
                 }
@@ -385,13 +383,14 @@ impl App {
         self.set_days(days[(at + 1) % days.len()]);
     }
 
-    /// Shows or hides narrowed runs on every page with the filter line.
+    /// Counts full runs alone, or all runs, on every page that counts runs.
     fn narrowed(&mut self) {
         if !filter::counts_runs(self.page) {
             self.say(match self.page {
                 Page::Analytics | Page::Improve => {
                     "This page counts every run, as its command does."
                 }
+                Page::Now | Page::Recent => "This page shows every run, narrowed ones too.",
                 _ => "This page has no runs to hide.",
             });
             return;
@@ -399,24 +398,35 @@ impl App {
         self.scope.narrowed = !self.scope.narrowed;
         self.leave_out();
         self.say(match self.scope.narrowed {
-            true => "Narrowed runs, those given --filter or --case, are shown. n hides them.",
-            false => "Narrowed runs, those given --filter or --case, are hidden. n shows them.",
+            true => "All runs count, also those given --filter or --case. n leaves them out again.",
+            false => "Only full runs count: those given --filter or --case are left out. n takes them in.",
         });
         self.need = Need::Person;
     }
 
-    /// Shows or hides on every page the projects in temporary folders.
+    /// Shows or hides the projects in temporary folders, on every page.
     fn temporary(&mut self) {
         let Some(known) = self.cx().map(|cx| cx.temporary()).filter(|n| *n > 0) else {
             self.say("fastgate knows no project in a temporary folder.");
             return;
         };
+        if !filter::lists_projects(self) {
+            self.say(match self.scope.opened() {
+                true => {
+                    "This page is in one project. P shows temporary ones in the list of projects."
+                }
+                false => "This page lists no projects. P works where one does, such as on Runs.",
+            });
+            return;
+        }
         self.scope.temporary = !self.scope.temporary;
         self.leave_out();
         let them = crate::fmt::count(known as u64, "temporary project", "temporary projects");
         self.say(&match self.scope.temporary {
-            true => format!("Every page shows {them}. P hides them."),
-            false => format!("Every page hides {them}. P shows them, and Global can remove them."),
+            true => format!("Listed and counted now: {them}. P hides them."),
+            false => {
+                format!("Every page leaves out {them}. P shows them, and Global can remove them.")
+            }
         });
         self.need = Need::Person;
     }

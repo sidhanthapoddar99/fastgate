@@ -118,7 +118,7 @@ fn what_nobody_can_act_on_is_counted_in_the_last_line_and_l_shows_it() {
         assert_eq!(rows(&stage.screen(ROOMY.0, ROOMY.1)), listed);
     }
     let mut elsewhere = Stage::new(story());
-    elsewhere.press("2 l");
+    elsewhere.press("3 >harbor l");
     let screen = elsewhere.screen(ROOMY.0, ROOMY.1);
     assert!(
         screen.contains("Only Improve leaves something out"),
@@ -131,20 +131,20 @@ fn no_row_is_cut_where_the_page_is_wide_or_the_list_stands_over_the_details() {
     for size in (120..=190).step_by(5).map(|wide| (wide, 50)) {
         let mut stage = Stage::new(story());
         stage.styled(size.0, size.1);
-        stage.press("7");
+        stage.press("8");
         let screen = stage.screen(size.0, size.1);
         for (finding, _) in &told().worth.first {
             assert!(screen.contains(&finding.title), "{finding:?} {screen}");
         }
     }
     // With one project its column says nothing.
-    let screen = super::at(&story(), "p harbor enter");
+    let screen = super::at(&story(), ">harbor");
     assert!(!screen.contains(" PROJECT"), "{screen}");
 }
 
 #[test]
 fn the_same_project_filter_goes_to_the_program_and_to_the_stored_ones() {
-    let screen = on(&story(), "p harbor enter l").screen(ROOMY.0, ROOMY.1);
+    let screen = on(&story(), ">harbor l").screen(ROOMY.0, ROOMY.1);
     let rows = rows(&screen);
     assert!(rows.iter().any(|row| row.starts_with("api: set the end")));
     assert!(rows.iter().any(|row| row.starts_with("api: slower since")));
@@ -228,7 +228,7 @@ fn a_change_that_wins_nothing_says_so_and_stands_after_all_that_win_something() 
     let mut stage = Stage::new(doc);
     stage.analyses.follows = Some(KEY);
     stage.styled(ROOMY.0, ROOMY.1);
-    stage.press("7 l end");
+    stage.press("8 l end");
     let screen = stage.screen(ROOMY.0, ROOMY.1);
     let rows = rows(&screen);
     let last = rows.last().expect("rows");
@@ -263,7 +263,7 @@ fn comparison(answer: Box<Improved>, code: &str) -> (String, String) {
     let mut stage = Stage::new(story());
     stage.slow_analysis = true;
     stage.styled(ROOMY.0, ROOMY.1);
-    stage.press("7");
+    stage.press("8");
     stage.send(crate::app::Msg::Analysed {
         ask: Ask::Improve { project: None },
         read: Ok(Answer::Improved(answer)),

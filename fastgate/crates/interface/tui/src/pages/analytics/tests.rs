@@ -6,7 +6,7 @@ mod sources;
 use crate::testing::{Stage, committed, fits, story};
 
 /// The keys that open the page: it stands over Improve in the menu and has no digit.
-const OPEN: &str = "7 esc up enter";
+const OPEN: &str = "8 esc up enter";
 
 fn on(keys: &str) -> Stage {
     let mut stage = Stage::new(story());

@@ -9,8 +9,10 @@ use crate::app::log::LogState;
 use crate::app::mode::{Mode, SettingPage};
 use crate::app::{App, Notice, Shown};
 use crate::copy::Takes;
+use crate::cx::Cx;
 use crate::fmt;
 use crate::pages::{Copied, Enter, Item, Page};
+use crate::shell::bars::filter;
 use crate::shell::layout::NOTICE;
 use crate::shell::{lines_at, put};
 use crate::theme::Role;
@@ -172,7 +174,7 @@ const NAME: usize = 16;
 fn deeper(app: &App) -> String {
     match app.enter() {
         Enter::Nothing => "",
-        Enter::Run(_) => "open",
+        Enter::Run(_) | Enter::Project(_) => "open",
         Enter::Cause { .. } => "open log",
         Enter::Go {
             page: Page::Speed, ..
@@ -221,13 +223,7 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
     }
     hints.extend(row_keys(app, &at));
     if let Some(cx) = app.cx() {
-        let filtered = crate::shell::bars::filter::has_line(app.page);
-        if filtered && !cx.facts.names.projects().is_empty() {
-            hints.push(at(Act::Project, "project", 7));
-        }
-        if app.page.has_range() {
-            hints.push(at(Act::Range, "range", 5));
-        }
+        hints.extend(narrowing_keys(app, &cx, &at));
         if app.page == Page::Global {
             hints.extend(project_keys(app, &at));
             hints.push(at(Act::Advice, "recommended", 4));
@@ -246,6 +242,9 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
                 hints.push(at(Act::Against, "versions", 4));
             }
             hints.push(at(Act::Source, "export", 6));
+            if app.scope.study.export.is_some() {
+                hints.push(at(Act::Project, "project", 7));
+            }
         }
         if app.page == Page::Improve {
             hints.extend(improve_keys(app, &at));
@@ -256,6 +255,31 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         hints.push(at(Act::Back, word, 0));
     }
     hints.push(at(Act::Quit, "quit", 1));
+    hints
+}
+
+/// What the filter line and the list of projects leave out or count too.
+fn narrowing_keys(app: &App, cx: &Cx<'_>, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    let mut hints = Vec::new();
+    if !filter::days_of(app).is_empty() {
+        hints.push(at(Act::Range, "days", 5));
+    }
+    if filter::counts_runs(app.page) && filter::left_out(app).is_some() {
+        let word = if app.scope.narrowed {
+            "full runs"
+        } else {
+            "all runs"
+        };
+        hints.push(at(Act::Narrowed, word, 7));
+    }
+    if cx.lists_projects() && cx.temporary() > 0 {
+        let known = cx.temporary();
+        let word = match app.scope.temporary {
+            true => "hide temporary".to_owned(),
+            false => format!("{known} temporary"),
+        };
+        hints.push(at(Act::Temporary, &word, 9));
+    }
     hints
 }
 
@@ -330,7 +354,7 @@ fn undoes(app: &App) -> Option<&'static str> {
     } else if !app.trail.is_empty() {
         Some("back")
     } else {
-        app.scope.project_on(app.page).map(|_| "all projects")
+        app.has_projects_above().then_some("projects")
     }
 }
 

@@ -5,7 +5,7 @@ use crate::LogText;
 use crate::app::Start;
 use crate::copy::Takes;
 use crate::shell;
-use crate::testing::{NOW, placed, story};
+use crate::testing::{NOW, listed_of, placed, story};
 use crate::theme::{Scheme, Theme};
 use crate::updates::{InPlace, Updates};
 use ratatui::buffer::Buffer;
@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 pub(super) struct Stories {
     pub(super) read: Arc<AtomicU32>,
     pub(super) panics_at: u32,
+    pub(super) wanted: fastgate_status::RunsWanted,
 }
 
 impl Source for Stories {
@@ -27,12 +28,14 @@ impl Source for Stories {
     fn status(&mut self) -> Status {
         let n = self.read.fetch_add(1, Ordering::Relaxed);
         assert!(n < self.panics_at, "this reader ends here on purpose");
-        story()
+        listed_of(story(), &self.wanted)
     }
     fn refresh(&mut self) {}
     fn want_cases(&mut self, _: bool) {}
     fn want_activity(&mut self, _: bool) {}
-    fn want_runs_of(&mut self, _: Option<String>, _: Vec<String>) {}
+    fn want_runs(&mut self, wanted: fastgate_status::RunsWanted) {
+        self.wanted = wanted;
+    }
     fn want_runs_window(&mut self, _: Option<fastgate_status::RunsAsk>) {}
 }
 
@@ -241,6 +244,9 @@ pub(super) struct Played {
     pub(super) actions: Arc<Does>,
 }
 
+/// A test whose frame never comes fails after this long, and never waits for good.
+const LONGEST: Duration = Duration::from_secs(20);
+
 /// Runs the loop. `after` sees each frame and can send keys, as a person does. `clock` gets the
 /// real time since the start.
 pub(super) fn play(
@@ -252,6 +258,7 @@ pub(super) fn play(
     let source = Stories {
         read: Arc::clone(&read),
         panics_at,
+        wanted: Default::default(),
     };
     let shared = Arc::clone(&actions);
     let (mut links, inbox) = Links::start(source, shared).expect("threads start");
@@ -268,7 +275,9 @@ pub(super) fn play(
     };
     let start = Instant::now();
     let ended = turn(&mut app(), &mut screen, &mut links, &inbox, || {
-        clock(start.elapsed())
+        let passed = start.elapsed();
+        assert!(passed < LONGEST, "the frame that ends the view never came");
+        clock(passed)
     });
     Played {
         ended,

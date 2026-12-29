@@ -37,7 +37,7 @@ fn what_lay_in_a_deleted_worktree_is_never_said_to_pass() {
 
 #[test]
 fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
-    // A short box keeps what failed, why and the command; the worktrees wait for room.
+    // A short box says it instead of the place in the file.
     for size in [FULL, WIDE] {
         let screen = page(run_again(|_| ()), size, "down");
         selected(&screen, "✗", "failing");

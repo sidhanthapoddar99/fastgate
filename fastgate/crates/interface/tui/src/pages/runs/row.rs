@@ -28,7 +28,7 @@ pub(super) struct Row {
     pub(super) written: Sum,
 }
 
-/// Whether the project and the range the view shows have this run.
+/// Whether the project and the days the view shows have this run.
 pub(super) fn shows(cx: &Cx<'_>, run: &CommandRun) -> bool {
     cx.shows_run(run) && run_in_range(cx, run)
 }
@@ -55,11 +55,10 @@ pub(super) fn rows(cx: &Cx<'_>, runs: &[CommandRun], filter: bool) -> Vec<(Item,
 
 /// The words the row of a run is found by.
 pub(super) fn find(cx: &Cx<'_>, run: &CommandRun, name: &str) -> String {
-    let project = cx.facts.names.project(&run.project);
     let (_, result, _) = outcome(&run.result);
     let here = same_worktree(Path::new(&run.worktree), &cx.doc.folder);
     let worktree = cx.facts.names.worktree(&run.worktree);
-    let mut find = vec![project.as_str(), name, &worktree, result, &run.command];
+    let mut find = vec![name, &worktree, result, &run.command];
     find.extend(run.targets.iter().map(|t| t.target.as_str()));
     find.extend(run.reused.iter().map(|t| t.target.as_str()));
     find.extend(run.failures.iter().map(|f| f.target.as_str()));
@@ -71,7 +70,6 @@ pub(super) fn find(cx: &Cx<'_>, run: &CommandRun, name: &str) -> String {
 }
 
 fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
-    let project = cx.facts.names.project(&run.project);
     let none = run.targets.is_empty() || written.unknown();
     Item {
         key: RowKey(format!("run:{}", run.id)),
@@ -79,7 +77,6 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
         find: find(cx, run, name),
         vals: vec![
             Val::Num(u64::try_from(run.started_ms).unwrap_or(0)),
-            Val::Text(project.to_lowercase()),
             Val::Num(run.whole_ms),
             if none {
                 Val::Missing
@@ -101,7 +98,7 @@ pub(super) enum Set {
     Core,
     /// The core columns without the bar, which goes before any of them. The detail draws it.
     Bare,
-    /// The names, the result's sign and a time. What it leaves out, the detail says.
+    /// What ran, the result's sign and a time. What it leaves out, the detail says.
     Few,
 }
 
@@ -160,7 +157,6 @@ fn of(set: Set, old: bool) -> Vec<Column> {
             // A run older than a week keeps its date and its time.
             Column::left("Started", if old { 12 } else { 9 }),
             Column::left("", 2),
-            Column::left("Project", 10),
             Column::rest("What ran"),
             Column::right("Time ", 8),
         ],
@@ -169,7 +165,6 @@ fn of(set: Set, old: bool) -> Vec<Column> {
             let mut columns = vec![
                 Column::left("Started", if old { 12 } else { 9 }),
                 Column::left("Result", 10),
-                Column::left("Project", 9),
                 match bare {
                     true => Column::rest("What ran"),
                     false => Column::left("What ran", 10),
@@ -192,7 +187,6 @@ fn full(wide: bool, old: bool) -> Vec<Column> {
     let mut columns = vec![
         Column::left("Started", if old { 12 } else { 9 }),
         Column::left("Result", 10),
-        Column::left("Project", name(9)),
         Column::left("What ran", name(10)),
         Column::left("Worktree", name(8)),
         Column::left("By", starter::CELLS),
@@ -224,8 +218,6 @@ pub(super) fn cells(
     drawn: Drawn<'_>,
 ) -> Vec<Line<'static>> {
     let (t, names) = (cx.theme, &cx.facts.names);
-    // The smallest set has the result's sign alone, and the project with its dot.
-    let few = drawn.has("");
     drawn.row(|name, width| match name {
         "Started" if width < 12 => Line::raw(brief(cx, run.started_ms)),
         "Started" => Line::raw(say::moment(&cx.facts.time, run.started_ms)),
@@ -235,8 +227,6 @@ pub(super) fn cells(
             Line::from_iter(std::iter::once(t.span(role, sign)).chain(edited))
         }
         "Result" => result(cx, run),
-        "Project" if few => say::project(cx, &run.project),
-        "Project" => Line::raw(names.project(&run.project)),
         "What ran" => Line::raw(row.name.clone()),
         "Worktree" => Line::raw(names.worktree(&run.worktree)),
         "By" => starter::cell(t, &run.started_by),

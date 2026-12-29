@@ -1,8 +1,6 @@
-//! Under the machine: the folder the view was opened in, and the switch that shows only its
-//! project on every page. Outside a project the switch is grey and says why.
+//! Under the machine: the folder the view was opened in, with its project and checkout.
 
 use super::machine::Shown;
-use crate::app::App;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::theme::Role;
@@ -10,49 +8,21 @@ use fastgate_status::Part;
 use ratatui::text::Line;
 
 /// The lines it takes, with the line between it and the machine.
-pub(super) const ROWS: u16 = 3;
+pub(super) const ROWS: u16 = 2;
 
-const NONE: &str =
-    "Open fastgate tui in a project, a folder with .fastgate/ that has run, to filter by it.";
-
-/// The blank line, the folder, then the switch.
-pub(super) fn lines(app: &App, cx: &Cx<'_>, width: u16) -> Vec<Shown> {
-    let t = cx.theme;
+/// The blank line, then the folder.
+pub(super) fn lines(cx: &Cx<'_>, width: u16) -> Vec<Shown> {
     let full = folder(cx);
     let short = fmt::fit(&short(cx, &full), usize::from(width));
-    let on = app.scope.project.is_some() && app.scope.project == cx.facts.here;
-    let (sign, role, says) = match (&cx.facts.here, on) {
-        (None, _) => ("○", Role::Dim, NONE.to_owned()),
-        (Some(_), true) => (
-            "●",
-            Role::Accent,
-            "Only this project, on every page. Click for all projects.".to_owned(),
-        ),
-        (Some(id), false) => (
-            "○",
-            Role::Text,
-            format!(
-                "Click to show only {} on every page.",
-                cx.facts.names.project(id)
-            ),
-        ),
-    };
-    let path_role = if cx.facts.here.is_some() {
-        Role::Text
-    } else {
-        Role::Dim
+    let role = match cx.facts.here {
+        Some(_) => Role::Text,
+        None => Role::Dim,
     };
     vec![
         Shown::plain(Line::default()),
         Shown {
-            line: Line::from(t.span(path_role, short)),
+            line: Line::from(cx.theme.span(role, short)),
             says: Some(full),
-            switch: false,
-        },
-        Shown {
-            line: Line::from(vec![t.span(role, sign), t.span(role, " this project")]),
-            says: Some(says),
-            switch: true,
         },
     ]
 }

@@ -124,7 +124,7 @@ fn checked(ended: bool, lines: &[String]) -> Vec<&str> {
 #[test]
 fn the_facts_of_every_run_stand_in_the_same_groups_one_empty_line_apart() {
     let mut others = BTreeSet::new();
-    for (keys, page) in [("1", Page::Now), ("2", Page::Runs)] {
+    for (keys, page) in [("1", Page::Now), ("3 >harbor", Page::Runs)] {
         for width in [41, 70, 130] {
             let runs = facts(&doc(), keys, (width, Room::ALL));
             // Only a run that recorded no target with tests does not say how many it reused.
@@ -144,7 +144,7 @@ fn the_facts_of_every_run_stand_in_the_same_groups_one_empty_line_apart() {
 /// A run without such facts has no empty group, so never two empty lines in a row.
 #[test]
 fn a_fact_that_a_run_does_not_have_leaves_no_gap() {
-    for keys in ["1", "2"] {
+    for keys in ["1", "3 >harbor"] {
         for width in [41, 70, 130] {
             for lines in whole(&doc(), keys, (width, Room::ALL)) {
                 let two = lines.windows(2).any(|two| two.iter().all(String::is_empty));
@@ -161,14 +161,14 @@ fn a_fact_that_a_run_does_not_have_leaves_no_gap() {
         .runs
         .iter_mut()
         .for_each(|r| r.project = "plain".into());
-    for (_, lines) in facts(&own, "2", (70, Room::ALL)) {
+    for (_, lines) in facts(&own, "3 >harbor", (70, Room::ALL)) {
         assert_eq!(lines[0], "Fastgate", "{lines:#?}");
     }
 }
 
 #[test]
 fn in_a_low_box_the_empty_lines_go_first_and_then_the_facts_that_stay_the_shortest() {
-    for keys in ["1", "2"] {
+    for keys in ["1", "3 >harbor"] {
         let roomy = facts(&doc(), keys, (70, 60));
         for rows in 3..=30 {
             let low = facts(&doc(), keys, (70, rows));

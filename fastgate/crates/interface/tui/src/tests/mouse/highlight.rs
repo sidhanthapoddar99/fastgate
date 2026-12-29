@@ -45,7 +45,7 @@ fn two(s: &mut Stage) -> [Placed; 2] {
 }
 
 /// The keys that show each list of the view with rows in the story.
-const LISTS: [&str; 8] = ["1", "2", "3", "4", "5", "7", "8", "9"];
+const LISTS: [&str; 8] = ["1", "3 >harbor", "4", "5", "6", "8", "9", "@Global"];
 
 #[test]
 fn the_row_under_the_mouse_stands_out_in_every_list() {
@@ -71,7 +71,7 @@ fn the_row_under_the_mouse_stands_out_in_every_list() {
 #[test]
 fn the_screen_is_drawn_again_when_another_row_is_under_the_mouse() {
     let mut s = Stage::new(story());
-    s.press("3");
+    s.press("4");
     let [(cell, _), (next, _)] = two(&mut s);
     s.mouse(MouseEventKind::Moved, cell);
     s.app().take_dirty();
@@ -83,23 +83,8 @@ fn the_screen_is_drawn_again_when_another_row_is_under_the_mouse() {
 fn without_colour_a_sign_says_which_row_it_is() {
     let theme = Theme::plain(Scheme::Violet);
     let mut s = Stage::new(story()).theme(theme);
-    s.press("2");
+    s.press("3 >harbor");
     let [_, (cell, _)] = two(&mut s);
     s.mouse(MouseEventKind::Moved, cell);
     assert_eq!(look(&mut s, &theme, cell).0, "▎");
-}
-
-#[test]
-fn the_list_of_projects_marks_the_row_under_the_mouse_too() {
-    let mut s = Stage::new(story());
-    s.styled(SIZE.0, SIZE.1);
-    s.press("2 p");
-    let screen = s.screen(SIZE.0, SIZE.1);
-    let lines: Vec<&str> = screen.lines().collect();
-    let chosen = lines.iter().position(|l| l.contains("│ ▌  fastgate"));
-    let chosen = chosen.unwrap_or_else(|| panic!("no chosen project\n{screen}"));
-    s.mouse(MouseEventKind::Moved, (40, chosen as u16 + 1));
-    let over = s.screen(SIZE.0, SIZE.1);
-    let marked = over.lines().position(|l| l.contains('▎'));
-    assert_eq!(marked, Some(chosen + 1), "{over}");
 }

@@ -42,8 +42,7 @@ fn only_a_target_in_view_that_its_settings_run_every_time_gets_it() {
     };
     assert!(!offered(&unread));
     // The row itself stands in every one of them.
-    let mut stage = on(&unread, "p fastgate enter");
-    let shown = stage.app().scope.project.clone();
-    assert_eq!(shown.as_deref(), Some(FASTGATE));
+    let mut stage = on(&unread, ">fastgate");
+    assert_eq!(stage.app().scope.project(), Some(FASTGATE));
     assert!(stage.screen(240, 48).contains("though already green"));
 }

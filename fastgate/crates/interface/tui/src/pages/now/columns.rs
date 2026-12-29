@@ -26,17 +26,17 @@ pub(super) fn sections(now: &Now, cx: &Cx<'_>) -> Vec<Section> {
             vec![Column::rest("")],
         )
         .wide(),
-        Section::new(Some(title(now, cx, idle)), true, ended(cx, &names)),
+        Section::new(Some(title(now, idle)), true, ended(cx, &names)),
     ]
 }
 
 /// What stands over the runs that ended. Without a row above, it is the answer of the page.
-fn title(now: &Now, cx: &Cx<'_>, idle: bool) -> String {
+fn title(now: &Now, idle: bool) -> String {
     let nothing = match &now.gap {
         _ if !idle => return "Last finished".into(),
-        Some(Gap::Reading) => "Reading the queue…".into(),
+        Some(Gap::Reading) => "Reading the queue…",
         Some(_) => return "Last finished".into(),
-        None => nothing(cx),
+        None => NOTHING,
     };
     format!("{nothing} These finished last")
 }
@@ -51,13 +51,7 @@ pub(super) fn roomy(cx: &Cx<'_>) -> bool {
     cx.list >= 60
 }
 
-/// `Nothing is running.`
-pub(super) fn nothing(cx: &Cx<'_>) -> String {
-    match &cx.scope.project {
-        Some(id) => format!("Nothing of {} is running.", cx.facts.names.project(id)),
-        None => "Nothing is running.".into(),
-    }
-}
+pub(super) const NOTHING: &str = "Nothing is running.";
 
 /// The cells of the state and of the three names. A longer name takes more room, up to a limit,
 /// and every box has the same, so their columns stand under each other.

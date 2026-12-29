@@ -49,7 +49,7 @@ const STATUS: &str = "Status";
 /// What the page asks of the program for the project in view.
 pub(super) fn asks(cx: &Cx<'_>) -> Ask {
     Ask::Improve {
-        project: cx.scope.project.clone(),
+        project: cx.scope.project().map(str::to_owned),
     }
 }
 
@@ -108,7 +108,7 @@ pub(super) fn least_list() -> u16 {
 const NAMES: usize = 24;
 
 fn list(cx: &Cx<'_>, rows: &[Suggestion]) -> List {
-    let several = cx.scope.project.is_none();
+    let several = cx.scope.project().is_none();
     let marks = rows.iter().any(|s| s.state.is_some());
     let row = |s: &Suggestion| {
         let is_line = s.key == LEFT_OUT;

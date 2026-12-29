@@ -100,12 +100,12 @@ fn cell(cx: &Cx<'_>, text: String) -> Line<'static> {
 fn share(cx: &Cx<'_>, row: &Row, width: u16) -> Line<'static> {
     const NUMBER: u16 = 5;
     let blank = || Line::raw(" ".repeat(usize::from(width)));
-    if row.what == What::Whole || matches!(row.wrote[place(cx.scope.range)], Amount::Not) {
+    if row.what == What::Whole || matches!(row.wrote[place(cx.range())], Amount::Not) {
         return blank();
     }
     let (part, text) = match &row.share {
         Ok((bytes, whole)) => {
-            let floor = matches!(&row.wrote[place(cx.scope.range)], Amount::Of(s) if !s.exact());
+            let floor = matches!(&row.wrote[place(cx.range())], Amount::Of(s) if !s.exact());
             let text = match floor {
                 true => fmt::percent_least(*bytes, *whole).map(|text| text + "+"),
                 false => fmt::percent(*bytes, *whole),
@@ -143,7 +143,7 @@ impl PageModel for Disk {
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         let row = &self.rows[at];
         // The range looked at stands out from the others, or the one that holds the same days.
-        let near = &NAMES[..=place(cx.scope.range)];
+        let near = &NAMES[..=place(cx.range())];
         let bright = near.iter().rfind(|name| drawn.has(name));
         // A project has its dot; the other rows keep its place, so the names stand in one line.
         let dot = match &row.what {
@@ -181,7 +181,7 @@ impl PageModel for Disk {
     }
 
     fn more(&self, cx: &Cx<'_>, hidden: &[usize]) -> String {
-        let at = place(cx.scope.range);
+        let at = place(cx.range());
         let sums = hidden
             .iter()
             .filter_map(|i| match &self.rows[*i].wrote[at] {

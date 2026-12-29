@@ -25,7 +25,7 @@ pub(super) fn all(cx: &Cx<'_>) -> Vec<Suggestion> {
 fn shown(cx: &Cx<'_>, f: &Folder) -> bool {
     match &f.project {
         Some(project) => cx.shows(project),
-        None => cx.scope.project.is_none(),
+        None => cx.scope.project().is_none(),
     }
 }
 

@@ -221,9 +221,8 @@ fn the_lists_a_view_asks_for_are_read_at_once_and_stay_for_its_way_back() {
         ..setup()
     });
     g.capabilities = Some(Vec::new());
-    let ids = |runs: &[crate::CommandRun]| -> Vec<String> {
-        runs.iter().map(|r| r.id.clone()).collect()
-    };
+    let ids =
+        |runs: &[crate::CommandRun]| -> Vec<String> { runs.iter().map(|r| r.id.clone()).collect() };
     let every = |status: &Status| {
         let c = status.commands.read().expect("read");
         (c.listed.limit, c.listed.without.clone(), ids(&c.runs))

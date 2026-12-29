@@ -94,6 +94,8 @@ pub(crate) fn unmeasured(missing: u64, room: usize) -> String {
         format!("{runs} not measured"),
         format!("{n} not measured"),
         format!("{n} unknown"),
+        format!("{n} unread"),
+        format!("{n} ?"),
     ];
     fitting(&texts, room)
 }

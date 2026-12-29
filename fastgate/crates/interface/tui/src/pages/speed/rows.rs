@@ -106,9 +106,9 @@ fn tests_of(cx: &Cx<'_>, rows: &[SpeedRow]) -> Vec<Result<Vec<CaseTimes>, Gap>> 
 
 pub(super) fn rows(cx: &Cx<'_>, c: &Commands) -> Vec<Row> {
     let kept = by_target(cx, c);
-    let found = speed_rows(c, cx.scope.project.as_deref(), cx.scope.range);
+    let found = speed_rows(c, cx.scope.project(), cx.range());
     let tests = tests_of(cx, &found);
-    let before_counted = all_counted(c, &cx.facts.time, cx.scope.range.before());
+    let before_counted = all_counted(c, &cx.facts.time, cx.range().before());
     let row = |(speed, tests): (SpeedRow, _)| {
         let key = (&*speed.project, &*speed.kind, &*speed.target);
         let days = kept.days.get(&key).map(Vec::as_slice).unwrap_or_default();
@@ -125,7 +125,7 @@ pub(super) fn rows(cx: &Cx<'_>, c: &Commands) -> Vec<Row> {
 }
 
 fn bars(cx: &Cx<'_>, days: &[&TargetDay]) -> Vec<Bar> {
-    let (count, each) = match cx.scope.range {
+    let (count, each) = match cx.range() {
         Range::Month => (4, 7),
         Range::Today | Range::Week => (7, 1),
     };

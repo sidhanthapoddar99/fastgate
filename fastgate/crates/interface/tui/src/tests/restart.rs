@@ -52,17 +52,21 @@ fn at(keys: &str) -> Stage {
 fn the_view_restarts_by_itself_only_where_that_takes_nothing_from_the_person() {
     // The keys that lead to each place, and whether the view restarts there once nobody acts.
     let places = [
-        ("a page", "2 down", true),
+        ("a page", "3 >harbor down", true),
         ("the menu", "esc esc", true),
-        ("an opened run", "2 enter", true),
-        ("a log alone", "2 enter enter", true),
-        ("a text to find", "2 /", false),
-        ("projects chosen for a removal", "9 a", false),
-        ("a text to find in a log", "2 enter /", false),
-        ("the list of projects", "2 p", false),
-        ("the help", "2 ?", false),
-        ("the help of an opened run", "2 enter ?", false),
-        ("a setting's box", "9 esc down down enter enter", false),
+        ("an opened run", "3 >harbor enter", true),
+        ("a log alone", "3 >harbor enter enter", true),
+        ("a text to find", "3 >harbor /", false),
+        ("projects chosen for a removal", "@Global a", false),
+        ("a text to find in a log", "3 >harbor enter /", false),
+        ("the list of projects", "3 down", true),
+        ("the help", "3 >harbor ?", false),
+        ("the help of an opened run", "3 >harbor enter ?", false),
+        (
+            "a setting's box",
+            "@Global esc down down enter enter",
+            false,
+        ),
     ];
     for (name, keys, restarts) in places {
         let mut s = at(keys);
@@ -76,7 +80,7 @@ fn the_view_restarts_by_itself_only_where_that_takes_nothing_from_the_person() {
 
 #[test]
 fn a_key_or_the_mouse_puts_the_restart_off() {
-    let mut s = at("2 down");
+    let mut s = at("3 >harbor down");
     for _ in 0..3 {
         pass(&mut s, 9_000);
         s.press("down");
@@ -133,7 +137,7 @@ fn an_export_an_install_or_a_save_under_way_holds_the_restart() {
     assert_eq!(handed(&s).len(), 1);
 
     // A choice that is being saved, until its answer.
-    let mut s = at("2");
+    let mut s = at("3 >harbor");
     let app = s.app();
     let theme = app.theme.scheme;
     app.count_saves(&[Effect::Work(Work::SaveTheme(theme))]);
@@ -146,7 +150,7 @@ fn an_export_an_install_or_a_save_under_way_holds_the_restart() {
 
 #[test]
 fn r_cuts_off_nothing_that_the_view_started_and_says_what_still_runs() {
-    let mut exporting = at("2");
+    let mut exporting = at("3 >harbor");
     let step = ExportMove::Step(Progress {
         part: "logs".into(),
         done: 1,
@@ -154,12 +158,12 @@ fn r_cuts_off_nothing_that_the_view_started_and_says_what_still_runs() {
     });
     exporting.app().export = Export::Writing(None);
     exporting.send(Msg::Export(step));
-    let mut saving = at("2");
+    let mut saving = at("3 >harbor");
     let theme = saving.app().theme.scheme;
     saving
         .app()
         .count_saves(&[Effect::Work(Work::SaveTheme(theme))]);
-    let mut installing = at("2");
+    let mut installing = at("3 >harbor");
     installing.app().upgrade = crate::updates::Upgrade::Installing {
         known: crate::testing::newer(),
         version: "0.1.231".into(),
@@ -203,7 +207,7 @@ fn an_install_from_the_view_that_does_not_start_is_tried_and_said_once() {
 #[test]
 fn nothing_of_a_restart_stays_once_this_version_is_in_place_again() {
     for tried in [false, true] {
-        let mut s = at("2");
+        let mut s = at("3 >harbor");
         if tried {
             pass(&mut s, PAUSE);
             s.send(Msg::NotRestarted("the program could not start".into()));
@@ -239,7 +243,7 @@ fn a_look_at_the_program_s_place_draws_only_what_is_new() {
 
 #[test]
 fn a_restart_that_fails_is_said_once_and_tried_again_only_for_another_file() {
-    let mut s = at("2");
+    let mut s = at("3 >harbor");
     pass(&mut s, PAUSE);
     assert_eq!(handed(&s).len(), 1);
     s.send(Msg::NotRestarted("the program could not start".into()));
@@ -271,7 +275,7 @@ fn next(back: &str) -> Stage {
 
 #[test]
 fn the_next_view_opens_on_the_page_the_rows_and_the_filters_of_the_one_before() {
-    let mut s = at("2 t n / harbor enter down down");
+    let mut s = at("3 >harbor t n / harbor enter down down");
     let (was, row) = (place(&mut s), chosen(&mut s));
     let (range, narrowed) = (s.app().scope.range, s.app().scope.narrowed);
     s.press("R");
@@ -289,18 +293,18 @@ fn the_next_view_opens_on_the_page_the_rows_and_the_filters_of_the_one_before() 
 
 #[test]
 fn the_next_view_opens_the_project_the_tab_and_the_run_of_the_one_before() {
-    let mut s = at("6 v v");
+    let mut s = at("7 v v");
     let project = "harbor-3c1d2e4f5a6b";
-    s.app().scope.project = Some(project.into());
+    s.app().scope.depth = crate::model::scope::Depth::One(project.into());
     assert_eq!(s.app().scope.look.tab, Tab::Machine);
     s.press("R");
     let mut s = next(&handed(&s)[0]);
     assert_eq!(s.app().page, Page::Activity);
     assert_eq!(s.app().scope.look.tab, Tab::Machine);
-    assert_eq!(s.app().scope.project.as_deref(), Some(project));
+    assert_eq!(s.app().scope.project(), Some(project));
 
     // Another target than the one a run opens at.
-    let mut s = at("2 down down enter tab tab enter");
+    let mut s = at("3 >harbor down down enter tab tab enter");
     let app = s.app();
     let opened = app.mode.opened_mut().expect("a run is open");
     let What::Run(run) = &opened.what else {
@@ -321,7 +325,7 @@ fn the_next_view_opens_the_project_the_tab_and_the_run_of_the_one_before() {
 #[test]
 fn the_next_view_shows_the_log_from_the_line_that_was_in_view() {
     // A run that failed opens at its failure.
-    let mut s = at("2 down down down down enter");
+    let mut s = at("3 >harbor down down down down down down enter");
     let top = |s: &mut Stage| s.app().mode.opened().map(|opened| opened.top);
     let failure = top(&mut s).expect("a run is open");
     s.press("down down down");
@@ -365,13 +369,13 @@ fn a_place_left_in_an_older_version_opens_the_page_that_was_meant() {
 #[test]
 fn every_page_and_every_tab_is_opened_again_as_itself() {
     for page in Page::ALL {
-        let mut s = at("2");
+        let mut s = at("3 >harbor");
         s.app().page = page;
         s.press("R");
         assert_eq!(next(&handed(&s)[0]).app().page, page);
     }
     for turns in 0..Tab::ALL.len() {
-        let mut s = at("6");
+        let mut s = at("7");
         s.press(&"v ".repeat(turns));
         let tab = s.app().scope.look.tab;
         s.press("R");
@@ -388,7 +392,7 @@ fn every_page_and_every_tab_is_opened_again_as_itself() {
     .iter()
     .enumerate()
     {
-        let mut s = at("7 esc up enter");
+        let mut s = at("8 esc up enter");
         s.press(&"v ".repeat(turns));
         s.press(chosen);
         let study = s.app().scope.study.clone();
@@ -426,7 +430,7 @@ fn a_view_told_what_it_does_not_know_opens_as_usual_with_the_rest() {
 
 #[test]
 fn a_key_ends_the_wait_for_what_was_open() {
-    let mut s = at("2 enter");
+    let mut s = at("3 >harbor enter");
     s.press("R");
     let back = handed(&s)[0].clone();
     let mut s = Stage::reading();

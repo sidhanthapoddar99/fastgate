@@ -69,7 +69,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
 /// What was met in the range, and whatever still fails: a person who looks at today alone must
 /// not miss what broke yesterday, and the count in the page bar has it too.
 fn read(cx: &Cx<'_>, c: &Commands) -> (Vec<Item>, Vec<Row>) {
-    let window = cx.scope.range.window();
+    let window = cx.range().window();
     let causes = c.causes.iter().filter(|cause| cx.shows(&cause.project));
     let (mut items, mut rows) = (Vec::new(), Vec::new());
     for cause in cause_rows(causes) {
@@ -106,7 +106,7 @@ impl PageModel for Errors {
             Ok(sums) => sums.now,
             Err(gap) => return say::unread(cx, gap),
         };
-        let during = say::during(cx.scope.range);
+        let during = say::during(cx.range());
         let runs = |n| fmt::count(n, "run", "runs");
         let text = match (sums.runs(), sums.failed + sums.not_run) {
             (0, _) => format!("No run {during}. Start one with `fastgate run` in a project."),

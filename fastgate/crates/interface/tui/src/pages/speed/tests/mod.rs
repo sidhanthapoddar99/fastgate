@@ -34,7 +34,7 @@ fn fastgate(mut change: impl FnMut(&mut TargetDay)) -> Status {
 fn page(doc: Status, (width, height): (u16, u16), keys: &str) -> String {
     let mut stage = Stage::new(doc);
     stage.screen(width, height);
-    stage.press("4");
+    stage.press("5");
     stage.press(keys);
     stage.screen(width, height)
 }

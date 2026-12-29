@@ -29,8 +29,8 @@ pub(super) struct Sums {
 }
 
 pub(super) fn sums(cx: &Cx<'_>, c: &Commands) -> Sums {
-    let project = cx.scope.project.as_deref();
-    let range = cx.scope.range;
+    let project = cx.scope.project();
+    let range = cx.range();
     let failed = |from: u32, to: u32| {
         let days = outcomes(c, project, Window { from, to });
         (days.runs() > 0).then_some(days.failed)
@@ -109,7 +109,7 @@ fn new(cx: &Cx<'_>, rows: &[Row], sums: &Sums, room: usize) -> Told {
 
 /// `both in harbor`: the projects of these causes, or the targets when the page shows one project.
 fn places(cx: &Cx<'_>, rows: &[&Row], room: usize) -> String {
-    let one_project = cx.scope.project.is_some();
+    let one_project = cx.scope.project().is_some();
     let mut names: Vec<String> = Vec::new();
     for row in rows {
         let name = if one_project {
@@ -218,7 +218,7 @@ fn not_run(cx: &Cx<'_>, rows: &[Row], sums: &Sums, _: usize) -> Told {
         true => Line::from(cx.theme.span(Role::Warn, format!("! {text}"))),
         false => Line::raw(text),
     };
-    let today = match (cx.scope.range, sums.not_run_today) {
+    let today = match (cx.range(), sums.not_run_today) {
         (Range::Today, _) => String::new(),
         (_, 0) => "none today".into(),
         (_, n) => format!("{} today", fmt::number(n)),

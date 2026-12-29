@@ -49,7 +49,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     let rows = all
         .as_ref()
         .map_or_else(|_| Vec::new(), |all| rows::of(cx, all));
-    let one = cx.scope.project.is_some();
+    let one = cx.scope.project().is_some();
     let fixed = Fixed {
         items: rows
             .iter()
@@ -153,7 +153,7 @@ fn empty(cx: &Cx<'_>, all: &Result<&Vulnerabilities, Gap>) -> Vec<Line<'static>>
 
 /// Nothing is listed: the project was not checked, or was and has nothing.
 fn nothing(cx: &Cx<'_>, all: &Vulnerabilities) -> String {
-    let Some(id) = cx.scope.project.as_deref() else {
+    let Some(id) = cx.scope.project() else {
         return "No project with a lockfile was checked yet. fastgate run checks its own.".into();
     };
     let name = cx.facts.names.project(id);

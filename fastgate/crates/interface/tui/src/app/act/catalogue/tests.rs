@@ -210,7 +210,7 @@ fn a_key_the_layer_cannot_hold_is_shown_with_where_to_change_it() {
 fn opening_another_settings_page_reads_the_settings_again() {
     let mut stage = on(Page::Project);
     let before = stage.did.len();
-    stage.press("8");
+    stage.press("9");
     let again = stage.did[before..]
         .iter()
         .filter(|e| **e == Effect::Work(Work::ReadSettings));

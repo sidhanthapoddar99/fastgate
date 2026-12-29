@@ -76,7 +76,7 @@ pub(super) fn of(cx: &Cx<'_>, row: Option<&Row>) -> Vec<(String, String)> {
 
 fn of_row(cx: &Cx<'_>, row: &Row, say: &mut impl FnMut(&str, String)) {
     of_bytes(cx, row, say);
-    let wrote = &row.wrote[place(cx.scope.range)];
+    let wrote = &row.wrote[place(cx.range())];
     if let Err((_, why)) = &row.share
         && !matches!(wrote, Amount::Unknown(_) | Amount::Not)
         && row.what != What::Whole
@@ -85,7 +85,7 @@ fn of_row(cx: &Cx<'_>, row: &Row, say: &mut impl FnMut(&str, String)) {
     }
     for range in ranges(cx) {
         if let Amount::Unknown(why) = &row.wrote[place(range)]
-            && range != cx.scope.range
+            && range != cx.range()
         {
             say(&head(cx, range), format!("{}: {why}.", fmt::UNKNOWN));
         }
@@ -97,7 +97,7 @@ fn of_row(cx: &Cx<'_>, row: &Row, say: &mut impl FnMut(&str, String)) {
 
 /// What is missing from its bytes in the range looked at, or more than that in them.
 fn of_bytes(cx: &Cx<'_>, row: &Row, say: &mut impl FnMut(&str, String)) {
-    match &row.wrote[place(cx.scope.range)] {
+    match &row.wrote[place(cx.range())] {
         Amount::Unknown(why) => say("Wrote", format!("{}: {why}.", fmt::UNKNOWN)),
         Amount::Of(sum) if !sum.exact() && row.what == What::Whole => {
             let why = "Some days, or a part of one, were not counted.";
@@ -119,7 +119,7 @@ fn of_bytes(cx: &Cx<'_>, row: &Row, say: &mut impl FnMut(&str, String)) {
         ),
         _ => {}
     }
-    let (w, time) = (cx.scope.range.window(), &cx.facts.time);
+    let (w, time) = (cx.range().window(), &cx.facts.time);
     let took = disk_took(cx, row).filter(|took| took.earlier(w) > 0);
     if let Some(took) = took {
         let since = life::since(time, took.since_ms);

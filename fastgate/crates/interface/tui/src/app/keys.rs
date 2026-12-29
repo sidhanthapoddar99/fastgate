@@ -44,7 +44,9 @@ const fn key(
     }
 }
 
-use KeyCode::{BackTab, Char, Down, End, Enter, Esc, Home, Left, PageDown, PageUp, Right, Tab, Up};
+use KeyCode::{
+    BackTab, Backspace, Char, Down, End, Enter, Esc, Home, Left, PageDown, PageUp, Right, Tab, Up,
+};
 
 const MENU: &[Where] = &[Where::Menu];
 const PAGE: &[Where] = &[Where::Page];
@@ -74,14 +76,14 @@ pub(crate) const TABLE: &[Key] = &[
         "go to a page",
         &[
             (Char('1'), Act::Page(Page::Now)),
-            (Char('2'), Act::Page(Page::Runs)),
-            (Char('3'), Act::Page(Page::Errors)),
-            (Char('4'), Act::Page(Page::Speed)),
-            (Char('5'), Act::Page(Page::Disk)),
-            (Char('6'), Act::Page(Page::Activity)),
-            (Char('7'), Act::Page(Page::Improve)),
-            (Char('8'), Act::Page(Page::InForce)),
-            (Char('9'), Act::Page(Page::Global)),
+            (Char('2'), Act::Page(Page::Recent)),
+            (Char('3'), Act::Page(Page::Runs)),
+            (Char('4'), Act::Page(Page::Errors)),
+            (Char('5'), Act::Page(Page::Speed)),
+            (Char('6'), Act::Page(Page::Disk)),
+            (Char('7'), Act::Page(Page::Activity)),
+            (Char('8'), Act::Page(Page::Improve)),
+            (Char('9'), Act::Page(Page::InForce)),
         ],
     ),
     key(
@@ -161,7 +163,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "Enter",
-        "open the selected row, if it has more to show",
+        "open the selected project or row, if it has more to show",
         &[(Enter, Act::Enter)],
     ),
     key(OPENED, "Enter", "the log alone", &[(Enter, Act::Enter)]),
@@ -229,9 +231,10 @@ pub(crate) const TABLE: &[Key] = &[
             Where::Typing,
         ],
         "Esc",
-        "undo the last thing, else back to the menu. It never quits",
+        "undo the last thing, else back to the projects, then to the menu. It never quits",
         &[(Esc, Act::Back)],
     ),
+    key(PAGE, "Backspace", "back, as Esc", &[(Backspace, Act::Back)]),
     key(
         OPENED,
         "f",
@@ -255,25 +258,25 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "p",
-        "one project, or all",
+        "Analytics: one project of the export in view, or all",
         &[(Char('p'), Act::Project)],
     ),
     key(
         PAGE,
         "t",
-        "today, 7 days, 30 days, and on Activity and Analytics all days",
+        "in a project: today, 7 days, 30 days, and on Activity and Analytics all days",
         &[(Char('t'), Act::Range)],
     ),
     key(
         PAGE,
         "n",
-        "show or hide narrowed runs, those given --filter or --case",
+        "count full runs, or all runs, also those given --filter or --case",
         &[(Char('n'), Act::Narrowed)],
     ),
     key(
         PAGE,
         "P",
-        "show or hide the projects in temporary folders",
+        "in a list of projects: show or hide the ones in temporary folders",
         &[(Char('P'), Act::Temporary)],
     ),
     key(

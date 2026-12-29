@@ -16,16 +16,10 @@ pub(crate) const NEAR: usize = 30;
 /// The page's orders, which the store sorts every run of the list by.
 pub(super) const SORTS: &[Sort] = &[
     Sort::down("Started"),
-    Sort::up("Project"),
     Sort::down("Whole time"),
     Sort::down("Wrote"),
 ];
-const BY: [RunsBy; 4] = [
-    RunsBy::Started,
-    RunsBy::Project,
-    RunsBy::Whole,
-    RunsBy::Wrote,
-];
+const BY: [RunsBy; 3] = [RunsBy::Started, RunsBy::Whole, RunsBy::Wrote];
 
 /// The list the page shows, about its top: `sort` and `find` as the page's state holds them.
 pub(crate) fn ask(cx: &Cx<'_>, sort: usize, find: &str) -> RunsAsk {
@@ -35,8 +29,8 @@ pub(crate) fn ask(cx: &Cx<'_>, sort: usize, find: &str) -> RunsAsk {
     let (by, largest_first) =
         chosen.map_or((RunsBy::Started, true), |(by, s)| (by, s.largest_first));
     RunsAsk {
-        project: cx.scope.project.clone(),
-        since_ms: cx.facts.time.since(cx.scope.range.window().to),
+        project: cx.scope.project().map(str::to_owned),
+        since_ms: cx.facts.time.since(cx.range().window().to),
         by,
         largest_first,
         find: words(cx, find),

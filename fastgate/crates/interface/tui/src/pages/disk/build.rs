@@ -78,7 +78,7 @@ impl Build<'_> {
                 row
             })
             .collect();
-        let at = place(self.cx.scope.range);
+        let at = place(self.cx.range());
         let size = |a: &Amount| Reverse(a.bytes().unwrap_or(0));
         rows.sort_by_key(|r| {
             (
@@ -88,7 +88,7 @@ impl Build<'_> {
                 size(&r.folders),
             )
         });
-        let all = self.cx.scope.project.is_none();
+        let all = self.cx.scope.project().is_none();
         rows.extend(nobody.filter(|_| all).map(|own| Row {
             folders: size_of(&own),
             held: self.held(own),
@@ -102,7 +102,7 @@ impl Build<'_> {
     }
 
     fn project(&self, id: &str, own: Vec<Folder>) -> Row {
-        let range = self.cx.scope.range;
+        let range = self.cx.range();
         let window = range.window();
         let wrote = RANGES.map(|r| total(days(self.c, Some(id), r.window())).written);
         let went = outcomes(self.c, Some(id), window);
@@ -138,7 +138,7 @@ impl Build<'_> {
     /// The other projects under a filter, what no run wrote, and the whole disk.
     fn below(&self) -> Vec<Row> {
         let mut rows = Vec::new();
-        if let Some(shown) = self.cx.scope.project.as_deref() {
+        if let Some(shown) = self.cx.scope.project() {
             let others = |w| days(self.c, None, w).filter(|d| d.project != shown);
             let wrote = RANGES.map(|r| Amount::Of(total(others(r.window())).written));
             let month = others(Range::Month.window());
@@ -194,7 +194,7 @@ impl Build<'_> {
     }
 
     fn shares(&self, rows: &mut [Row]) {
-        let range = self.cx.scope.range;
+        let range = self.cx.range();
         let whole = self.beside(range);
         for row in rows {
             row.share = match &row.wrote[place(range)] {

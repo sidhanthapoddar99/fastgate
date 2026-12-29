@@ -6,7 +6,7 @@ use crate::testing::{Stage, story};
 /// Integrations, opened from the menu: three past Project.
 fn opened() -> Stage {
     let mut stage = Stage::new(story());
-    stage.press("9 esc down down down down enter");
+    stage.press("@Global esc down down down down enter");
     stage
 }
 

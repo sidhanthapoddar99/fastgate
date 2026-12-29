@@ -117,17 +117,27 @@ pub(super) fn late(app: &App, buf: &mut Buffer, row: Rect) {
     lines_at(buf, row, 1, [Line::from(Span::styled(text, style))]);
 }
 
-/// The page's name, its question dim beside it, and the range and project at the right.
+/// The page's name, with the project it is in, its question dim beside it, and what the page
+/// counts at the right.
 pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     let t = &app.theme;
+    let right = app.cx().map_or_else(Line::default, |cx| scope(app, &cx));
+    let inner = Rect::new(row.x + 1, row.y, row.width.saturating_sub(2), 1);
     let mut left = Line::from(Span::styled(name.to_owned(), t.bold()));
     match app.page {
         // The tabs are the title, and the menu says the page's name.
         Page::Activity | Page::Analytics => left = Line::from(tabs(app)),
-        _ => left.push_span(t.span(Role::Dim, format!("   {}", app.page.question()))),
+        page => {
+            if let Some(project) = in_project(app) {
+                left.push_span(t.span(Role::Dim, " › "));
+                left.push_span(Span::styled(project, t.bold()));
+            }
+            let taken = left.width() + 3 + right.width() + 2;
+            let room = usize::from(inner.width).saturating_sub(taken);
+            let asks = question(page, room);
+            left.push_span(t.span(Role::Dim, format!("   {asks}")));
+        }
     }
-    let right = app.cx().map_or_else(Line::default, |cx| scope(app, &cx));
-    let inner = Rect::new(row.x + 1, row.y, row.width.saturating_sub(2), 1);
     put(
         buf,
         inner.x,
@@ -135,6 +145,21 @@ pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
         inner.width,
         ends(left, right, inner.width),
     );
+}
+
+/// The page's question, or its first half where the whole one has no room.
+fn question(page: Page, room: usize) -> String {
+    let whole = page.question();
+    match whole.split_once(", ") {
+        Some((first, _)) if fmt::cells(whole) > room => format!("{first}?"),
+        _ => whole.to_owned(),
+    }
+}
+
+/// The name of the project that is open.
+fn in_project(app: &App) -> Option<String> {
+    let id = app.scope.project()?;
+    Some(app.cx()?.facts.names.project(id))
 }
 
 /// The tabs of the page as chips, where a click picks one.
@@ -146,8 +171,8 @@ fn tabs(app: &App) -> Vec<Span<'static>> {
 }
 
 /// What the title says at its right: a sort the list has no room to show, how old Now's numbers
-/// are, since when fastgate counts inside the chosen days, or the folder on Setup. The days and
-/// the project themselves are on the filter line under it.
+/// are, what a list of projects counts, since when fastgate counts inside the chosen days, or the
+/// folder on Setup. The days chosen in a project are on the filter line under it.
 fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let t = &app.theme;
     if app.page.is_setup() {
@@ -175,10 +200,12 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let said = match (app.page, stale(cx)) {
         _ if newer => Some(t.span(Role::Dim, "reading newer runs…")),
         (Page::Now, Some(old)) => Some(t.span(Role::Warn, format!("read {} ago", fmt::took(old)))),
-        (Page::Now | Page::Activity | Page::Analytics | Page::Vulnerabilities, _) => None,
+        (Page::Now | Page::Recent, _) => None,
+        _ if cx.lists_projects() => Some(t.span(Role::Dim, week(app, cx))),
+        (Page::Activity | Page::Analytics | Page::Vulnerabilities, _) => None,
         (page, _) if page.is_soon() => Some(t.span(Role::Dim, "coming soon")),
         (Page::Improve, _) => since(cx, Range::Week).map(|s| t.span(Role::Dim, s)),
-        _ => since(cx, cx.scope.range).map(|s| t.span(Role::Dim, s)),
+        _ => since(cx, cx.range()).map(|s| t.span(Role::Dim, s)),
     };
     if let Some(said) = said {
         if !line.spans.is_empty() {
@@ -187,6 +214,20 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
         line.push_span(said);
     }
     line
+}
+
+/// What a list of projects counts, which is the same on every page: 7 days, and which runs.
+fn week(app: &App, cx: &Cx<'_>) -> String {
+    let mut said = vec!["last 7 days".to_owned()];
+    let counts = filter::counts_runs(app.page);
+    if let Some(left) = filter::left_out(app).filter(|_| counts) {
+        said.push(match app.scope.narrowed {
+            true => "all runs".to_owned(),
+            false => format!("full runs, {left} left out"),
+        });
+    }
+    said.extend(since(cx, Range::Week));
+    said.join(" · ")
 }
 
 /// Whether the list shows this head, with its mark.

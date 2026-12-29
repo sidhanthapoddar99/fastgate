@@ -2,19 +2,19 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor 13 checks in slot-2, 14:29, by …  ✓ passed in 1m 02s
  │ 1 ●3  │
- │▌2     │ ╭ Run it again ──────────────────── Run ID 1254cf6f3da7  ⧉ i  ⧉ c ─╮
- │ 3 ✗2  │ │ fastgate run parser api clients browser visual contract vector   │
- │ 4     │ │ db-migrations docs queue status store web                        │
+ │ 2     │ ╭ Run it again ──────────────────── Run ID 1254cf6f3da7  ⧉ i  ⧉ c ─╮
+ │▌3     │ │ fastgate run parser api clients browser visual contract vector   │
+ │ 4 ✗2  │ │ db-migrations docs queue status store web                        │
  │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 6     │ ╭  Time line  [Graph] v ──────────────────── ↓ 3 below, the wheel ─╮
- │ ·     │ │  ✓ gen-types                                        3s           │
+ │ 7     │ │  ✓ gen-types                                        3s           │
  │ ·     │ │  └ ✓ 3 of them  passed                           ≤ 47s           │
- │ 7     │ │  ✓ ui-bundle                                       14s           │
+ │ 8     │ │  ✓ ui-bundle                                       14s           │
  │ · !2  │ │  ┠ ✓ contract   19 passed, also needs gen-types    11s           │
- │ ·     │ │  ┡ ✓ browser    74 passed                          39s ◂         │
- │ ·     │ │  └ ✓ visual     31 passed                          17s           │
- │ 8     │ │ ▌✓ vector       212 passed                         31s           │
- │ 9 !1  │ │  ✓ 2 more       passed                           ≤ 20s           │
+ │ 9     │ │  ┡ ✓ browser    74 passed                          39s ◂         │
+ │ · !1  │ │  └ ✓ visual     31 passed                          17s           │
+ │ ·     │ │ ▌✓ vector       212 passed                         31s           │
+ │ ·     │ │  ✓ 2 more       passed                           ≤ 20s           │
  │ ·     │ │  = 4 reused: queue, status, store, web  z shows each             │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
@@ -23,525 +23,30 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor 13 checks in slot-2, 14:29, by Claude Code, commit 4be19c2   ✓ passed in 1m 02s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 1m 02s          │ │ 2,151 passed   │ │ 10.8 GB    │ │ 3.0 GiB        │ │ 22.7 of 32         │
- │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by visual      │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID 1254cf6f3da7  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ fastgate run parser api clients browser visual contract vector db-migrations docs queue     │
- │ Activity         6 │ │ status store web                                                                            │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
- │ Analytics          │ │  Scripts                 Tests                                                              │
- │ Analytics        · │ │  ✓ gen-types   3s  ───┬─ ✓ parser         480 passed    28s                                 │
- │ Improve          7 │ │                       ├─ ✓ api            1,208 passed  47s                                 │
- │ Vulnerable    !2 · │ │                       ├─ ✓ clients        66 passed     13s                                 │
- │ AI slop guard    · │ │  ✓ ui-bundle  14s  ━┱─┴─ ✓ contract       19 passed     11s                                 │
- │ Code quality     · │ │                     ┡━━━ ✓ browser        74 passed     39s ◂                               │
- │                    │ │                     └─── ✓ visual         31 passed     17s                                 │
- │ Settings           │ │                         ▌✓ vector         212 passed    31s                                 │
- │ In force         8 │ │                          ✓ db-migrations  49 passed     20s                                 │
- │ Global        !1 9 │ │                          ✓ docs           12 passed      6s                                 │
- │ Project          · │ │  = 4 reused: queue, status, store, web  z shows each                                        │
- │ Project local    · │ │ ◂ browser ended last, and it started once ui-bundle was done                                │
- │ Export           · │ │ Builds are not recorded one by one: each is in the time of its check                        │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Help             ? │ ╭ Log of vector ──────────────────────────────────────────────────────────────────────────────╮
- │ Integrations     · │ │   This log is no longer on disk.                                                            │
- │                    │ │                                                                                             │
- │                    │ │                                                                                             │
- │ Machine            │ │                                                                                             │
- │ Processor      72% │ │                                                                                             │
- │ Memory         65% │ │                                                                                             │
- │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │                                                                                             │
- │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
- ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-
- Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
-=== 13 checks, a red script, 80 by 20 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Runs › harbor 13 checks in slot-2, 14:29, by…  ! not run in 1m 02s
- │ 1 ●3  │
- │▌2     │ ╭ Failures ─────────── Run ID 1254cf6f3da7  ⧉ i  fastgate 0.1.230 ─╮
- │ 3 ✗2  │ │ ! `ui-bundle` failed, so 3 checks did not run                    │
- │ 4     │ │   browser, visual and contract need it.                          │
- │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 6     │ ╭  Time line  [Graph] v ──────────────────── ↓ 3 below, the wheel ─╮
- │ ·     │ │  ✓ gen-types                                            3s       │
- │ ·     │ │  ┡ ✓ api        1,208 passed                           47s ◂     │
- │ 7     │ │  └ ✓ 2 more     passed                               ≤ 28s       │
- │ · !2  │ │  ✗ ui-bundle    blocks 3                               14s       │
- │ ·     │ │  ├ ! contract   blocked by ui-bundle, also needs gen-types       │
- │ ·     │ │  ├▌! browser    blocked by ui-bundle                             │
- │ 8     │ │  └ ! visual     blocked by ui-bundle                             │
- │ 9 !1  │ │  ✓ 3 of them    passed                               ≤ 31s       │
- │ ·     │ │  = 4 reused: queue, status, store, web  z shows each             │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
-
- ↑↓ graph  Tab check  v time line  c copy  Esc back           ? explain  q quit
-=== 13 checks, a red script, 120 by 40 ===
-  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Runs › harbor 13 checks in slot-2, 14:29, by Claude Code, commit 4be19c2  ! not run in 1m 02s
- │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 1m 02s          │ │ 2,027 passed   │ │ 10.8 GB    │ │ 3.0 GiB        │ │ 15.5 of 32         │
- │                    │ │ no usual time   │ │ ! 3 not run    │ │ to disk    │ │ by visual      │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Failures ────────────────────────────────────── Run ID 1254cf6f3da7  ⧉ i  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ ! `ui-bundle` failed, so 3 checks did not run                                               │
- │ Activity         6 │ │   browser, visual and contract need it.                                                     │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
- │ Analytics          │ │ fastgate run parser api clients browser visual contract vector db-migrations docs queue     │
- │ Analytics        · │ │ status store web                                                                            │
- │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Vulnerable    !2 · │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
- │ AI slop guard    · │ │  Scripts                           Tests                                                    │
- │ Code quality     · │ │  ✓ gen-types             3s  ━━━┱─ ✓ parser         480 passed       28s                    │
- │                    │ │                                 ┡━ ✓ api            1,208 passed     47s ◂                  │
- │ Settings           │ │                                 ├─ ✓ clients        66 passed        13s                    │
- │ In force         8 │ │  ✗ ui-bundle  blocks 3  14s  ─┬─┴─ ! contract       blocked by ui-bundle                    │
- │ Global        !1 9 │ │                               ├───▌! browser        blocked by ui-bundle                    │
- │ Project          · │ │                               └─── ! visual         blocked by ui-bundle                    │
- │ Project local    · │ │                                    ✓ vector         212 passed       31s                    │
- │ Export           · │ │                                    ✓ db-migrations  49 passed        20s                    │
- │                    │ │                                    ✓ docs           12 passed         6s                    │
- │ Help             ? │ │  = 4 reused: queue, status, store, web  z shows each                                        │
- │ Integrations     · │ │ ◂ api ended last, and it started once gen-types was done                                    │
- │                    │ │ Builds are not recorded one by one: each is in the time of its check                        │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Machine            │ ╭ Log of ui-bundle, which browser needs ──────────────────────────────────────────────────────╮
- │ Processor      72% │ │   This check kept no log.                                                                   │
- │ Memory         65% │ │                                                                                             │
- │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │                                                                                             │
- │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
- ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-
- Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
-=== 100 checks, 80 by 20 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Runs › harbor 100 checks in slot-2, 14:30, by…  ✓ passed in 1m 34s
- │ 1 ●3  │
- │▌2     │ ╭ Run it again ──────────────────── Run ID 1880219a4ef7  ⧉ i  ⧉ c ─╮
- │ 3 ✗2  │ │ fastgate run crate-00 crate-01 crate-02 crate-03 crate-04        │
- │ 4     │ │ crate-05 crate-06 crate-07 crate-08 crate-09 crate-10 crate-11   │
- │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 6     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
- │ ·     │ │  ✓ gen-types                  3s                                 │
- │ ·     │ │  ├ ✓ crate-97   40 passed    11s ◂                               │
- │ 7     │ │  └ ✓ 65 more    passed     ≤ 13s                                 │
- │ · !2  │ │ ▌✓ crate-00     40 passed     3s                                 │
- │ ·     │ │  ✓ crate-03     40 passed    13s                                 │
- │ ·     │ │  ✓ 32 more      passed     ≤ 13s                                 │
- │ 8     │ │ ◂ crate-97 ended last                                            │
- │ 9 !1  │ │ Builds are not recorded one by one: each is in the time of its   │
- │ ·     │ │ check                                                            │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
-
- ↑↓ graph  Tab check  v time line  c copy  Esc back           ? explain  q quit
-=== 100 checks, 120 by 40 ===
-  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Runs › harbor 100 checks in slot-2, 14:30, by Claude Code, commit 4be19c2  ✓ passed in 1m 34s
- │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 1m 34s          │ │ 4,000 passed   │ │ 10 GB      │ │ 0.4 GiB        │ │ 8.3 of 32          │
- │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by crate-99    │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID 1880219a4ef7  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ fastgate run crate-00 crate-01 crate-02 crate-03 crate-04 crate-05 crate-06 crate-07        │
- │ Activity         6 │ │ crate-08 crate-09 crate-10 crate-11 crate-12 crate-13 crate-14 crate-15 crate-16 crate-17   │
- │ Remote CI        · │ │ crate-18 crate-19 crate-20 crate-21 crate-22 crate-23 crate-24 crate-25 crate-26 crate-27   │
- │                    │ │ crate-28 crate-29 crate-30 crate-31 crate-32 crate-33 crate-34 crate-35 crate-36 crate-37   │
- │ Analytics          │ │ crate-38 crate-39 crate-40 crate-41 crate-42 crate-43 crate-44 crate-45 crate-46 crate-47   │
- │ Analytics        · │ │ crate-48 crate-49 crate-50 crate-51 crate-52 crate-53 crate-54 crate-55 crate-56 crate-57   │
- │ Improve          7 │ │ crate-58 crate-59 crate-60 crate-61 crate-62 crate-63 crate-64 crate-65 crate-66 crate-67   │
- │ Vulnerable    !2 · │ │ crate-68 crate-69 crate-70 crate-71 crate-72 crate-73 crate-74 crate-75 crate-76 crate-77   │
- │ AI slop guard    · │ │ crate-78 crate-79 crate-80 crate-81 crate-82 crate-83 crate-84 crate-85 crate-86 crate-87   │
- │ Code quality     · │ │ crate-88 crate-89 crate-90 crate-91 crate-92 crate-93 crate-94 crate-95 crate-96 crate-97   │
- │                    │ │ crate-98 crate-99                                                                           │
- │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ In force         8 │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
- │ Global        !1 9 │ │  Scripts              Tests                                                                 │
- │ Project          · │ │  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed    13s                                          │
- │ Project local    · │ │                    ├─ ✓ crate-25  40 passed    13s                                          │
- │ Export           · │ │                    ├─ ✓ crate-47  40 passed    13s                                          │
- │                    │ │                    ├─ ✓ crate-97  40 passed    11s ◂                                        │
- │ Help             ? │ │                    └─ ✓ 62 more   passed     ≤ 13s                                          │
- │ Integrations     · │ │                      ▌✓ crate-00  40 passed     3s                                          │
- │                    │ │                       ✓ crate-03  40 passed    13s                                          │
- │                    │ │                       ✓ crate-36  40 passed    13s                                          │
- │ Machine            │ │                       ✓ 31 more   passed     ≤ 13s                                          │
- │ Processor      72% │ │ ◂ crate-97 ended last                                                                       │
- │ Memory         65% │ │ Builds are not recorded one by one: each is in the time of its check                        │
- │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Log of crate-00 ────────────────────────────────────────────────────────────────────────────╮
- │ fastgate slot-3    │ │   This log is no longer on disk.                                                            │
- │ ○ this project     │ │                                                                                             │
- ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-
- Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
-=== 100 checks, one red, 80 by 20 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Runs › harbor 88 checks in slot-2, 14:30, by …  ✗ failed in 1m 34s
- │ 1 ●3  │
- │▌2     │ ╭ Failures ─────────── Run ID 1880219a4ef7  ⧉ i  fastgate 0.1.230 ─╮
- │ 3 ✗2  │ │ ✗ 2 of 3,520 tests failed                                        │
- │ 4     │ │   No cause and no file was kept for it.                          │
- │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 6     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
- │ ·     │ │  ✓ gen-types                                                3s   │
- │ ·     │ │  ├ ✗ crate-40   2 of 40 failed, 12 not started after it     8s   │
- │ 7     │ │  ├ ✓ crate-80   40 passed                                  13s ◂ │
- │ · !2  │ │  └ ! 64 more    8 not run, 56 passed                     ≤ 13s   │
- │ ·     │ │ ▌✓ crate-00     40 passed                                   3s   │
- │ ·     │ │  ! 33 more      4 not run, 29 passed                     ≤ 13s   │
- │ 8     │ │ ◂ crate-80 ended last                                            │
- │ 9 !1  │ │ Builds are not recorded one by one: each is in the time of its   │
- │ ·     │ │ check                                                            │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
-
- ↑↓ graph  Tab check  v time line  c copy  Esc back           ? explain  q quit
-=== 100 checks, one red, 120 by 40 ===
-  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Runs › harbor 88 checks in slot-2, 14:30, by Claude Code, commit 4be19c2   ✗ failed in 1m 34s
- │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 1m 34s          │ │ 3,518 passed   │ │ 8.8 GB     │ │ 0.4 GiB        │ │ 7.3 of 32          │
- │                    │ │ no usual time   │ │ ✗ 2 failed     │ │ to disk    │ │ by crate-87    │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Failures ────────────────────────────────────── Run ID 1880219a4ef7  ⧉ i  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ ✗ 2 of 3,520 tests failed                                                                   │
- │ Activity         6 │ │   No cause and no file was kept for it.                                                     │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
- │ Analytics          │ │ fastgate run crate-00 crate-01 crate-02 crate-03 crate-04 crate-05 crate-06 crate-07        │
- │ Analytics        · │ │ crate-08 crate-09 crate-10 crate-11 crate-12 crate-13 crate-14 crate-15 crate-16 crate-17   │
- │ Improve          7 │ │ crate-18 crate-19 crate-20 crate-21 crate-22 crate-23 crate-24 crate-25 crate-26 crate-27   │
- │ Vulnerable    !2 · │ │ crate-28 crate-29 crate-30 crate-31 crate-32 crate-33 crate-34 crate-35 crate-36 crate-37   │
- │ AI slop guard    · │ │ crate-38 crate-39 crate-40 crate-41 crate-42 crate-43 crate-44 crate-45 crate-46 crate-47   │
- │ Code quality     · │ │ crate-48 crate-49 crate-50 crate-51 crate-52 crate-53 crate-54 crate-55 crate-56 crate-57   │
- │                    │ │ crate-58 crate-59 crate-60 crate-61 crate-62 crate-63 crate-64 crate-65 crate-66 crate-67   │
- │ Settings           │ │ crate-68 crate-69 crate-70 crate-71 crate-72 crate-73 crate-74 crate-75 crate-76 crate-77   │
- │ In force         8 │ │ crate-78 crate-79 crate-80 crate-81 crate-82 crate-83 crate-84 crate-85 crate-86 crate-87   │
- │ Global        !1 9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Project          · │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
- │ Project local    · │ │  Scripts              Tests                                                                 │
- │ Export           · │ │  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed                                  13s            │
- │                    │ │                    ├─ ✗ crate-40  2 of 40 failed, 12 not started after it     8s            │
- │ Help             ? │ │                    ├─ ✓ crate-80  40 passed                                  13s ◂          │
- │ Integrations     · │ │                    └─ ! 63 more   8 not run, 55 passed                     ≤ 13s            │
- │                    │ │                      ▌✓ crate-00  40 passed                                   3s            │
- │                    │ │                       ✓ crate-03  40 passed                                  13s            │
- │ Machine            │ │                       ! 32 more   4 not run, 28 passed                     ≤ 13s            │
- │ Processor      72% │ │ ◂ crate-80 ended last                                                                       │
- │ Memory         65% │ │ Builds are not recorded one by one: each is in the time of its check                        │
- │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Log of crate-00 ────────────────────────────────────────────────────────────────────────────╮
- │ fastgate slot-3    │ │   This log is no longer on disk.                                                            │
- │ ○ this project     │ │                                                                                             │
- ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-
- Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
-=== 13 at work, 80 by 20 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Now   What is running, and why is something waiting?
- │▌1 ●1  │
- │ 2     │  Right now    p  all projects ▾   n  narrowed none hidden
- │ 3 ✗2  │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
- │ 4     │ │ 1 run       │ │ none        │ │ 49 runs      │ │ 57m 06s         │
- │ 5     │ │             │ │             │ │ 43 passed    │ │ 70 reused       │
- │ 6     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ ·     │ ╭ Running ─────────────────────────────────────────────────────────╮
- │ ·     │ │    PROJECT      CHECK       WHERE   PROGRESS                LEFT │
- │ 7     │ │▌⠦  ● harbor     parser an…  slot-3  20s, no usual time yet     — │
- │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
- │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
- │ 8     │ │  ✓ gen-types                                     3s              │
- │ 9 !1  │ │  └ ▶ 3 of them  2 running, 1 building                            │
- │ ·     │ │  … 5 more lines in a larger window                               │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
- The details of a run end with its graph. v shows its time line.
- ↑↓ select  Enter runs of harbor  / find  c copy  p project   ? explain  q quit
-=== 13 at work, 120 by 40 ===
-  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Now   What is running, and why is something waiting?
- │▌Now           ●1 1 │
- │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
- │                    │ │ 1 run          │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
- │ Resources          │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
- │ Speed            4 │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
- │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      CHECK           WORKTREE  BY          PROGRESS                         LEFT │
- │ Remote CI        · │ │▌⠦  ● harbor     parser and 12…  slot-3    ● Agy       20s, no usual time yet              — │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics          │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
- │ Analytics        · │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
- │ Improve          7 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
- │ Vulnerable    !2 · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by Antigravity        ▐
- │ AI slop guard    · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
- │ Code quality     · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Project      harbor                       ▐
- │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Folder       ~/projects/harbor/           ▐
- │ Settings           │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              .worktrees/slot-3            ▐
- │ In force         8 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Ran on       this machine, dev-desktop    ▐
- │ Global        !1 9 │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │ Project          · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           ▐
- │ Project local    · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Cores        9.6 busy now                 ▐
- │ Export           · │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
- │                    │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Share        10 threads at once, of the   ▐
- │ Help             ? │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │              24 for all runs. No more     ▐
- │ Integrations     · │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │              were free when it started.   ▐
- │                    │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Memory       11.2 of the 24.0 GiB it      ▐
- │                    │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              holds                        │
- │ Machine            │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
- │ Processor      72% │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
- │ Memory         65% │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
- │ Writes    212 MB/s │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                 3s           │
- │                    │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ▶ parser         16s of ~28s           │
- │ fastgate slot-3    │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▶ api            16s of ~28s           │
- │ ○ this project     │ │            10 minutes ago      now            │ │  ├ ▷ clients        16s of ~28s           │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 11 below, J or the wheel ─╯
- The details of a run end with its graph. v shows its time line.
- ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line  p project                    ? explain  q quit
-=== 13 at work, one red, 80 by 20 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Now   What is running, and why is something waiting?
- │▌1 ●1  │
- │ 2     │  Right now    p  all projects ▾   n  narrowed none hidden
- │ 3 ✗2  │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
- │ 4     │ │ 1 run       │ │ none        │ │ 49 runs      │ │ 57m 06s         │
- │ 5     │ │             │ │             │ │ 43 passed    │ │ 70 reused       │
- │ 6     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ ·     │ ╭ Running ─────────────────────────────────────────────────────────╮
- │ ·     │ │    PROJECT      CHECK       WHERE   PROGRESS                LEFT │
- │ 7     │ │▌⠦  ● harbor     parser an…  slot-3  20s, no usual time yet     — │
- │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
- │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
- │ 8     │ │  ✓ gen-types                                     3s              │
- │ 9 !1  │ │  ├ ✗ parser                                      6s              │
- │ ·     │ │  … 6 more lines in a larger window                               │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
- The details of a run end with its graph. v shows its time line.
- ↑↓ select  Enter runs of harbor  / find  c copy  p project   ? explain  q quit
-=== 13 at work, one red, 120 by 40 ===
-  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Now   What is running, and why is something waiting?
- │▌Now           ●1 1 │
- │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
- │                    │ │ 1 run          │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
- │ Resources          │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
- │ Speed            4 │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
- │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      CHECK           WORKTREE  BY          PROGRESS                         LEFT │
- │ Remote CI        · │ │▌⠦  ● harbor     parser and 12…  slot-3    ● Agy       20s, no usual time yet              — │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics          │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
- │ Analytics        · │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
- │ Improve          7 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
- │ Vulnerable    !2 · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by Antigravity        ▐
- │ AI slop guard    · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
- │ Code quality     · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Project      harbor                       ▐
- │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Folder       ~/projects/harbor/           ▐
- │ Settings           │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              .worktrees/slot-3            ▐
- │ In force         8 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Ran on       this machine, dev-desktop    ▐
- │ Global        !1 9 │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │ Project          · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           ▐
- │ Project local    · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Cores        9.6 busy now                 ▐
- │ Export           · │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
- │                    │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Share        10 threads at once, of the   ▐
- │ Help             ? │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │              24 for all runs. No more     ▐
- │ Integrations     · │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │              were free when it started.   ▐
- │                    │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Memory       11.2 of the 24.0 GiB it      ▐
- │                    │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              holds                        │
- │ Machine            │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
- │ Processor      72% │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
- │ Memory         65% │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
- │ Writes    212 MB/s │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                 3s           │
- │                    │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ✗ parser                  6s           │
- │ fastgate slot-3    │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▶ api            16s of ~28s           │
- │ ○ this project     │ │            10 minutes ago      now            │ │  ├ ▷ clients        16s of ~28s           │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 11 below, J or the wheel ─╯
- The details of a run end with its graph. v shows its time line.
- ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line  p project                    ? explain  q quit
-=== 100 at work, 80 by 20 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Now   What is running, and why is something waiting?
- │▌1 ●1  │
- │ 2     │  Right now    p  all projects ▾   n  narrowed none hidden
- │ 3 ✗2  │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
- │ 4     │ │ 1 run       │ │ none        │ │ 49 runs      │ │ 57m 06s         │
- │ 5     │ │             │ │             │ │ 43 passed    │ │ 70 reused       │
- │ 6     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ ·     │ ╭ Running ─────────────────────────────────────────────────────────╮
- │ ·     │ │    PROJECT      CHECK       WHERE   PROGRESS                LEFT │
- │ 7     │ │▌⠦  ● harbor     crate-00 …  slot-3  20s, no usual time yet     — │
- │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
- │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
- │ 8     │ │  ✓ gen-types                                            2s       │
- │ 9 !1  │ │  ├ ▶ crate-31                                  11s of ~28s       │
- │ ·     │ │  … 3 more lines in a larger window                               │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
- The details of a run end with its graph. v shows its time line.
- ↑↓ select  Enter runs of harbor  / find  c copy  p project   ? explain  q quit
-=== 100 at work, 120 by 40 ===
-  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Now   What is running, and why is something waiting?
- │▌Now           ●1 1 │
- │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
- │                    │ │ 1 run          │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
- │ Resources          │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
- │ Speed            4 │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
- │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      CHECK           WORKTREE  BY          PROGRESS                         LEFT │
- │ Remote CI        · │ │▌⠦  ● harbor     crate-00 and …  slot-3    ● Agy       20s, no usual time yet              — │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics          │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
- │ Analytics        · │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
- │ Improve          7 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
- │ Vulnerable    !2 · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by Antigravity        ▐
- │ AI slop guard    · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
- │ Code quality     · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Project      harbor                       ▐
- │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Folder       ~/projects/harbor/           ▐
- │ Settings           │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              .worktrees/slot-3            ▐
- │ In force         8 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Ran on       this machine, dev-desktop    ▐
- │ Global        !1 9 │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │ Project          · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           ▐
- │ Project local    · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Cores        9.6 busy now                 ▐
- │ Export           · │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
- │                    │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Share        10 threads at once, of the   ▐
- │ Help             ? │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │              24 for all runs. No more     │
- │ Integrations     · │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │              were free when it started.   │
- │                    │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Memory       11.2 of the 24.0 GiB it      │
- │                    │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              holds                        │
- │ Machine            │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
- │ Processor      72% │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
- │ Memory         65% │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
- │ Writes    212 MB/s │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                     2s       │
- │                    │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ▶ crate-31           11s of ~28s       │
- │ fastgate slot-3    │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▶ crate-32           11s of ~28s       │
- │ ○ this project     │ │            10 minutes ago      now            │ │  ├ ▶ crate-34           11s of ~28s       │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 20 below, J or the wheel ─╯
- The details of a run end with its graph. v shows its time line.
- ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line  p project                    ? explain  q quit
-=== 100 at work, one red, 80 by 20 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Now   What is running, and why is something waiting?
- │▌1 ●1  │
- │ 2     │  Right now    p  all projects ▾   n  narrowed none hidden
- │ 3 ✗2  │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
- │ 4     │ │ 1 run       │ │ none        │ │ 49 runs      │ │ 57m 06s         │
- │ 5     │ │             │ │             │ │ 43 passed    │ │ 70 reused       │
- │ 6     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ ·     │ ╭ Running ─────────────────────────────────────────────────────────╮
- │ ·     │ │    PROJECT      CHECK       WHERE   PROGRESS                LEFT │
- │ 7     │ │▌⠦  ● harbor     crate-00 …  slot-3  20s, no usual time yet     — │
- │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
- │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
- │ 8     │ │  ✓ gen-types                                              2s     │
- │ 9 !1  │ │  ├ ✗ crate-07   60 not started after it                   5s     │
- │ ·     │ │  … 3 more lines in a larger window                               │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
- The details of a run end with its graph. v shows its time line.
- ↑↓ select  Enter runs of harbor  / find  c copy  p project   ? explain  q quit
-=== 100 at work, one red, 120 by 40 ===
-  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Now   What is running, and why is something waiting?
- │▌Now           ●1 1 │
- │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
- │                    │ │ 1 run          │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
- │ Resources          │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
- │ Speed            4 │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
- │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      CHECK           WORKTREE  BY          PROGRESS                         LEFT │
- │ Remote CI        · │ │▌⠦  ● harbor     crate-00 and …  slot-3    ● Agy       20s, no usual time yet              — │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics          │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
- │ Analytics        · │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
- │ Improve          7 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
- │ Vulnerable    !2 · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by Antigravity        ▐
- │ AI slop guard    · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
- │ Code quality     · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Project      harbor                       ▐
- │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Folder       ~/projects/harbor/           ▐
- │ Settings           │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              .worktrees/slot-3            ▐
- │ In force         8 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Ran on       this machine, dev-desktop    ▐
- │ Global        !1 9 │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │ Project          · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           ▐
- │ Project local    · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Cores        9.6 busy now                 ▐
- │ Export           · │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
- │                    │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Share        10 threads at once, of the   ▐
- │ Help             ? │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │              24 for all runs. No more     │
- │ Integrations     · │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │              were free when it started.   │
- │                    │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Memory       11.2 of the 24.0 GiB it      │
- │                    │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              holds                        │
- │ Machine            │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
- │ Processor      72% │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
- │ Memory         65% │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
- │ Writes    212 MB/s │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                         2s   │
- │                    │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ✓ crate-01                      5.1s   │
- │ fastgate slot-3    │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ✓ crate-02                      5.2s   │
- │ ○ this project     │ │            10 minutes ago      now            │ │  ├ ✓ crate-04                      5.4s   │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 20 below, J or the wheel ─╯
- The details of a run end with its graph. v shows its time line.
- ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line  p project                    ? explain  q quit
-=== a run without a record, 80 by 20 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Runs › harbor gate in slot-2, 14:27, by Claud…  ✓ passed in 2m 41s
- │ 1 ●3  │
- │▌2     │ ╭ Run it again ──────────────────── Run ID d993cdafc3d6  ⧉ i  ⧉ c ─╮
- │ 3 ✗2  │ │ fastgate gate --all                                              │
- │ 4     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 5     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
- │ 6     │ │ Nothing is recorded of what the checks of this run needed:       │
- │ ·     │ │ fastgate keeps it from 0.7.3 on. Here is its time line.          │
- │ ·     │ │   2 checks    0s              2m 41s      Took  Result           │
- │ 7     │ │   whole run   ··░▓▓▓▓▓▓▓▓▓▓▓▓██████▒    2m 41s  ✓ passed         │
- │ · !2  │ │ ▌ api            ▓▓▓▓▓▓▓▓▓▓▓▓██████     2m 15s  ✓ 1,208 passed   │
- │ ·     │ │   lint           █                          9s  ✓ passed         │
- │ ·     │ │   reused      web, vector, db-migra…         —  ✓ saved 4m 31s   │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9 !1  │ ╭ Log of api ──────────────────────────────────────────────────────╮
- │ ·     │ │   This log is no longer on disk.                                 │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
-
- ↑↓ graph  Tab check  v time line  c copy  Esc back           ? explain  q quit
-=== a run without a record, 120 by 40 ===
-  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Runs › harbor gate in slot-2, 14:27, by Claude Code, commit 4be19c2        ✓ passed in 2m 41s
- │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 2m 41s          │ │ 1,208 passed   │ │ 8.4 GB     │ │ 11.6 GiB       │ │ 9.6 of 32          │
- │                    │ │ no usual time   │ │ 4 skipped      │ │ to disk    │ │ by api         │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID d993cdafc3d6  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ fastgate gate --all                                                                         │
- │ Activity         6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 1m 02s          │ │ 2,151 passed   │ │ 10.8 GB    │ │ 3.0 GiB        │ │ 22.7 of 32         │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by visual      │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Run it again ───────────────────────────── Run ID 1254cf6f3da7  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ fastgate run parser api clients browser visual contract vector db-migrations docs queue     │
+ │ Disk             6 │ │ status store web                                                                            │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Remote CI        · │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
- │                    │ │ Nothing is recorded of what the checks of this run needed: fastgate keeps it from 0.7.3 on. │
- │ Analytics          │ │ Here is its time line.                                                                      │
- │ Analytics        · │ │   2 checks    0s                1m 00s                   2m 41s      Took  Result           │
- │ Improve          7 │ │   whole run   ····░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒▒    2m 41s  ✓ passed         │
- │ Vulnerable    !2 · │ │ ▌ api               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████      2m 15s  ✓ 1,208 passed   │
- │ AI slop guard    · │ │   lint              ███                                                9s  ✓ passed         │
- │ Code quality     · │ │   reused      web, vector, db-migrations, types                         —  ✓ saved 4m 31s   │
- │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
- │ Settings           │ │   Checks     Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written     │
- │ In force         8 │ │ ▌ api                 9.4       —   1m 28s     47s          —  2m 15s  6.9 GiB   8.3 GB     │
- │ Global        !1 9 │ │   lint                3.1       —        —      9s          —      9s  0.5 GiB   100 MB     │
- │ Project          · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
- │ Project local    · │ │   whole run           9.6     12s   1m 28s     47s        14s  2m 41s  6.9 GiB   8.4 GB     │
+ │                    │ │  Scripts                 Tests                                                              │
+ │ Analytics          │ │  ✓ gen-types   3s  ───┬─ ✓ parser         480 passed    28s                                 │
+ │ Analytics        · │ │                       ├─ ✓ api            1,208 passed  47s                                 │
+ │ Improve          8 │ │                       ├─ ✓ clients        66 passed     13s                                 │
+ │ Vulnerable    !2 · │ │  ✓ ui-bundle  14s  ━┱─┴─ ✓ contract       19 passed     11s                                 │
+ │ AI slop guard    · │ │                     ┡━━━ ✓ browser        74 passed     39s ◂                               │
+ │ Code quality     · │ │                     └─── ✓ visual         31 passed     17s                                 │
+ │                    │ │                         ▌✓ vector         212 passed    31s                                 │
+ │ Settings           │ │                          ✓ db-migrations  49 passed     20s                                 │
+ │ In force         9 │ │                          ✓ docs           12 passed      6s                                 │
+ │ Global        !1 · │ │  = 4 reused: queue, status, store, web  z shows each                                        │
+ │ Project          · │ │ ◂ browser ended last, and it started once ui-bundle was done                                │
+ │ Project local    · │ │ Builds are not recorded one by one: each is in the time of its check                        │
  │ Export           · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Log of api ─────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ ╭ Log of vector ──────────────────────────────────────────────────────────────────────────────╮
  │ Help             ? │ │   This log is no longer on disk.                                                            │
  │ Integrations     · │ │                                                                                             │
  │                    │ │                                                                                             │
@@ -552,7 +57,502 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
+=== 13 checks, a red script, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs › harbor 13 checks in slot-2, 14:29, by…  ! not run in 1m 02s
+ │ 1 ●3  │
+ │ 2     │ ╭ Failures ─────────── Run ID 1254cf6f3da7  ⧉ i  fastgate 0.1.230 ─╮
+ │▌3     │ │ ! `ui-bundle` failed, so 3 checks did not run                    │
+ │ 4 ✗2  │ │   browser, visual and contract need it.                          │
+ │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 6     │ ╭  Time line  [Graph] v ──────────────────── ↓ 3 below, the wheel ─╮
+ │ 7     │ │  ✓ gen-types                                            3s       │
+ │ ·     │ │  ┡ ✓ api        1,208 passed                           47s ◂     │
+ │ 8     │ │  └ ✓ 2 more     passed                               ≤ 28s       │
+ │ · !2  │ │  ✗ ui-bundle    blocks 3                               14s       │
+ │ 9     │ │  ├ ! contract   blocked by ui-bundle, also needs gen-types       │
+ │ · !1  │ │  ├▌! browser    blocked by ui-bundle                             │
+ │ ·     │ │  └ ! visual     blocked by ui-bundle                             │
+ │ ·     │ │  ✓ 3 of them    passed                               ≤ 31s       │
+ │ ·     │ │  = 4 reused: queue, status, store, web  z shows each             │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ graph  Tab check  v time line  c copy  Esc back           ? explain  q quit
+=== 13 checks, a red script, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs › harbor 13 checks in slot-2, 14:29, by Claude Code, commit 4be19c2  ! not run in 1m 02s
+ │ Now           ●3 1 │
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 1m 02s          │ │ 2,027 passed   │ │ 10.8 GB    │ │ 3.0 GiB        │ │ 15.5 of 32         │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ ! 3 not run    │ │ to disk    │ │ by visual      │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Failures ────────────────────────────────────── Run ID 1254cf6f3da7  ⧉ i  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ ! `ui-bundle` failed, so 3 checks did not run                                               │
+ │ Disk             6 │ │   browser, visual and contract need it.                                                     │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
+ │                    │ │ fastgate run parser api clients browser visual contract vector db-migrations docs queue     │
+ │ Analytics          │ │ status store web                                                                            │
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          8 │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ │  Scripts                           Tests                                                    │
+ │ AI slop guard    · │ │  ✓ gen-types             3s  ━━━┱─ ✓ parser         480 passed       28s                    │
+ │ Code quality     · │ │                                 ┡━ ✓ api            1,208 passed     47s ◂                  │
+ │                    │ │                                 ├─ ✓ clients        66 passed        13s                    │
+ │ Settings           │ │  ✗ ui-bundle  blocks 3  14s  ─┬─┴─ ! contract       blocked by ui-bundle                    │
+ │ In force         9 │ │                               ├───▌! browser        blocked by ui-bundle                    │
+ │ Global        !1 · │ │                               └─── ! visual         blocked by ui-bundle                    │
+ │ Project          · │ │                                    ✓ vector         212 passed       31s                    │
+ │ Project local    · │ │                                    ✓ db-migrations  49 passed        20s                    │
+ │ Export           · │ │                                    ✓ docs           12 passed         6s                    │
+ │                    │ │  = 4 reused: queue, status, store, web  z shows each                                        │
+ │ Help             ? │ │ ◂ api ended last, and it started once gen-types was done                                    │
+ │ Integrations     · │ │ Builds are not recorded one by one: each is in the time of its check                        │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Log of ui-bundle, which browser needs ──────────────────────────────────────────────────────╮
+ │ Machine            │ │   This check kept no log.                                                                   │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
+=== 100 checks, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs › harbor 100 checks in slot-2, 14:30, by…  ✓ passed in 1m 34s
+ │ 1 ●3  │
+ │ 2     │ ╭ Run it again ──────────────────── Run ID 1880219a4ef7  ⧉ i  ⧉ c ─╮
+ │▌3     │ │ fastgate run crate-00 crate-01 crate-02 crate-03 crate-04        │
+ │ 4 ✗2  │ │ crate-05 crate-06 crate-07 crate-08 crate-09 crate-10 crate-11   │
+ │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 6     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
+ │ 7     │ │  ✓ gen-types                  3s                                 │
+ │ ·     │ │  ├ ✓ crate-97   40 passed    11s ◂                               │
+ │ 8     │ │  └ ✓ 65 more    passed     ≤ 13s                                 │
+ │ · !2  │ │ ▌✓ crate-00     40 passed     3s                                 │
+ │ 9     │ │  ✓ crate-03     40 passed    13s                                 │
+ │ · !1  │ │  ✓ 32 more      passed     ≤ 13s                                 │
+ │ ·     │ │ ◂ crate-97 ended last                                            │
+ │ ·     │ │ Builds are not recorded one by one: each is in the time of its   │
+ │ ·     │ │ check                                                            │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ graph  Tab check  v time line  c copy  Esc back           ? explain  q quit
+=== 100 checks, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs › harbor 100 checks in slot-2, 14:30, by Claude Code, commit 4be19c2  ✓ passed in 1m 34s
+ │ Now           ●3 1 │
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 1m 34s          │ │ 4,000 passed   │ │ 10 GB      │ │ 0.4 GiB        │ │ 8.3 of 32          │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by crate-99    │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Run it again ───────────────────────────── Run ID 1880219a4ef7  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ fastgate run crate-00 crate-01 crate-02 crate-03 crate-04 crate-05 crate-06 crate-07        │
+ │ Disk             6 │ │ crate-08 crate-09 crate-10 crate-11 crate-12 crate-13 crate-14 crate-15 crate-16 crate-17   │
+ │ Activity         7 │ │ crate-18 crate-19 crate-20 crate-21 crate-22 crate-23 crate-24 crate-25 crate-26 crate-27   │
+ │ Remote CI        · │ │ crate-28 crate-29 crate-30 crate-31 crate-32 crate-33 crate-34 crate-35 crate-36 crate-37   │
+ │                    │ │ crate-38 crate-39 crate-40 crate-41 crate-42 crate-43 crate-44 crate-45 crate-46 crate-47   │
+ │ Analytics          │ │ crate-48 crate-49 crate-50 crate-51 crate-52 crate-53 crate-54 crate-55 crate-56 crate-57   │
+ │ Analytics        · │ │ crate-58 crate-59 crate-60 crate-61 crate-62 crate-63 crate-64 crate-65 crate-66 crate-67   │
+ │ Improve          8 │ │ crate-68 crate-69 crate-70 crate-71 crate-72 crate-73 crate-74 crate-75 crate-76 crate-77   │
+ │ Vulnerable    !2 · │ │ crate-78 crate-79 crate-80 crate-81 crate-82 crate-83 crate-84 crate-85 crate-86 crate-87   │
+ │ AI slop guard    · │ │ crate-88 crate-89 crate-90 crate-91 crate-92 crate-93 crate-94 crate-95 crate-96 crate-97   │
+ │ Code quality     · │ │ crate-98 crate-99                                                                           │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Settings           │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
+ │ In force         9 │ │  Scripts              Tests                                                                 │
+ │ Global        !1 · │ │  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed    13s                                          │
+ │ Project          · │ │                    ├─ ✓ crate-25  40 passed    13s                                          │
+ │ Project local    · │ │                    ├─ ✓ crate-47  40 passed    13s                                          │
+ │ Export           · │ │                    ├─ ✓ crate-97  40 passed    11s ◂                                        │
+ │                    │ │                    └─ ✓ 62 more   passed     ≤ 13s                                          │
+ │ Help             ? │ │                      ▌✓ crate-00  40 passed     3s                                          │
+ │ Integrations     · │ │                       ✓ crate-03  40 passed    13s                                          │
+ │                    │ │                       ✓ crate-36  40 passed    13s                                          │
+ │                    │ │                       ✓ 31 more   passed     ≤ 13s                                          │
+ │ Machine            │ │ ◂ crate-97 ended last                                                                       │
+ │ Processor      72% │ │ Builds are not recorded one by one: each is in the time of its check                        │
+ │ Memory         65% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Writes    212 MB/s │ ╭ Log of crate-00 ────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │   This log is no longer on disk.                                                            │
+ │ fastgate slot-3    │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
+=== 100 checks, one red, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs › harbor 88 checks in slot-2, 14:30, by …  ✗ failed in 1m 34s
+ │ 1 ●3  │
+ │ 2     │ ╭ Failures ─────────── Run ID 1880219a4ef7  ⧉ i  fastgate 0.1.230 ─╮
+ │▌3     │ │ ✗ 2 of 3,520 tests failed                                        │
+ │ 4 ✗2  │ │   No cause and no file was kept for it.                          │
+ │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 6     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
+ │ 7     │ │  ✓ gen-types                                                3s   │
+ │ ·     │ │  ├ ✗ crate-40   2 of 40 failed, 12 not started after it     8s   │
+ │ 8     │ │  ├ ✓ crate-80   40 passed                                  13s ◂ │
+ │ · !2  │ │  └ ! 64 more    8 not run, 56 passed                     ≤ 13s   │
+ │ 9     │ │ ▌✓ crate-00     40 passed                                   3s   │
+ │ · !1  │ │  ! 33 more      4 not run, 29 passed                     ≤ 13s   │
+ │ ·     │ │ ◂ crate-80 ended last                                            │
+ │ ·     │ │ Builds are not recorded one by one: each is in the time of its   │
+ │ ·     │ │ check                                                            │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ graph  Tab check  v time line  c copy  Esc back           ? explain  q quit
+=== 100 checks, one red, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs › harbor 88 checks in slot-2, 14:30, by Claude Code, commit 4be19c2   ✗ failed in 1m 34s
+ │ Now           ●3 1 │
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 1m 34s          │ │ 3,518 passed   │ │ 8.8 GB     │ │ 0.4 GiB        │ │ 7.3 of 32          │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ ✗ 2 failed     │ │ to disk    │ │ by crate-87    │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Failures ────────────────────────────────────── Run ID 1880219a4ef7  ⧉ i  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ ✗ 2 of 3,520 tests failed                                                                   │
+ │ Disk             6 │ │   No cause and no file was kept for it.                                                     │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
+ │                    │ │ fastgate run crate-00 crate-01 crate-02 crate-03 crate-04 crate-05 crate-06 crate-07        │
+ │ Analytics          │ │ crate-08 crate-09 crate-10 crate-11 crate-12 crate-13 crate-14 crate-15 crate-16 crate-17   │
+ │ Analytics        · │ │ crate-18 crate-19 crate-20 crate-21 crate-22 crate-23 crate-24 crate-25 crate-26 crate-27   │
+ │ Improve          8 │ │ crate-28 crate-29 crate-30 crate-31 crate-32 crate-33 crate-34 crate-35 crate-36 crate-37   │
+ │ Vulnerable    !2 · │ │ crate-38 crate-39 crate-40 crate-41 crate-42 crate-43 crate-44 crate-45 crate-46 crate-47   │
+ │ AI slop guard    · │ │ crate-48 crate-49 crate-50 crate-51 crate-52 crate-53 crate-54 crate-55 crate-56 crate-57   │
+ │ Code quality     · │ │ crate-58 crate-59 crate-60 crate-61 crate-62 crate-63 crate-64 crate-65 crate-66 crate-67   │
+ │                    │ │ crate-68 crate-69 crate-70 crate-71 crate-72 crate-73 crate-74 crate-75 crate-76 crate-77   │
+ │ Settings           │ │ crate-78 crate-79 crate-80 crate-81 crate-82 crate-83 crate-84 crate-85 crate-86 crate-87   │
+ │ In force         9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Global        !1 · │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
+ │ Project          · │ │  Scripts              Tests                                                                 │
+ │ Project local    · │ │  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed                                  13s            │
+ │ Export           · │ │                    ├─ ✗ crate-40  2 of 40 failed, 12 not started after it     8s            │
+ │                    │ │                    ├─ ✓ crate-80  40 passed                                  13s ◂          │
+ │ Help             ? │ │                    └─ ! 63 more   8 not run, 55 passed                     ≤ 13s            │
+ │ Integrations     · │ │                      ▌✓ crate-00  40 passed                                   3s            │
+ │                    │ │                       ✓ crate-03  40 passed                                  13s            │
+ │                    │ │                       ! 32 more   4 not run, 28 passed                     ≤ 13s            │
+ │ Machine            │ │ ◂ crate-80 ended last                                                                       │
+ │ Processor      72% │ │ Builds are not recorded one by one: each is in the time of its check                        │
+ │ Memory         65% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Writes    212 MB/s │ ╭ Log of crate-00 ────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │   This log is no longer on disk.                                                            │
+ │ fastgate slot-3    │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
+=== 13 at work, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Now   What is running, and why is something waiting?
+ │▌1 ●1  │
+ │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
+ │ 3     │ │ 1 run       │ │ none        │ │ 49 runs      │ │ 57m 06s         │
+ │ 4 ✗2  │ │             │ │             │ │ 43 passed    │ │ 70 reused       │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ 7     │ │    PROJECT      CHECK       WHERE   PROGRESS                LEFT │
+ │ ·     │ │▌⠦  ● harbor     parser an…  slot-3  20s, no usual time yet     — │
+ │ 8     │ │                                                                  │
+ │ · !2  │ │                                                                  │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !1  │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
+ │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
+ │ ·     │ │  ✓ gen-types                                     3s              │
+ │ ·     │ │  … 6 more lines in a larger window                               │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+ The details of a run end with its graph. v shows its time line.
+ ↑↓ select  Enter runs of harbor  / find  s sort  c copy      ? explain  q quit
+=== 13 at work, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Now   What is running, and why is something waiting?
+ │▌Now           ●1 1 │
+ │ Recent           2 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
+ │ Runs             3 │ │ 1 run          │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
+ │ Errors        ✗2 4 │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
+ │                    │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
+ │ Resources          │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Speed            5 │ │    PROJECT      CHECK           WORKTREE  BY          PROGRESS                         LEFT │
+ │ Disk             6 │ │▌⠦  ● harbor     parser and 12…  slot-3    ● Agy       20s, no usual time yet              — │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
+ │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
+ │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by Antigravity        ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Project      harbor                       ▐
+ │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Folder       ~/projects/harbor/           ▐
+ │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              .worktrees/slot-3            ▐
+ │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │ Ran on       this machine, dev-desktop    ▐
+ │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
+ │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           ▐
+ │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Cores        9.6 busy now                 ▐
+ │ Project          · │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
+ │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Share        10 threads at once, of the   ▐
+ │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │              24 for all runs. No more     ▐
+ │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │              were free when it started.   ▐
+ │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Memory       11.2 of the 24.0 GiB it      ▐
+ │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              holds                        ▐
+ │                    │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
+ │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
+ │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                 3s           │
+ │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ▶ parser         16s of ~28s           │
+ │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▶ api            16s of ~28s           │
+ │                    │ │            10 minutes ago      now            │ │  ├ ▷ clients        16s of ~28s           │
+ │ fastgate slot-3    │ │                                               │ │  ├ = queue          reused                │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 10 below, J or the wheel ─╯
+ The details of a run end with its graph. v shows its time line.
+ ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line                               ? explain  q quit
+=== 13 at work, one red, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Now   What is running, and why is something waiting?
+ │▌1 ●1  │
+ │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
+ │ 3     │ │ 1 run       │ │ none        │ │ 49 runs      │ │ 57m 06s         │
+ │ 4 ✗2  │ │             │ │             │ │ 43 passed    │ │ 70 reused       │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ 7     │ │    PROJECT      CHECK       WHERE   PROGRESS                LEFT │
+ │ ·     │ │▌⠦  ● harbor     parser an…  slot-3  20s, no usual time yet     — │
+ │ 8     │ │                                                                  │
+ │ · !2  │ │                                                                  │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !1  │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
+ │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
+ │ ·     │ │  ✓ gen-types                                     3s              │
+ │ ·     │ │  … 7 more lines in a larger window                               │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+ The details of a run end with its graph. v shows its time line.
+ ↑↓ select  Enter runs of harbor  / find  s sort  c copy      ? explain  q quit
+=== 13 at work, one red, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Now   What is running, and why is something waiting?
+ │▌Now           ●1 1 │
+ │ Recent           2 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
+ │ Runs             3 │ │ 1 run          │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
+ │ Errors        ✗2 4 │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
+ │                    │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
+ │ Resources          │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Speed            5 │ │    PROJECT      CHECK           WORKTREE  BY          PROGRESS                         LEFT │
+ │ Disk             6 │ │▌⠦  ● harbor     parser and 12…  slot-3    ● Agy       20s, no usual time yet              — │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
+ │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
+ │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by Antigravity        ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Project      harbor                       ▐
+ │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Folder       ~/projects/harbor/           ▐
+ │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              .worktrees/slot-3            ▐
+ │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │ Ran on       this machine, dev-desktop    ▐
+ │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
+ │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           ▐
+ │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Cores        9.6 busy now                 ▐
+ │ Project          · │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
+ │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Share        10 threads at once, of the   ▐
+ │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │              24 for all runs. No more     ▐
+ │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │              were free when it started.   ▐
+ │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Memory       11.2 of the 24.0 GiB it      ▐
+ │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              holds                        ▐
+ │                    │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
+ │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
+ │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                 3s           │
+ │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ✗ parser                  6s           │
+ │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▶ api            16s of ~28s           │
+ │                    │ │            10 minutes ago      now            │ │  ├ ▷ clients        16s of ~28s           │
+ │ fastgate slot-3    │ │                                               │ │  ├ = queue          reused                │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 10 below, J or the wheel ─╯
+ The details of a run end with its graph. v shows its time line.
+ ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line                               ? explain  q quit
+=== 100 at work, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Now   What is running, and why is something waiting?
+ │▌1 ●1  │
+ │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
+ │ 3     │ │ 1 run       │ │ none        │ │ 49 runs      │ │ 57m 06s         │
+ │ 4 ✗2  │ │             │ │             │ │ 43 passed    │ │ 70 reused       │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ 7     │ │    PROJECT      CHECK       WHERE   PROGRESS                LEFT │
+ │ ·     │ │▌⠦  ● harbor     crate-00 …  slot-3  20s, no usual time yet     — │
+ │ 8     │ │                                                                  │
+ │ · !2  │ │                                                                  │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !1  │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
+ │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
+ │ ·     │ │  ✓ gen-types                                            2s       │
+ │ ·     │ │  … 4 more lines in a larger window                               │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+ The details of a run end with its graph. v shows its time line.
+ ↑↓ select  Enter runs of harbor  / find  s sort  c copy      ? explain  q quit
+=== 100 at work, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Now   What is running, and why is something waiting?
+ │▌Now           ●1 1 │
+ │ Recent           2 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
+ │ Runs             3 │ │ 1 run          │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
+ │ Errors        ✗2 4 │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
+ │                    │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
+ │ Resources          │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Speed            5 │ │    PROJECT      CHECK           WORKTREE  BY          PROGRESS                         LEFT │
+ │ Disk             6 │ │▌⠦  ● harbor     crate-00 and …  slot-3    ● Agy       20s, no usual time yet              — │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
+ │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
+ │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by Antigravity        ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Project      harbor                       ▐
+ │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Folder       ~/projects/harbor/           ▐
+ │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              .worktrees/slot-3            ▐
+ │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │ Ran on       this machine, dev-desktop    ▐
+ │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
+ │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           ▐
+ │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Cores        9.6 busy now                 ▐
+ │ Project          · │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
+ │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Share        10 threads at once, of the   ▐
+ │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │              24 for all runs. No more     ▐
+ │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │              were free when it started.   │
+ │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Memory       11.2 of the 24.0 GiB it      │
+ │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              holds                        │
+ │                    │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
+ │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
+ │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                     2s       │
+ │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ▶ crate-31           11s of ~28s       │
+ │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▶ crate-32           11s of ~28s       │
+ │                    │ │            10 minutes ago      now            │ │  ├ ▶ crate-34           11s of ~28s       │
+ │ fastgate slot-3    │ │                                               │ │  ├ ▶ crate-35           11s of ~28s       │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 19 below, J or the wheel ─╯
+ The details of a run end with its graph. v shows its time line.
+ ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line                               ? explain  q quit
+=== 100 at work, one red, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Now   What is running, and why is something waiting?
+ │▌1 ●1  │
+ │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
+ │ 3     │ │ 1 run       │ │ none        │ │ 49 runs      │ │ 57m 06s         │
+ │ 4 ✗2  │ │             │ │             │ │ 43 passed    │ │ 70 reused       │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ 7     │ │    PROJECT      CHECK       WHERE   PROGRESS                LEFT │
+ │ ·     │ │▌⠦  ● harbor     crate-00 …  slot-3  20s, no usual time yet     — │
+ │ 8     │ │                                                                  │
+ │ · !2  │ │                                                                  │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !1  │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
+ │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
+ │ ·     │ │  ✓ gen-types                                              2s     │
+ │ ·     │ │  … 4 more lines in a larger window                               │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+ The details of a run end with its graph. v shows its time line.
+ ↑↓ select  Enter runs of harbor  / find  s sort  c copy      ? explain  q quit
+=== 100 at work, one red, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Now   What is running, and why is something waiting?
+ │▌Now           ●1 1 │
+ │ Recent           2 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
+ │ Runs             3 │ │ 1 run          │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
+ │ Errors        ✗2 4 │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
+ │                    │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
+ │ Resources          │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Speed            5 │ │    PROJECT      CHECK           WORKTREE  BY          PROGRESS                         LEFT │
+ │ Disk             6 │ │▌⠦  ● harbor     crate-00 and …  slot-3    ● Agy       20s, no usual time yet              — │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
+ │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Fastgate     0.1.230                      ▐
+ │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by Antigravity        ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │                                           ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Project      harbor                       ▐
+ │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Folder       ~/projects/harbor/           ▐
+ │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              .worktrees/slot-3            ▐
+ │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │ Ran on       this machine, dev-desktop    ▐
+ │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
+ │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           ▐
+ │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Cores        9.6 busy now                 ▐
+ │ Project          · │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
+ │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Share        10 threads at once, of the   ▐
+ │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │              24 for all runs. No more     ▐
+ │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │              were free when it started.   │
+ │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Memory       11.2 of the 24.0 GiB it      │
+ │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              holds                        │
+ │                    │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
+ │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
+ │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                         2s   │
+ │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ✓ crate-01                      5.1s   │
+ │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ✓ crate-02                      5.2s   │
+ │                    │ │            10 minutes ago      now            │ │  ├ ✓ crate-04                      5.4s   │
+ │ fastgate slot-3    │ │                                               │ │  ├ ✓ crate-05                      5.5s   │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 19 below, J or the wheel ─╯
+ The details of a run end with its graph. v shows its time line.
+ ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line                               ? explain  q quit
+=== a run without a record, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs › harbor gate in slot-2, 14:27, by Claud…  ✓ passed in 2m 41s
+ │ 1 ●3  │
+ │ 2     │ ╭ Run it again ──────────────────── Run ID d993cdafc3d6  ⧉ i  ⧉ c ─╮
+ │▌3     │ │ fastgate gate --all                                              │
+ │ 4 ✗2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 5     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
+ │ 6     │ │ Nothing is recorded of what the checks of this run needed:       │
+ │ 7     │ │ fastgate keeps it from 0.7.3 on. Here is its time line.          │
+ │ ·     │ │   2 checks    0s              2m 41s      Took  Result           │
+ │ 8     │ │   whole run   ··░▓▓▓▓▓▓▓▓▓▓▓▓██████▒    2m 41s  ✓ passed         │
+ │ · !2  │ │ ▌ api            ▓▓▓▓▓▓▓▓▓▓▓▓██████     2m 15s  ✓ 1,208 passed   │
+ │ 9     │ │   lint           █                          9s  ✓ passed         │
+ │ · !1  │ │   reused      web, vector, db-migra…         —  ✓ saved 4m 31s   │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Log of api ──────────────────────────────────────────────────────╮
+ │ ·     │ │   This log is no longer on disk.                                 │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ graph  Tab check  v time line  c copy  Esc back           ? explain  q quit
+=== a run without a record, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs › harbor gate in slot-2, 14:27, by Claude Code, commit 4be19c2        ✓ passed in 2m 41s
+ │ Now           ●3 1 │
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 2m 41s          │ │ 1,208 passed   │ │ 8.4 GB     │ │ 11.6 GiB       │ │ 9.6 of 32          │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ 4 skipped      │ │ to disk    │ │ by api         │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Run it again ───────────────────────────── Run ID d993cdafc3d6  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ fastgate gate --all                                                                         │
+ │ Disk             6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         7 │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
+ │ Remote CI        · │ │ Nothing is recorded of what the checks of this run needed: fastgate keeps it from 0.7.3 on. │
+ │                    │ │ Here is its time line.                                                                      │
+ │ Analytics          │ │   2 checks    0s                1m 00s                   2m 41s      Took  Result           │
+ │ Analytics        · │ │   whole run   ····░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒▒    2m 41s  ✓ passed         │
+ │ Improve          8 │ │ ▌ api               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████      2m 15s  ✓ 1,208 passed   │
+ │ Vulnerable    !2 · │ │   lint              ███                                                9s  ✓ passed         │
+ │ AI slop guard    · │ │   reused      web, vector, db-migrations, types                         —  ✓ saved 4m 31s   │
+ │ Code quality     · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │   Checks     Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written     │
+ │ Settings           │ │ ▌ api                 9.4       —   1m 28s     47s          —  2m 15s  6.9 GiB   8.3 GB     │
+ │ In force         9 │ │   lint                3.1       —        —      9s          —      9s  0.5 GiB   100 MB     │
+ │ Global        !1 · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Project          · │ │   whole run           9.6     12s   1m 28s     47s        14s  2m 41s  6.9 GiB   8.4 GB     │
+ │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Export           · │ ╭ Log of api ─────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │   This log is no longer on disk.                                                            │
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Machine            │ │                                                                                             │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  Tab check  v time line  c copy  i copy ID  Esc back                                                  ? explain  q quit
@@ -560,19 +560,19 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor 3 checks in slot-2, 14:32, by Clau…  ✓ passed in 30s
  │ 1 ●3  │
- │▌2     │ ╭ Run it again ──────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c ─╮
- │ 3 ✗2  │ │ fastgate run api-tests web-tests docs                            │
- │ 4     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 2     │ ╭ Run it again ──────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c ─╮
+ │▌3     │ │ fastgate run api-tests web-tests docs                            │
+ │ 4 ✗2  │ ╰──────────────────────────────────────────────────────────────────╯
  │ 5     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
  │ 6     │ │  ✓ gen-types                                      3s             │
- │ ·     │ │  ┗ ✓ api, web                                    16s             │
+ │ 7     │ │  ┗ ✓ api, web                                    16s             │
  │ ·     │ │    ┡ ✓ api-tests  1,208 passed                    9s ◂           │
- │ 7     │ │    └ ✓ web-tests  480 passed                      4s             │
+ │ 8     │ │    └ ✓ web-tests  480 passed                      4s             │
  │ · !2  │ │ ▌✓ docs           12 passed, build 2s, tests 5s   7s             │
- │ ·     │ │ ◂ gen-types 3s, then the build of api and web 16s, then          │
- │ ·     │ │ api-tests 9s set the end                                         │
- │ 8     │ │ web-tests waited 14s for the build that api-tests made           │
- │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9     │ │ ◂ gen-types 3s, then the build of api and web 16s, then          │
+ │ · !1  │ │ api-tests 9s set the end                                         │
+ │ ·     │ │ web-tests waited 14s for the build that api-tests made           │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │
  ╰───────╯
 
@@ -581,25 +581,26 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor 3 checks in slot-2, 14:32, by Claude Code, commit 4be19c2       ✓ passed in 30s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 30s             │ │ 1,700 passed   │ │ 600 MB     │ │ 1.0 GiB        │ │ 1.9 of 32          │
- │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by web-tests   │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ fastgate run api-tests web-tests docs                                                       │
- │ Activity         6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Remote CI        · │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
- │                    │ │  Scripts              Builds               Tests                                            │
- │ Analytics          │ │  ✓ gen-types  3s  ━━━ ✓ api, web  16s  ━┯━ ✓ api-tests  1,208 passed                   9s ◂ │
- │ Analytics        · │ │                                         └─ ✓ web-tests  480 passed                     4s   │
- │ Improve          7 │ │                                           ▌✓ docs       12 passed, build 2s, tests 5s  7s   │
- │ Vulnerable    !2 · │ │ ◂ gen-types 3s, then the build of api and web 16s, then api-tests 9s set the end            │
- │ AI slop guard    · │ │ web-tests waited 14s for the build that api-tests made                                      │
- │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Log of docs ────────────────────────────────────────────────────────────────────────────────╮
- │ Settings           │ │   This log is no longer on disk.                                                            │
- │ In force         8 │ │                                                                                             │
- │ Global        !1 9 │ │                                                                                             │
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 30s             │ │ 1,700 passed   │ │ 600 MB     │ │ 1.0 GiB        │ │ 1.9 of 32          │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by web-tests   │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Run it again ───────────────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ fastgate run api-tests web-tests docs                                                       │
+ │ Disk             6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         7 │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
+ │ Remote CI        · │ │  Scripts              Builds               Tests                                            │
+ │                    │ │  ✓ gen-types  3s  ━━━ ✓ api, web  16s  ━┯━ ✓ api-tests  1,208 passed                   9s ◂ │
+ │ Analytics          │ │                                         └─ ✓ web-tests  480 passed                     4s   │
+ │ Analytics        · │ │                                           ▌✓ docs       12 passed, build 2s, tests 5s  7s   │
+ │ Improve          8 │ │ ◂ gen-types 3s, then the build of api and web 16s, then api-tests 9s set the end            │
+ │ Vulnerable    !2 · │ │ web-tests waited 14s for the build that api-tests made                                      │
+ │ AI slop guard    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Code quality     · │ ╭ Log of docs ────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │   This log is no longer on disk.                                                            │
+ │ Settings           │ │                                                                                             │
+ │ In force         9 │ │                                                                                             │
+ │ Global        !1 · │ │                                                                                             │
  │ Project          · │ │                                                                                             │
  │ Project local    · │ │                                                                                             │
  │ Export           · │ │                                                                                             │
@@ -614,7 +615,6 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
@@ -622,19 +622,19 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor 11 checks in slot-2, 14:32, by …  ✓ passed in 1m 40s
  │ 1 ●3  │
- │▌2     │ ╭ Run it again ──────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c ─╮
- │ 3 ✗2  │ │ fastgate run core-api core-http core-queue core-store core-cli   │
- │ 4     │ │ core-tui ui-unit ui-browser tools tools-docs lints               │
+ │ 2     │ ╭ Run it again ──────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c ─╮
+ │▌3     │ │ fastgate run core-api core-http core-queue core-store core-cli   │
+ │ 4 ✗2  │ │ core-tui ui-unit ui-browser tools tools-docs lints               │
  │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 6     │ ╭  Time line  [Graph] v ───────── ↑ 1 above, ↓ 6 below, the wheel ─╮
- │ ·     │ │  ┗ ✓ core and 4 more                                       42s   │
+ │ 7     │ │  ┗ ✓ core and 4 more                                       42s   │
  │ ·     │ │    ┡ ✓ core-cli         604 passed                         52s ◂ │
- │ 7     │ │    └ ✓ 5 more           passed                           ≤ 31s   │
+ │ 8     │ │    └ ✓ 5 more           passed                           ≤ 31s   │
  │ · !2  │ │  ✓ ui-bundle                                               14s   │
- │ ·     │ │  └ ✓ ui                                                    23s   │
- │ ·     │ │    ├ ✓ ui-browser       31 passed, also needs gen-types    39s   │
- │ 8     │ │    └ ✓ ui-unit          74 passed                           6s   │
- │ 9 !1  │ │  ✓ all packages                                             9s   │
+ │ 9     │ │  └ ✓ ui                                                    23s   │
+ │ · !1  │ │    ├ ✓ ui-browser       31 passed, also needs gen-types    39s   │
+ │ ·     │ │    └ ✓ ui-unit          74 passed                           6s   │
+ │ ·     │ │  ✓ all packages                                             9s   │
  │ ·     │ │  ├▌✓ tools              9 passed                            2s   │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
@@ -643,40 +643,40 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor 11 checks in slot-2, 14:32, by Claude Code, commit 4be19c2   ✓ passed in 1m 40s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 1m 40s          │ │ 3,404 passed   │ │ 2.2 GB     │ │ 1.0 GiB        │ │ 6.2 of 32          │
- │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by ui-unit     │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ fastgate run core-api core-http core-queue core-store core-cli core-tui ui-unit ui-browser  │
- │ Activity         6 │ │ tools tools-docs lints                                                                      │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
- │ Analytics          │ │  Scripts                 Builds                     Tests                                   │
- │ Analytics        · │ │  ✓ gen-types   3s  ━━━━━ ✓ core and 4 mo…  42s  ━┱─ ✓ core-api    1,208 passed      31s     │
- │ Improve          7 │ │                                                  ┠─ ✓ core-http   310 passed        12s     │
- │ Vulnerable    !2 · │ │                                                  ┠─ ✓ core-queue  96 passed          9s     │
- │ AI slop guard    · │ │                                                  ┠─ ✓ core-store  214 passed        26s     │
- │ Code quality     · │ │                                                  ┡━ ✓ core-cli    604 passed        52s ◂   │
- │                    │ │                                                  └─ ✓ core-tui    853 passed        19s     │
- │ Settings           │ │  ✓ ui-bundle  14s  ───── ✓ ui              23s  ─┬─ ✓ ui-browser  31 passed, also…  39s     │
- │ In force         8 │ │                                                  └─ ✓ ui-unit     74 passed          6s     │
- │ Global        !1 9 │ │                          ✓ all packages     9s  ─┬─▌✓ tools       9 passed           2s     │
- │ Project          · │ │                                                  └─ ✓ tools-docs  4 passed           1s     │
- │ Project local    · │ │                                                     ✓ lints       1 passed           3s     │
- │ Export           · │ │ ◂ gen-types 3s, then the build of core and 4 more 42s, then core-cli 52s set the end        │
- │                    │ │ core-http waited 41s for the build that core-api made                                       │
- │ Help             ? │ │ core-queue waited 41s for the build that core-api made                                      │
- │ Integrations     · │ │ core-store waited 40s for the build that core-api made, and 4 more waited                   │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 1m 40s          │ │ 3,404 passed   │ │ 2.2 GB     │ │ 1.0 GiB        │ │ 6.2 of 32          │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by ui-unit     │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Run it again ───────────────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ fastgate run core-api core-http core-queue core-store core-cli core-tui ui-unit ui-browser  │
+ │ Disk             6 │ │ tools tools-docs lints                                                                      │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
+ │                    │ │  Scripts                 Builds                     Tests                                   │
+ │ Analytics          │ │  ✓ gen-types   3s  ━━━━━ ✓ core and 4 mo…  42s  ━┱─ ✓ core-api    1,208 passed      31s     │
+ │ Analytics        · │ │                                                  ┠─ ✓ core-http   310 passed        12s     │
+ │ Improve          8 │ │                                                  ┠─ ✓ core-queue  96 passed          9s     │
+ │ Vulnerable    !2 · │ │                                                  ┠─ ✓ core-store  214 passed        26s     │
+ │ AI slop guard    · │ │                                                  ┡━ ✓ core-cli    604 passed        52s ◂   │
+ │ Code quality     · │ │                                                  └─ ✓ core-tui    853 passed        19s     │
+ │                    │ │  ✓ ui-bundle  14s  ───── ✓ ui              23s  ─┬─ ✓ ui-browser  31 passed, also…  39s     │
+ │ Settings           │ │                                                  └─ ✓ ui-unit     74 passed          6s     │
+ │ In force         9 │ │                          ✓ all packages     9s  ─┬─▌✓ tools       9 passed           2s     │
+ │ Global        !1 · │ │                                                  └─ ✓ tools-docs  4 passed           1s     │
+ │ Project          · │ │                                                     ✓ lints       1 passed           3s     │
+ │ Project local    · │ │ ◂ gen-types 3s, then the build of core and 4 more 42s, then core-cli 52s set the end        │
+ │ Export           · │ │ core-http waited 41s for the build that core-api made                                       │
+ │                    │ │ core-queue waited 41s for the build that core-api made                                      │
+ │ Help             ? │ │ core-store waited 40s for the build that core-api made, and 4 more waited                   │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Log of tools ───────────────────────────────────────────────────────────────────────────────╮
- │ Machine            │ │   This log is no longer on disk.                                                            │
+ │                    │ │   This log is no longer on disk.                                                            │
+ │ Machine            │ │                                                                                             │
  │ Processor      72% │ │                                                                                             │
  │ Memory         65% │ │                                                                                             │
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  Tab check  v time line  z unfold  c copy  i copy ID  Esc back                                        ? explain  q quit
@@ -684,19 +684,19 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor 3 checks in slot-2, 14:32, by Clau…  ✓ passed in 30s
  │ 1 ●3  │
- │▌2     │ ╭ Run it again ──────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c ─╮
- │ 3 ✗2  │ │ fastgate run api-tests web-tests docs                            │
- │ 4     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 2     │ ╭ Run it again ──────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c ─╮
+ │▌3     │ │ fastgate run api-tests web-tests docs                            │
+ │ 4 ✗2  │ ╰──────────────────────────────────────────────────────────────────╯
  │ 5     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
  │ 6     │ │   3 checks    0s             20s 30s      Took  Result           │
- │ ·     │ │   whole run   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒       30s  ✓ passed         │
+ │ 7     │ │   whole run   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒       30s  ✓ passed         │
  │ ·     │ │   build api…     ▓▓▓▓▓▓▓▓▓▓▓▓              16s  ✓ for 2 checks   │
- │ 7     │ │ ▌ docs         ▓████                        7s  ✓ 12 passed      │
+ │ 8     │ │ ▌ docs         ▓████                        7s  ✓ 12 passed      │
  │ · !2  │ │   api-tests      ▓▓▓▓▓▓▓▓▓▓▓▓██████        25s  ✓ 1,208 passed   │
- │ ·     │ │   web-tests       ···········███           18s  ✓ 480 passed     │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Log of docs ─────────────────────────────────────────────────────╮
- │ 9 !1  │ │   This log is no longer on disk.                                 │
+ │ 9     │ │   web-tests       ···········███           18s  ✓ 480 passed     │
+ │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Log of docs ─────────────────────────────────────────────────────╮
+ │ ·     │ │   This log is no longer on disk.                                 │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
@@ -705,30 +705,31 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor 3 checks in slot-2, 14:32, by Claude Code, commit 4be19c2       ✓ passed in 30s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 30s             │ │ 1,700 passed   │ │ 600 MB     │ │ 1.0 GiB        │ │ 1.9 of 32          │
- │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by web-tests   │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ fastgate run api-tests web-tests docs                                                       │
- │ Activity         6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Remote CI        · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
- │                    │ │   3 checks        0s             10s            20s         30s      Took  Result           │
- │ Analytics          │ │   whole run       ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒       30s  ✓ passed         │
- │ Analytics        · │ │   build api, web        ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓                      16s  ✓ for 2 checks   │
- │ Improve          7 │ │ ▌ docs              ▓▓▓███████                                         7s  ✓ 12 passed      │
- │ Vulnerable    !2 · │ │   api-tests             ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████        25s  ✓ 1,208 passed   │
- │ AI slop guard    · │ │   web-tests                ·····················██████                18s  ✓ 480 passed     │
- │ Code quality     · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
- │                    │ │   Checks     Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others  Total   Memory  Written      │
- │ Settings           │ │ ▌ docs                2.1       —       2s      5s          —     7s  0.6 GiB   200 MB      │
- │ In force         8 │ │   api-tests           1.1       —      16s      9s          —    25s  0.6 GiB   200 MB      │
- │ Global        !1 9 │ │   web-tests           0.7     14s        —      4s          —    18s  0.6 GiB   200 MB      │
- │ Project          · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
- │ Project local    · │ │   whole run           1.9       —      19s      9s         2s    30s  1.0 GiB   600 MB      │
- │ Export           · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Log of docs ────────────────────────────────────────────────────────────────────────────────╮
- │ Help             ? │ │   This log is no longer on disk.                                                            │
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 30s             │ │ 1,700 passed   │ │ 600 MB     │ │ 1.0 GiB        │ │ 1.9 of 32          │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by web-tests   │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Run it again ───────────────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ fastgate run api-tests web-tests docs                                                       │
+ │ Disk             6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         7 │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
+ │ Remote CI        · │ │   3 checks        0s             10s            20s         30s      Took  Result           │
+ │                    │ │   whole run       ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒       30s  ✓ passed         │
+ │ Analytics          │ │   build api, web        ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓                      16s  ✓ for 2 checks   │
+ │ Analytics        · │ │ ▌ docs              ▓▓▓███████                                         7s  ✓ 12 passed      │
+ │ Improve          8 │ │   api-tests             ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████        25s  ✓ 1,208 passed   │
+ │ Vulnerable    !2 · │ │   web-tests                ·····················██████                18s  ✓ 480 passed     │
+ │ AI slop guard    · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Code quality     · │ │   Checks     Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others  Total   Memory  Written      │
+ │                    │ │ ▌ docs                2.1       —       2s      5s          —     7s  0.6 GiB   200 MB      │
+ │ Settings           │ │   api-tests           1.1       —      16s      9s          —    25s  0.6 GiB   200 MB      │
+ │ In force         9 │ │   web-tests           0.7     14s        —      4s          —    18s  0.6 GiB   200 MB      │
+ │ Global        !1 · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Project          · │ │   whole run           1.9       —      19s      9s         2s    30s  1.0 GiB   600 MB      │
+ │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Export           · │ ╭ Log of docs ────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │   This log is no longer on disk.                                                            │
+ │ Help             ? │ │                                                                                             │
  │ Integrations     · │ │                                                                                             │
  │                    │ │                                                                                             │
  │                    │ │                                                                                             │
@@ -738,7 +739,6 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  Tab check  v graph  c copy  i copy ID  Esc back                                                      ? explain  q quit
@@ -746,19 +746,19 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor 11 checks in slot-2, 14:32, by …  ✓ passed in 1m 40s
  │ 1 ●3  │
- │▌2     │ ╭ Run it again ──────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c ─╮
- │ 3 ✗2  │ │ fastgate run core-api core-http core-queue core-store core-cli   │
- │ 4     │ │ core-tui ui-unit ui-browser tools tools-docs lints               │
+ │ 2     │ ╭ Run it again ──────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c ─╮
+ │▌3     │ │ fastgate run core-api core-http core-queue core-store core-cli   │
+ │ 4 ✗2  │ │ core-tui ui-unit ui-browser tools tools-docs lints               │
  │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 6     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
- │ ·     │ │   11 checks   0s              1m 40s      Took  Result           │
+ │ 7     │ │   11 checks   0s              1m 40s      Took  Result           │
  │ ·     │ │   whole run   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    1m 40s  ✓ passed         │
- │ 7     │ │ ▌ tools       ▓▓█                          11s  ✓ 9 passed       │
+ │ 8     │ │ ▌ tools       ▓▓█                          11s  ✓ 9 passed       │
  │ · !2  │ │   core-cli      ········████████████    1m 30s  ✓ 604 passed     │
- │ ·     │ │   and 9 more  core-api, tools-docs,…            ✓ all passed     │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Log of tools ────────────────────────────────────────────────────╮
- │ 9 !1  │ │   This log is no longer on disk.                                 │
+ │ 9     │ │   and 9 more  core-api, tools-docs,…            ✓ all passed     │
+ │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Log of tools ────────────────────────────────────────────────────╮
+ │ ·     │ │   This log is no longer on disk.                                 │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
@@ -767,40 +767,40 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor 11 checks in slot-2, 14:32, by Claude Code, commit 4be19c2   ✓ passed in 1m 40s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
- │ Errors        ✗2 3 │ │ 1m 40s          │ │ 3,404 passed   │ │ 2.2 GB     │ │ 1.0 GiB        │ │ 6.2 of 32          │
- │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by ui-unit     │ │ on average         │
- │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ fastgate run core-api core-http core-queue core-store core-cli core-tui ui-unit ui-browser  │
- │ Activity         6 │ │ tools tools-docs lints                                                                      │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
- │ Analytics          │ │   11 checks              0s                     1m 00s   1m 40s      Took  Result           │
- │ Analytics        · │ │   whole run              ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    1m 40s  ✓ passed         │
- │ Improve          7 │ │ ▌ tools                  ▓▓▓▓█                                        11s  ✓ 9 passed       │
- │ Vulnerable    !2 · │ │   core-api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████             1m 13s  ✓ 1,208 passed   │
- │ AI slop guard    · │ │   tools-docs             ····█                                        10s  ✓ 4 passed       │
- │ Code quality     · │ │   ui-unit                       ▓▓▓▓▓▓▓▓▓██                           29s  ✓ 74 passed      │
- │                    │ │   lints                              █                                 3s  ✓ 1 passed       │
- │ Settings           │ │   ui-browser                     ········██████████████            1m 00s  ✓ 31 passed      │
- │ In force         8 │ │   core-http                ···············█████                       53s  ✓ 310 passed     │
- │ Global        !1 9 │ │   core-queue               ···············████                        50s  ✓ 96 passed      │
- │ Project          · │ │   core-store               ···············██████████               1m 06s  ✓ 214 passed     │
- │ Project local    · │ │   core-cli                  ··············████████████████████     1m 30s  ✓ 604 passed     │
- │ Export           · │ │   core-tui                             ···████████                    27s  ✓ 853 passed     │
- │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
- │ Help             ? │ │   Checks      Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written    │
- │ Integrations     · │ │ ▌ tools                0.5       —       9s      2s          —     11s  0.6 GiB   200 MB    │
- │                    │ │   core-api             1.3       —      42s     31s          —  1m 13s  0.6 GiB   200 MB    │
+ │ Recent           2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │▌Runs             3 │ │ 1m 40s          │ │ 3,404 passed   │ │ 2.2 GB     │ │ 1.0 GiB        │ │ 6.2 of 32          │
+ │ Errors        ✗2 4 │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by ui-unit     │ │ on average         │
+ │                    │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Resources          │ ╭ Run it again ───────────────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ fastgate run core-api core-http core-queue core-store core-cli core-tui ui-unit ui-browser  │
+ │ Disk             6 │ │ tools tools-docs lints                                                                      │
+ │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
+ │                    │ │   11 checks              0s                     1m 00s   1m 40s      Took  Result           │
+ │ Analytics          │ │   whole run              ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    1m 40s  ✓ passed         │
+ │ Analytics        · │ │ ▌ tools                  ▓▓▓▓█                                        11s  ✓ 9 passed       │
+ │ Improve          8 │ │   core-api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████             1m 13s  ✓ 1,208 passed   │
+ │ Vulnerable    !2 · │ │   tools-docs             ····█                                        10s  ✓ 4 passed       │
+ │ AI slop guard    · │ │   ui-unit                       ▓▓▓▓▓▓▓▓▓██                           29s  ✓ 74 passed      │
+ │ Code quality     · │ │   lints                              █                                 3s  ✓ 1 passed       │
+ │                    │ │   ui-browser                     ········██████████████            1m 00s  ✓ 31 passed      │
+ │ Settings           │ │   core-http                ···············█████                       53s  ✓ 310 passed     │
+ │ In force         9 │ │   core-queue               ···············████                        50s  ✓ 96 passed      │
+ │ Global        !1 · │ │   core-store               ···············██████████               1m 06s  ✓ 214 passed     │
+ │ Project          · │ │   core-cli                  ··············████████████████████     1m 30s  ✓ 604 passed     │
+ │ Project local    · │ │   core-tui                             ···████████                    27s  ✓ 853 passed     │
+ │ Export           · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │   Checks      Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written    │
+ │ Help             ? │ │ ▌ tools                0.5       —       9s      2s          —     11s  0.6 GiB   200 MB    │
+ │ Integrations     · │ │   core-api             1.3       —      42s     31s          —  1m 13s  0.6 GiB   200 MB    │
  │                    │ │   9 more below                                                                              │
- │ Machine            │ │   whole run            6.2       —   1m 06s     31s         3s  1m 40s  2.9 GiB   2.2 GB    │
- │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Memory         65% │ ╭ Log of tools ───────────────────────────────────────────────────────────────────────────────╮
- │ Writes    212 MB/s │ │   This log is no longer on disk.                                                            │
+ │                    │ │   whole run            6.2       —   1m 06s     31s         3s  1m 40s  2.9 GiB   2.2 GB    │
+ │ Machine            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Processor      72% │ ╭ Log of tools ───────────────────────────────────────────────────────────────────────────────╮
+ │ Memory         65% │ │   This log is no longer on disk.                                                            │
+ │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  Tab check  v graph  c copy  i copy ID  Esc back                                                      ? explain  q quit

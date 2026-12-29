@@ -14,7 +14,7 @@ fn with(activity: Part<Activity>) -> Status {
 #[test]
 fn the_tabs_the_measure_and_the_colours_turn_with_their_keys() {
     let mut s = Stage::new(story());
-    s.press("6");
+    s.press("7");
     let screen = s.screen(120, 36);
     assert!(screen.contains("What stands out"), "{screen}");
     assert!(screen.contains("Who runs tests"), "{screen}");
@@ -31,13 +31,13 @@ fn the_tabs_the_measure_and_the_colours_turn_with_their_keys() {
 #[test]
 fn every_tab_fits_each_size_and_theme() {
     for keys in [
-        "6",
-        "6 v",
-        "6 v v",
-        "6 v v v",
-        "6 v v v v",
-        "6 v t t t",
-        "6 v v v v t t t",
+        "7",
+        "7 v",
+        "7 v v",
+        "7 v v v",
+        "7 v v v v",
+        "7 v t t t",
+        "7 v v v v t t t",
     ] {
         crate::testing::fits(&story(), keys);
     }
@@ -47,7 +47,7 @@ fn every_tab_fits_each_size_and_theme() {
 fn days_without_numbers_are_missing_and_never_zero() {
     let mut s = Stage::new(story());
     // The story keeps runs from 13 days ago; 30 days reach further back.
-    s.press("6 v t t");
+    s.press("7 v t t");
     let screen = s.screen(160, 48);
     let old = screen
         .lines()
@@ -73,7 +73,7 @@ fn a_count_no_run_kept_is_unknown() {
         }
     }
     let mut s = Stage::new(doc);
-    s.press("6 v");
+    s.press("7 v");
     let screen = s.screen(160, 48);
     // Today's row is selected, and its detail has the count.
     let said = screen.lines().any(|l| l.contains("Tests run   unknown"));
@@ -106,7 +106,7 @@ fn a_result_has_the_sign_and_the_colour_that_the_runs_page_gives_it() {
         let mut counts = [0; 4];
         counts[at] = 8;
         let mut s = Stage::new(ended(counts)).theme(theme);
-        s.press("6 v b b");
+        s.press("7 v b b");
         let screen = s.screen(160, 48);
         let key = screen.lines().find(|l| l.contains("Runs a day, by result"));
         let named = key.is_some_and(|l| l.contains(&format!("{sign} {word}")));
@@ -127,7 +127,7 @@ fn a_result_has_the_sign_and_the_colour_that_the_runs_page_gives_it() {
 #[test]
 fn the_smallest_window_has_room_for_the_name_of_every_result() {
     let mut s = Stage::new(ended([4, 1, 2, 1]));
-    s.press("6 v b b");
+    s.press("7 v b b");
     let screen = s.screen(80, 24);
     let key = "✓ passed ✗ failed – stopped ! not run";
     assert!(screen.contains(key), "{screen}");
@@ -136,7 +136,7 @@ fn the_smallest_window_has_room_for_the_name_of_every_result() {
 #[test]
 fn c_copies_the_command_that_prints_the_days_shown() {
     let mut s = Stage::new(story());
-    s.press("6 t c");
+    s.press("7 t c");
     let sent: Vec<&str> = s
         .did
         .iter()
@@ -154,14 +154,14 @@ fn a_sum_not_read_says_why_and_an_empty_store_says_how_to_fill_it() {
         why: fastgate_status::ACTIVITY_NOT_ASKED.into(),
     };
     let mut s = Stage::new(with(reading));
-    s.press("6");
+    s.press("7");
     assert!(s.screen(120, 36).contains("The sums are being read."));
     let empty = Activity {
         keep_days: 90,
         ..Activity::default()
     };
     let mut s = Stage::new(with(Part::Read(empty)));
-    s.press("6");
+    s.press("7");
     let screen = s.screen(120, 36);
     assert!(screen.contains("No run is kept yet."), "{screen}");
     assert!(
@@ -190,10 +190,10 @@ fn the_screens_are_as_committed() {
         screens.push((format!("{name}, {w} by {h}"), s.screen(w, h)));
     };
     let tabs = [
-        ("summary", "6"),
-        ("runs", "6 v"),
-        ("machine", "6 v v"),
-        ("agents", "6 v v v"),
+        ("summary", "7"),
+        ("runs", "7 v"),
+        ("machine", "7 v v"),
+        ("agents", "7 v v v"),
     ];
     for (name, keys) in tabs {
         for size in [(80, 24), (120, 40), (160, 48)] {
@@ -203,16 +203,16 @@ fn the_screens_are_as_committed() {
     shoot(
         "calendar over 30 days",
         &story(),
-        "6 v v v v t t",
+        "7 v v v v t t",
         (120, 40),
     );
-    shoot("the first day", &first_day(), "6 v", (120, 40));
-    shoot("the first day, summary", &first_day(), "6", (80, 24));
-    shoot("nothing read", &crate::testing::blank(), "6", (80, 24));
+    shoot("the first day", &first_day(), "7 v", (120, 40));
+    shoot("the first day, summary", &first_day(), "7", (80, 24));
+    shoot("nothing read", &crate::testing::blank(), "7", (80, 24));
     shoot(
         "nothing kept yet",
         &crate::testing::fresh(),
-        "6 v",
+        "7 v",
         (120, 40),
     );
     crate::testing::committed("activity", &screens);

@@ -74,7 +74,7 @@ pub(super) fn documents(
                 Ask::Refresh => refresh = true,
                 Ask::Cases(wanted) => source.want_cases(wanted),
                 Ask::Activity(wanted) => source.want_activity(wanted),
-                Ask::RunsOf(of) => source.want_runs_of(of.project, of.without),
+                Ask::Runs(wanted) => source.want_runs(wanted),
                 Ask::RunsWindow(ask) => source.want_runs_window(ask),
             }
         }

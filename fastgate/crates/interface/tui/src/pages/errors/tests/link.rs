@@ -10,7 +10,7 @@ use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 fn opened(doc: Status, keys: &str) -> Stage {
     let mut stage = Stage::new(doc);
     stage.styled(WIDE.0, WIDE.1);
-    stage.press("3");
+    stage.press("4");
     stage.press(keys);
     stage
 }

@@ -97,7 +97,7 @@ fn a_long_list_of_changes_scrolls_to_its_last_one() {
         key: format!("a.key-{n}"),
         title: format!("a.key-{n}"),
         now: "1".into(),
-        to: "2".into(),
+        to: "3 >harbor".into(),
     };
     let offers = (1..=60).map(offer).collect();
     stage.app().mode = Mode::Setting(SettingPage::Advice(Preview { offers, top: 0 }));
@@ -113,6 +113,6 @@ fn a_long_list_of_changes_scrolls_to_its_last_one() {
 #[test]
 fn the_other_pages_take_no_advice() {
     let mut stage = Stage::new(story());
-    stage.press("8 d D");
+    stage.press("9 d D");
     assert!(taken(&stage).is_empty() && matches!(stage.app().mode, Mode::Page));
 }

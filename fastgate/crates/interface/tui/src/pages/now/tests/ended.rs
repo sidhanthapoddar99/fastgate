@@ -84,7 +84,7 @@ fn enter_never_leads_to_an_empty_page() {
             "{label}\n{screen}"
         );
         assert!(
-            screen.contains("only harbor") && screen.contains("slot-"),
+            screen.contains("Runs › harbor") && screen.contains("slot-"),
             "{label}\n{screen}"
         );
     }
@@ -247,7 +247,7 @@ fn one_esc_comes_back_to_the_same_row() {
             label
         };
         assert!(line(&screen, "▌⠦").contains(shown), "{screen}");
-        assert!(screen.contains("all projects"), "{screen}");
+        assert_eq!(stage.app().page, Page::Now, "{label}");
     }
 }
 

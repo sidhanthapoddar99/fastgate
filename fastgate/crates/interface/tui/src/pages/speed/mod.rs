@@ -61,7 +61,7 @@ impl PageModel for Speed {
         }
         let kept = cx.commands().is_ok_and(|c| !c.targets.is_empty());
         let text = if kept {
-            let during = say::during(cx.scope.range);
+            let during = say::during(cx.range());
             format!("No check ran {during}.")
         } else {
             "No check has run 3 times yet, so there is no usual time to compare with. \

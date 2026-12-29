@@ -365,7 +365,7 @@ fn the_longest_waits_for_a_build_are_named_and_the_others_counted() {
 /// those that go on in the details of the page Now. Of runs with shared builds the time line too,
 /// which has a row for each.
 fn shown() -> Vec<(&'static str, &'static str, Status)> {
-    let (ended, line, now) = ("2 enter v", "2 enter", "1 v");
+    let (ended, line, now) = ("3 >harbor enter v", "3 >harbor enter", "1 v");
     vec![
         ("13 checks", ended, with_run(graphs::thirteen(false))),
         (
@@ -426,11 +426,11 @@ fn the_screens_are_the_committed_ones() {
 fn it_fits_every_window_in_every_theme() {
     for (_, _, doc) in shown() {
         for keys in [
-            "2 v",
-            "2 enter v",
+            "3 >harbor v",
+            "3 >harbor enter v",
             "1 v",
-            "2 enter v z",
-            "2 enter v tab tab",
+            "3 >harbor enter v z",
+            "3 >harbor enter v tab tab",
         ] {
             crate::testing::fits(&doc, keys);
         }

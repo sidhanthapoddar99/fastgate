@@ -229,7 +229,7 @@ fn hundreds_of_targets_with_their_own_tests_are_drawn() {
     // A short box under the list keeps the target's facts; the slowest tests wait for room.
     for (width, height) in [FULL, (200, 60)] {
         stage.screen(width, height);
-        stage.press("4 home");
+        stage.press("5 home");
         assert!(stage.screen(width, height).contains("case_0"));
         stage.press("end up up");
         stage.screen(width, height);

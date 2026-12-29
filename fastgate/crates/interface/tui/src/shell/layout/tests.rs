@@ -1,4 +1,5 @@
-use super::{thumb, window};
+use super::boxes::window;
+use super::thumb;
 
 #[test]
 fn the_list_moves_only_as_far_as_the_selected_row_needs() {

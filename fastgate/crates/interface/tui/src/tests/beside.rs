@@ -9,7 +9,11 @@ use ratatui::crossterm::event::MouseEventKind;
 use ratatui::layout::Rect;
 
 /// The pages whose lists need more than a narrow form, with the keys that open them.
-const PAGES: [(Page, &str); 3] = [(Page::Runs, "2"), (Page::Errors, "3"), (Page::Speed, "4")];
+const PAGES: [(Page, &str); 3] = [
+    (Page::Runs, "3 >harbor"),
+    (Page::Errors, "4"),
+    (Page::Speed, "5"),
+];
 const SIZES: [(u16, u16); 3] = [(100, 40), (150, 45), (220, 60)];
 
 fn opened(keys: &str, (width, height): (u16, u16)) -> Stage {
@@ -35,7 +39,7 @@ fn the_detail_stands_beside_only_a_list_that_keeps_its_core_columns() {
             let (list, detail) = parts(&mut stage);
             let side = detail.x > list.x;
             let page_width = crate::shell::layout::Frame::of(size).page.width;
-            assert_eq!(side, beside(page_width, page), "{page:?} at {size:?}");
+            assert_eq!(side, beside(page_width, page, true), "{page:?} at {size:?}");
             // Beside, the list's cells inside its box hold its core columns.
             let inside = list.width.saturating_sub(crate::widgets::panel::SIDES);
             assert!(!side || inside >= page.least_list(), "{page:?} at {size:?}");
@@ -77,7 +81,7 @@ fn inside(screen: &str, area: Rect) -> String {
 #[test]
 fn under_the_list_the_wheel_scrolls_the_box_under_the_pointer() {
     let size = (100, 40);
-    let mut stage = opened("2", size);
+    let mut stage = opened("3 >harbor", size);
     let (list, detail) = parts(&mut stage);
     assert!(detail.y > list.y, "the detail stands under the list");
     let middle = |r: Rect| (r.x + r.width / 2, r.y + r.height / 2);

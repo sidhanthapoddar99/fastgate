@@ -174,7 +174,7 @@ impl Lists {
         };
         let go = |page, row| Enter::Go {
             page,
-            project: cx.scope.project.clone(),
+            project: cx.scope.project().map(str::to_owned),
             find: String::new(),
             row: Some(row),
         };
@@ -226,7 +226,7 @@ fn is_listed(cx: &Cx<'_>, id: &str) -> bool {
 
 /// Whether Speed has a row for this unit: a run of it in the days that are chosen there.
 fn on_speed(cx: &Cx<'_>, (project, kind, target): (&str, &str, &str)) -> bool {
-    let window = cx.scope.range.window();
+    let window = cx.range().window();
     let targets = cx.commands().map_or(&[][..], |c| &c.targets);
     targets.iter().any(|day| {
         let same = day.project == project && day.kind == kind && day.target == target;

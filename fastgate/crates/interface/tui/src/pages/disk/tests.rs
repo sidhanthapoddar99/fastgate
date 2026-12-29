@@ -72,9 +72,9 @@ fn row_rest<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 
 #[test]
 fn disk_storage_gives_one_preview_and_never_promises_an_unknown_size() {
-    let screen = at(&story(), "5", WIDE);
+    let screen = at(&story(), "6", WIDE);
     assert!(screen.contains("Project storage"), "{screen}");
-    let small = at(&story(), "5", (80, 24));
+    let small = at(&story(), "6", (80, 24));
     assert!(small.contains("Nothing to do"), "{small}");
     assert!(screen.contains("Nothing to do"), "{screen}");
     assert!(!screen.contains("fastgate projects remove "));
@@ -84,7 +84,7 @@ fn disk_storage_gives_one_preview_and_never_promises_an_unknown_size() {
         .folders
         .iter_mut()
         .for_each(|f| f.free = None);
-    let screen = at(&doc, "5", WIDE);
+    let screen = at(&doc, "6", WIDE);
     assert!(screen.contains("Space unknown"), "{screen}");
 }
 
@@ -92,7 +92,7 @@ fn disk_storage_gives_one_preview_and_never_promises_an_unknown_size() {
 fn the_screens_are_as_committed() {
     let one = |doc: &Status, name: &str, size: (u16, u16)| {
         let name = format!("{name} {}x{}", size.0, size.1);
-        (name, at(doc, "5", size))
+        (name, at(doc, "6", size))
     };
     let full = story();
     committed(
@@ -104,11 +104,11 @@ fn the_screens_are_as_committed() {
             one(&sample(), "two disks", (120, 40)),
             one(&blank(), "blank", (80, 24)),
             one(&fresh(), "fresh", (80, 24)),
-            ("the whole disk 80x24".into(), at(&full, "5 end", (80, 24))),
+            ("the whole disk 80x24".into(), at(&full, "6 end", (80, 24))),
             one(&honest::small(), "small projects", (80, 24)),
             (
                 "after two days without a run 120x40".into(),
-                at(&honest::after_a_rest(), "5 t t", (120, 40)),
+                at(&honest::after_a_rest(), "6 t t", (120, 40)),
             ),
         ],
     );
@@ -116,7 +116,7 @@ fn the_screens_are_as_committed() {
 
 #[test]
 fn the_projects_and_everything_else_add_up_to_the_whole_disk() {
-    let screen = at(&story(), "5", WIDE);
+    let screen = at(&story(), "6", WIDE);
     for (column, whole) in [(0, 611.0), (1, 4870.0)] {
         let number = |name: &str| -> f64 {
             let text = &numbers(&screen, name)[column];
@@ -134,13 +134,13 @@ fn the_projects_and_everything_else_add_up_to_the_whole_disk() {
 
 #[test]
 fn with_two_disks_no_share_is_worked_out() {
-    let screen = at(&sample(), "5 end", WIDE);
+    let screen = at(&sample(), "6 end", WIDE);
     let else_ = numbers(&screen, "everything else");
     assert!(else_[..2].iter().all(|n| n == "unknown"), "{else_:?}");
     // The fixture of the status document names its project so.
     assert!(!numbers(&screen, "harbor").join(" ").contains('%'));
     assert!(line(&screen, "the whole of nvme0n1").contains("1,313 GB+"));
-    let says = at(&sample(), "5 ?", (120, 40));
+    let says = at(&sample(), "6 ?", (120, 40));
     assert!(
         says.contains("this machine uses more than one disk"),
         "{says}"
@@ -151,7 +151,7 @@ fn with_two_disks_no_share_is_worked_out() {
 fn a_day_that_was_counted_in_part_is_at_least_and_gives_no_rest() {
     let mut doc = story();
     disk(&mut doc).days[2].partial = true;
-    let screen = at(&doc, "5", WIDE);
+    let screen = at(&doc, "6", WIDE);
     assert_eq!(
         numbers(&screen, "the whole disk")[..2],
         ["611 GB", "4,870 GB+"]
@@ -165,16 +165,16 @@ fn a_day_that_was_counted_in_part_is_at_least_and_gives_no_rest() {
 
 #[test]
 fn a_disk_that_is_counted_later_than_the_runs_gives_no_rest() {
-    let screen = at(&story(), "5", WIDE);
+    let screen = at(&story(), "6", WIDE);
     assert_eq!(numbers(&screen, "everything else")[2], "unknown");
     assert_eq!(numbers(&screen, "the whole disk")[2], "4,870 GB+");
-    let says = at(&story(), "5 end up ?", (120, 40));
+    let says = at(&story(), "6 end up ?", (120, 40));
     assert!(says.contains("the disk is counted since 6 Dec"), "{says}");
 }
 
 #[test]
 fn both_last_rows_stay_however_many_projects_there_are() {
-    for keys in ["5", "5 end", "5 down down down down down down"] {
+    for keys in ["6", "6 end", "6 down down down down down down"] {
         let screen = at(&busy(), keys, (80, 24));
         assert!(screen.contains("everything else"), "{keys}\n{screen}");
         assert!(screen.contains("the whole disk"), "{keys}\n{screen}");
@@ -187,12 +187,12 @@ fn a_disk_says_its_wear_or_why_it_cannot() {
     if let Part::Read(wear) = &mut disk(&mut doc).wear {
         wear.percent_used = 104;
     }
-    let screen = at(&doc, "5", (120, 40));
+    let screen = at(&doc, "6", (120, 40));
     assert!(screen.contains("! 104% used"), "{screen}");
     disk(&mut doc).wear = Part::Unknown {
         why: "udisks is not running".into(),
     };
-    let screen = at(&doc, "5", WIDE);
+    let screen = at(&doc, "6", WIDE);
     assert!(screen.contains("udisks is not running"), "{screen}");
     assert!(!screen.contains("% used"), "{screen}");
 }

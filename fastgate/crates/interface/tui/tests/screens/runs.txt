@@ -1,151 +1,152 @@
 === a run that passed at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Runs   How did each run go, and where did its time go?
+ ╭───────╮  Runs › harbor   How did each run go, and where did its time go?
  │ 1 ●3  │
- │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾
- │ 3 ✗2  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
- │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
- │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
- │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ ·     │ ╭ Runs ────────────────────────────────────────────────── 4 of 16 ─╮
- │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
- │ 7     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
- │ · !2  │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
- │ ·     │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
- │ ·     │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9 !1  │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
+ │▌3     │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
+ │ 4 ✗2  │ │ ✓ 2m 41s       │ │ 138, 81% ok  │ │ 2m 12s       │ │ 902 GB+     │
+ │       │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
+ │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 6     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
+ │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒ │
+ │ ·     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
+ │ 8     │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
+ │ · !2  │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
+ │ 9     │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░▒▒ │
+ │ · !1  │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
- │ ·     │ │ Time went    ····░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████▒ │
- │ ·     │ │              · waited in line  ░ got ready  ▓ built  █ tested    │
+ │       │ │ Wrote        8.4 GB                                              │
  │ ?     │ │ Time         2m 41s  no usual time yet                           │
  │ ·     │ │ Run it again  fastgate gate --all  ⧉ c                           │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit
+ ↑↓ select  Enter open  / find  c copy  t days  Esc projects  ? explain  q quit
 === a failed gate at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ ╭────────────────────╮  Runs › harbor   How did each run go, and where did its time go?
  │ Now           ●3 1 │
- │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ─────╮
- │                    │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                  │
- │ Resources          │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
- │ Speed            4 │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
- │ Disk             5 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────── 9 of 16 ─╮
- │ Activity         6 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                 │
- │ Remote CI        · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓████████████▒ │
- │                    │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ │
- │ Analytics          │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░█████████████████████▒ │
- │ Analytics        · │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░ ! │
- │ Improve          7 │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░██████████████████▒▒ │
- │ Vulnerable    !2 · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒ │
- │ AI slop guard    · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ │
- │ Code quality     · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │
- │                    │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ │
- │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ In force         8 │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────╮
- │ Global        !1 9 │ │ Project ID   harbor-3c1d2e4f5a6b                                                            ▐
- │ Project          · │ │ Fastgate     0.1.230                                                                        ▐
- │ Project local    · │ │ Run ID       ea33ac9b92a3  ⧉ i                                                              ▐
- │ Export           · │ │ Started      Fri 16:48, by Antigravity                                                      ▐
- │                    │ │                                                                                             ▐
- │ Help             ? │ │ Project      harbor                                                                         │
- │ Integrations     · │ │ Folder       ~/projects/harbor/.worktrees/slot-3                                            │
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days
+ │▌Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ─────╮
+ │                    │ │ ✓ 2m 41s       │ │ 138, 81% ok  │ │ 2m 12s       │ │ 902 GB+    │ │ 2h 55m                  │
+ │ Resources          │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown  │ │ from 124 passes         │
+ │ Speed            5 │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
+ │ Disk             6 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         7 │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                            │
+ │ Remote CI        · │ │ 14:27      ✓ passed    gate        slot-2     2m 41s   ···░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │
+ │                    │ │ 14:24      ✗ failed    web         slot-3        58s   ░░▓▓▓▓▓▓▓▓██████████████▒ ✗ 1 of 183 │
+ │ Analytics          │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │
+ │ Analytics        · │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │
+ │ Improve          8 │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │
+ │ Vulnerable    !2 · │ │ Fri 18:20  ✓ passed    vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │
+ │ AI slop guard    · │ │▌Fri 16:48  ✗ failed !  gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │
+ │ Code quality     · │ │ Thu 17:05  ✓ passed    gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │
+ │                    │ │ Thu 16:40  ✓ passed    gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │
+ │ Settings           │ │ Thu 15:20  ✓ passed    gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │
+ │ In force         9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Global        !1 · │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Project          · │ │ Project ID   harbor-3c1d2e4f5a6b                                                            ▐
+ │ Project local    · │ │ Fastgate     0.1.230                                                                        ▐
+ │ Export           · │ │ Run ID       ea33ac9b92a3  ⧉ i                                                              ▐
+ │                    │ │ Started      Fri 16:48, by Antigravity                                                      ▐
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ │ Project      harbor                                                                         │
+ │                    │ │ Folder       ~/projects/harbor/.worktrees/slot-3                                            │
  │                    │ │ Ran on       this machine, dev-desktop                                                      │
- │                    │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                    │
- │ Machine            │ │                                                                                             │
- │ Processor      72% │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait                              │
- │ Memory         65% │ │ Reused       3 of 5                                                                         │
- │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
- │                    │ │ Run it again                                                                                │
- │ fastgate slot-3    │ │ fastgate gate  ⧉ c                                                                          │
- │ ○ this project     │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 33 below, J or the wheel ─╯
+ │ Machine            │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                    │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait                              │
+ │ Writes    212 MB/s │ │ Reused       3 of 5                                                                         │
+ │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ fastgate slot-3    │ │ Run it again                                                                                │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 35 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range              ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  t days  Esc projects            ? explain  q quit
 === a failed gate at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ ╭────────────────────╮  Runs › harbor   How did each run go, and where did its time go?
  │ Now           ●3 1 │
- │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Last run ───────────────────╮ ╭ Runs ──────────────╮ ╭ Usual whole time ────╮ ╭ Written to disk ─────╮ ╭ Tests not repeated ────────╮
- │                    │ │ ✓ 2m 41s, harbor gate       │ │ 338, 87% passed    │ │ 1m 48s               │ │ at least 1,402 GB    │ │ 6h 40m                     │
- │ Resources          │ │ in slot-2, 2 minutes ago    │ │ ✗ 41  ! 3  – 5     │ │ was 1m 31s before    │ │ 3 not measured       │ │ from 507 passes            │
- │ Speed            4 │ ╰─────────────────────────────╯ ╰────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────────────────╯
- │ Disk             5 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE  BY             TIME   WHERE THE TIME WENT                   WROTE    REUSED │
- │ Remote CI        · │ │ 14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
- │                    │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓▓▓▓▓████████████▒ ✗ 1 of 183    1.9 GB    0 of 1 │
- │ Analytics          │ │ 14:19      ✓ passed    fastgate   gate        slot-4    ● Claude     3m 12s   ······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    5.2 GB  11 of 12 │
- │ Analytics        · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4    ● Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████▒    5.9 GB    0 of 1 │
- │ Improve          7 │ │ 14:02      ✗ failed    harbor     api         slot-2    ● Claude     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    6.9 GB    0 of 1 │
- │ Vulnerable    !2 · │ │ 13:55      ✓ passed    notebook   gate        main        you           24s   ░░░░████████████████████████████▒    300 MB    3 of 4 │
- │ AI slop guard    · │ │ 13:48      ! not run   lumen      gate        main        you            6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ !         —         — │
- │ Code quality     · │ │ 13:40      ✓ passed    docs-site  gate        main        you           11s   ░░░░░░████████████████████████▒▒▒    1.0 GB    1 of 2 │
- │                    │ │ 13:31      ✓ passed    harbor     gate        slot-3    ● Agy           14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒         —    6 of 6 │
- │ Settings           │ │ 13:12      ✗ failed    harbor     api         slot-2    ● Claude     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    7.3 GB    0 of 1 │
- │ In force         8 │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1    ● Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████▒    6.2 GB    0 of 1 │
- │ Global        !1 9 │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3    ● Agy        3m 26s   ··░▓▓▓▓▓▓▓▓▓▓██████▒ ✗ 3 of 1,395   11.4 GB    3 of 5 │
- │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1    ● Codex         21s   ░██████████████████▒ ✗ plan.rs:88      0 GB         — │
- │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3    ● Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
- │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3    ● Agy        2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
- │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3    ● Agy        2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
- │ Help             ? │ │                                                                                                                                     │
- │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ Project ID   harbor-3c1d2e4f5a6b                                                                                                    ▐
- │                    │ │ Fastgate     0.1.230                                                                                                                ▐
- │                    │ │ Run ID       ea33ac9b92a3  ⧉ i                                                                                                      ▐
- │ Machine            │ │ Started      Fri 16:48, by Antigravity                                                                                              ▐
- │ Processor      72% │ │                                                                                                                                     ▐
- │ ━━━━━━━━━━╸━━╸──── │ │ Project      harbor                                                                                                                 │
- │ 18.8/23.1/32       │ │ Folder       ~/projects/harbor/.worktrees/slot-3                                                                                    │
- │                    │ │ Ran on       this machine, dev-desktop                                                                                              │
- │ Memory         65% │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                                            │
- │ ━━━━━━━━━━━╸────── │ │                                                                                                                                     │
- │ 18.6/41.3/64.0 GiB │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait                                                                      │
- │                    │ │ Reused       3 of 5                                                                                                                 │
- │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
- │                    │ │ Run it again                                                                                                                        │
- │ fastgate slot-3    │ │ fastgate gate  ⧉ c                                                                                                                  │
- │ ○ this project     │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 33 below, J or the wheel ─╯
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days
+ │▌Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Last run ────────────────────╮ ╭ Runs ───────────────╮ ╭ Usual whole time ─────╮ ╭ Written to disk ─────╮ ╭ Tests not repeated ─────╮
+ │                    │ │ ✓ 2m 41s, gate               │ │ 138, 81% passed     │ │ 2m 12s                │ │ at least 902 GB      │ │ 2h 55m                  │
+ │ Resources          │ │ in slot-2, 2 minutes ago     │ │ ✗ 24  ! 2  – 3      │ │ was 1m 54s before     │ │ 3 not measured       │ │ from 124 passes         │
+ │ Speed            5 │ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰───────────────────────╯ ╰──────────────────────╯ ╰─────────────────────────╯
+ │ Disk             6 │ ╭ Runs ──────────────────────────────────────────────────────────────────╮ ╭ Details ─────────────────────────────────────────────────╮
+ │ Activity         7 │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒       │ │ Project ID   harbor-3c1d2e4f5a6b                         ▐
+ │ Remote CI        · │ │ 14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓▓▓▓▓▓████▒ │ │ Fastgate     0.1.230                                     ▐
+ │                    │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓▓▓▓██████▒ ✗ │ │ Run ID       ea33ac9b92a3  ⧉ i                           ▐
+ │ Analytics          │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓▓▓▓█████▒ ✗ │ │ Started      Fri 16:48, by Antigravity                   ▐
+ │ Analytics        · │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░░░░░░▒▒▒ │ │                                                          ▐
+ │ Improve          8 │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓▓▓▓█████▒ ✗ │ │ Project      harbor                                      ▐
+ │ Vulnerable    !2 · │ │ Fri 18:20  ✓ passed    vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓██▒ │ │ Folder       ~/projects/harbor/.worktrees/slot-3         ▐
+ │ AI slop guard    · │ │▌Fri 16:48  ✗ failed !  gate        slot-3     3m 26s   ·░▓▓▓▓▓▓████▒ ✗ │ │ Ran on       this machine, dev-desktop                   ▐
+ │ Code quality     · │ │ Thu 17:05  ✓ passed    gate        slot-3     2m 50s   ·░▓▓▓▓▓▓██████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                 ▐
+ │                    │ │ Thu 16:40  ✓ passed    gate        slot-3     2m 44s   ░▓▓▓▓▓▓▓██████▒ │ │                                                          ▐
+ │ Settings           │ │ Thu 15:20  ✓ passed    gate        slot-3     2m 40s   ░▓▓▓▓▓▓▓██████▒ │ │ Time         3m 26s  24s more than the usual 2m 44s +    ▐
+ │ In force         9 │ │                                                                        │ │              18s wait                                    ▐
+ │ Global        !1 · │ │                                                                        │ │ Reused       3 of 5                                      ▐
+ │ Project          · │ │                                                                        │ │ ──────────────────────────────────────────────────────── ▐
+ │ Project local    · │ │                                                                        │ │ Run it again                                             ▐
+ │ Export           · │ │                                                                        │ │ fastgate gate  ⧉ c                                       ▐
+ │                    │ │                                                                        │ │ ──────────────────────────────────────────────────────── ▐
+ │ Help             ? │ │                                                                        │ │ What it used                                             ▐
+ │ Integrations     · │ │                                                                        │ │ Threads      ━━━━━━━╸───────  12.2 of 24 busy on average ▐
+ │                    │ │                                                                        │ │ Idle         49% of the thread time it held, 34m 33s in  ▐
+ │                    │ │                                                                        │ │              all                                         ▐
+ │                    │ │                                                                        │ │ Memory       8.9 GiB on average, 13.1 GiB at most of     ▐
+ │                    │ │                                                                        │ │              24.0 GiB                                    ▐
+ │ Machine            │ │                                                                        │ │              ━━━━━━━━━━━━━───────────                    │
+ │ Processor      72% │ │                                                                        │ │ Written      11.4 GB to disk                             │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
+ │ 18.8/23.1/32       │ │                                                                        │ │ Why it failed                                            │
+ │                    │ │                                                                        │ │ Result       ✗ failed                                    │
+ │ Memory         65% │ │                                                                        │ │ Failed       3 tests                                     │
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ Passed       1,388 tests                                 │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ Skipped      4 tests                                     │
+ │                    │ │                                                                        │ │ Reused       3 checks                                    │
+ │ Writes    212 MB/s │ │                                                                        │ │ Check        api                                         │
+ │                    │ │                                                                        │ │ Test         projects::rename_returns_200  first of 3    │
+ │ fastgate slot-3    │ │                                                                        │ │ Reason       assertion: rename returns 200               │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰───────────────────────────── ↓ 18 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range                                                      ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  t days  Esc projects                                                    ? explain  q quit
 === a failed gate at 200 by 46 ===
   ◆ fastgate  0.1.230                                                                                                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ ╭────────────────────╮  Runs › harbor   How did each run go, and where did its time go?
  │ Now           ●3 1 │
- │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Last run ───────────────────────────╮ ╭ Runs ──────────────────────╮ ╭ Usual whole time ────────────╮ ╭ Written to disk ─────────────╮ ╭ Tests not repeated ────────────────╮
- │                    │ │ ✓ 2m 41s, harbor gate               │ │ 338, 87% passed            │ │ 1m 48s                       │ │ at least 1,402 GB            │ │ 6h 40m                             │
- │ Resources          │ │ in slot-2, 2 minutes ago            │ │ ✗ 41  ! 3  – 5             │ │ was 1m 31s before            │ │ 3 not measured               │ │ from 507 passes                    │
- │ Speed            4 │ ╰─────────────────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────────╯ ╰────────────────────────────────────╯
- │ Disk             5 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                  │ │ Project ID   harbor-3c1d2e4f5a6b                                           ▐
- │ Remote CI        · │ │ 14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ │ │ Fastgate     0.1.230                                                       ▐
- │                    │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░▓▓▓▓▓████████▒ ✗ 1 of 183 │ │ Run ID       ea33ac9b92a3  ⧉ i                                             ▐
- │ Analytics          │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ Started      Fri 16:48, by Antigravity                                     ▐
- │ Analytics        · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓████████████▒ │ │                                                                            ▐
- │ Improve          7 │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ Project      harbor                                                        ▐
- │ Vulnerable    !2 · │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░██████████████████████▒ │ │ Folder       ~/projects/harbor/.worktrees/slot-3                           ▐
- │ AI slop guard    · │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │ Ran on       this machine, dev-desktop                                     ▐
- │ Code quality     · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░███████████████████▒▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                   ▐
- │                    │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒ │ │                                                                            ▐
- │ Settings           │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait             ▐
- │ In force         8 │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │ │ Reused       3 of 5                                                        ▐
- │ Global        !1 9 │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ·░▓▓▓▓▓▓████▒ ✗ 3 of 1,395 │ │ ────────────────────────────────────────────────────────────────────────── ▐
- │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░███████████▒ ✗ plan.rs:88 │ │ Run it again                                                               ▐
- │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ fastgate gate  ⧉ c                                                         ▐
- │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │ ────────────────────────────────────────────────────────────────────────── ▐
- │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │ What it used                                                               ▐
+ │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days
+ │▌Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Last run ────────────────────────────╮ ╭ Runs ───────────────────────╮ ╭ Usual whole time ─────────────╮ ╭ Written to disk ─────────────╮ ╭ Tests not repeated ─────────────╮
+ │                    │ │ ✓ 2m 41s, gate                       │ │ 138, 81% passed             │ │ 2m 12s                        │ │ at least 902 GB              │ │ 2h 55m                          │
+ │ Resources          │ │ in slot-2, 2 minutes ago             │ │ ✗ 24  ! 2  – 3              │ │ was 1m 54s before             │ │ 3 not measured               │ │ from 124 passes                 │
+ │ Speed            5 │ ╰──────────────────────────────────────╯ ╰─────────────────────────────╯ ╰───────────────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────────────────╯
+ │ Disk             6 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────────╮
+ │ Activity         7 │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                             │ │ Project ID   harbor-3c1d2e4f5a6b                                           ▐
+ │ Remote CI        · │ │ 14:27      ✓ passed    gate        slot-2     2m 41s   ···░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████▒ │ │ Fastgate     0.1.230                                                       ▐
+ │                    │ │ 14:24      ✗ failed    web         slot-3        58s   ░░▓▓▓▓▓▓▓▓▓██████████████▒ ✗ 1 of 183 │ │ Run ID       ea33ac9b92a3  ⧉ i                                             ▐
+ │ Analytics          │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │ │ Started      Fri 16:48, by Antigravity                                     ▐
+ │ Analytics        · │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │                                                                            ▐
+ │ Improve          8 │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │ Project      harbor                                                        ▐
+ │ Vulnerable    !2 · │ │ Fri 18:20  ✓ passed    vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ Folder       ~/projects/harbor/.worktrees/slot-3                           ▐
+ │ AI slop guard    · │ │▌Fri 16:48  ✗ failed !  gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ Ran on       this machine, dev-desktop                                     ▐
+ │ Code quality     · │ │ Thu 17:05  ✓ passed    gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                   ▐
+ │                    │ │ Thu 16:40  ✓ passed    gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │                                                                            ▐
+ │ Settings           │ │ Thu 15:20  ✓ passed    gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait             ▐
+ │ In force         9 │ │                                                                                              │ │ Reused       3 of 5                                                        ▐
+ │ Global        !1 · │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── ▐
+ │ Project          · │ │                                                                                              │ │ Run it again                                                               ▐
+ │ Project local    · │ │                                                                                              │ │ fastgate gate  ⧉ c                                                         ▐
+ │ Export           · │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │                                                                                              │ │ What it used                                                               ▐
  │ Help             ? │ │                                                                                              │ │ Threads      ━━━━━━━━━━━━────────────  12.2 of 24 busy on average          ▐
  │ Integrations     · │ │                                                                                              │ │ Idle         49% of the thread time it held, 34m 33s in all                ▐
  │                    │ │                                                                                              │ │ Memory       ━━━━━━─────  8.9 GiB on average, 13.1 GiB at most of 24.0 GiB ▐
  │                    │ │                                                                                              │ │ Written      11.4 GB to disk                                               ▐
  │ Machine            │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── ▐
- │ Processor      72% │ │                                                                                              │ │ Why it failed                                                              ▐
+ │ Processor      72% │ │                                                                                              │ │ Why it failed                                                              │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                              │ │ Result       ✗ failed                                                      │
  │ 18.8/23.1/32       │ │                                                                                              │ │ Failed       3 tests                                                       │
  │                    │ │                                                                                              │ │ Passed       1,388 tests                                                   │
@@ -156,98 +157,97 @@
  │ Writes    212 MB/s │ │                                                                                              │ │ Reason       assertion: rename returns 200                                 │
  │                    │ │                                                                                              │ │ Place        crates/api/tests/projects.rs:161                              │
  │ fastgate slot-3    │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── │
- │ ○ this project     │ │                                                                                              │ │ [Time line]  Graph  v                                                      │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────── ↓ 15 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range                                                                                              ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  t days  Esc projects                                                                                            ? explain  q quit
 === nothing read at 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
- ╭───────╮  Runs   How did each run go, and where did its time go?
+ ╭───────╮  Runs   How did each run go?                            last 7 days
  │ 1 ?   │
- │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾
- │ 3 ?   │ ╭ Last run ────╮ ╭ Runs ──────╮ ╭ Usual time ────╮ ╭ Written ──────╮
- │ 4     │ │ unknown      │ │ unknown    │ │ unknown        │ │ unknown       │
- │ 5     │ │              │ │            │ │                │ │               │
- │ 6     │ ╰──────────────╯ ╰────────────╯ ╰────────────────╯ ╰───────────────╯
- │ ·     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ ·     │ │ The kept runs are unknown: the store is locked.                  │
+ │ 2     │ ╭ Runs ────╮ ╭ Usual time ──╮ ╭ Written ──╮ ╭ Tests not repeated ──╮
+ │▌3     │ │ unknown  │ │ unknown      │ │ unknown   │ │ unknown              │
+ │ 4 ?   │ │          │ │              │ │           │ │                      │
+ │       │ ╰──────────╯ ╰──────────────╯ ╰───────────╯ ╰──────────────────────╯
+ │ 5     │ ╭ Not running ─────────────────────────────────────────────────────╮
+ │ 6     │ │ The kept runs are unknown: the store is locked.                  │
  │ 7     │ │                                                                  │
- │ · ?   │ │                                                                  │
- │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
+ │ · ?   │ │                                                                  │
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │       │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- t range                                                      ? explain  q quit
+                                                              ? explain  q quit
 === nothing yet at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Runs   How did each run go, and where did its time go?
+ ╭───────╮  Runs   How did each run go?                            last 7 days
  │ 1     │
- │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾
- │ 3     │ ╭ Last run ───╮ ╭ Runs ───╮ ╭ Usual time ────╮ ╭ Written ──────────╮
- │ 4     │ │ none        │ │ none    │ │ —              │ │ none              │
- │ 5     │ │ none kept   │ │         │ │ needs 3 runs   │ │ no check ran      │
- │ 6     │ ╰─────────────╯ ╰─────────╯ ╰────────────────╯ ╰───────────────────╯
- │ ·     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ ·     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
+ │ 2     │ ╭ Runs ──╮ ╭ Usual time ───╮ ╭ Written ──╮ ╭ Tests not repeated ───╮
+ │▌3     │ │ none   │ │ —             │ │ none      │ │ none                  │
+ │ 4     │ │        │ │ needs 3 runs  │ │ none ran  │ │ nothing reused        │
+ │       │ ╰────────╯ ╰───────────────╯ ╰───────────╯ ╰───────────────────────╯
+ │ 5     │ ╭ Not running ─────────────────────────────────────────────────────╮
+ │ 6     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
  │ 7     │ │                                                                  │
  │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
- │ 9 !1  │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ · !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │       │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- t range                                                      ? explain  q quit
+                                                              ? explain  q quit
 === a stopped run of last week at 136 by 40 ===
   ◆ fastgate  0.1.230                                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Runs   How did each run go, and where did its time go?                                  counting since 29 Nov
+ ╭────────────────────╮  Runs › harbor   How did each run go, and where did its time go?                         counting since 29 Nov
  │ Now           ●3 1 │
- │▌Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾   n  narrowed none hidden
- │ Errors        ✗2 3 │ ╭ Last run ───────╮ ╭ Runs ────────────╮ ╭ Usual time ─────╮ ╭ Written ───────────╮ ╭ Tests not repeated ─────╮
- │                    │ │ – 9m 26s, long  │ │ 645, 89% passed  │ │ 1m 34s          │ │ at least 2,612 GB  │ │ 10h 40m                 │
- │ Resources          │ │ 8 days ago      │ │ ✗ 68  ! 4  – 5   │ │ no days before  │ │ 3 not measured     │ │ from 808 passes         │
- │ Speed            4 │ ╰─────────────────╯ ╰──────────────────╯ ╰─────────────────╯ ╰────────────────────╯ ╰─────────────────────────╯
- │ Disk             5 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │ STARTED       RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                              │
- │ Remote CI        · │ │▌3 Dec 14:27   – stopped   harbor     long        slot-2     9m 26s   ·╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ │
- │                    │ │                                                                                                             │
- │ Analytics          │ │                                                                                                             │
- │ Analytics        · │ │                                                                                                             │
- │ Improve          7 │ │                                                                                                             │
- │ Vulnerable    !2 · │ │                                                                                                             │
- │ AI slop guard    · │ │                                                                                                             │
- │ Code quality     · │ │                                                                                                             │
- │                    │ │                                                                                                             │
- │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ In force         8 │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Global        !1 9 │ │ Project ID   harbor-3c1d2e4f5a6b                                                                            ▐
- │ Project          · │ │ Fastgate     0.1.230                                                                                        ▐
- │ Project local    · │ │ Run ID       d993cdafc3d6  ⧉ i                                                                              ▐
- │ Export           · │ │ Started      3 Dec 14:27, by Claude Code                                                                    ▐
- │                    │ │                                                                                                             ▐
- │ Help             ? │ │ Project      harbor                                                                                         ▐
- │ Integrations     · │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                                            ▐
- │                    │ │ Ran on       this machine, dev-desktop                                                                      ▐
- │                    │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                    ▐
- │ Machine            │ │                                                                                                             │
- │ Processor      72% │ │ Wrote        unknown                                                                                        │
- │ Memory         65% │ │                                                                                                             │
- │ Writes    212 MB/s │ │ Time         9m 26s                                                                                         │
- │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
- │ fastgate slot-3    │ │ Run it again                                                                                                │
- │ ○ this project     │ │ fastgate run long  ⧉ c                                                                                      │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────── ↓ 11 below, J or the wheel ─╯
+ │ Recent           2 │   ‹ Projects     t  Today   7 days  [30 days]
+ │▌Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Last run ───────╮ ╭ Runs ────────────╮ ╭ Usual time ─────╮ ╭ Written ───────────╮ ╭ Tests not repeated ─────╮
+ │                    │ │ – 9m 26s, long  │ │ 263, 85% passed  │ │ 2m 06s          │ │ at least 1,669 GB  │ │ 4h 40m                  │
+ │ Resources          │ │ 8 days ago      │ │ ✗ 37  ! 2  – 3   │ │ no days before  │ │ 3 not measured     │ │ from 196 passes         │
+ │ Speed            5 │ ╰─────────────────╯ ╰──────────────────╯ ╰─────────────────╯ ╰────────────────────╯ ╰─────────────────────────╯
+ │ Disk             6 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         7 │ │ STARTED       RESULT      WHAT RAN    WORKTREE  BY             TIME   WHERE THE TIME W…     WROTE    REUSED │
+ │ Remote CI        · │ │▌3 Dec 14:27   – stopped   long        slot-2    ● Claude     9m 26s   ·╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌   unknown         — │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Analytics          │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Analytics        · │ │ Project ID   harbor-3c1d2e4f5a6b                                                                            ▐
+ │ Improve          8 │ │ Fastgate     0.1.230                                                                                        ▐
+ │ Vulnerable    !2 · │ │ Run ID       d993cdafc3d6  ⧉ i                                                                              ▐
+ │ AI slop guard    · │ │ Started      3 Dec 14:27, by Claude Code                                                                    ▐
+ │ Code quality     · │ │                                                                                                             ▐
+ │                    │ │ Project      harbor                                                                                         ▐
+ │ Settings           │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                                            ▐
+ │ In force         9 │ │ Ran on       this machine, dev-desktop                                                                      ▐
+ │ Global        !1 · │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                    ▐
+ │ Project          · │ │                                                                                                             ▐
+ │ Project local    · │ │ Time         9m 26s                                                                                         ▐
+ │ Export           · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ Run it again                                                                                                ▐
+ │ Help             ? │ │ fastgate run long  ⧉ c                                                                                      ▐
+ │ Integrations     · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ How far it got                                                                                              ▐
+ │                    │ │ Result       – stopped                                                                                      ▐
+ │ Machine            │ │ Stopped      after 9m 26s                                                                                   ▐
+ │ Processor      72% │ │ Worked       9m 13s                                                                                         ▐
+ │ Memory         65% │ │ Not recorded its checks and their times                                                                     ▐
+ │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ [Time line]  Graph  v                                                                                       │
+ │ fastgate slot-3    │ │               0s             2m 00s          4m 00s         6m 00s              9m 26s      Took  Result    │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────────── ↓ 2 below, J or the wheel ─╯
 
- Enter open  c copy  i copy ID  Tab graph  p project  t range                                                         ? explain  q quit
+ Enter open  c copy  i copy ID  Tab graph  t days  Esc projects                                                       ? explain  q quit

@@ -132,7 +132,7 @@ fn listed(parts: &[(String, Sum)], room: usize) -> String {
 
 /// What the row is, and for the whole disk which one it is.
 fn about_disk(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
-    let says = match (&row.wrote[place(cx.scope.range)], &row.what) {
+    let says = match (&row.wrote[place(cx.range())], &row.what) {
         (Amount::Unknown(why), _) => format!("{}: {why}.", fmt::UNKNOWN),
         (_, What::Others(_)) => "The projects that the filter hides. p shows them again.".into(),
         (_, What::Rest) => "All that no fastgate run wrote: the desktop, downloads, editors, and \
@@ -175,7 +175,7 @@ fn title(cx: &Cx<'_>, row: &Row) -> String {
         What::Whole => (crate::say::first_up(&row.name), "took"),
     };
     let took = disk_took(cx, row);
-    let bytes = match &row.wrote[place(cx.scope.range)] {
+    let bytes = match &row.wrote[place(cx.range())] {
         Amount::Of(sum) if sum.unknown() => "an unknown amount".into(),
         Amount::Of(sum) if sum.known == 0 && sum.exact() => "nothing".into(),
         // Its runs may have written before the disk was counted, but all of its days are here.
@@ -195,7 +195,7 @@ fn title(cx: &Cx<'_>, row: &Row) -> String {
 
 /// `in 7 days`, or `today`.
 fn when(cx: &Cx<'_>) -> String {
-    match head(cx, cx.scope.range).as_str() {
+    match head(cx, cx.range()).as_str() {
         "Today" => "today".into(),
         days => format!("in {days}"),
     }
@@ -207,7 +207,7 @@ pub(super) fn disk_took(cx: &Cx<'_>, row: &Row) -> Option<Took> {
         return None;
     }
     let disk = life::home(cx.disks().ok()?).ok()?;
-    life::took(disk, &cx.facts.time, cx.scope.range.window())
+    life::took(disk, &cx.facts.time, cx.range().window())
 }
 
 /// So much on each of `days`. Empty for one day, which is the number itself.
@@ -219,7 +219,7 @@ fn a_day(bytes: u64, days: u32, least: &str) -> Option<String> {
 /// The days in which the disk was counted, which can be fewer than those of the runs or go back
 /// further, and its average over them. With a part of a day missing there is none.
 fn of_disk(cx: &Cx<'_>, row: &Row, took: &Took) -> (String, Option<String>) {
-    let (w, time) = (cx.scope.range.window(), &cx.facts.time);
+    let (w, time) = (cx.range().window(), &cx.facts.time);
     let runs = cx.commands().map_or(1, |c| covered(c, time, w));
     let days = match took.earlier(w) {
         0 => took.age + 1,
@@ -237,7 +237,7 @@ fn of_disk(cx: &Cx<'_>, row: &Row, took: &Took) -> (String, Option<String>) {
         }
         () => when(cx),
     };
-    let bytes = row.wrote[place(cx.scope.range)].bytes();
+    let bytes = row.wrote[place(cx.range())].bytes();
     let pace = bytes.filter(|_| !took.floor);
     (text, pace.and_then(|bytes| a_day(bytes, days, "")))
 }
@@ -245,8 +245,8 @@ fn of_disk(cx: &Cx<'_>, row: &Row, took: &Took) -> (String, Option<String>) {
 /// The average of a project's runs. A floor when some were not measured.
 fn of_runs(cx: &Cx<'_>, row: &Row) -> Option<String> {
     let c = cx.commands().ok()?;
-    let days = covered(c, &cx.facts.time, cx.scope.range.window());
-    let wrote = &row.wrote[place(cx.scope.range)];
+    let days = covered(c, &cx.facts.time, cx.range().window());
+    let wrote = &row.wrote[place(cx.range())];
     let exact = !matches!(wrote, Amount::Of(sum) if !sum.exact());
     a_day(wrote.bytes()?, days, if exact { "" } else { "at least " })
 }

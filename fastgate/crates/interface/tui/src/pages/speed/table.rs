@@ -90,7 +90,7 @@ fn wide(cx: &Cx<'_>) -> bool {
 }
 
 fn full(cx: &Cx<'_>, wide: bool) -> Vec<Column> {
-    let against = match cx.scope.range {
+    let against = match cx.range() {
         Range::Today => "Against the day before",
         Range::Week => "Against the week before",
         Range::Month => "Against 30 days before",
