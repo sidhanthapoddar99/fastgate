@@ -49,7 +49,7 @@ fn rejects_one_spike_small_totals_and_mixed_counters() {
 
 #[test]
 fn failure_and_pass_comparisons_are_ranked_by_bytes() {
-    let mut runs = [100, 450, 450, 10, 600, 700].map(|mb| measured(&mb.to_string(), mb));
+    let mut runs = [100, 450, 450, 10, 900, 1000].map(|mb| measured(&mb.to_string(), mb));
     for run in &mut runs[3..] {
         run.targets[0].status = outcome::FAILED.into();
     }
@@ -57,6 +57,10 @@ fn failure_and_pass_comparisons_are_ranked_by_bytes() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].outcome, outcome::FAILED);
     assert!(rows[0].message.contains("failure dumps"));
+    assert_eq!(rows[0].pass_median_bytes, Some(450_000_000));
+    assert_eq!(rows[0].baseline_bytes, 450_000_000);
+    assert_eq!(rows[0].potential_bytes, 1_000_000_000);
+    assert!(rows[0].message.contains("at most"));
     assert_eq!(rows[1].outcome, outcome::PASSED);
     assert!(rows[1].message.contains("fixture copies"));
 }
@@ -76,4 +80,23 @@ fn steady_heavy_writers_have_no_fictitious_saving() {
     );
     let runs = [249, 249, 249, 253].map(|mb| measured("lighter", mb));
     assert!(recurring_writes(&runs.iter().collect::<Vec<_>>()).is_empty());
+}
+
+#[test]
+fn failures_never_use_a_light_failure_as_the_savings_baseline() {
+    let mut runs = [1, 2, 3, 1, 500, 600].map(|mb| measured("build", mb));
+    for run in &mut runs[3..] {
+        run.targets[0].status = outcome::FAILED.into();
+    }
+    let check = |runs: &[Command]| {
+        let rows = recurring_writes(&runs.iter().collect::<Vec<_>>());
+        assert_eq!(rows[0].potential_bytes, 0);
+        assert_eq!(rows[0].pass_median_bytes, None);
+        assert!(!rows[0].message.contains("save"));
+    };
+    check(&runs[1..]);
+    for run in &mut runs[..3] {
+        run.targets[0].writes = Ok((2000, "other".into()));
+    }
+    check(&runs);
 }

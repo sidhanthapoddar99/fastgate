@@ -382,8 +382,8 @@ pub const RECURRING_WRITES: Code = Code {
     title: "a test group repeatedly wrote a large amount of data",
     explain: "Improve compares whole runs of the same test group over seven days. It separates \
 passes from failures and compares readings from the same counter. Check fixture copies, traces \
-and repeated failure dumps. A steady heavy writer has no saving estimate. Any estimate compares larger writes to the smallest positive \
-reading. The counter includes builds and cannot tell which file a test wrote.",
+and repeated failure dumps. Passes compare with the smallest positive pass. Failures compare \
+only with the median of three or more whole passes. Without a comparison, only the cost is shown. The counter includes builds and cannot tell which file a test wrote.",
     next: Some("fastgate analyze time --by target"),
 };
 

@@ -21,7 +21,7 @@ pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice) -> Suggestion {
         Wins::Unknown(fastgate_analyze::NoTime::Unknown)
     } else {
         measured.push(Fact::new(
-            "Lightest positive",
+            if row.pass_median_bytes.is_some() { "Median pass" } else { "Lightest positive" },
             fmt::disk(row.baseline_bytes),
         ));
         measured.push(Fact::new("If matched", fmt::disk(row.potential_bytes)));

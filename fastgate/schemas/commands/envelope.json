@@ -431,7 +431,7 @@
     "write_advice": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "project", "target", "outcome", "counter", "measured", "unknown", "written_bytes", "baseline_bytes", "median_bytes", "potential_bytes", "message", "next"],
+      "required": ["code", "project", "target", "outcome", "counter", "measured", "unknown", "written_bytes", "baseline_bytes", "median_bytes", "pass_median_bytes", "potential_bytes", "message", "next"],
       "properties": {
         "code": {"const": "FG6923"},
         "project": {"type": "string"},
@@ -442,7 +442,8 @@
         "unknown": {"type": "integer", "minimum": 0},
         "written_bytes": {"type": "integer", "minimum": 1000000000},
         "median_bytes": {"type": "integer", "minimum": 0},
-        "baseline_bytes": {"type": "integer", "minimum": 0, "description": "The smallest positive reading for a comparison, otherwise the lightest run."},
+        "baseline_bytes": {"type": "integer", "minimum": 0, "description": "Lightest positive pass or the median of passes for failure comparisons. Without a comparison, the lightest reading."},
+        "pass_median_bytes": {"type": ["integer", "null"], "minimum": 0, "description": "For failed runs, the median of at least three whole passes with the same counter, when available."},
         "potential_bytes": {"type": "integer", "minimum": 0, "description": "The difference if every larger reading matched the baseline. Zero when only the measured cost is shown."},
         "message": {"type": "string"},
         "next": {"type": "array", "items": {"type": "string"}}

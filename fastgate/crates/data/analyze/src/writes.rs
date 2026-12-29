@@ -22,6 +22,7 @@ pub struct WriteAdvice {
     pub baseline_bytes: u64,
     pub median_bytes: u64,
     pub potential_bytes: u64,
+    pub pass_median_bytes: Option<u64>,
     pub message: String,
     pub next: Vec<String>,
 }
@@ -45,21 +46,21 @@ impl<'a> Samples<'a> {
         self.values.push(*value);
     }
 
-    fn advice(mut self, (project, target, outcome): (&str, &str, &str)) -> Option<WriteAdvice> {
-        if self.mixed || self.values.len() < 3 {
-            return None;
-        }
-        let written = self
-            .values
-            .iter()
-            .try_fold(0u64, |a, b| a.checked_add(*b))?;
-        if written < 1_000_000_000 {
+    fn median(&mut self) -> Option<u64> {
+        let n = self.values.len();
+        if self.mixed || n < 3 {
             return None;
         }
         self.values.sort_unstable();
-        let n = self.values.len();
-        let median = self.values[(n - 1) / 2].midpoint(self.values[n / 2]);
-        let (baseline, potential) = comparison(&self.values, median)?;
+        Some(self.values[(n - 1) / 2].midpoint(self.values[n / 2]))
+    }
+
+    fn advice(&self, (project, target, outcome): (&str, &str, &str), median: u64, green: Option<u64>) -> Option<WriteAdvice> {
+        let written = self.values.iter().try_fold(0u64, |a, b| a.checked_add(*b))?;
+        if written < 1_000_000_000 {
+            return None;
+        }
+        let (baseline, potential) = comparison(&self.values, median, outcome, green)?;
         let next = [
             "fastgate",
             "analyze",
@@ -84,6 +85,7 @@ impl<'a> Samples<'a> {
             baseline_bytes: baseline,
             median_bytes: median,
             potential_bytes: potential,
+            pass_median_bytes: green,
             message: String::new(),
             next: next.map(str::to_owned).to_vec(),
         };
@@ -92,15 +94,19 @@ impl<'a> Samples<'a> {
     }
 }
 
-// A zero cannot price a lighter write. When there is no repeatable difference,
-// show only the measured cost of a consistently large workload.
-fn comparison(values: &[u64], median: u64) -> Option<(u64, u64)> {
-    let baseline = values.iter().copied().find(|v| *v > 0)?;
-    let excess = values.iter().map(|v| v.saturating_sub(baseline));
-    if excess.clone().filter(|v| *v >= 100_000_000).count() >= 2 {
-        return Some((baseline, excess.sum()));
+// A failure can end before a fixture is written. Only whole passes can price a comparison.
+fn comparison(values: &[u64], median: u64, outcome: &str, green: Option<u64>) -> Option<(u64, u64)> {
+    let lightest = values.iter().copied().find(|v| *v > 0)?;
+    let repeated = |base| values.iter().filter(|v| v.saturating_sub(base) >= 100_000_000).count() >= 2;
+    let baseline = if outcome == FAILED { green } else { Some(lightest) };
+    let steady = median >= 250_000_000;
+    if !steady && !repeated(lightest) {
+        return None;
     }
-    (median >= 250_000_000).then_some((values[0], 0))
+    if let Some(base) = baseline && (outcome == FAILED || repeated(base)) {
+        return Some((base, values.iter().map(|v| v.saturating_sub(base)).sum()));
+    }
+    Some((values[0], 0))
 }
 
 impl WriteAdvice {
@@ -120,7 +126,12 @@ impl WriteAdvice {
             self.unknown,
             bytes(self.median_bytes),
         );
-        if self.potential_bytes > 0 {
+        if let Some(base) = self.pass_median_bytes {
+            message.push_str(&format!(" Its green runs wrote {} each (median).", bytes(base)));
+            if self.potential_bytes > 0 {
+                message.push_str(&format!(" Matching that median on heavier failures could avoid at most {}.", bytes(self.potential_bytes)));
+            }
+        } else if self.potential_bytes > 0 {
             message.push_str(&format!(
                 " If larger writes matched the lightest nonzero one ({}), that would save {}.",
                 bytes(self.baseline_bytes),
@@ -142,15 +153,23 @@ pub fn recurring_writes(runs: &[&Command]) -> Vec<WriteAdvice> {
             {
                 continue;
             }
-            let key = (run.project.as_str(), target.target.as_str(), status);
-            let samples = groups.entry(key).or_insert_with(Samples::default);
+            let key = (run.project.as_str(), target.target.as_str());
+            let (passed, failed) = groups.entry(key).or_insert_with(|| (Samples::default(), Samples::default()));
+            let samples = if status == PASSED { passed } else { failed };
             samples.add(target.writes.as_ref().ok());
         }
     }
-    let rows = groups
-        .into_iter()
-        .filter_map(|(key, group)| group.advice(key));
-    let mut rows: Vec<_> = rows.collect();
+    let mut rows = Vec::new();
+    for ((project, target), (mut passed, mut failed)) in groups {
+        let green = passed.median();
+        if let Some(median) = green {
+            rows.extend(passed.advice((project, target, PASSED), median, None));
+        }
+        if let Some(median) = failed.median() {
+            let matching = green.filter(|_| passed.counter == failed.counter);
+            rows.extend(failed.advice((project, target, FAILED), median, matching));
+        }
+    }
     rows.sort_by_key(|row| Reverse(row.potential_bytes));
     rows
 }
