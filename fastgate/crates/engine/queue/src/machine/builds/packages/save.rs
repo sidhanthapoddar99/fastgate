@@ -5,107 +5,42 @@ use super::{Identity, Slot, Stage, disk, lock, parent, pin, tree, valid};
 use fastgate_base::fs::flock::FileLock;
 use rustix::fs::AtFlags;
 use std::io;
-use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-pub(in crate::machine::builds) struct Saver {
-    pub(super) address: String,
-    written: Arc<AtomicU64>,
-    stop: Arc<AtomicBool>,
+pub(super) struct Work<'a> {
+    pub(super) bucket: &'a Path,
+    pub(super) boot: &'a str,
+    pub(super) written: &'a AtomicU64,
+    pub(super) stop: &'a AtomicBool,
+    pub(super) stage: Stage,
+    pub(super) pack: super::Pack,
 }
 
-fn address(name: &str) -> io::Result<SocketAddr> {
-    SocketAddr::from_abstract_name(name.as_bytes())
-}
-
-pub(super) fn wake(name: &str, amount: u64) {
-    let send = || -> io::Result<()> {
-        let socket = UnixDatagram::unbound()?;
-        socket.set_nonblocking(true)?;
-        socket.send_to_addr(&amount.to_le_bytes(), &address(name)?)?;
-        Ok(())
-    };
-    let _ = send();
-}
-
-impl Saver {
-    pub(super) fn start(
-        bucket: &Path,
-        boot: &str,
-        stage: Stage,
-        pack: super::Pack,
-    ) -> io::Result<Self> {
-        let name = format!(
-            "fastgate-{}-{}",
-            std::process::id(),
-            rustix::fs::stat(bucket)?.st_ino
-        );
-        let socket = UnixDatagram::bind_addr(&address(&name)?)?;
-        let written = Arc::new(AtomicU64::new(0));
-        let stop = Arc::new(AtomicBool::new(false));
-        let saver = Self {
-            address: name,
-            written: written.clone(),
-            stop: stop.clone(),
-        };
-        let bucket = bucket.to_owned();
-        let root = parent(&bucket)?.to_owned();
-        let boot = boot.to_owned();
-        std::thread::Builder::new()
-            .name("save-notes".into())
-            .spawn(move || {
-                let mut bytes = [0; 8];
-                while let Ok(8) = socket.recv(&mut bytes) {
-                    if stop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let target = u64::from_le_bytes(bytes);
-                    let Ok((usage, _)) =
-                        lock(&bucket).and_then(|_lock| super::usage(&bucket, &boot))
-                    else {
-                        continue;
-                    };
-                    let need = usage.used.saturating_sub(target);
-                    if need == 0 {
-                        continue;
-                    }
-                    if let Ok(jobs) = candidates(&root, &boot) {
-                        let mut left = need;
-                        for batch in order(&jobs) {
-                            if left == 0 || stop.load(Ordering::Acquire) {
-                                break;
-                            }
-                            for job in batch.units {
-                                if stop.load(Ordering::Acquire) {
-                                    break;
-                                }
-                                let freed = match batch.action {
-                                    Action::Pack => job.pack(&bucket, &boot, pack),
-                                    Action::Save => {
-                                        job.save(&boot, stage, &written).map(|()| job.slot.bytes)
-                                    }
-                                };
-                                left = left.saturating_sub(freed.unwrap_or_default());
-                            }
-                        }
-                    }
+impl Work<'_> {
+    pub(super) fn reclaim(&self, mut left: u64, mut extend: impl FnMut() -> u64) -> io::Result<()> {
+        let jobs = candidates(parent(self.bucket)?, self.boot)?;
+        for batch in order(&jobs) {
+            if left == 0 {
+                left = extend();
+                if left == 0 {
+                    break;
                 }
-            })?;
-        Ok(saver)
-    }
-
-    pub(super) fn bytes(&self) -> u64 {
-        self.written.load(Ordering::Relaxed)
-    }
-}
-
-impl Drop for Saver {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        wake(&self.address, 0);
+            }
+            for job in batch.units {
+                if self.stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                let freed = match batch.action {
+                    Action::Pack => job.pack(self.bucket, self.boot, self.pack),
+                    Action::Save => job
+                        .save(self.boot, self.stage, self.written)
+                        .map(|()| job.slot.bytes),
+                };
+                left = left.saturating_sub(freed.unwrap_or_default());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -271,12 +206,12 @@ impl Job {
             let _lock = lock(caller)?;
             let (usage, mut entry) = super::usage(caller, boot)?;
             let pool = entry.packages.as_ref().ok_or(rustix::io::Errno::INVAL)?;
-            if usage.used.saturating_add(extra) > pool.budget
-                || usage.pending.saturating_add(extra) > disk::free(caller)?
-            {
+            if usage.pending.saturating_add(extra) > disk::free(caller)? {
                 return Ok(0);
             }
-            super::room(&entry, pool, usage, extra)?;
+            if !super::room(&entry, pool, usage, extra)? {
+                return Ok(0);
+            }
             entry.growth = super::sum(entry.growth, extra)?;
             disk::save(caller, &entry)?;
         }

@@ -1,0 +1,169 @@
+use super::*;
+use crate::builds::packages::{self, Cache, Kind, Pool, disk, parent};
+use std::fs;
+
+// Use the measured sizes in pages so the same claims work on a small test tmpfs.
+const PAGE: u64 = 4096;
+const BUDGET: u64 = (12 << 30) / PAGE;
+const IDLE: u64 = 5_866_565_632 / PAGE;
+const ACTIVE: u64 = 5_983_281_152 / PAGE;
+const SAVED: u64 = 1_633_071_104 / PAGE;
+
+fn idle(cache: &Cache, source: &Path) {
+    let other = source.join("idle");
+    fs::create_dir(&other).unwrap();
+    let b = crate::builds::claim(&cache.store, BUDGET, BUDGET / 2, &other, None).unwrap();
+    let bucket = parent(&b.dir).unwrap();
+    let mut entry = disk::entry(bucket, &cache.boot).unwrap();
+    entry.retained = IDLE;
+    entry.growth = 0;
+    entry.idle = Some(IDLE);
+    let mut pool = Pool::default();
+    // Group the earlier packages, leaving one more than the edit needs.
+    let groups = [
+        527_572_992,
+        629_436_416,
+        338_751_488,
+        137_310_208,
+        26_791_936,
+    ];
+    for (i, bytes) in groups.into_iter().enumerate() {
+        let key = PathBuf::from(format!("workspace/p{i}"));
+        fs::create_dir_all(b.dir.join(&key)).unwrap();
+        pool.claim(&key, source, bytes / PAGE, 0, Kind::Notes(format!("p{i}")))
+            .unwrap();
+        pool.slots.get_mut(&key).unwrap().bytes = bytes / PAGE;
+    }
+    entry.packages = Some(pool);
+    disk::save(bucket, &entry).unwrap();
+}
+
+fn start(cache: &Cache) {
+    let bucket = parent(&cache.dir).unwrap();
+    let mut entry = disk::entry(bucket, &cache.boot).unwrap();
+    entry.retained = ACTIVE;
+    entry.growth = 0;
+    let pool = entry.packages.as_mut().unwrap();
+    pool.initial = ACTIVE;
+    pool.budget = BUDGET;
+    pool.grant = BUDGET / 2;
+    pool.demand = Demand::default();
+    disk::save(bucket, &entry).unwrap();
+}
+
+fn edit(source: &Path, dir: &Path, mut first_refusal: impl FnMut()) -> usize {
+    let claim = |key: &str, bytes| packages::reserve(&dir.join(key), source, bytes / PAGE);
+    let mut held = Vec::new();
+    let mut count = 0;
+    let mut first = true;
+    // Each pair has one measured output and one measured note generation.
+    // The library retires as the downstream compilers start. Its test still runs.
+    let lib = [
+        claim("lib-out", 30_154_752).unwrap(),
+        claim("lib", 321_343_488).unwrap(),
+    ];
+    held.push(claim("test-out", 31_793_152).unwrap());
+    held.push(claim("test", 189_493_248).unwrap());
+    drop(lib);
+    for (i, (out, notes)) in [
+        (112_996_352, 475_537_408),
+        (55_246_848, 389_484_544),
+        (100_990_976, 359_124_992),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        held.push(claim(&format!("out{i}"), out).unwrap());
+        match claim(&format!("notes{i}"), notes) {
+            Ok(pin) => {
+                held.push(pin);
+                count += 1;
+            }
+            Err(why) => {
+                assert_eq!(why.to_string(), "ram.budget is full");
+                if first {
+                    first_refusal();
+                    first = false;
+                }
+            }
+        }
+    }
+    count + 2
+}
+
+fn copy(ram: &Path, source: &Path, _: &AtomicU64) -> io::Result<packages::Publish> {
+    if ram.ends_with("p0") {
+        // Hold the first copy until the rest of the compilers have started.
+        let socket = UnixDatagram::bind(source.join("resume"))?;
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        socket.send_to(b"1", source.join("started"))?;
+        socket.recv(&mut [0])?;
+    }
+    Ok(Box::new(|| Ok(())))
+}
+
+#[test]
+fn one_pass_takes_the_second_edit_from_two_units_in_ram_to_all_five() {
+    let (temp, cache, dir) = super::super::tests::with_stage(copy);
+    let source = temp.path();
+    idle(&cache, source);
+    let bucket = parent(&cache.dir).unwrap();
+    let queue = cache.store.root();
+    let started = UnixDatagram::bind(source.join("started")).unwrap();
+    started
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    start(&cache);
+    let count = edit(source, &dir, || {
+        started.recv(&mut [0]).unwrap();
+    });
+    let serial = fs::File::open(queue.join("save-ram.lock")).unwrap();
+    assert!(serial.try_lock().is_err());
+    started.send_to(b"1", source.join("resume")).unwrap();
+    let _finished = FileLock::exclusive(serial).unwrap();
+    assert_eq!(count, 2);
+    let (usage, _) = packages::usage(bucket, &cache.boot).unwrap();
+    assert_eq!(usage.used, ACTIVE + IDLE - SAVED);
+    start(&cache);
+    assert_eq!(edit(source, &dir, || panic!("second refusal")), 5);
+}
+
+#[test]
+fn a_repeat_or_a_retired_compiler_never_adds_to_the_live_demand() {
+    let mut demand = Demand::default();
+    let a = Path::new("a");
+    assert_eq!(demand.record(a, 20, 50, false, 100), Some(70));
+    assert_eq!(demand.record(a, 20, 50, false, 100), None);
+    demand.missed.get_mut(a).unwrap().birth = None;
+    assert_eq!(demand.record(Path::new("b"), 20, 60, false, 100), Some(80));
+    assert_eq!(demand.record(Path::new("c"), 20, 30, false, 100), Some(100));
+}
+
+#[test]
+fn saver_priority_is_local_to_its_thread() {
+    use rustix::process::getpriority_process;
+    let parent = getpriority_process(None).unwrap();
+    std::thread::spawn(|| {
+        low_priority();
+        let nice = getpriority_process(None).unwrap();
+        assert!(nice >= 10);
+        let tool = Path::new("/usr/bin/ionice");
+        if tool.exists() {
+            let tid = rustix::thread::gettid().as_raw_pid().to_string();
+            let output = fastgate_base::started::asking(|| {
+                fastgate_base::launch::output(
+                    std::process::Command::new(tool)
+                        .env("LC_ALL", "C")
+                        .args(["-p", &tid]),
+                )
+            })
+            .unwrap();
+            let class = String::from_utf8_lossy(&output.stdout);
+            eprintln!("saver nice {nice}, I/O {class}");
+            assert_eq!(class.trim(), "idle");
+        }
+    })
+    .join()
+    .unwrap();
+    assert_eq!(getpriority_process(None).unwrap(), parent);
+}

@@ -1,6 +1,7 @@
 //! A compiler borrows space until the last descriptor inherited by rustc closes.
 //! The catalogue lock covers accounting only. No claimant waits for a save.
 
+mod pressure;
 mod save;
 #[cfg(test)]
 mod tests;
@@ -15,7 +16,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub(super) use save::Saver;
+pub(super) use pressure::Saver;
 pub(super) const CONTROL: u64 = 64 << 10;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -27,6 +28,8 @@ pub(super) struct Pool {
     clock: u64,
     slots: BTreeMap<PathBuf, Slot>,
     notes: Vec<String>,
+    #[serde(default)]
+    demand: pressure::Demand,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -56,13 +59,14 @@ impl Cache {
     pub fn packages(&mut self, stage: Stage, pack: Pack) -> io::Result<()> {
         let _lock = lock(parent(&self.dir)?)?;
         let (bucket, mut entry) = self.pinned_claim()?;
-        let saver = Saver::start(bucket, &self.boot, stage, pack)?;
+        let saver = Saver::start(bucket, &self.boot, self.store.root(), stage, pack)?;
         let pool = entry.packages.get_or_insert_with(Pool::default);
         pool.budget = self.budget;
         pool.grant = self.grant;
         pool.initial = self.retained;
         pool.wake.clone_from(&saver.address);
         pool.notes.clear();
+        pool.demand = pressure::Demand::default();
         // The checkout pin and lease retirement prove that no earlier writer survives.
         for (key, slot) in &mut pool.slots {
             if slot.pending > 0 {
@@ -186,7 +190,7 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
     Ok((usage, mine.ok_or(rustix::io::Errno::NOENT)?))
 }
 
-fn room(entry: &Entry, pool: &Pool, usage: Usage, growth: u64) -> io::Result<()> {
+fn room(entry: &Entry, pool: &Pool, usage: Usage, growth: u64) -> io::Result<bool> {
     let local = entry.retained.saturating_sub(pool.initial);
     let request = sum(entry.growth, growth)?;
     if sum(local, request)? > pool.grant {
@@ -210,11 +214,7 @@ fn room(entry: &Entry, pool: &Pool, usage: Usage, growth: u64) -> io::Result<()>
     if growth > pool.budget {
         return Err(io::Error::other("the package exceeds ram.budget"));
     }
-    if sum(usage.used, growth)? > pool.budget {
-        save::wake(&pool.wake, pool.budget.saturating_sub(growth));
-        return Err(io::Error::other("ram.budget is full"));
-    }
-    Ok(())
+    Ok(sum(usage.used, growth)? <= pool.budget)
 }
 
 /// The caller keeps the returned descriptor through exec. A refused request
@@ -270,7 +270,7 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
         room(&entry, pool, usage, growth)
     };
     let pool = entry.packages.as_mut().expect("verified pool");
-    if let Err(why) = allowed {
+    if let Err(why) = allowed.and_then(|fits| pool.track(key, growth, fits)) {
         pool.notes.push(format!(
             "{} on SSD: {why}",
             path.file_name().unwrap_or_default().to_string_lossy()
@@ -288,6 +288,30 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
 }
 
 impl Pool {
+    fn pending(&self) -> io::Result<u64> {
+        self.slots
+            .values()
+            .try_fold(0, |n, slot| sum(n, slot.pending))
+    }
+
+    fn track(&mut self, key: &Path, growth: u64, fits: bool) -> io::Result<()> {
+        if !fits || self.demand.active() {
+            // A temporary copy for packing is not another compiler.
+            let reserved = self.pending()?;
+            if let Some(peak) =
+                self.demand
+                    .record(key, reserved, growth, fits, self.grant.min(self.budget))
+            {
+                pressure::wake(&self.wake, peak);
+            }
+        }
+        if fits {
+            Ok(())
+        } else {
+            Err(io::Error::other("ram.budget is full"))
+        }
+    }
+
     fn claim(
         &mut self,
         key: &Path,
