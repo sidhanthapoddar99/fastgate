@@ -68,7 +68,8 @@ fn comparison(body: &mut String, brief: CacheBrief, next: &[String], width: usiz
     let under = width + 2;
     let amount = brief.amount.label();
     let _ = writeln!(body, "{amount:>width$}  {}", brief.title);
-    for line in brief.action.lines() {
+    let _ = writeln!(body, "{:under$}{}", "", brief.action);
+    if let Some(line) = brief.other_outcome {
         let _ = writeln!(body, "{:under$}{line}", "");
     }
     let _ = writeln!(body, "{:under$}see more: {}", "", next.join(" "));

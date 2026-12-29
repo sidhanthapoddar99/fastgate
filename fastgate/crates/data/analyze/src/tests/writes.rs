@@ -72,9 +72,10 @@ fn failure_and_pass_comparisons_are_ranked_by_bytes() {
     let (_, brief) = &entries[0];
     assert_eq!(brief.amount, crate::CacheAmount::Output(1_000_000_000));
     assert!(brief.title.contains("red runs"));
-    assert!(brief.action.contains("green runs wrote"));
     assert!(brief.action.contains("failure dumps"));
-    assert!(brief.action.contains("fixture copies"));
+    let other = brief.other_outcome.as_deref().unwrap();
+    assert!(other.contains("green runs wrote"));
+    assert!(other.contains("fixture copies"));
 }
 
 #[test]

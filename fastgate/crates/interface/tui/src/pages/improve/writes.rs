@@ -72,6 +72,13 @@ fn comparison(
         CacheAmount::Written(_) => Sure::Measured,
         CacheAmount::Output(_) | CacheAmount::Check(_) => Sure::AtMost,
     };
+    let mut facts = vec![
+        Fact::new("Project", cx.facts.names.project(project)),
+        Fact::new(label, about),
+    ];
+    if let Some(line) = brief.other_outcome {
+        facts.push(Fact::new("Other outcome", line));
+    }
     Suggestion {
         key,
         title: brief.title,
@@ -86,10 +93,7 @@ fn comparison(
         followed: None,
         ways: Default::default(),
         parts: Vec::new(),
-        facts: vec![vec![
-            Fact::new("Project", cx.facts.names.project(project)),
-            Fact::new(label, about),
-        ]],
+        facts: vec![facts],
         more: More::command(next, folder_of(cx, project)),
         goes: kind.map_or(Goes::Nowhere, |kind| Goes::Target {
             project: project.into(),

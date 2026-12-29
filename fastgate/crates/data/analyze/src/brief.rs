@@ -26,6 +26,7 @@ pub struct CacheBrief {
     pub amount: CacheAmount,
     pub title: String,
     pub action: String,
+    pub other_outcome: Option<String>,
 }
 
 impl WriteAdvice {
@@ -37,8 +38,8 @@ impl WriteAdvice {
             let key = (&row.project, &row.target);
             if let Some(&at) = positions.get(&key) {
                 let brief = &mut entries[at].1;
-                brief.action.push_str(&format!(
-                    "\n{} runs wrote {} (median). {}",
+                brief.other_outcome = Some(format!(
+                    "{} runs wrote {} (median). {}",
                     row.color(),
                     bytes(row.median_bytes),
                     row.comparison().1
@@ -72,6 +73,7 @@ impl WriteAdvice {
             amount,
             title,
             action,
+            other_outcome: None,
         }
     }
 
@@ -109,6 +111,7 @@ impl RebuildAdvice {
         let noun = if n == 1 { "program" } else { "programs" };
         CacheBrief {
             amount: CacheAmount::Output(self.ceiling_bytes),
+            other_outcome: None,
             title: format!(
                 "{}  {}: {} edits rebuilt the same {n} test {noun}",
                 self.code, self.package, self.edits
@@ -167,6 +170,7 @@ impl MissAdvice {
         };
         CacheBrief {
             amount: CacheAmount::Check(self.group_check_ms),
+            other_outcome: None,
             title: format!(
                 "{}  {input} changed: {subject} {} times",
                 self.code, self.group_misses
