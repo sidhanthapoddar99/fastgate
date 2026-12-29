@@ -234,14 +234,14 @@ fn redirect(
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
         return None;
     }
-    let key = unit::key(dir, name, words)?;
+    let (key, program) = unit::key(dir, name, words)?;
     let ram = dir.join(&key);
     let mut artifact = None;
     let mut notes = None;
     if !reader {
         artifact = own
             .as_ref()
-            .and_then(|_| outputs::place(dir, src, output).ok());
+            .and_then(|_| outputs::place(dir, src, output, program).ok());
         notes = seed::folder(dir, src, &key, own.as_ref().map(|own| &own.units))
             .ok()
             .map(|(_, pin)| pin);
@@ -256,4 +256,25 @@ fn redirect(
         notes,
         output: artifact,
     })
+}
+
+/// Only the transient service invokes this alternate program name.
+pub fn save_on_exit() -> Option<std::process::ExitCode> {
+    use std::process::ExitCode;
+    let mut args = std::env::args_os();
+    if args.len() != 1 || args.next()? != fastgate_exec::isolation::systemd::cache_save::PROGRAM {
+        return None;
+    }
+    Some(
+        match fastgate_queue::builds::packages::shutdown(save::stage) {
+            Ok(bytes) => {
+                eprintln!("fastgate: saved {bytes} bytes at shutdown");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("fastgate: RAM shutdown save failed: {why}");
+                ExitCode::from(3)
+            }
+        },
+    )
 }

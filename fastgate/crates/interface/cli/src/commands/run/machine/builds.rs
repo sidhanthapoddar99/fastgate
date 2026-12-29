@@ -151,7 +151,23 @@ pub(super) fn place(
         )),
     };
     let held = lane.as_ref().and_then(|result| result.as_ref().ok());
-    let claim = claim(lease, plan, home, loaded, targets, capacity, held);
+    let offer = offer(lease, plan, home, loaded, targets);
+    let disabled = offer.as_ref().is_ok_and(|b| b.bytes() == 0);
+    let reader = offer.is_ok() && !disabled;
+    let claim = offer.and_then(|budget| claim(lease, budget, loaded, targets, capacity, held));
+    let result = placed(lease, lane, claim, reader);
+    if disabled {
+        fastgate_queue::builds::disarm();
+    }
+    result
+}
+
+fn placed(
+    lease: &Lease,
+    lane: Option<Result<Lane, String>>,
+    claim: Result<Cache, String>,
+    reader: bool,
+) -> Placed {
     match (lane, claim) {
         (Some(Ok(mut lane)), claim) => {
             if let Err(reason) = &claim {
@@ -161,7 +177,7 @@ pub(super) fn place(
                         None,
                     );
                 }
-                if !reason.contains("ram.budget") {
+                if reader {
                     lane.name.push_str(&format!(". No RAM folder: {reason}"));
                 }
             }
@@ -175,9 +191,7 @@ pub(super) fn place(
             None,
         ),
         (None, Err(why)) => {
-            if why.starts_with("RAM cache placement could not be proved")
-                && let Some(path) = lease.finished_notes()
-            {
+            if reader && let Some(path) = lease.finished_notes() {
                 return (BuildFolder::Read(path, why), None);
             }
             (BuildFolder::Disk(why), None)
@@ -185,23 +199,31 @@ pub(super) fn place(
     }
 }
 
-/// Claims the checkout's RAM folder, or says why the compiler stays on disk.
-fn claim(
+fn offer(
     lease: &Lease,
     plan: Option<&WorkerPlan>,
     home: &Path,
     loaded: &Loaded,
     targets: &[String],
-    capacity: Capacity,
-    lane: Option<&Lane>,
-) -> Result<Cache, String> {
+) -> Result<Budget, String> {
     if plan.is_none() || lease.is_child_allocation() || lease.is_explicit_share() {
         return Err("checkout builds preserve memory in the enclosing grant".into());
     }
     if !super::super::targets_use_cargo(&loaded.config, targets) {
         return Err("this run has no guarded native Cargo target".into());
     }
-    let budget = ram_budget(home)?;
+    ram_budget(home)
+}
+
+fn claim(
+    lease: &Lease,
+    budget: Budget,
+    loaded: &Loaded,
+    targets: &[String],
+    capacity: Capacity,
+    lane: Option<&Lane>,
+) -> Result<Cache, String> {
+    let budget = configured(budget)?;
     let seeds = fastgate_lang_rust::builds::incremental::available(
         &loaded.root,
         &cargo_runs(&loaded.config, targets),
@@ -220,16 +242,22 @@ pub(super) fn disk_only(
     work: &Work<'_>,
 ) -> Option<fastgate_run::placement::Placement> {
     let checkout = Checkout::new(&work.loaded.root);
-    if shares(&work.loaded.config, &work.picked.targets, &checkout)
-        || ram_budget(home.root()).is_ok()
-    {
+    if shares(&work.loaded.config, &work.picked.targets, &checkout) {
         return None;
+    }
+    if let Ok(budget) = ram_budget(home.root()) {
+        if budget.bytes() > 0 {
+            return None;
+        }
+        if super::super::targets_use_cargo(&work.loaded.config, &work.picked.targets) {
+            fastgate_queue::builds::disarm();
+        }
     }
     Some(fastgate_run::placement::Placement::Disk(String::new()))
 }
 
 /// The RAM the machine's owner gave to build folders, or why there is none.
-fn ram_budget(home: &Path) -> Result<u64, String> {
+fn ram_budget(home: &Path) -> Result<Budget, String> {
     let global = fastgate_workspace::config::load_global(home).map_err(|faults| {
         faults.first().map_or_else(
             || "machine configuration is unreadable".into(),
@@ -237,7 +265,11 @@ fn ram_budget(home: &Path) -> Result<u64, String> {
         )
     })?;
     let machine = fastgate_queue::machine::probe().map_err(|d| d.cause)?;
-    match crate::commands::queue::ram_budget(&global.global.ram, machine.memory_total)? {
+    crate::commands::queue::ram_budget(&global.global.ram, machine.memory_total)
+}
+
+fn configured(budget: Budget) -> Result<u64, String> {
+    match budget {
         Budget::Configured(0) => Err("`ram.budget` in `~/.fastgate/fastgate.yaml` is zero".into()),
         Budget::Unconfigured => Err(
             "builds in memory need `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero".into(),

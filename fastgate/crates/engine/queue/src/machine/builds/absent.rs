@@ -76,3 +76,9 @@ impl crate::Lease {
         None
     }
 }
+
+pub fn disarm() {}
+
+pub fn shutdown_unit() -> Option<&'static str> {
+    None
+}

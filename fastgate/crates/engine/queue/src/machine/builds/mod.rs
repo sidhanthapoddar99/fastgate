@@ -86,6 +86,17 @@ const EDIT: u64 = 256 << 20;
 /// How long the end of a run may take to measure its folder and to make the budget hold again.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(30);
 
+pub fn disarm() {
+    if !Store::uses_private_fixture() {
+        packages::arm(false);
+    }
+}
+
+pub fn shutdown_unit() -> Option<&'static str> {
+    use fastgate_exec::isolation::systemd::cache_save;
+    (!Store::uses_private_fixture() && cache_save::armed() == Ok(true)).then_some(cache_save::NAME)
+}
+
 pub struct Cache {
     store: Store,
     dir: PathBuf,
@@ -137,7 +148,11 @@ impl Cache {
     /// `passed`. Package caches retain their only current copy until a save succeeds.
     pub fn complete(&self, passed: bool) -> io::Result<()> {
         let deadline = MonotonicDeadline::after(SETTLE);
-        bounded_io::within_cutoff(deadline, || self.measure(passed))
+        let result = bounded_io::within_cutoff(deadline, || self.measure(passed));
+        if self.store.is_account_queue() {
+            packages::arm(true);
+        }
+        result
     }
 
     fn measure(&self, passed: bool) -> io::Result<()> {

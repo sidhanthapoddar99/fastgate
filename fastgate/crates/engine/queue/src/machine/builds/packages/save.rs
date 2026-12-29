@@ -196,6 +196,16 @@ fn order(jobs: &[Job]) -> Vec<Batch<'_>> {
 }
 
 impl Job {
+    /// Packing removes the output names. Keep using the compiler's original
+    /// target kind even when only an archive remains.
+    fn shutdown_order(&self) -> (bool, bool, std::cmp::Reverse<(u64, u64)>) {
+        (
+            self.slot.output,
+            self.slot.program,
+            std::cmp::Reverse((self.used_at, self.slot.stamp)),
+        )
+    }
+
     fn rank(&self) -> (bool, u64, &Path, bool, u64, &str) {
         (
             self.active,
@@ -307,6 +317,49 @@ pub(super) fn remove(path: &Path, payload: Identity, key: &Path) -> io::Result<(
     tree::unlink(&dir, name, id, AtFlags::REMOVEDIR)
 }
 
+/// The last save is bounded by the service timeout. Every publication
+/// stands alone, so an interrupted stop leaves ordinary crash recovery.
+pub(super) fn shutdown(root: &Path, boot: &str, stage: Stage) -> io::Result<u64> {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(29);
+    let written = AtomicU64::new(0);
+    let mut jobs = candidates(root, boot)?;
+    jobs.sort_by_key(Job::shutdown_order);
+    for job in jobs {
+        if std::time::Instant::now() >= end {
+            break;
+        }
+        if let Err(why) = job.save(boot, stage, &written) {
+            // A returning build can finish moving this unit back to disk
+            // after the snapshot but before the saver reaches it.
+            let moved = disk::entry(&job.bucket, boot)
+                .ok()
+                .and_then(|e| e.packages)
+                .is_some_and(|p| {
+                    p.slots
+                        .get(&job.key)
+                        .is_some_and(|s| s.bytes == 0 && s.pending == 0)
+                });
+            if !moved {
+                eprintln!("fastgate: could not save {}: {why}", job.key.display());
+            }
+        }
+    }
+    Ok(written.load(Ordering::Relaxed))
+}
+
+pub(super) fn dirty(root: &Path, boot: &str) -> io::Result<bool> {
+    for item in root.read_dir()? {
+        let entry = disk::entry(&item?.path(), boot)?;
+        if entry
+            .packages
+            .is_some_and(|pool| pool.slots.values().any(|s| s.pending > 0 || s.bytes > 0))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,6 +412,7 @@ mod pressure {
             stamp: age,
             estimate: bytes,
             output,
+            program: false,
             package: package.into(),
             bytes,
             pending: 0,
@@ -372,6 +426,20 @@ mod pressure {
             used_at: if tree == "a" { 1 } else { 2 },
             age,
         }
+    }
+
+    #[test]
+    fn shutdown_prefers_recent_worktrees_notes_then_libraries_even_when_packed() {
+        let mut program = job("b", "test", 12, 10, true);
+        program.slot.program = true;
+        let mut jobs = [
+            program,
+            job("a", "lib", 1, 10, true),
+            job("a", "old", 10, 10, false),
+            job("b", "new", 2, 10, false),
+        ];
+        jobs.sort_by_key(Job::shutdown_order);
+        assert_eq!(jobs.map(|j| j.slot.package), ["new", "old", "lib", "test"]);
     }
 
     #[test]

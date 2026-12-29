@@ -2,6 +2,7 @@
 //! bus, held by the kernel's cgroup tree and shown empty by the kernel.
 
 pub mod bus;
+pub mod cache_save;
 pub mod cgroup;
 pub mod client;
 pub mod lease;

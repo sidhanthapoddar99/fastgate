@@ -20,7 +20,7 @@ pub(crate) fn record(dir: &Path, version: &str) -> Result<(), String> {
         .map_err(|e| e.cause)
 }
 
-pub(super) fn key(dir: &Path, name: &str, words: &[OsString]) -> Option<String> {
+pub(super) fn key(dir: &Path, name: &str, words: &[OsString]) -> Option<(String, bool)> {
     let version = std::env::var("RUSTC_FORCE_RUSTC_VERSION")
         .ok()
         .or_else(|| std::fs::read_to_string(dir.join(VERSION)).ok())?;
@@ -37,7 +37,7 @@ pub(super) fn key(dir: &Path, name: &str, words: &[OsString]) -> Option<String> 
                 .strip_prefix("metadata=")
         })
         .collect();
-    Some(folder(name, executable, metadata, &version))
+    Some((folder(name, executable, metadata, &version), executable))
 }
 
 struct CrateId(u64);

@@ -28,6 +28,7 @@ impl Session {
         run.args(&*words);
         let status = if self.output.is_some() || self.notes.is_some() {
             retry(&mut run, || {
+                let _ = fastgate_queue::builds::packages::retry(&self.ram);
                 if let Some(pin) = self.output.take() {
                     drop(pin);
                     let out = argument(words, "--out-dir").ok_or(io::ErrorKind::InvalidInput)?;

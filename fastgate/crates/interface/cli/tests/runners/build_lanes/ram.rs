@@ -259,3 +259,27 @@ fn a_unit_link_survives_handoff_and_a_red_test_stays_red() {
     Lab::give(&a, 5, 5);
     build(&lab, &a).went(0, "ram", "build lane 1");
 }
+
+#[test]
+fn a_restart_without_the_ram_disk_rebuilds_the_missing_units() {
+    let Some(lab) = lab() else { return };
+    budget(&lab, 2);
+    let tree = lab.checkout("a", 2);
+    build(&lab, &tree).built_in(1, 0);
+    Lab::give(&tree, 4, 4);
+    build(&lab, &tree).went(0, "ram", "build lane 1");
+    let package = disk(&lab).parent().unwrap().join("build/app");
+    let linked = || {
+        fs::read_dir(&package)
+            .unwrap()
+            .flatten()
+            .any(|e| e.path().is_symlink())
+    };
+    assert!(linked());
+    let root = ram(&lab, &tree);
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    budget(&lab, 0);
+    Lab::give(&tree, 7, 4);
+    build(&lab, &tree).built_in(1, 1);
+    assert!(!linked());
+}

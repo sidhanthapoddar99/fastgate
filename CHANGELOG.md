@@ -4,7 +4,7 @@
 
 Changed
 
-- With `ram.budget` on Linux, each Rust compiler reserves space for its own unit. When space runs short, fastgate saves changed sessions before freeing whole packages from the oldest idle worktrees first. A compiler that fills the RAM folder retries on disk by itself. Disk writers can read newer notes still in RAM. Build lanes on executable tmpfs can also keep workspace libraries and test programs in RAM and pack them when space runs short.
+- With `ram.budget` on Linux, each Rust compiler reserves space for its own unit. When space runs short, fastgate saves changed sessions before freeing whole packages from the oldest idle worktrees first. A compiler that fills the RAM folder retries on disk by itself. Disk writers can read newer notes still in RAM. Build lanes on executable tmpfs can also keep workspace libraries and test programs in RAM and pack them when space runs short. A transient systemd user unit has up to 30 seconds to save outstanding work at shutdown. Cargo rebuilds missing units after a crash.
 
 - When memory would hold back another measured test suite, fastgate can divide the available memory and threads at the start. If a smaller grant runs out of memory, the suite can retry once with the amount available to it alone. FG8038 reports the retry.
 

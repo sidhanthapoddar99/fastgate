@@ -35,3 +35,7 @@ pub(super) fn prepare(
 pub fn stand_in_for_rustc() -> Option<std::process::ExitCode> {
     None
 }
+
+pub fn save_on_exit() -> Option<std::process::ExitCode> {
+    None
+}

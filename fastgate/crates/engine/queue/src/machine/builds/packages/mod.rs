@@ -38,6 +38,8 @@ struct Slot {
     #[serde(default)]
     output: bool,
     #[serde(default)]
+    program: bool,
+    #[serde(default)]
     package: String,
     bytes: u64,
     pending: u64,
@@ -227,14 +229,19 @@ pub fn reserve(path: &Path, source: &Path, last: u64) -> io::Result<File> {
                 .to_string_lossy()
                 .into_owned()
         });
-    borrow(path, source, last, Some(package))
+    borrow(path, source, last, Kind::Notes(package))
 }
 
-pub fn reserve_output(path: &Path, package: &Path, last: u64) -> io::Result<File> {
-    borrow(path, package, last, None)
+pub fn reserve_output(path: &Path, package: &Path, last: u64, program: bool) -> io::Result<File> {
+    borrow(path, package, last, Kind::Output { program })
 }
 
-fn borrow(path: &Path, source: &Path, last: u64, package: Option<String>) -> io::Result<File> {
+enum Kind {
+    Notes(String),
+    Output { program: bool },
+}
+
+fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File> {
     let payload = parent(parent(path)?)?;
     let bucket = parent(payload)?;
     let key = path.strip_prefix(payload).map_err(io::Error::other)?;
@@ -251,7 +258,7 @@ fn borrow(path: &Path, source: &Path, last: u64, package: Option<String>) -> io:
         .filter(|s| s.pending > 0 || s.bytes > 0)
         .map_or(last, |s| s.estimate);
     let mut growth = sum(size, size.div_ceil(2))?;
-    if package.is_none() {
+    if matches!(kind, Kind::Output { .. }) {
         growth = sum(growth, last)?;
     }
     let free = disk::free_tmpfs(bucket)?;
@@ -274,7 +281,7 @@ fn borrow(path: &Path, source: &Path, last: u64, package: Option<String>) -> io:
     let held = pin(bucket, key)?;
     held.try_lock_shared()?;
     rustix::io::fcntl_setfd(&held, rustix::io::FdFlags::empty())?;
-    pool.claim(key, source, size, growth, package)?;
+    pool.claim(key, source, size, growth, kind)?;
     entry.growth = sum(entry.growth, growth)?;
     disk::save(bucket, &entry)?;
     Ok(held)
@@ -287,9 +294,20 @@ impl Pool {
         source: &Path,
         size: u64,
         growth: u64,
-        package: Option<String>,
+        kind: Kind,
     ) -> io::Result<()> {
-        let output = package.is_none();
+        let output = matches!(kind, Kind::Output { .. });
+        let (package, program) = match kind {
+            Kind::Notes(name) => (name, false),
+            Kind::Output { program } => (
+                source
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                program,
+            ),
+        };
         let identity = Identity::of(&source.symlink_metadata()?);
         let slot = self.slots.entry(key.to_owned()).or_insert_with(|| Slot {
             source: source.to_owned(),
@@ -299,13 +317,15 @@ impl Pool {
             stamp: 0,
             estimate: size,
             output,
-            package: package.unwrap_or_default(),
+            package,
+            program,
         });
         if slot.identity != identity || slot.source != source || slot.output != output {
             return Err(io::Error::other("the disk seed was replaced"));
         }
         self.clock = sum(self.clock, 1)?.max(fastgate_base::time::now_ms());
         slot.stamp = self.clock;
+        slot.program = program;
         slot.estimate = size;
         slot.pending = sum(slot.pending, growth)?;
         Ok(())
@@ -386,4 +406,40 @@ pub fn reader(path: &Path, source: &Path) -> io::Result<File> {
     held.try_lock_shared()?;
     rustix::io::fcntl_setfd(&held, rustix::io::FdFlags::empty())?;
     Ok(held)
+}
+
+/// The absence of a user manager makes a restart equivalent to a crash.
+pub(super) fn arm(enabled: bool) {
+    let root = disk::account();
+    if !matches!(disk::exists(&root), Ok(true)) {
+        return;
+    }
+    let Ok(boot) = crate::store::boot_id() else {
+        return;
+    };
+    let needed = enabled && save::dirty(&root, boot).unwrap_or(true);
+    let _ = fastgate_exec::isolation::systemd::cache_save::set(needed);
+}
+
+pub fn shutdown(stage: Stage) -> io::Result<u64> {
+    let root = disk::account();
+    if !disk::exists(&root)? {
+        return Ok(0);
+    }
+    let boot = crate::store::boot_id().map_err(|e| io::Error::other(e.cause))?;
+    save::shutdown(&root, boot, stage)
+}
+
+/// Report a recovery separately from a request denied before compilation.
+pub fn retry(path: &Path) -> io::Result<()> {
+    let bucket = parent(parent(parent(path)?)?)?;
+    let _lock = lock(bucket)?;
+    let boot = crate::store::boot_id().map_err(|d| io::Error::other(d.cause))?;
+    let mut entry = disk::entry(bucket, boot)?;
+    let pool = entry.packages.as_mut().ok_or(rustix::io::Errno::STALE)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    pool.notes.push(format!(
+        "{name} retried on SSD: no space left on the RAM disk"
+    ));
+    disk::save(bucket, &entry)
 }

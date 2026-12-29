@@ -12,12 +12,16 @@ use std::path::{Path, PathBuf};
 pub(super) const MARK: &str = "owner-v3.json";
 pub(super) const PAYLOAD: &str = "target";
 
-pub(super) fn path(store: &Store) -> PathBuf {
+pub(super) fn account() -> PathBuf {
     let uid = rustix::process::geteuid().as_raw();
+    memory::mount().join(format!("fastgate-{NAME}-{uid}"))
+}
+
+pub(super) fn path(store: &Store) -> PathBuf {
     if store.is_account_queue() {
         // The choice never depends on the free room or on the caller's environment, because two
         // runs that chose differently would each spend the budget.
-        memory::mount().join(format!("fastgate-{NAME}-{uid}"))
+        account()
     } else {
         store.root().join(NAME)
     }

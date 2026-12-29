@@ -31,7 +31,7 @@ fn temporary(dir: &Path) -> io::Result<tempfile::TempDir> {
         .tempdir_in(dir)
 }
 
-pub(super) fn place(dir: &Path, source: &Path, out: &Path) -> io::Result<File> {
+pub(super) fn place(dir: &Path, source: &Path, out: &Path, program: bool) -> io::Result<File> {
     let unit = parent(out)?;
     let build = parent(parent(source)?)?;
     let relative = unit.strip_prefix(build).map_err(io::Error::other)?;
@@ -64,7 +64,7 @@ pub(super) fn place(dir: &Path, source: &Path, out: &Path) -> io::Result<File> {
         }
         size::allocated(unit)?
     };
-    let claim = packages::reserve_output(&ram, parent(unit)?, bytes);
+    let claim = packages::reserve_output(&ram, parent(unit)?, bytes, program);
     if linked && claim.is_err() {
         materialize(unit, &ram, Mode::Plain, &AtomicU64::new(0))?()?;
         packages::released(&ram)?;
@@ -162,6 +162,14 @@ pub(super) fn pack(ram: &Path, package: &Path) -> io::Result<()> {
 pub(in crate::builds) fn restore(unit: &Path, all: bool) -> io::Result<()> {
     let ram = fs::read_link(unit).ok();
     let from = ram.as_deref().unwrap_or(unit);
+    if ram.is_some() && !from.try_exists()? {
+        // Remove only the lane's own dead unit link. A record from a
+        // previous unit must never survive beside a different output.
+        if index(from, parent(unit)?)? != unit {
+            return Err(rustix::io::Errno::STALE.into());
+        }
+        return fs::remove_file(unit);
+    }
     if !(all && ram.is_some() || from.join(PACKED).is_file()) {
         return Ok(());
     }

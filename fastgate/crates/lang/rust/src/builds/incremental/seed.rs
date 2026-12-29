@@ -138,6 +138,14 @@ impl Plan {
             return Err(io::Error::other("foreign seed entry"));
         }
         if meta.is_dir() && depth < 2 {
+            // An interrupted save never published this directory to rustc.
+            if depth == 1
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.as_encoded_bytes().starts_with(b".saving-"))
+            {
+                return Ok(());
+            }
             if depth == 1 && !complete(&path) {
                 return Err(io::Error::other("unrecognized rustc session"));
             }
@@ -207,6 +215,9 @@ mod tests {
         fs::create_dir_all(&session).unwrap();
         fs::write(session.join("work.o"), b"contents").unwrap();
         fs::write(session.with_extension("lock"), b"").unwrap();
+        let leftover = source.path().join("a-123/.saving-aborted");
+        fs::create_dir(&leftover).unwrap();
+        fs::write(leftover.join("partial"), b"incomplete").unwrap();
         fs::create_dir_all(source.path().join("a-123/s-100")).unwrap();
         fs::write(source.path().join("a-123/s-100/old"), [1; 8192]).unwrap();
         let plan = || Plan::for_unit(source.path(), "a-123", None);

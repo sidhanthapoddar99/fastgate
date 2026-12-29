@@ -69,6 +69,16 @@ fn each_compiler_reserves_only_its_unit_with_the_old_generation_already_counted(
     pool.grant = 6 << 30;
     let old = 5_810_941_952;
     let idle = 3_991_900_160 + 1_041_174_528;
+    let other = temp.path().join("idle");
+    fs::create_dir(&other).unwrap();
+    let b = super::super::claim(&cache.store, pool.budget, pool.grant, &other, None).unwrap();
+    let path = parent(&b.dir).unwrap();
+    let mut previous = disk::entry(path, &cache.boot).unwrap();
+    previous.retained = idle;
+    previous.idle = Some(idle);
+    previous.growth = 0;
+    disk::save(path, &previous).unwrap();
+    drop(b);
     pool.initial = old;
     entry.retained = old;
     fs::write(temp.path().join("memory.max"), (64u64 << 30).to_string()).unwrap();
@@ -77,14 +87,14 @@ fn each_compiler_reserves_only_its_unit_with_the_old_generation_already_counted(
         &dir.join("app-lib"),
         temp.path(),
         400_000_000,
-        Some("app".into()),
+        Kind::Notes("app".into()),
     )
     .unwrap();
     let b = borrow(
         &dir.join("app-test"),
         temp.path(),
         434_580_480,
-        Some("app".into()),
+        Kind::Notes("app".into()),
     )
     .unwrap();
     let entry = disk::entry(bucket, &cache.boot).unwrap();
@@ -92,5 +102,26 @@ fn each_compiler_reserves_only_its_unit_with_the_old_generation_already_counted(
     assert_eq!(entry.growth, CONTROL + 1_251_870_720);
     assert!(entry.retained + idle + entry.growth < 12 << 30);
     assert!(entry.retained + idle + 2 * entry.growth > 12 << 30);
+    assert_eq!(
+        usage(bucket, &cache.boot).unwrap().0.used,
+        old + idle + entry.growth
+    );
     drop((a, b));
+}
+
+#[test]
+fn a_finished_save_leaves_nothing_to_arm() {
+    let (temp, cache, dir) = fixture();
+    let bucket = parent(&cache.dir).unwrap();
+    let root = parent(bucket).unwrap();
+    assert!(!save::dirty(root, &cache.boot).unwrap());
+    let unit = dir.join("app");
+    let pin = reserve(&unit, temp.path(), 4096).unwrap();
+    fs::create_dir(&unit).unwrap();
+    fs::write(unit.join("part"), b"new").unwrap();
+    drop(pin);
+    usage(bucket, &cache.boot).unwrap();
+    assert!(save::dirty(root, &cache.boot).unwrap());
+    save::shutdown(root, &cache.boot, unchanged).unwrap();
+    assert!(!save::dirty(root, &cache.boot).unwrap());
 }
