@@ -7,22 +7,22 @@ use crate::model::causes::{file, state};
 use crate::pages::{Column, Drawn, Section, Size};
 use crate::say;
 use crate::theme::Role;
-use crate::widgets::{dash, dotted};
+use crate::widgets::dash;
 use fastgate_status::FailureCause;
 use ratatui::text::{Line, Span};
 
 /// They are counted since the cause was first met, whatever the time range.
 pub(super) const RUNS: &str = "Runs ever";
 
-pub(super) fn sections(cx: &Cx<'_>, rows: &[Row], several: bool) -> Vec<Section> {
-    let columns = columns(cx, rows, several);
+pub(super) fn sections(cx: &Cx<'_>, rows: &[Row]) -> Vec<Section> {
+    let columns = columns(cx, rows);
     vec![Section::new(Some("Causes".into()), true, columns)]
 }
 
-/// The longest of `texts` and its sign, so none is cut, and not more than a third of the list.
+/// The longest of `texts`, so none is cut, and not more than a third of the list.
 fn widest(cx: &Cx<'_>, texts: impl Iterator<Item = String>) -> u16 {
     let longest = texts.map(|text| fmt::cells(&text)).max();
-    let widest = u16::try_from(longest.unwrap_or(7) + 2).unwrap_or(u16::MAX);
+    let widest = u16::try_from(longest.unwrap_or(7)).unwrap_or(u16::MAX);
     widest.clamp(9, (cx.list / 3).max(9))
 }
 
@@ -31,13 +31,13 @@ fn widest(cx: &Cx<'_>, texts: impl Iterator<Item = String>) -> u16 {
 const GIST: u16 = 18;
 /// The kind of failure in the reader's word or two, the longest `over budget`.
 const KIND: u16 = 11;
-/// The place keeps at least this, a short target's name and its project's dot.
+/// The place keeps at least this, a short target's name.
 const LEAST: u16 = 11;
 
 /// The place as wide as its longest needs, less what the test lacks of its `GIST`, down to
 /// `LEAST`.
-fn columns(cx: &Cx<'_>, rows: &[Row], several: bool) -> Vec<Column> {
-    let places = rows.iter().map(|row| named(cx, row, several, row.target()));
+fn columns(cx: &Cx<'_>, rows: &[Row]) -> Vec<Column> {
+    let places = rows.iter().map(Row::target);
     let wanted = widest(cx, places);
     let (signs, filed) = (signs(cx), filed(cx));
     let kind = kind_cells(rows);
@@ -119,7 +119,7 @@ fn rest(columns: &[Column], whole: u16) -> u16 {
     rest.map_or(0, |(_, cells)| cells)
 }
 
-pub(super) fn cells(cx: &Cx<'_>, row: &Row, drawn: Drawn<'_>, several: bool) -> Vec<Line<'static>> {
+pub(super) fn cells(cx: &Cx<'_>, row: &Row, drawn: Drawn<'_>) -> Vec<Line<'static>> {
     let t = cx.theme;
     let newest = row.cause.newest();
     let (sign, word, role) = state(row.cause.now());
@@ -130,7 +130,7 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, drawn: Drawn<'_>, several: bool) -> 
         "Since" => since(cx, row),
         "Kind" => kind.clone(),
         "Test" => test.clone(),
-        "Where" => place(cx, row, several, width.into()),
+        "Where" => Line::raw(say::fitting(&row.targets(), width.into())),
         "File" => short(row, width.into()).map_or_else(|| Line::from(dash(t)), Line::raw),
         RUNS => {
             let (runs, exact) = row.cause.runs();
@@ -154,30 +154,6 @@ fn cause(cx: &Cx<'_>, cause: &FailureCause) -> [Line<'static>; 2] {
         (None, None) => Line::from(t.span(Role::Dim, "no reason was kept")),
     };
     [kind, test]
-}
-
-/// `fastgate-bdcd · api`: the project before the target only where the list shows more than one.
-fn named(cx: &Cx<'_>, row: &Row, several: bool, target: String) -> String {
-    match several {
-        true => format!("{} · {target}", row.project(cx)),
-        false => target,
-    }
-}
-
-/// Where it lies, in `cells`: `harbor · api and 3 more`, `harbor · api +3`, then without the
-/// project, its dot still telling it, down to `api`, so the target's name is the last to go.
-fn place(cx: &Cx<'_>, row: &Row, several: bool, cells: usize) -> Line<'static> {
-    let targets = row.targets();
-    if !several {
-        return Line::raw(say::fitting(&targets, cells));
-    }
-    let named = targets
-        .iter()
-        .take(2)
-        .map(|t| named(cx, row, true, t.clone()));
-    let places: Vec<String> = named.chain(targets.iter().cloned()).collect();
-    let dot = Some(cx.theme.project(&row.cause.newest().project));
-    dotted(dot, say::fitting(&places, cells.saturating_sub(2)))
 }
 
 /// When it was first met: the time of today, else the day.

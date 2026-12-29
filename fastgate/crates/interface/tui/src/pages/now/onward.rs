@@ -3,7 +3,7 @@
 
 use super::Row;
 use crate::cx::Cx;
-use crate::model::totals::Scope;
+use crate::model::scope::{Depth, Scope};
 use crate::pages::{Enter, Page, runs};
 use fastgate_status::CommandRun;
 
@@ -19,12 +19,13 @@ pub(super) fn enter(cx: &Cx<'_>, row: Row<'_>) -> Enter {
 /// The runs of this target, else all runs of its project, else nothing.
 fn earlier(cx: &Cx<'_>, project: &str, label: &str) -> Enter {
     let scope = Scope {
-        project: Some(project.to_owned()),
+        depth: Depth::One(project.to_owned()),
         ..cx.scope.clone()
     };
     // The page itself says whether it would have a row, so the two cannot disagree.
     let there = Cx {
         scope: &scope,
+        on: Page::Runs,
         ..*cx
     };
     if !runs::any(&there, "") {

@@ -1,6 +1,6 @@
 //! The facts of a run at the top of its details, in groups that are the same on every page: what
-//! names it, where it ran, what only some runs have, and what it took. Runs and Now open their
-//! details with it.
+//! it took, what only some runs have, and what names it and where it ran. In a wide box two short
+//! facts share a row. Every page that tells of a run opens its details with it.
 
 use crate::cx::Cx;
 use crate::theme::Role;
@@ -22,15 +22,19 @@ pub(crate) struct Which<'a> {
     pub(crate) fastgate: Option<&'a str>,
 }
 
-/// The groups of the facts, in the order in which they stand: what names the run, where it ran,
-/// what only some runs have, and what it took.
+/// The groups of the facts, in the order in which they stand: what the run took, what only some
+/// runs have, and what names it and where it ran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
-    Names,
-    Place,
-    Others,
     Took,
+    Others,
+    Names,
 }
+
+/// From this width on, two short facts share a row.
+const PAIRS: u16 = 80;
+/// The cells between two facts of one row, at the least.
+const APART: usize = 3;
 
 /// How long a fact stays in a box with few rows: the first ones go last. The list beside or above
 /// already says which run it is, so what the run did stays before that.
@@ -51,8 +55,12 @@ enum Stays {
 }
 
 /// The facts of a run in their groups. One that a run does not have has no line.
-pub(crate) struct Facts(Vec<Fact>);
+pub(crate) struct Facts {
+    facts: Vec<Fact>,
+    width: u16,
+}
 
+/// One fact, or two that share a row.
 struct Fact {
     group: Group,
     stays: Stays,
@@ -62,7 +70,7 @@ struct Fact {
 impl Facts {
     fn with(mut self, group: Group, stays: Stays, lines: Vec<Line<'static>>) -> Self {
         if !lines.is_empty() {
-            self.0.push(Fact {
+            self.facts.push(Fact {
                 group,
                 stays,
                 lines,
@@ -91,16 +99,19 @@ impl Facts {
 
     /// The rows of the run's ID, which stay before all else.
     pub(crate) fn id_rows(&self) -> usize {
-        let id = self.0.iter().filter(|f| f.stays == Stays::RunId);
+        let id = self.facts.iter().filter(|f| f.stays == Stays::RunId);
         id.map(|f| f.lines.len()).sum()
     }
 
     /// The facts in at most `rows`, an empty line between two groups. Where not all of it fits,
     /// the empty lines go first, and then the facts that stay the shortest.
     pub(crate) fn rows(self, rows: usize) -> Vec<Line<'static>> {
-        let mut facts = self.0;
+        let mut facts = self.facts;
         // Those of a group keep the order in which they came.
         facts.sort_by_key(|f| f.group);
+        if self.width >= PAIRS {
+            facts = paired(facts, usize::from(self.width));
+        }
         let all: usize = facts.iter().map(|f| f.lines.len()).sum();
         let gaps = facts.windows(2).filter(|two| two[0].group != two[1].group);
         let apart = all + gaps.count() <= rows;
@@ -124,6 +135,33 @@ impl Facts {
     }
 }
 
+/// Two facts of a group that follow each other share a row where each has one line and both fit.
+/// The second starts at the middle, or after the first where that one is longer. The row stays as
+/// long as the fact of the two that stays longer.
+fn paired(facts: Vec<Fact>, width: usize) -> Vec<Fact> {
+    let mut rows: Vec<Fact> = Vec::new();
+    let mut open = false;
+    for fact in facts {
+        let start = |first: &Fact| (width / 2).max(first.lines[0].width() + APART);
+        let first = rows.last_mut().filter(|first| {
+            let short = first.lines.len() == 1 && fact.lines.len() == 1;
+            let alike = first.group == fact.group && fact.group != Group::Others;
+            open && short && alike && start(first) + fact.lines[0].width() <= width
+        });
+        if let Some(first) = first {
+            let pad = start(first) - first.lines[0].width();
+            first.lines[0].push_span(" ".repeat(pad));
+            first.lines[0].extend(fact.lines.into_iter().flatten());
+            first.stays = first.stays.min(fact.stays);
+            open = false;
+        } else {
+            rows.push(fact);
+            open = true;
+        }
+    }
+    rows
+}
+
 /// The facts in `width` cells, each beside its name in the first `names` cells.
 pub(crate) fn lines(cx: &Cx<'_>, which: &Which<'_>, (width, names): (u16, u16)) -> Facts {
     let (t, words) = (cx.theme, &cx.facts.names);
@@ -145,35 +183,28 @@ pub(crate) fn lines(cx: &Cx<'_>, which: &Which<'_>, (width, names): (u16, u16)) 
     let machine = format!("this machine{}", host.unwrap_or_default());
     // Only this machine's runs are kept and queued, so its system is theirs.
     let system = known(cx.doc.system.as_deref());
-    Facts(Vec::new())
-        .with(Group::Names, Stays::ProjectId, id.unwrap_or_default())
-        .with(
-            Group::Names,
-            Stays::Fastgate,
-            row("Fastgate", known(which.fastgate)),
-        )
-        .with(Group::Names, Stays::RunId, run_id.into_iter().collect())
-        .with(
-            Group::Names,
-            Stays::Started,
-            row("Started", started(cx, which)),
-        )
-        .with(
-            Group::Place,
-            Stays::Project,
-            row("Project", (project, Role::Text)),
-        )
-        .with(
-            Group::Place,
-            Stays::Folder,
-            under(t, ("Folder", names), folder),
-        )
-        .with(
-            Group::Place,
-            Stays::RanOn,
-            row("Ran on", (machine, Role::Text)),
-        )
-        .with(Group::Place, Stays::System, row("System", system))
+    // The page that is open in one project names it in its title.
+    let titled = cx.scope.project() == Some(which.project);
+    let project = match titled {
+        true => Vec::new(),
+        false => row("Project", (project, Role::Text)),
+    };
+    let named = |facts: Facts, (stays, lines)| facts.with(Group::Names, stays, lines);
+    let facts = Facts {
+        facts: Vec::new(),
+        width,
+    };
+    let names = [
+        (Stays::Started, row("Started", started(cx, which))),
+        (Stays::RanOn, row("Ran on", (machine, Role::Text))),
+        (Stays::RunId, run_id.into_iter().collect()),
+        (Stays::Fastgate, row("Fastgate", known(which.fastgate))),
+        (Stays::ProjectId, id.unwrap_or_default()),
+        (Stays::System, row("System", system)),
+        (Stays::Project, project),
+        (Stays::Folder, under(t, ("Folder", names), folder)),
+    ];
+    names.into_iter().fold(facts, named)
 }
 
 /// A fact that the document may not say.

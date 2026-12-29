@@ -61,7 +61,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
 
 pub(super) fn explain(cx: &Cx<'_>, row: &Row) -> Vec<(String, String)> {
     let s = &row.speed;
-    let range = cx.scope.range;
+    let range = cx.range();
     let mut said: Vec<(&str, String)> = Vec::new();
     match s.usual {
         None => said.push(("Usual", too_few(cx, row))),
@@ -145,7 +145,7 @@ fn threads(t: &Totals, unmeasured: String) -> Option<(&'static str, String)> {
 
 /// Why it has no usual time.
 fn too_few(cx: &Cx<'_>, row: &Row) -> String {
-    let (s, during) = (&row.speed, during(cx.scope.range));
+    let (s, during) = (&row.speed, during(cx.range()));
     match (s.totals.runs, s.whole_runs) {
         (0, _) => format!("Every pass {during} was reused, so it did not run."),
         (_, 0) => format!("No run of the whole check passed {during}, so none has a usual time."),

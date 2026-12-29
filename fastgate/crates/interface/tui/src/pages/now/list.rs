@@ -11,10 +11,7 @@ use fastgate_status::{CommandRun, QueueView, Running, Waiting};
 use std::cmp::Reverse;
 use std::path::Path;
 
-/// The page is about now, so more than this belongs to Runs.
-const MOST: usize = 10;
-
-/// The runs that the project filter lets through: first what runs, what is late on top, then what
+/// The runs of every project: first what runs, what is late on top, then what
 /// waits by its place in line. A claim is a part of a run and no row of its own.
 pub(super) fn live(cx: &Cx<'_>, q: &QueueView) -> Vec<Place> {
     let shown = |(_, r): &(usize, &Running)| !r.claim && cx.shows(&r.project);
@@ -29,9 +26,9 @@ pub(super) fn live(cx: &Cx<'_>, q: &QueueView) -> Vec<Place> {
         .collect()
 }
 
-/// The runs that ended last, the newest first. A run that the queue still lists has its row
+/// The `most` runs that ended last, the newest first. A run that the queue still lists has its row
 /// already.
-pub(super) fn finished(cx: &Cx<'_>) -> Vec<Place> {
+pub(super) fn finished(cx: &Cx<'_>, most: usize) -> Vec<Place> {
     let Ok(c) = cx.commands() else {
         return Vec::new();
     };
@@ -44,7 +41,7 @@ pub(super) fn finished(cx: &Cx<'_>) -> Vec<Place> {
     let mut runs: Vec<(usize, i64)> = shown.map(|(at, r)| (at, run_ended(r))).collect();
     runs.sort_by_key(|(_, ms)| Reverse(*ms));
     let places = runs.into_iter().map(|(at, _)| Place::Ended(at));
-    places.take(MOST).collect()
+    places.take(most).collect()
 }
 
 pub(super) fn item(cx: &Cx<'_>, group: usize, row: Row<'_>) -> Item {

@@ -23,6 +23,7 @@ pub(crate) fn listed(items: &[Item], sort: Option<(usize, &Sort)>, find: &str) -
             let (a, b) = (&items[*a], &items[*b]);
             a.group
                 .cmp(&b.group)
+                .then_with(|| b.key.is_all().cmp(&a.key.is_all()))
                 .then_with(|| compare(a.vals.get(by), b.vals.get(by), sort.largest_first))
                 // Equal values keep the order of what they are, so rows do not swap by themselves.
                 .then_with(|| a.key.cmp(&b.key))

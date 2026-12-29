@@ -3,21 +3,21 @@
  ╭───────╮  Remote CI   Where else will these checks run?          coming soon
  │ 1 ●3  │
  │ 2     │ ╭ Remote CI ───────────────────────────────────────────────────────╮
- │ 3 ✗2  │ │ Run fastgate's checks in CI and on your other machines over ssh, │
- │ 4     │ │ under the same rules as here.                                    │
- │ 5     │ │                                                                  │
- │ 6     │ │ Passes and builds are shared both ways: CI starts from what your │
- │▌·     │ │ worktrees already proved, and a worktree from what CI proved.    │
- │ ·     │ │                                                                  │
- │ 7     │ │ Coming soon                                                      │
- │ · !2  │ │                                                                  │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
+ │ 3     │ │ Run fastgate's checks in CI and on your other machines over ssh, │
+ │ 4 ✗2  │ │ under the same rules as here.                                    │
+ │       │ │                                                                  │
+ │ 5     │ │ Passes and builds are shared both ways: CI starts from what your │
+ │ 6     │ │ worktrees already proved, and a worktree from what CI proved.    │
+ │ 7     │ │                                                                  │
+ │ ·     │ │ Coming soon                                                      │
  │ 8     │ │                                                                  │
- │ 9 !1  │ │                                                                  │
+ │ · !2  │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ · !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │       │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -27,25 +27,26 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Remote CI   Where else will these checks run?                                     coming soon
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ Remote CI ──────────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ Run fastgate's checks in CI and on your other machines over ssh, under the                  │
- │                    │ │ same rules as here.                                                                         │
- │ Resources          │ │                                                                                             │
- │ Speed            4 │ │ Passes and builds are shared both ways: CI starts from what your worktrees                  │
- │ Disk             5 │ │ already proved, and a worktree from what CI proved.                                         │
- │ Activity         6 │ │                                                                                             │
- │▌Remote CI        · │ │ Coming soon                                                                                 │
+ │ Recent           2 │ ╭ Remote CI ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Runs             3 │ │ Run fastgate's checks in CI and on your other machines over ssh, under the                  │
+ │ Errors        ✗2 4 │ │ same rules as here.                                                                         │
+ │                    │ │                                                                                             │
+ │ Resources          │ │ Passes and builds are shared both ways: CI starts from what your worktrees                  │
+ │ Speed            5 │ │ already proved, and a worktree from what CI proved.                                         │
+ │ Disk             6 │ │                                                                                             │
+ │ Activity         7 │ │ Coming soon                                                                                 │
+ │▌Remote CI        · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Analytics          │ │                                                                                             │
  │ Analytics        · │ │                                                                                             │
- │ Improve          7 │ │                                                                                             │
+ │ Improve          8 │ │                                                                                             │
  │ Vulnerable    !2 · │ │                                                                                             │
  │ AI slop guard    · │ │                                                                                             │
  │ Code quality     · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Settings           │ │                                                                                             │
- │ In force         8 │ │                                                                                             │
- │ Global        !1 9 │ │                                                                                             │
+ │ In force         9 │ │                                                                                             │
+ │ Global        !1 · │ │                                                                                             │
  │ Project          · │ │                                                                                             │
  │ Project local    · │ │                                                                                             │
  │ Export           · │ │                                                                                             │
@@ -60,7 +61,6 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
                                                                                                       ? explain  q quit
@@ -69,21 +69,21 @@
  ╭───────╮  AI slop guard   Is agent-written code getting worse?   coming soon
  │ 1 ●3  │
  │ 2     │ ╭ AI slop guard ───────────────────────────────────────────────────╮
- │ 3 ✗2  │ │ Catch what agent-written code tends to get wrong: tests weakened │
- │ 4     │ │ until they pass, the same fix tried again and again, copied      │
- │ 5     │ │ code, and code that nothing uses.                                │
- │ 6     │ │                                                                  │
- │ ·     │ │ Each finding names the file and the change that caused it.       │
- │ ·     │ │                                                                  │
- │ 7     │ │ Coming soon                                                      │
- │ · !2  │ │                                                                  │
- │▌·     │ │                                                                  │
- │ ·     │ │                                                                  │
+ │ 3     │ │ Catch what agent-written code tends to get wrong: tests weakened │
+ │ 4 ✗2  │ │ until they pass, the same fix tried again and again, copied      │
+ │       │ │ code, and code that nothing uses.                                │
+ │ 5     │ │                                                                  │
+ │ 6     │ │ Each finding names the file and the change that caused it.       │
+ │ 7     │ │                                                                  │
+ │ ·     │ │ Coming soon                                                      │
  │ 8     │ │                                                                  │
- │ 9 !1  │ │                                                                  │
+ │ · !2  │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ · !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │       │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -93,25 +93,26 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  AI slop guard   Is agent-written code getting worse?                              coming soon
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ AI slop guard ──────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ Catch what agent-written code tends to get wrong: tests weakened until they                 │
- │                    │ │ pass, the same fix tried again and again, copied code, and code that nothing                │
- │ Resources          │ │ uses.                                                                                       │
- │ Speed            4 │ │                                                                                             │
- │ Disk             5 │ │ Each finding names the file and the change that caused it.                                  │
- │ Activity         6 │ │                                                                                             │
- │ Remote CI        · │ │ Coming soon                                                                                 │
+ │ Recent           2 │ ╭ AI slop guard ──────────────────────────────────────────────────────────────────────────────╮
+ │ Runs             3 │ │ Catch what agent-written code tends to get wrong: tests weakened until they                 │
+ │ Errors        ✗2 4 │ │ pass, the same fix tried again and again, copied code, and code that nothing                │
+ │                    │ │ uses.                                                                                       │
+ │ Resources          │ │                                                                                             │
+ │ Speed            5 │ │ Each finding names the file and the change that caused it.                                  │
+ │ Disk             6 │ │                                                                                             │
+ │ Activity         7 │ │ Coming soon                                                                                 │
+ │ Remote CI        · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Analytics          │ │                                                                                             │
  │ Analytics        · │ │                                                                                             │
- │ Improve          7 │ │                                                                                             │
+ │ Improve          8 │ │                                                                                             │
  │ Vulnerable    !2 · │ │                                                                                             │
  │▌AI slop guard    · │ │                                                                                             │
  │ Code quality     · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Settings           │ │                                                                                             │
- │ In force         8 │ │                                                                                             │
- │ Global        !1 9 │ │                                                                                             │
+ │ In force         9 │ │                                                                                             │
+ │ Global        !1 · │ │                                                                                             │
  │ Project          · │ │                                                                                             │
  │ Project local    · │ │                                                                                             │
  │ Export           · │ │                                                                                             │
@@ -126,7 +127,6 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
                                                                                                       ? explain  q quit
@@ -135,21 +135,21 @@
  ╭───────╮  Code quality   Is the code easy to read and well div…  coming soon
  │ 1 ●3  │
  │ 2     │ ╭ Code quality ────────────────────────────────────────────────────╮
- │ 3 ✗2  │ │ Where the code is hard to read or to change, whoever wrote it:   │
- │ 4     │ │ functions and files that grew too long or too complex, state     │
- │ 5     │ │ hidden in flags, and comments that do not help.                  │
- │ 6     │ │                                                                  │
- │ ·     │ │ Whether the modules, crates and packages are well divided, and   │
- │ ·     │ │ which of them use each other in a circle.                        │
- │ 7     │ │                                                                  │
- │ · !2  │ │ Each finding names its place and one way out.                    │
+ │ 3     │ │ Where the code is hard to read or to change, whoever wrote it:   │
+ │ 4 ✗2  │ │ functions and files that grew too long or too complex, state     │
+ │       │ │ hidden in flags, and comments that do not help.                  │
+ │ 5     │ │                                                                  │
+ │ 6     │ │ Whether the modules, crates and packages are well divided, and   │
+ │ 7     │ │ which of them use each other in a circle.                        │
  │ ·     │ │                                                                  │
- │▌·     │ │ Coming soon                                                      │
- │ 8     │ │                                                                  │
- │ 9 !1  │ │                                                                  │
- │ ·     │ │                                                                  │
+ │ 8     │ │ Each finding names its place and one way out.                    │
+ │ · !2  │ │                                                                  │
+ │ 9     │ │ Coming soon                                                      │
+ │ · !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │       │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -159,25 +159,26 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Code quality   Is the code easy to read and well divided?                         coming soon
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ Code quality ───────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ Where the code is hard to read or to change, whoever wrote it: functions and                │
- │                    │ │ files that grew too long or too complex, state hidden in flags, and comments                │
- │ Resources          │ │ that do not help.                                                                           │
- │ Speed            4 │ │                                                                                             │
- │ Disk             5 │ │ Whether the modules, crates and packages are well divided, and which of them                │
- │ Activity         6 │ │ use each other in a circle.                                                                 │
- │ Remote CI        · │ │                                                                                             │
- │                    │ │ Each finding names its place and one way out.                                               │
- │ Analytics          │ │                                                                                             │
- │ Analytics        · │ │ Coming soon                                                                                 │
- │ Improve          7 │ │                                                                                             │
+ │ Recent           2 │ ╭ Code quality ───────────────────────────────────────────────────────────────────────────────╮
+ │ Runs             3 │ │ Where the code is hard to read or to change, whoever wrote it: functions and                │
+ │ Errors        ✗2 4 │ │ files that grew too long or too complex, state hidden in flags, and comments                │
+ │                    │ │ that do not help.                                                                           │
+ │ Resources          │ │                                                                                             │
+ │ Speed            5 │ │ Whether the modules, crates and packages are well divided, and which of them                │
+ │ Disk             6 │ │ use each other in a circle.                                                                 │
+ │ Activity         7 │ │                                                                                             │
+ │ Remote CI        · │ │ Each finding names its place and one way out.                                               │
+ │                    │ │                                                                                             │
+ │ Analytics          │ │ Coming soon                                                                                 │
+ │ Analytics        · │ │                                                                                             │
+ │ Improve          8 │ │                                                                                             │
  │ Vulnerable    !2 · │ │                                                                                             │
  │ AI slop guard    · │ │                                                                                             │
  │▌Code quality     · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Settings           │ │                                                                                             │
- │ In force         8 │ │                                                                                             │
- │ Global        !1 9 │ │                                                                                             │
+ │ In force         9 │ │                                                                                             │
+ │ Global        !1 · │ │                                                                                             │
  │ Project          · │ │                                                                                             │
  │ Project local    · │ │                                                                                             │
  │ Export           · │ │                                                                                             │
@@ -192,7 +193,6 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
                                                                                                       ? explain  q quit

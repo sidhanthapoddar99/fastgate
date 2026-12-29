@@ -10,7 +10,6 @@ use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
 mod commands;
 mod highlight;
-mod picker;
 
 const CLICK: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
 
@@ -79,7 +78,7 @@ fn a_click_on_a_menu_entry_opens_its_page_with_the_menu_holding_the_keys() {
 #[test]
 fn a_click_on_a_row_selects_it_and_a_second_click_opens_it() {
     let mut s = Stage::new(story());
-    s.press("2 esc");
+    s.press("3 >harbor");
     let (cell, at) = row(&mut s, 2);
     s.mouse(CLICK, cell);
     assert!(matches!(s.app().mode, Mode::Page), "into the page");
@@ -91,11 +90,11 @@ fn a_click_on_a_row_selects_it_and_a_second_click_opens_it() {
 #[test]
 fn the_wheel_turns_pages_over_the_menu_and_moves_rows_over_the_page() {
     let mut s = Stage::new(story());
-    s.press("2 esc");
+    s.press("3 esc");
     let menu = entry(&mut s, "Runs");
     s.mouse(MouseEventKind::ScrollDown, menu);
     assert_eq!(s.app().page, Page::Errors, "over the menu, the next page");
-    s.press("2 esc");
+    s.press("3 esc");
     let (cell, _) = row(&mut s, 0);
     let before = s.app().position();
     s.mouse(MouseEventKind::ScrollDown, cell);
@@ -107,39 +106,11 @@ fn the_wheel_turns_pages_over_the_menu_and_moves_rows_over_the_page() {
 #[test]
 fn a_field_that_takes_text_keeps_the_mouse_out() {
     let mut s = Stage::new(story());
-    s.press("2 /");
+    s.press("3 >harbor /");
     let errors = entry(&mut s, "Errors");
     s.mouse(CLICK, errors);
     assert_eq!(s.app().page, Page::Runs);
     assert!(matches!(s.app().mode, Mode::Finding));
-}
-
-#[test]
-fn the_switch_under_the_machine_shows_only_this_project_and_all_again() {
-    let mut s = Stage::new(story());
-    let switch = entry(&mut s, "this project");
-    let here = s.app().cx().and_then(|cx| cx.facts.here.clone());
-    assert!(here.is_some(), "the story is opened in a project");
-    s.mouse(CLICK, switch);
-    assert_eq!(s.app().scope.project, here);
-    assert!(s.screen(120, 40).contains("● this project"));
-    s.mouse(CLICK, switch);
-    assert_eq!(s.app().scope.project, None);
-}
-
-#[test]
-fn outside_a_project_the_switch_only_says_why() {
-    let mut doc = story();
-    doc.folder = "/tmp/no-project-here".into();
-    doc.config = fastgate_status::Part::Unknown {
-        why: "no .fastgate/fastgate.yaml".into(),
-    };
-    let mut s = Stage::new(doc);
-    let switch = entry(&mut s, "this project");
-    s.mouse(CLICK, switch);
-    assert_eq!(s.app().scope.project, None);
-    let said = format!("{:?}", s.app().notice);
-    assert!(said.contains("Open fastgate tui in a project"), "{said}");
 }
 
 /// The cell of the chip on the line `row` of the screen whose words are `text`.
@@ -156,12 +127,12 @@ fn a_click_on_a_days_chip_sets_the_days_on_every_page() {
     use crate::model::look::Days;
     use crate::model::totals::Range;
     let mut s = Stage::new(story());
-    s.press("4");
+    s.press("5 >harbor");
     let filter = Frame::of((120, 40)).filter.y;
     let month = chip(&mut s, filter, "30 days");
     s.mouse(CLICK, month);
     assert_eq!(s.app().scope.range, Range::Month);
-    s.press("6");
+    s.press("7 >*");
     assert_eq!(
         s.app().scope.look.days,
         Days::Month,
@@ -181,7 +152,7 @@ fn a_click_on_a_days_chip_sets_the_days_on_every_page() {
 fn activity_tabs_turn_by_click_and_by_tab() {
     use crate::model::look::Tab;
     let mut s = Stage::new(story());
-    s.press("6");
+    s.press("7 >*");
     let title = Frame::of((120, 40)).title.y;
     let machine = chip(&mut s, title, "Machine");
     s.mouse(CLICK, machine);
@@ -192,53 +163,19 @@ fn activity_tabs_turn_by_click_and_by_tab() {
     assert_eq!(s.app().scope.look.tab, Tab::Runs);
 }
 
-#[test]
-fn a_click_on_the_project_chip_opens_the_list_of_projects() {
-    let mut s = Stage::new(story());
-    s.press("2");
-    let filter = Frame::of((120, 40)).filter.y;
-    let project = chip(&mut s, filter, "all projects");
-    s.mouse(CLICK, project);
-    assert!(matches!(s.app().mode, Mode::Picking(_)));
-}
-
-#[test]
-fn a_click_on_the_project_chip_opens_the_list_after_the_menu_opened_the_page() {
-    for page in ["Runs", "Errors"] {
-        let mut s = Stage::new(story());
-        let entry = entry(&mut s, page);
-        s.mouse(CLICK, entry);
-        assert!(
-            matches!(s.app().mode, Mode::Menu),
-            "the menu holds the keys"
-        );
-        let filter = Frame::of((120, 40)).filter.y;
-        let projects = chip(&mut s, filter, "all projects");
-        s.mouse(CLICK, projects);
-        assert!(
-            matches!(s.app().mode, Mode::Picking(_)),
-            "{page}: the list of projects opens"
-        );
-    }
-}
-
-/// The pages with the filter line, by the words of their menu entry.
-const FILTERED: [(&str, Page); 8] = [
-    ("Now", Page::Now),
-    ("Runs", Page::Runs),
+/// The pages whose days a person chooses, by the words of their menu entry.
+const FILTERED: [(&str, Page); 4] = [
     ("Errors", Page::Errors),
     ("Speed", Page::Speed),
     ("Disk", Page::Disk),
     ("Activity", Page::Activity),
-    ("Improve", Page::Improve),
-    ("Vulnerable", Page::Vulnerabilities),
 ];
 
-/// A new view on `page`, with the menu holding the keys: reached by a click on its entry, after
+/// A new view of the only project on `page`, so its days are there at once, with the menu holding the keys: reached by a click on its entry, after
 /// a click on another one, because a click on the open page's entry gives the page the keys; or
 /// by the menu's arrow keys from Runs, after Esc gives the menu the keys.
 fn in_menu(page: (&str, Page), click: bool) -> Stage {
-    let mut s = Stage::new(story());
+    let mut s = Stage::new(crate::tests::levels::alone());
     if click {
         let other = if page.1 == Page::Runs {
             "Errors"
@@ -250,7 +187,7 @@ fn in_menu(page: (&str, Page), click: bool) -> Stage {
             s.mouse(CLICK, at);
         }
     } else {
-        s.press("2 esc");
+        s.press("3 esc");
         assert!(
             matches!(s.app().mode, Mode::Menu),
             "Esc gives the menu the keys"
@@ -279,34 +216,10 @@ fn the_first_click_on_a_chip_works_on_every_page_whatever_opened_it() {
         for click in [true, false] {
             let how = if click { "a click" } else { "the arrows" };
             let mut s = in_menu(page, click);
-            let projects = chip(&mut s, filter, "all projects");
-            s.mouse(CLICK, projects);
-            assert!(
-                matches!(s.app().mode, Mode::Picking(_)),
-                "{} by {how}: the list of projects opens",
-                page.0
-            );
-            if !page.1.has_range() {
-                continue;
-            }
-            let mut s = in_menu(page, click);
             let month = chip(&mut s, filter, "30 days");
             s.mouse(CLICK, month);
             let set = s.app().scope.range == Range::Month || s.app().scope.look.days == Days::Month;
             assert!(set, "{} by {how}: the days are set", page.0);
-        }
-    }
-}
-
-#[test]
-fn the_switch_under_the_machine_takes_the_first_click_on_every_page() {
-    for page in FILTERED {
-        for click in [true, false] {
-            let mut s = in_menu(page, click);
-            let here = s.app().cx().and_then(|cx| cx.facts.here.clone());
-            let switch = entry(&mut s, "this project");
-            s.mouse(CLICK, switch);
-            assert_eq!(s.app().scope.project, here, "{}, click {click}", page.0);
         }
     }
 }

@@ -68,8 +68,7 @@ pub(crate) fn read(
             today: None,
         });
     };
-    let mut runs: Vec<CommandRun> = read.commands.iter().map(run).collect();
-    mark_gone(&mut runs);
+    let runs = as_listed(&read.commands);
     Ok(Read {
         commands: Some(Shared::from(Commands {
             runs,
@@ -87,6 +86,13 @@ pub(crate) fn read(
         disk_last: read.disk_last,
         today: Some(read.today),
     })
+}
+
+/// These commands as a list shows them.
+pub(crate) fn as_listed(commands: &[kept::Command]) -> Vec<CommandRun> {
+    let mut runs: Vec<CommandRun> = commands.iter().map(run).collect();
+    mark_gone(&mut runs);
+    runs
 }
 
 /// Says of each run whether its worktree is still there, asking the disk once for each folder.

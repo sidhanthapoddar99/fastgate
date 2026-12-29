@@ -28,7 +28,7 @@ pub(super) struct Sums {
 }
 
 pub(super) fn sums(cx: &Cx<'_>, c: &Commands) -> Sums {
-    let (project, range) = (cx.scope.project.as_deref(), cx.scope.range);
+    let (project, range) = (cx.scope.project(), cx.range());
     let now = wholes(c, project, range.window());
     let before = wholes(c, project, range.before());
     let (parts, parts_unknown) = parts(c, project, range.window());
@@ -85,7 +85,7 @@ fn usual(cx: &Cx<'_>, _: &[Row], sums: &Sums, room: usize) -> Told {
         (None, _, false) => "too few counted".into(),
     };
     let texts = [
-        format!("{before} {}", cx.scope.range.before_name()),
+        format!("{before} {}", cx.range().before_name()),
         format!("{before} before"),
         before,
     ];
@@ -107,7 +107,7 @@ fn slower(cx: &Cx<'_>, rows: &[Row], _: &Sums, room: usize) -> Told {
         // The largest rise first, because not all names can fit.
         slower.sort_by_key(|(by, _)| std::cmp::Reverse(*by));
         let value = format!("▲ {}", count(slower.len() as u64, "check", "checks"));
-        let one_project = cx.scope.project.is_some();
+        let one_project = cx.scope.project().is_some();
         let names = slower.iter().map(|(_, row)| name(row, one_project));
         let mut texts = some(&names.collect::<Vec<_>>());
         // Names too long for the tile give way to their targets, and then to the list's marks.

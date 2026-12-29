@@ -2,22 +2,22 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor gate in slot-3, Fri 16:48, by A…  ✗ failed in 3m 26s
  │ 1 ●3  │
- │▌2     │ ╭ Failures ─────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
- │ 3 ✗2  │ │ ✗ 3 of 1,395 tests failed, first at                              │
- │ 4     │ │   crates/api/tests/projects.rs:161                               │
- │ 5     │ │   assertion: rename returns 200                                  │
- │ 6     │ │   in projects::rename_returns_200                                │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
- │ 7     │ │   3 checks    0s              3m 26s      Took  Result           │
- │ · !2  │ │   whole run   ··░▓▓▓▓▓▓▓▓▓▓▓▓██████▒    3m 26s  ✗ failed         │
- │ ·     │ │ ▌ api            ▓▓▓▓▓▓▓▓▓▓▓▓███████    2m 56s  ✗ 3 of 1,212     │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Log of api ────────────────────── lines 4,096 to 4,100 of 4,188 ─╮
- │ 9 !1  │ │                                                                  │
+ │ 2     │ ╭ Failures ─────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
+ │▌3     │ │ ✗ 3 of 1,395 tests failed, first at                              │
+ │ 4 ✗2  │ │   crates/api/tests/projects.rs:161                               │
+ │       │ │   assertion: rename returns 200                                  │
+ │ 5     │ │   in projects::rename_returns_200                                │
+ │ 6     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 7     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
+ │ ·     │ │   3 checks    0s              3m 26s      Took  Result           │
+ │ 8     │ │   whole run   ··░▓▓▓▓▓▓▓▓▓▓▓▓██████▒    3m 26s  ✗ failed         │
+ │ · !2  │ │ ▌ api            ▓▓▓▓▓▓▓▓▓▓▓▓███████    2m 56s  ✗ 3 of 1,212     │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !1  │ ╭ Log of api ────────────────────── lines 4,096 to 4,100 of 4,188 ─╮
+ │ ·     │ │                                                                  │
  │ ·     │ │    ---- projects::rename_returns_200 ----                        │
  │ ·     │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/ │
- │ ·     │ │    tests/projects.rs:161:9:                                      │
+ │       │ │    tests/projects.rs:161:9:                                      │
  │ ?     │ │  ✗ assertion `left == right` failed: rename returns 200          │
  │ ·     │ │      left: 404                                                   │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -27,40 +27,40 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2    ✗ failed in 3m 26s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ──╮ ╭ Tests ────────────────╮ ╭ Written ─────╮ ╭ Most memory ─╮ ╭ Busy threads ──╮
- │ Errors        ✗2 3 │ │ 3m 26s       │ │ 1,388 passed          │ │ 11.4 GB      │ │ 13.1 GiB     │ │ 12.2 of 32     │
- │                    │ │ usual 2m 44s │ │ ✗ 3 failed, 4 skipped │ │ usual 8.9 GB │ │ by api       │ │ on average     │
- │ Resources          │ ╰──────────────╯ ╰───────────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────────╯
- │ Speed            4 │ ╭ Failures ────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                        │
- │ Activity         6 │ │   assertion: rename returns 200   in projects::rename_returns_200                           │
- │ Remote CI        · │ │ ! 2 files changed while it ran, so this result is for older code.                           │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics          │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
- │ Analytics        · │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                       │
- │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Vulnerable    !2 · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
- │ AI slop guard    · │ │   3 checks    0s            1m 00s         2m 00s        3m 26s      Took  Result           │
- │ Code quality     · │ │   whole run   ····░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████▒    3m 26s  ✗ failed         │
- │                    │ │ ▌ api               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
- │ Settings           │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
- │ In force         8 │ │   Checks     Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written     │
- │ Global        !1 9 │ │ ▌ api                 9.4       —   1m 52s  1m 04s          —  2m 56s  7.8 GiB   9.6 GB     │
- │ Project          · │ │   web                 9.0       —      21s     31s          —     52s  3.6 GiB   1.7 GB     │
- │ Project local    · │ │   1 more below                                                                              │
- │ Export           · │ │   whole run          12.2     18s   1m 52s  1m 04s        12s  3m 26s  8.9 GiB  11.4 GB     │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Help             ? │ ╭ Log of api ───────────────────────────────────────────────── lines 4,096 to 4,105 of 4,188 ─╮
- │ Integrations     · │ │                                                                                             │
- │                    │ │    ---- projects::rename_returns_200 ----                                                   │
+ │ Recent           2 │ ╭ Whole time ──╮ ╭ Tests ────────────────╮ ╭ Written ─────╮ ╭ Most memory ─╮ ╭ Busy threads ──╮
+ │▌Runs             3 │ │ 3m 26s       │ │ 1,388 passed          │ │ 11.4 GB      │ │ 13.1 GiB     │ │ 12.2 of 32     │
+ │ Errors        ✗2 4 │ │ usual 2m 44s │ │ ✗ 3 failed, 4 skipped │ │ usual 8.9 GB │ │ by api       │ │ on average     │
+ │                    │ ╰──────────────╯ ╰───────────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────────╯
+ │ Resources          │ ╭ Failures ────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                        │
+ │ Disk             6 │ │   assertion: rename returns 200   in projects::rename_returns_200                           │
+ │ Activity         7 │ │ ! 2 files changed while it ran, so this result is for older code.                           │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
+ │ Analytics          │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                       │
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          8 │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ │   3 checks    0s            1m 00s         2m 00s        3m 26s      Took  Result           │
+ │ AI slop guard    · │ │   whole run   ····░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████▒    3m 26s  ✗ failed         │
+ │ Code quality     · │ │ ▌ api               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
+ │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Settings           │ │   Checks     Busy threads  · Wait  ▓ Build  █ Test  ░▒ Other   Total   Memory  Written      │
+ │ In force         9 │ │ ▌ api                 9.4       —   1m 52s  1m 04s         —  2m 56s  7.8 GiB   9.6 GB      │
+ │ Global        !1 · │ │   web                 9.0       —      21s     31s         —     52s  3.6 GiB   1.7 GB      │
+ │ Project          · │ │   1 more below                                                                              │
+ │ Project local    · │ │   whole run          12.2     18s   1m 52s  1m 04s       12s  3m 26s  8.9 GiB  11.4 GB      │
+ │ Export           · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Log of api ───────────────────────────────────────────────── lines 4,096 to 4,105 of 4,188 ─╮
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ │    ---- projects::rename_returns_200 ----                                                   │
  │                    │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:    │
- │ Machine            │ │  ✗ assertion `left == right` failed: rename returns 200                                     │
- │ Processor      72% │ │      left: 404                                                                              │
- │ Memory         65% │ │     right: 200                                                                              │
- │ Writes    212 MB/s │ │  ✗ test projects::rename_keeps_id ... FAILED                                                │
- │                    │ │    test billing::case_4102 ... ok                                                           │
- │ fastgate slot-3    │ │    test billing::case_4103 ... ok                                                           │
- │ ○ this project     │ │    test billing::case_4104 ... ok                                                           │
+ │                    │ │  ✗ assertion `left == right` failed: rename returns 200                                     │
+ │ Machine            │ │      left: 404                                                                              │
+ │ Processor      72% │ │     right: 200                                                                              │
+ │ Memory         65% │ │  ✗ test projects::rename_keeps_id ... FAILED                                                │
+ │ Writes    212 MB/s │ │    test billing::case_4102 ... ok                                                           │
+ │                    │ │    test billing::case_4103 ... ok                                                           │
+ │ fastgate slot-3    │ │    test billing::case_4104 ... ok                                                           │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ log  Tab check  v graph  f failure  / search  Enter log only  c copy  i copy ID  Esc back         ? explain  q quit
@@ -68,48 +68,48 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2                                            ✗ failed in 3m 26s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────────╮ ╭ Tests ───────────────────────╮ ╭ Written ────────────╮ ╭ Most memory ─────────────╮ ╭ Busy threads ─────────╮
- │ Errors        ✗2 3 │ │ 3m 26s              │ │ 1,388 passed                 │ │ 11.4 GB             │ │ 13.1 of 24.0 GiB         │ │ 12.2 of 32            │
- │                    │ │ usual 2m 44s        │ │ ✗ 3 failed, 4 skipped        │ │ usual 8.9 GB        │ │ by one check: api        │ │ on average            │
- │ Resources          │ ╰─────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰──────────────────────────╯ ╰───────────────────────╯
- │ Speed            4 │ ╭ Failures ────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                                                                │
- │ Activity         6 │ │   assertion: rename returns 200   in projects::rename_returns_200                                                                   │
- │ Remote CI        · │ │ ! 2 files changed while it ran, so this result is for older code.                                                                   │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics          │ ╭ Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c ─╮
- │ Analytics        · │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                                                               │
- │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Vulnerable    !2 · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ AI slop guard    · │ │   3 checks    0s                       1m 00s                    2m 00s              usual ▾   3m 26s      Took  Result             │
- │ Code quality     · │ │   whole run   ········░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████▒▒    3m 26s  ✗ failed           │
- │                    │ │ ▌ api                    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████      2m 56s  ✗ 3 of 1,212       │
- │ Settings           │ │   web                    ▓▓▓▓▓▓▓▓▓█████████████                                                             52s  ✓ 183 passed       │
- │ In force         8 │ │   lint                   ████                                                                                9s  ✓ passed           │
- │ Global        !1 9 │ │   reused      vector, db-migrations, types                                                                    —  ✓ saved 2m 33s+    │
- │ Project          · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
- │ Project local    · │ │   Checks     Threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written  Note                                            │
- │ Export           · │ │ ▌ api            9.4       —   1m 52s  1m 04s          —  2m 56s  7.8 GiB   9.6 GB                                                  │
- │                    │ │   web            9.0       —      21s     31s          —     52s  3.6 GiB   1.7 GB                                                  │
- │ Help             ? │ │   lint           3.1       —        —      9s          —      9s  0.5 GiB   100 MB                                                  │
- │ Integrations     · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
- │                    │ │   whole run     12.2     18s   1m 52s  1m 04s        12s  3m 26s  8.9 GiB  11.4 GB  waited for memory, got ready 8s, finished up 4s │
+ │ Recent           2 │ ╭ Whole time ─────────╮ ╭ Tests ───────────────────────╮ ╭ Written ────────────╮ ╭ Most memory ─────────────╮ ╭ Busy threads ─────────╮
+ │▌Runs             3 │ │ 3m 26s              │ │ 1,388 passed                 │ │ 11.4 GB             │ │ 13.1 of 24.0 GiB         │ │ 12.2 of 32            │
+ │ Errors        ✗2 4 │ │ usual 2m 44s        │ │ ✗ 3 failed, 4 skipped        │ │ usual 8.9 GB        │ │ by one check: api        │ │ on average            │
+ │                    │ ╰─────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰──────────────────────────╯ ╰───────────────────────╯
+ │ Resources          │ ╭ Failures ────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                                                                │
+ │ Disk             6 │ │   assertion: rename returns 200   in projects::rename_returns_200                                                                   │
+ │ Activity         7 │ │ ! 2 files changed while it ran, so this result is for older code.                                                                   │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c ─╮
+ │ Analytics          │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                                                               │
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          8 │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ │   3 checks    0s                       1m 00s                    2m 00s              usual ▾   3m 26s      Took  Result             │
+ │ AI slop guard    · │ │   whole run   ········░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████▒▒    3m 26s  ✗ failed           │
+ │ Code quality     · │ │ ▌ api                    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████      2m 56s  ✗ 3 of 1,212       │
+ │                    │ │   web                    ▓▓▓▓▓▓▓▓▓█████████████                                                             52s  ✓ 183 passed       │
+ │ Settings           │ │   lint                   ████                                                                                9s  ✓ passed           │
+ │ In force         9 │ │   reused      vector, db-migrations, types                                                                    —  ✓ saved 2m 33s+    │
+ │ Global        !1 · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Project          · │ │   Checks     Threads  · Wait  ▓ Build  █ Test  ░▒ Other   Total   Memory  Written  Note                                             │
+ │ Project local    · │ │ ▌ api            9.4       —   1m 52s  1m 04s         —  2m 56s  7.8 GiB   9.6 GB                                                   │
+ │ Export           · │ │   web            9.0       —      21s     31s         —     52s  3.6 GiB   1.7 GB                                                   │
+ │                    │ │   lint           3.1       —        —      9s         —      9s  0.5 GiB   100 MB                                                   │
+ │ Help             ? │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Integrations     · │ │   whole run     12.2     18s   1m 52s  1m 04s       12s  3m 26s  8.9 GiB  11.4 GB  waited for memory, got ready 8s, finished up 4s  │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Log of api ───────────────────────────────────────────────────────────────────────────────────────── lines 4,096 to 4,109 of 4,188 ─╮
  │                    │ │ 4,096                                                                                                                               │
- │ Machine            │ │ 4,097    ---- projects::rename_returns_200 ----                                                                                     │
- │ Processor      72% │ │ 4,098  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:                                      │
- │ ━━━━━━━━━━╸━━╸──── │ │ 4,099  ✗ assertion `left == right` failed: rename returns 200                                                                       │
- │ 18.8/23.1/32       │ │ 4,100      left: 404                                                                                                                │
- │                    │ │ 4,101     right: 200                                                                                                                │
- │ Memory         65% │ │ 4,102  ✗ test projects::rename_keeps_id ... FAILED                                                                                  │
- │ ━━━━━━━━━━━╸────── │ │ 4,103    test billing::case_4102 ... ok                                                                                             │
- │ 18.6/41.3/64.0 GiB │ │ 4,104    test billing::case_4103 ... ok                                                                                             │
- │                    │ │ 4,105    test billing::case_4104 ... ok                                                                                             │
- │ Writes    212 MB/s │ │ 4,106    test billing::case_4105 ... ok                                                                                             │
- │                    │ │ 4,107    test billing::case_4106 ... ok                                                                                             │
- │ fastgate slot-3    │ │ 4,108    test billing::case_4107 ... ok                                                                                             │
- │ ○ this project     │ │ 4,109    test billing::case_4108 ... ok                                                                                             │
+ │                    │ │ 4,097    ---- projects::rename_returns_200 ----                                                                                     │
+ │ Machine            │ │ 4,098  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:                                      │
+ │ Processor      72% │ │ 4,099  ✗ assertion `left == right` failed: rename returns 200                                                                       │
+ │ ━━━━━━━━━━╸━━╸──── │ │ 4,100      left: 404                                                                                                                │
+ │ 18.8/23.1/32       │ │ 4,101     right: 200                                                                                                                │
+ │                    │ │ 4,102  ✗ test projects::rename_keeps_id ... FAILED                                                                                  │
+ │ Memory         65% │ │ 4,103    test billing::case_4102 ... ok                                                                                             │
+ │ ━━━━━━━━━━━╸────── │ │ 4,104    test billing::case_4103 ... ok                                                                                             │
+ │ 18.6/41.3/64.0 GiB │ │ 4,105    test billing::case_4104 ... ok                                                                                             │
+ │                    │ │ 4,106    test billing::case_4105 ... ok                                                                                             │
+ │ Writes    212 MB/s │ │ 4,107    test billing::case_4106 ... ok                                                                                             │
+ │                    │ │ 4,108    test billing::case_4107 ... ok                                                                                             │
+ │ fastgate slot-3    │ │ 4,109    test billing::case_4108 ... ok                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ log  Tab check  v graph  f failure  / search  Enter log only  c copy  i copy ID  Esc back                                                 ? explain  q quit
@@ -117,22 +117,22 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › fastgate gate in slot-4, 14:19, by Cla…  ✓ passed in 3m 12s
  │ 1 ●3  │
- │▌2     │ ╭ Whole time ───╮ ╭ Tests ────────╮ ╭ Written ──╮ ╭ Most memory ───╮
- │ 3 ✗2  │ │ 3m 12s        │ │ 2,310 passed  │ │ 5.2 GB    │ │ 9.3 GiB        │
- │ 4     │ │ no usual yet  │ │ 6 skipped     │ │ to disk   │ │ by fastgate    │
- │ 5     │ ╰───────────────╯ ╰───────────────╯ ╰───────────╯ ╰────────────────╯
- │ 6     │ ╭ Run it again ──────────────────── Run ID 6af440fd49bf  ⧉ i  ⧉ c ─╮
- │ ·     │ │ fastgate gate                                                    │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 7     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
- │ · !2  │ │   3 checks    0s              3m 12s      Took  Result           │
- │ ·     │ │   whole run   ····░▓▓▓▓▓▓▓▓▓▓▓█████▒    3m 12s  ✓ passed         │
- │ ·     │ │ ▌ fastgate         ▓▓▓▓▓▓▓▓▓███████     2m 21s  ✓ 2,310 passed   │
- │ 8     │ │   typecheck        ███████████          1m 36s  ✓ passed         │
- │ 9 !1  │ │   lint             ██                      18s  ✓ passed         │
+ │ 2     │ ╭ Whole time ───╮ ╭ Tests ────────╮ ╭ Written ──╮ ╭ Most memory ───╮
+ │▌3     │ │ 3m 12s        │ │ 2,310 passed  │ │ 5.2 GB    │ │ 9.3 GiB        │
+ │ 4 ✗2  │ │ no usual yet  │ │ 6 skipped     │ │ to disk   │ │ by fastgate    │
+ │       │ ╰───────────────╯ ╰───────────────╯ ╰───────────╯ ╰────────────────╯
+ │ 5     │ ╭ Run it again ──────────────────── Run ID 6af440fd49bf  ⧉ i  ⧉ c ─╮
+ │ 6     │ │ fastgate gate                                                    │
+ │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
+ │ 8     │ │   3 checks    0s              3m 12s      Took  Result           │
+ │ · !2  │ │   whole run   ····░▓▓▓▓▓▓▓▓▓▓▓█████▒    3m 12s  ✓ passed         │
+ │ 9     │ │ ▌ fastgate         ▓▓▓▓▓▓▓▓▓███████     2m 21s  ✓ 2,310 passed   │
+ │ · !1  │ │   typecheck        ███████████          1m 36s  ✓ passed         │
+ │ ·     │ │   lint             ██                      18s  ✓ passed         │
  │ ·     │ │   reused      cli, docs, tui, statu…         —  ✓ saved 2m 19s   │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Log of fastgate ─────────────────────────────────────────────────╮
+ │       │ ╭ Log of fastgate ─────────────────────────────────────────────────╮
  │ ?     │ │   This log is no longer on disk.                                 │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -142,22 +142,22 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › lumen gate in main, 13:48, by you           ! not run in 6s
  │ 1 ●3  │
- │▌2     │ ╭ Whole time ──╮ ╭ Tests ──────╮ ╭ Written ─────╮ ╭ Most memory ───╮
- │ 3 ✗2  │ │ 6s           │ │ —           │ │ —            │ │ —              │
- │ 4     │ │ no usual yet │ │ no test ran │ │ no check ran │ │ no check ran   │
- │ 5     │ ╰──────────────╯ ╰─────────────╯ ╰──────────────╯ ╰────────────────╯
- │ 6     │ ╭ Failures ─────────── Run ID a14bc9fd25d0  ⧉ i  fastgate 0.1.230 ─╮
- │ ·     │ │ ! gate could not run                                             │
- │ ·     │ │   uv was not found on PATH                                       │
- │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
- │ ·     │ │   1 check     0s                  6s      Took  Result           │
- │ ·     │ │   whole run   ░░░░░░░░░░░░░░░░░░░░░░        6s  ! not run        │
- │ 8     │ │ ▌ gate                                       —  ! not run        │
- │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 2     │ ╭ Whole time ──╮ ╭ Tests ──────╮ ╭ Written ─────╮ ╭ Most memory ───╮
+ │▌3     │ │ 6s           │ │ —           │ │ —            │ │ —              │
+ │ 4 ✗2  │ │ no usual yet │ │ no test ran │ │ no check ran │ │ no check ran   │
+ │       │ ╰──────────────╯ ╰─────────────╯ ╰──────────────╯ ╰────────────────╯
+ │ 5     │ ╭ Failures ─────────── Run ID a14bc9fd25d0  ⧉ i  fastgate 0.1.230 ─╮
+ │ 6     │ │ ! gate could not run                                             │
+ │ 7     │ │   uv was not found on PATH                                       │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
+ │ · !2  │ │   1 check     0s                  6s      Took  Result           │
+ │ 9     │ │   whole run   ░░░░░░░░░░░░░░░░░░░░░░        6s  ! not run        │
+ │ · !1  │ │ ▌ gate                                       —  ! not run        │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Log of gate ─────────────────────────────────────────────────────╮
  │ ·     │ │   This log is no longer on disk.                                 │
- │ ·     │ │                                                                  │
+ │       │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -167,22 +167,22 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor gate in slot-3, 13:31, by Antigrav…  ✓ passed in 14s
  │ 1 ●3  │
- │▌2     │ ╭ Whole time ──╮ ╭ Tests ───────╮ ╭ Written ─────╮ ╭ Most memory ──╮
- │ 3 ✗2  │ │ 14s          │ │ —            │ │ —            │ │ —             │
- │ 4     │ │ no usual yet │ │ every check… │ │ no check ran │ │ no check ran  │
- │ 5     │ ╰──────────────╯ ╰──────────────╯ ╰──────────────╯ ╰───────────────╯
- │ 6     │ ╭ Run it again ──────────────────── Run ID c30ddcf43674  ⧉ i  ⧉ c ─╮
- │ ·     │ │ fastgate gate                                                    │
+ │ 2     │ ╭ Whole time ──╮ ╭ Tests ───────╮ ╭ Written ─────╮ ╭ Most memory ──╮
+ │▌3     │ │ 14s          │ │ —            │ │ —            │ │ —             │
+ │ 4 ✗2  │ │ no usual yet │ │ every check… │ │ no check ran │ │ no check ran  │
+ │       │ ╰──────────────╯ ╰──────────────╯ ╰──────────────╯ ╰───────────────╯
+ │ 5     │ ╭ Run it again ──────────────────── Run ID c30ddcf43674  ⧉ i  ⧉ c ─╮
+ │ 6     │ │ fastgate gate                                                    │
+ │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
+ │ 8     │ │               0s                 14s      Took  Result           │
+ │ · !2  │ │   whole run   ░░░░░░░░░░░░░░░░░▒▒▒▒▒       14s  ✓ passed         │
+ │ 9     │ │   ░ got ready 11s   ▒ finished up 3s                             │
+ │ · !1  │ │   reused      web, vector, db-migra…         —  ✓ saved 6m 00s+  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 7     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
- │ · !2  │ │               0s                 14s      Took  Result           │
- │ ·     │ │   whole run   ░░░░░░░░░░░░░░░░░▒▒▒▒▒       14s  ✓ passed         │
- │ ·     │ │   ░ got ready 11s   ▒ finished up 3s                             │
- │ 8     │ │   reused      web, vector, db-migra…         —  ✓ saved 6m 00s+  │
- │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ No log ──────────────────────────────────────────────────────────╮
  │ ·     │ │   Every check was reused, so there is no new log.                │
- │ ·     │ │                                                                  │
+ │       │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -192,40 +192,40 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2    ✗ failed in 3m 26s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Log of api · harbor gate in slot-3, Fri 16:48, by Antigravity ──────────────────────────────╮
- │ Errors        ✗2 3 │ │                                                                                             │
- │                    │ │    ---- projects::rename_returns_200 ----                                                   │
- │ Resources          │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:    │
- │ Speed            4 │ │  ✗ assertion `left == right` failed: rename returns 200                                     │
- │ Disk             5 │ │      left: 404                                                                              │
- │ Activity         6 │ │     right: 200                                                                              │
- │ Remote CI        · │ │  ✗ test projects::rename_keeps_id ... FAILED                                                │
- │                    │ │    test billing::case_4102 ... ok                                                           │
- │ Analytics          │ │    test billing::case_4103 ... ok                                                           │
- │ Analytics        · │ │    test billing::case_4104 ... ok                                                           │
- │ Improve          7 │ │    test billing::case_4105 ... ok                                                           │
- │ Vulnerable    !2 · │ │    test billing::case_4106 ... ok                                                           │
- │ AI slop guard    · │ │    test billing::case_4107 ... ok                                                           │
- │ Code quality     · │ │    test billing::case_4108 ... ok                                                           │
- │                    │ │    test billing::case_4109 ... ok                                                           │
- │ Settings           │ │    test billing::case_4110 ... ok                                                           │
- │ In force         8 │ │    test billing::case_4111 ... ok                                                           │
- │ Global        !1 9 │ │    test billing::case_4112 ... ok                                                           │
- │ Project          · │ │    test billing::case_4113 ... ok                                                           │
- │ Project local    · │ │    test billing::case_4114 ... ok                                                           │
- │ Export           · │ │    test billing::case_4115 ... ok                                                           │
- │                    │ │    test billing::case_4116 ... ok                                                           │
- │ Help             ? │ │    test billing::case_4117 ... ok                                                           │
- │ Integrations     · │ │    test billing::case_4118 ... ok                                                           │
- │                    │ │    test billing::case_4119 ... ok                                                           │
+ │ Recent           2 │ ╭ Log of api · harbor gate in slot-3, Fri 16:48, by Antigravity ──────────────────────────────╮
+ │▌Runs             3 │ │                                                                                             │
+ │ Errors        ✗2 4 │ │    ---- projects::rename_returns_200 ----                                                   │
+ │                    │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:    │
+ │ Resources          │ │  ✗ assertion `left == right` failed: rename returns 200                                     │
+ │ Speed            5 │ │      left: 404                                                                              │
+ │ Disk             6 │ │     right: 200                                                                              │
+ │ Activity         7 │ │  ✗ test projects::rename_keeps_id ... FAILED                                                │
+ │ Remote CI        · │ │    test billing::case_4102 ... ok                                                           │
+ │                    │ │    test billing::case_4103 ... ok                                                           │
+ │ Analytics          │ │    test billing::case_4104 ... ok                                                           │
+ │ Analytics        · │ │    test billing::case_4105 ... ok                                                           │
+ │ Improve          8 │ │    test billing::case_4106 ... ok                                                           │
+ │ Vulnerable    !2 · │ │    test billing::case_4107 ... ok                                                           │
+ │ AI slop guard    · │ │    test billing::case_4108 ... ok                                                           │
+ │ Code quality     · │ │    test billing::case_4109 ... ok                                                           │
+ │                    │ │    test billing::case_4110 ... ok                                                           │
+ │ Settings           │ │    test billing::case_4111 ... ok                                                           │
+ │ In force         9 │ │    test billing::case_4112 ... ok                                                           │
+ │ Global        !1 · │ │    test billing::case_4113 ... ok                                                           │
+ │ Project          · │ │    test billing::case_4114 ... ok                                                           │
+ │ Project local    · │ │    test billing::case_4115 ... ok                                                           │
+ │ Export           · │ │    test billing::case_4116 ... ok                                                           │
+ │                    │ │    test billing::case_4117 ... ok                                                           │
+ │ Help             ? │ │    test billing::case_4118 ... ok                                                           │
+ │ Integrations     · │ │    test billing::case_4119 ... ok                                                           │
  │                    │ │    test billing::case_4120 ... ok                                                           │
- │ Machine            │ │    test billing::case_4121 ... ok                                                           │
- │ Processor      72% │ │    test billing::case_4122 ... ok                                                           │
- │ Memory         65% │ │    test billing::case_4123 ... ok                                                           │
- │ Writes    212 MB/s │ │    test billing::case_4124 ... ok                                                           │
- │                    │ │    test billing::case_4125 ... ok                                                           │
- │ fastgate slot-3    │ │    test billing::case_4126 ... ok                                                           │
- │ ○ this project     │ │    test billing::case_4127 ... ok                                                           │
+ │                    │ │    test billing::case_4121 ... ok                                                           │
+ │ Machine            │ │    test billing::case_4122 ... ok                                                           │
+ │ Processor      72% │ │    test billing::case_4123 ... ok                                                           │
+ │ Memory         65% │ │    test billing::case_4124 ... ok                                                           │
+ │ Writes    212 MB/s │ │    test billing::case_4125 ... ok                                                           │
+ │                    │ │    test billing::case_4126 ... ok                                                           │
+ │ fastgate slot-3    │ │    test billing::case_4127 ... ok                                                           │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ log  Tab check  f failure  / search  c copy  i copy ID  Esc time line                             ? explain  q quit
@@ -233,48 +233,48 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2                                            ✗ failed in 3m 26s
  │ Now           ●3 1 │
- │▌Runs             2 │ ╭ Whole time ─────────╮ ╭ Tests ───────────────────────╮ ╭ Written ────────────╮ ╭ Most memory ─────────────╮ ╭ Busy threads ─────────╮
- │ Errors        ✗2 3 │ │ 3m 26s              │ │ 1,388 passed                 │ │ 11.4 GB             │ │ 13.1 of 24.0 GiB         │ │ 12.2 of 32            │
- │                    │ │ usual 2m 44s        │ │ ✗ 3 failed, 4 skipped        │ │ usual 8.9 GB        │ │ by one check: api        │ │ on average            │
- │ Resources          │ ╰─────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰──────────────────────────╯ ╰───────────────────────╯
- │ Speed            4 │ ╭ Failures ────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                                                                │
- │ Activity         6 │ │   assertion: rename returns 200   in projects::rename_returns_200                                                                   │
- │ Remote CI        · │ │ ! 2 files changed while it ran, so this result is for older code.                                                                   │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics          │ ╭ Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c ─╮
- │ Analytics        · │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                                                               │
- │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Vulnerable    !2 · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ AI slop guard    · │ │   3 checks    0s                       1m 00s                    2m 00s              usual ▾   3m 26s      Took  Result             │
- │ Code quality     · │ │   whole run   ········░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████▒▒    3m 26s  ✗ failed           │
- │                    │ │   api                    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████      2m 56s  ✗ 3 of 1,212       │
- │ Settings           │ │ ▌ web                    ▓▓▓▓▓▓▓▓▓█████████████                                                             52s  ✓ 183 passed       │
- │ In force         8 │ │   lint                   ████                                                                                9s  ✓ passed           │
- │ Global        !1 9 │ │   reused      vector, db-migrations, types                                                                    —  ✓ saved 2m 33s+    │
- │ Project          · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
- │ Project local    · │ │   Checks     Threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written  Note                                            │
- │ Export           · │ │   api            9.4       —   1m 52s  1m 04s          —  2m 56s  7.8 GiB   9.6 GB                                                  │
- │                    │ │ ▌ web            9.0       —      21s     31s          —     52s  3.6 GiB   1.7 GB                                                  │
- │ Help             ? │ │   lint           3.1       —        —      9s          —      9s  0.5 GiB   100 MB                                                  │
- │ Integrations     · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
- │                    │ │   whole run     12.2     18s   1m 52s  1m 04s        12s  3m 26s  8.9 GiB  11.4 GB  waited for memory, got ready 8s, finished up 4s │
+ │ Recent           2 │ ╭ Whole time ─────────╮ ╭ Tests ───────────────────────╮ ╭ Written ────────────╮ ╭ Most memory ─────────────╮ ╭ Busy threads ─────────╮
+ │▌Runs             3 │ │ 3m 26s              │ │ 1,388 passed                 │ │ 11.4 GB             │ │ 13.1 of 24.0 GiB         │ │ 12.2 of 32            │
+ │ Errors        ✗2 4 │ │ usual 2m 44s        │ │ ✗ 3 failed, 4 skipped        │ │ usual 8.9 GB        │ │ by one check: api        │ │ on average            │
+ │                    │ ╰─────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰──────────────────────────╯ ╰───────────────────────╯
+ │ Resources          │ ╭ Failures ────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
+ │ Speed            5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                                                                │
+ │ Disk             6 │ │   assertion: rename returns 200   in projects::rename_returns_200                                                                   │
+ │ Activity         7 │ │ ! 2 files changed while it ran, so this result is for older code.                                                                   │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c ─╮
+ │ Analytics          │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                                                               │
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          8 │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ │   3 checks    0s                       1m 00s                    2m 00s              usual ▾   3m 26s      Took  Result             │
+ │ AI slop guard    · │ │   whole run   ········░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████▒▒    3m 26s  ✗ failed           │
+ │ Code quality     · │ │   api                    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████      2m 56s  ✗ 3 of 1,212       │
+ │                    │ │ ▌ web                    ▓▓▓▓▓▓▓▓▓█████████████                                                             52s  ✓ 183 passed       │
+ │ Settings           │ │   lint                   ████                                                                                9s  ✓ passed           │
+ │ In force         9 │ │   reused      vector, db-migrations, types                                                                    —  ✓ saved 2m 33s+    │
+ │ Global        !1 · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Project          · │ │   Checks     Threads  · Wait  ▓ Build  █ Test  ░▒ Other   Total   Memory  Written  Note                                             │
+ │ Project local    · │ │   api            9.4       —   1m 52s  1m 04s         —  2m 56s  7.8 GiB   9.6 GB                                                   │
+ │ Export           · │ │ ▌ web            9.0       —      21s     31s         —     52s  3.6 GiB   1.7 GB                                                   │
+ │                    │ │   lint           3.1       —        —      9s         —      9s  0.5 GiB   100 MB                                                   │
+ │ Help             ? │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Integrations     · │ │   whole run     12.2     18s   1m 52s  1m 04s       12s  3m 26s  8.9 GiB  11.4 GB  waited for memory, got ready 8s, finished up 4s  │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Log of api ───────────────────────────────────────────────────────────────────────────────────────── lines 4,096 to 4,109 of 4,188 ─╮
  │                    │ │ 4,096                                                                                                                               │
- │ Machine            │ │ 4,097    ---- projects::rename_returns_200 ----                                                                                     │
- │ Processor      72% │ │ 4,098  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:                                      │
- │ ━━━━━━━━━━╸━━╸──── │ │ 4,099  ✗ assertion `left == right` failed: rename returns 200                                                                       │
- │ 18.8/23.1/32       │ │ 4,100      left: 404                                                                                                                │
- │                    │ │ 4,101     right: 200                                                                                                                │
- │ Memory         65% │ │ 4,102  ✗ test projects::rename_keeps_id ... FAILED                                                                                  │
- │ ━━━━━━━━━━━╸────── │ │ 4,103    test billing::case_4102 ... ok                                                                                             │
- │ 18.6/41.3/64.0 GiB │ │ 4,104    test billing::case_4103 ... ok                                                                                             │
- │                    │ │ 4,105    test billing::case_4104 ... ok                                                                                             │
- │ Writes    212 MB/s │ │ 4,106    test billing::case_4105 ... ok                                                                                             │
- │                    │ │ 4,107    test billing::case_4106 ... ok                                                                                             │
- │ fastgate slot-3    │ │ 4,108    test billing::case_4107 ... ok                                                                                             │
- │ ○ this project     │ │ 4,109    test billing::case_4108 ... ok                                                                                             │
+ │                    │ │ 4,097    ---- projects::rename_returns_200 ----                                                                                     │
+ │ Machine            │ │ 4,098  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:                                      │
+ │ Processor      72% │ │ 4,099  ✗ assertion `left == right` failed: rename returns 200                                                                       │
+ │ ━━━━━━━━━━╸━━╸──── │ │ 4,100      left: 404                                                                                                                │
+ │ 18.8/23.1/32       │ │ 4,101     right: 200                                                                                                                │
+ │                    │ │ 4,102  ✗ test projects::rename_keeps_id ... FAILED                                                                                  │
+ │ Memory         65% │ │ 4,103    test billing::case_4102 ... ok                                                                                             │
+ │ ━━━━━━━━━━━╸────── │ │ 4,104    test billing::case_4103 ... ok                                                                                             │
+ │ 18.6/41.3/64.0 GiB │ │ 4,105    test billing::case_4104 ... ok                                                                                             │
+ │                    │ │ 4,106    test billing::case_4105 ... ok                                                                                             │
+ │ Writes    212 MB/s │ │ 4,107    test billing::case_4106 ... ok                                                                                             │
+ │                    │ │ 4,108    test billing::case_4107 ... ok                                                                                             │
+ │ fastgate slot-3    │ │ 4,109    test billing::case_4108 ... ok                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ log  Tab check  v graph  f failure  / search  Enter log only  c copy  i copy ID  Esc back                                                 ? explain  q quit
@@ -282,25 +282,26 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors › notebook rust, its run is no longer listed                              ✓ passes now
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ Failures ───────────────────────────────────────────────────────────────────────────────────╮
- │▌Errors        ✗2 3 │ │ ✗ 1 test failed, its place may be in the log below                                          │
- │                    │ │   link target `10_setup.md` is missing   in case                                            │
- │ Resources          │ │   Met            once, Mon 09:40                                                            │
- │ Speed            4 │ │   slot-1         failed Mon 10:30, passed again Mon 11:00                                   │
- │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Activity         6 │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
- │ Remote CI        · │ │ fastgate run --no-fail-fast rust --case 'case'                                              │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics          │ ╭ Log of rust ────────────────────────────────────────────────────────────────────────────────╮
- │ Analytics        · │ │   This log is no longer on disk.                                                            │
- │ Improve          7 │ │                                                                                             │
+ │ Recent           2 │ ╭ Failures ───────────────────────────────────────────────────────────────────────────────────╮
+ │ Runs             3 │ │ ✗ 1 test failed, its place may be in the log below                                          │
+ │▌Errors        ✗2 4 │ │   link target `10_setup.md` is missing   in case                                            │
+ │                    │ │   Met            once, Mon 09:40                                                            │
+ │ Resources          │ │   slot-1         failed Mon 10:30, passed again Mon 11:00                                   │
+ │ Speed            5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Disk             6 │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
+ │ Activity         7 │ │ fastgate run --no-fail-fast rust --case 'case'                                              │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Log of rust ────────────────────────────────────────────────────────────────────────────────╮
+ │ Analytics          │ │   This log is no longer on disk.                                                            │
+ │ Analytics        · │ │                                                                                             │
+ │ Improve          8 │ │                                                                                             │
  │ Vulnerable    !2 · │ │                                                                                             │
  │ AI slop guard    · │ │                                                                                             │
  │ Code quality     · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Settings           │ │                                                                                             │
- │ In force         8 │ │                                                                                             │
- │ Global        !1 9 │ │                                                                                             │
+ │ In force         9 │ │                                                                                             │
+ │ Global        !1 · │ │                                                                                             │
  │ Project          · │ │                                                                                             │
  │ Project local    · │ │                                                                                             │
  │ Export           · │ │                                                                                             │
@@ -315,7 +316,6 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  c copy  Esc back                                                                                     ? explain  q quit

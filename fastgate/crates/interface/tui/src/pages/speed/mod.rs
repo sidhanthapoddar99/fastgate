@@ -15,6 +15,7 @@ mod tests;
 mod tiles;
 
 use crate::cx::{Cx, Gap};
+use crate::model::speed::SpeedRow;
 use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, Page, PageModel, Room, Section, Tile};
 use crate::say;
 use crate::theme::Role;
@@ -23,28 +24,50 @@ use ratatui::text::Line;
 use rows::Row;
 use tiles::Sums;
 
-struct Speed {
+pub(in crate::pages) struct Speed {
     rows: Vec<Row>,
     sums: Result<Sums, Gap>,
 }
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
-    let (rows, sums) = match cx.commands() {
-        Ok(c) => (rows::rows(cx, c), Ok(tiles::sums(cx, c))),
-        Err(gap) => (Vec::new(), Err(gap)),
-    };
+    let speed = Speed::read(cx);
     let fixed = Fixed {
-        items: rows.iter().map(rows::item).collect(),
+        items: speed.rows.iter().map(rows::item).collect(),
         sorts: table::SORTS,
         words: explain::WORDS,
         about: explain::ABOUT,
     };
-    (fixed, Box::new(Speed { rows, sums }))
+    (fixed, Box::new(speed))
+}
+
+impl Speed {
+    /// Of the open project, or of every one.
+    pub(in crate::pages) fn read(cx: &Cx<'_>) -> Self {
+        match cx.commands() {
+            Ok(c) => Self {
+                rows: rows::rows(cx, c),
+                sums: Ok(tiles::sums(cx, c)),
+            },
+            Err(gap) => Self {
+                rows: Vec::new(),
+                sums: Err(gap),
+            },
+        }
+    }
+
+    pub(in crate::pages) fn numbers(&self, cx: &Cx<'_>) -> Vec<Tile> {
+        tiles::tiles(cx, &self.rows, &self.sums)
+    }
+
+    /// How each check did, the slowest usual time first.
+    pub(in crate::pages) fn checks(&self) -> impl Iterator<Item = &SpeedRow> {
+        self.rows.iter().map(|row| &row.speed)
+    }
 }
 
 impl PageModel for Speed {
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
-        tiles::tiles(cx, &self.rows, &self.sums)
+        self.numbers(cx)
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
@@ -61,7 +84,7 @@ impl PageModel for Speed {
         }
         let kept = cx.commands().is_ok_and(|c| !c.targets.is_empty());
         let text = if kept {
-            let during = say::during(cx.scope.range);
+            let during = say::during(cx.range());
             format!("No check ran {during}.")
         } else {
             "No check has run 3 times yet, so there is no usual time to compare with. \

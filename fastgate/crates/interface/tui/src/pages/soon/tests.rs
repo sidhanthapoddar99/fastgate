@@ -40,7 +40,7 @@ fn a_plan_says_what_comes_and_shows_nothing_that_reads_as_a_result() {
         let number = shown.chars().find(char::is_ascii_digit);
         assert_eq!(number, None, "{page:?} shows a number\n{screen}");
         let keys = screen.lines().last().unwrap_or_default();
-        for key in ["p project", "t range", "/ find", "c copy"] {
+        for key in ["t range", "/ find", "c copy"] {
             assert!(!keys.contains(key), "{page:?} offers {key}: {keys}");
         }
         assert_eq!(page.key(), None, "a page with no content takes no digit");

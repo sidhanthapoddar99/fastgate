@@ -8,7 +8,7 @@ use crate::testing::{Stage, story};
 /// Export, opened from the menu: three past Global.
 fn opened() -> Stage {
     let mut stage = Stage::new(story());
-    stage.press("9 esc down down down enter");
+    stage.press("@Global esc down down down enter");
     stage
 }
 

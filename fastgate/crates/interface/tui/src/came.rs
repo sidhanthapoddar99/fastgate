@@ -4,8 +4,8 @@
 
 use crate::clean;
 use fastgate_status::{
-    Activity, Builds, CaseLists, Commands, Part, ProjectInsights, RunWindow, Shared, Status,
-    Vulnerabilities,
+    Activity, Builds, CaseLists, Commands, Part, ProjectInsights, RunList, RunWindow, Shared,
+    Status, Vulnerabilities,
 };
 
 /// The parts as the reader gave them, to know them again in the next document.
@@ -13,6 +13,8 @@ use fastgate_status::{
 pub(crate) struct Came {
     commands: Option<Shared<Commands>>,
     window: Option<Shared<RunWindow>>,
+    of_project: Option<Shared<RunList>>,
+    of_checkouts: Option<Shared<RunList>>,
     vulnerabilities: Option<Shared<Vulnerabilities>>,
     activity: Option<Shared<Activity>>,
     insights: Option<Shared<ProjectInsights>>,
@@ -25,6 +27,8 @@ impl Came {
         Self {
             commands: doc.commands.read().cloned(),
             window: doc.runs_window.as_ref().and_then(Part::read).cloned(),
+            of_project: doc.project_runs.as_ref().and_then(Part::read).cloned(),
+            of_checkouts: doc.checkout_runs.as_ref().and_then(Part::read).cloned(),
             vulnerabilities: doc.vulnerabilities.read().cloned(),
             activity: doc.activity.read().cloned(),
             insights: doc.insights.read().cloned(),
@@ -50,7 +54,15 @@ pub(crate) fn settle(doc: &mut Status, before: Option<(&Came, &mut Status)>) -> 
     }
     let old = held.as_deref_mut().and_then(window);
     if let Some(new) = keep(window(doc), was.window.as_ref(), old) {
-        clean::window(new);
+        clean::runs(&mut new.runs);
+    }
+    let old = held.as_deref_mut().and_then(of_project);
+    if let Some(new) = keep(of_project(doc), was.of_project.as_ref(), old) {
+        clean::runs(&mut new.runs);
+    }
+    let old = held.as_deref_mut().and_then(of_checkouts);
+    if let Some(new) = keep(of_checkouts(doc), was.of_checkouts.as_ref(), old) {
+        clean::runs(&mut new.runs);
     }
     let old = held.as_deref_mut().and_then(vulnerabilities);
     if let Some(new) = keep(vulnerabilities(doc), was.vulnerabilities.as_ref(), old) {
@@ -90,6 +102,14 @@ fn commands(doc: &mut Status) -> Option<&mut Shared<Commands>> {
 
 fn window(doc: &mut Status) -> Option<&mut Shared<RunWindow>> {
     doc.runs_window.as_mut()?.read_mut()
+}
+
+fn of_project(doc: &mut Status) -> Option<&mut Shared<RunList>> {
+    doc.project_runs.as_mut()?.read_mut()
+}
+
+fn of_checkouts(doc: &mut Status) -> Option<&mut Shared<RunList>> {
+    doc.checkout_runs.as_mut()?.read_mut()
 }
 
 fn vulnerabilities(doc: &mut Status) -> Option<&mut Shared<Vulnerabilities>> {
@@ -164,7 +184,7 @@ mod tests {
         };
         let doc = story();
         let mut s = Stage::new(doc.clone());
-        s.press("6");
+        s.press("7");
         let hidden = rows(&mut s);
         s.document(doc.clone());
         assert_eq!(rows(&mut s), hidden);

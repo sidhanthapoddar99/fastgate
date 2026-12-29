@@ -267,7 +267,7 @@ fn the_mouse_over_a_target_says_all_that_is_known_of_it() {
         ],
     );
     let mut ended = stage(story(), SIZE);
-    ended.press("2");
+    ended.press("3 >harbor");
     has(
         &over_row(&mut ended, "│   api "),
         &[
@@ -284,7 +284,7 @@ fn the_mouse_over_a_target_says_all_that_is_known_of_it() {
 #[test]
 fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
     let mut runs = stage(story(), SIZE);
-    runs.press("2");
+    runs.press("3 >harbor");
     let screen = runs.screen(SIZE.0, SIZE.1);
     in_order(
         &screen,
@@ -299,13 +299,11 @@ fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
             "whole run",
             "2m 41s  ✓ passed",
             "reused, saved 1m 44s",
-            "Checks ",
-            "· Wait",
         ],
     );
     runs.press("J J J J J J");
     let end = runs.screen(SIZE.0, SIZE.1);
-    in_order(&end, &["Checks ", "whole run", "goes back up"]);
+    in_order(&end, &["Checks ", "· Wait", "whole run", "goes back up"]);
 }
 
 #[test]
@@ -363,7 +361,7 @@ fn what_was_not_recorded_is_said_and_is_no_zero() {
         }
     }
     let mut runs = stage(doc, SIZE);
-    runs.press("2");
+    runs.press("3 >harbor");
     let screen = runs.screen(SIZE.0, SIZE.1);
     has(
         &screen,
@@ -380,13 +378,13 @@ fn what_was_not_recorded_is_said_and_is_no_zero() {
 fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_top() {
     let low = (190, 31);
     let mut runs = stage(story(), low);
-    runs.press("2");
+    runs.press("3 >harbor");
     let top = runs.screen(low.0, low.1);
-    has(&top, &["│ Project ID   harbor", "below, J or the wheel"]);
+    has(&top, &["│ Time         2m 41s", "below, J or the wheel"]);
     let at = place(&top, "│ Ran on ");
     runs.mouse(MouseEventKind::ScrollDown, at);
     let on = runs.screen(low.0, low.1);
-    assert!(!on.contains("│ Project ID   harbor"), "{on}");
+    assert!(!on.contains("│ Time         2m 41s"), "{on}");
     runs.mouse(MouseEventKind::ScrollUp, at);
     assert_eq!(runs.screen(low.0, low.1), top);
     runs.press("J J J J J J");
@@ -395,24 +393,24 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
     runs.press("K K K K K K");
     assert_eq!(runs.screen(low.0, low.1), top);
     runs.press("J j");
-    has(&runs.screen(low.0, low.1), &["│ Project      harbor"]);
+    has(&runs.screen(low.0, low.1), &["│ Time         58s"]);
 }
 
 #[test]
 fn the_bars_of_the_list_and_of_the_machine_say_what_they_show() {
     let mut runs = stage(story(), SIZE);
-    runs.press("2");
+    runs.press("3 >harbor");
     // The first bar that starts with a wait, whichever row it is: its parts, each with its share.
     has(
-        &over(&mut runs, "··░▓"),
-        &["│ In all ", "│ Waited ", "│ Built ", "%    │"],
+        &over(&mut runs, "·░▓"),
+        &["│ In all ", "│ Waited ", "│ Built ", "% "],
     );
     // A key takes the box away again.
     runs.press("c");
     assert!(!runs.screen(SIZE.0, SIZE.1).contains("│ In all "));
     let mut now = stage(story(), SIZE);
     has(
-        &over(&mut now, "▃▃▄▆▆"),
+        &over(&mut now, "████"),
         &["Processor, ", "In use", "fastgate  ", "Others"],
     );
 }
@@ -428,7 +426,7 @@ fn friday(change: impl FnOnce(&mut fastgate_status::CommandRun), size: (u16, u16
     commands.runs.truncate(1);
     change(&mut commands.runs[0]);
     let mut stage = stage(doc, size);
-    stage.press("2");
+    stage.press("3 >harbor");
     stage
 }
 
@@ -594,7 +592,7 @@ fn a_narrow_box_gives_up_the_total_then_what_was_written() {
             run.targets.push(more);
         }
     };
-    let order = ["Total", "Written", "Memory", "Others"];
+    let order = ["Total", "Written", "Memory", "Other"];
     let mut before = 0;
     for width in (41..=140).rev() {
         let lines = time_line(twelve, width);
@@ -631,7 +629,7 @@ fn what_a_target_wrote_and_nobody_counted_says_why() {
     };
     let told = |state| {
         let mut runs = stage(doc(state), TALL);
-        runs.press("2");
+        runs.press("3 >harbor");
         let screen = over_row(&mut runs, "│   api ");
         assert!(!screen.contains("launcher"), "{screen}");
         has(&screen, &["other checks ran beside it", "one runs alone."]);

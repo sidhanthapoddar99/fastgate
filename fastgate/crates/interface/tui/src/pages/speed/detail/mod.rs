@@ -10,7 +10,7 @@ use crate::model::sum::Ratio;
 use crate::model::totals::target_threads;
 use crate::pages::{Copied, Detail, Room};
 use crate::theme::Role;
-use crate::widgets::{self, halves, label, told};
+use crate::widgets::{halves, label, told};
 use ratatui::text::{Line, Span};
 use std::path::PathBuf;
 
@@ -42,18 +42,16 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     Detail::details(right, lines)
 }
 
-/// What the row is and when it ran last, first in the box: its project, its target, its usual
-/// time, its last run and how many threads it keeps busy.
+/// What the row is and when it ran last, first in the box: its target, its usual time, its
+/// last run and how many threads it keeps busy.
 fn facts(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
     let s = &row.speed;
-    let project = widgets::dotted(Some(t.project(&s.project)), row.project.clone());
     let usual = s.usual.map_or_else(
         || Line::from(t.span(Role::Dim, "none yet, it needs 3 runs")),
         |ms| Line::from(Span::styled(fmt::took(ms), t.bold())),
     );
     let mut lines = vec![
-        label(t, "Project", NAME, project.spans),
         label(
             t,
             "Check",

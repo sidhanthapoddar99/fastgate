@@ -7,7 +7,7 @@ use fastgate_status::{Part, Status, Vulnerabilities};
 
 const HARBOR: &str = "harbor-3c1d2e4f5a6b";
 /// No digit opens the page: it is the one after Improve.
-const OPEN: &str = "7 esc tab enter";
+const OPEN: &str = "8 esc tab enter";
 
 fn seen(doc: &mut Status) -> &mut Vulnerabilities {
     match &mut doc.vulnerabilities {
@@ -23,7 +23,7 @@ fn stage(doc: Status, project: Option<&str>, keys: &str, size: (u16, u16)) -> St
     s.press(OPEN);
     assert_eq!(s.app().page, Page::Vulnerabilities);
     if let Some(name) = project {
-        s.press(&format!("p {name} enter"));
+        s.press(&format!(">{name}"));
     }
     s.press(keys);
     s
@@ -39,11 +39,18 @@ const WIDE: (u16, u16) = (160, 48);
 fn a_project_nobody_checked_has_no_numbers() {
     let mut doc = story();
     seen(&mut doc).projects.retain(|p| p.project != HARBOR);
-    let screen = at(doc, Some("harbor"), "", (120, 40));
-    let tiles: Vec<&str> = screen.lines().skip(4).take(3).collect();
+    // Its last check went while it was open: the list of projects has no row of it.
+    let mut s = stage(story(), Some("harbor"), "", (120, 40));
+    s.document(doc);
+    let screen = s.screen(120, 40);
+    let tiles = screen
+        .lines()
+        .skip_while(|l| !l.contains("╭ Open findings"));
+    let tiles: Vec<&str> = tiles.take(3).collect();
     let tiles = tiles.join("\n");
     assert!(!tiles.contains(" 0 "), "{tiles}");
-    assert_eq!(tiles.matches("none checked").count(), 3, "{tiles}");
+    let none = ["none checked", "no project was checked"].map(|w| tiles.matches(w).count());
+    assert_eq!(none.iter().sum::<usize>(), 3, "{tiles}");
     assert!(screen.contains("harbor was not checked yet"), "{screen}");
 }
 
@@ -98,7 +105,7 @@ fn it_fits_at_every_size_in_every_theme() {
     harbor.findings[0].title = "a long title ".repeat(20);
     for doc in [story(), blank(), fresh(), deep] {
         fits(&doc, OPEN);
-        fits(&doc, &format!("{OPEN} enter"));
+        fits(&doc, &format!("{OPEN} home enter"));
     }
 }
 
@@ -134,12 +141,12 @@ fn nothing_unknown_reads_as_safe() {
 
 #[test]
 fn enter_shows_a_projects_findings_and_esc_every_project_again() {
-    let mut s = stage(story(), None, "enter", WIDE);
-    assert_eq!(s.app().scope.project.as_deref(), Some(HARBOR));
+    let mut s = stage(story(), None, "home enter", WIDE);
+    assert_eq!(s.app().scope.project(), Some(HARBOR));
     let screen = s.screen(WIDE.0, WIDE.1);
     assert!(screen.contains("GHSA-aaaa-2222-bbbb"), "{screen}");
     s.press("esc");
-    assert_eq!(s.app().scope.project, None);
+    assert_eq!(s.app().scope.project(), None);
     assert_eq!(s.app().page, Page::Vulnerabilities);
 }
 
@@ -160,7 +167,7 @@ fn u_reads_the_lists_on_this_page_alone() {
     );
     assert!(s.screen(WIDE.0, WIDE.1).contains("Reading the lists again"));
     let mut elsewhere = Stage::new(story());
-    elsewhere.press("2 enter u");
+    elsewhere.press("3 >harbor enter u");
     assert!(!elsewhere.did.contains(&Effect::Work(Work::ReadLists)));
     s.send(crate::app::Msg::ListsNotAsked("no network".into()));
     let screen = s.screen(WIDE.0, WIDE.1);

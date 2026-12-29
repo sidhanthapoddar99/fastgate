@@ -1,36 +1,36 @@
 === 1, 80 by 24 ===
-a50ada966c6704b6
+e1dd6c34907e3cd8
 === 1, 120 by 40 ===
-26a76cd917eab5ac
-=== 2, 80 by 24 ===
-dd0caafefa63f8ad
-=== 2, 120 by 40 ===
-ee40092487e02924
-=== 3, 80 by 24 ===
-5914c777b9c74b42
-=== 3, 120 by 40 ===
-75a26b37cd95f9a4
+daea410da3c960c0
+=== 3 >harbor, 80 by 24 ===
+ae213adc5949cad2
+=== 3 >harbor, 120 by 40 ===
+5a0f736377bdc11c
 === 4, 80 by 24 ===
-7ff41c5bc22287f5
+91b14711a08248e2
 === 4, 120 by 40 ===
-5777233bab154abf
+3af7280ed492c9d8
 === 5, 80 by 24 ===
-d0639b2536f27934
+9683afe53474de1e
 === 5, 120 by 40 ===
-6c629e629ffb32f8
-=== 7, 80 by 24 ===
-2a9155b219cd49d1
-=== 7, 120 by 40 ===
-70ecb3135751d427
+4b2e2bced733247b
+=== 6, 80 by 24 ===
+c9da52708345eabd
+=== 6, 120 by 40 ===
+135e209cbb7b1d52
 === 8, 80 by 24 ===
-b1e32ab09506b15f
+39631d2adca09985
 === 8, 120 by 40 ===
-a1d55f94f35e55a7
-=== 2 enter, 80 by 24 ===
-0dcb145de2de5fae
-=== 2 enter, 120 by 40 ===
-0211c6e9b752258a
-=== 2 ?, 80 by 24 ===
-640edbf66bf999d4
-=== 2 ?, 120 by 40 ===
-66afa9ff87ec7a9d
+05f09e62b39f02b1
+=== 9, 80 by 24 ===
+9e253321f5500e09
+=== 9, 120 by 40 ===
+aedb0dd0f38692e2
+=== 3 >harbor enter, 80 by 24 ===
+199e31c448a4fec2
+=== 3 >harbor enter, 120 by 40 ===
+01bc3dbee8dda97c
+=== 3 >harbor ?, 80 by 24 ===
+36c2952bdf06f91b
+=== 3 >harbor ?, 120 by 40 ===
+01dc6e41e42c97f1

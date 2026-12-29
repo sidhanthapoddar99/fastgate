@@ -1,7 +1,7 @@
 //! What the page must name although it is small, and what it must not claim: a change of speed
 //! from a change of what ran, a build that nobody told of, and a time of runs that were stopped.
 
-use super::{FULL, SMALL, changed, fastgate, line, page, selected};
+use super::{FASTGATE, FULL, SMALL, changed, fastgate, line, page, selected};
 use crate::testing::{Stage, busy, story};
 use fastgate_status::{CaseTimes, Part, Spread, TargetDay};
 
@@ -15,19 +15,19 @@ fn a_small_change_is_named_without_a_mark() {
         }
     });
     // A small screen's row names it without its share, and the detail beside a list says both.
-    let screen = page(doc.clone(), SMALL, "");
-    let row = selected(&screen, "lumen");
+    let screen = page(doc.clone(), SMALL, ">lumen");
+    let row = selected(&screen, "unit");
     assert!(row.contains("+0.5s") && !row.contains('▲'), "{row}");
     line(&screen, "✓ none");
-    let screen = page(doc.clone(), (120, 40), "");
+    let screen = page(doc.clone(), (120, 40), ">lumen");
     let said = line(&screen, "Against   ");
     assert!(said.contains("+0.5s, 28%") && !said.contains('▲'), "{said}");
-    let screen = page(doc.clone(), FULL, "");
-    let row = selected(&screen, "lumen");
+    let screen = page(doc.clone(), FULL, ">lumen");
+    let row = selected(&screen, "unit");
     assert!(row.contains("+0.5s, 28%") && !row.contains('▲'), "{row}");
     line(&screen, "✓ none by 1s or more");
     line(
-        &page(doc, FULL, "?"),
+        &page(doc, FULL, ">lumen ?"),
         "named and gets no mark, because two runs",
     );
 }
@@ -35,15 +35,11 @@ fn a_small_change_is_named_without_a_mark() {
 #[test]
 fn a_small_change_sorts_between_the_marked_ones_and_the_steady_ones() {
     let doc = changed(|c| {
-        for d in c
-            .targets
-            .iter_mut()
-            .filter(|d| d.target == "unit" && d.age < 7)
-        {
-            d.full.set_all(12_800);
+        for d in c.targets.iter_mut().filter(|d| d.target == "web") {
+            d.full.set_all(if d.age < 7 { 12_800 } else { 12_000 });
         }
     });
-    let screen = page(doc, FULL, "s s s s");
+    let screen = page(doc, FULL, ">harbor s s s");
     let at = |with: &str| {
         screen
             .find(with)
@@ -78,8 +74,8 @@ fn a_command_that_never_passed_is_not_said_to_have_tested() {
         }
     });
     for size in [SMALL, FULL] {
-        let screen = page(doc.clone(), size, "");
-        let row = selected(&screen, "lumen");
+        let screen = page(doc.clone(), size, ">lumen");
+        let row = selected(&screen, "unit");
         assert!(row.contains("unknown") && !row.contains('█'), "{row}");
     }
 }
@@ -113,7 +109,7 @@ fn the_usual_run_has_no_mark_and_tells_too_few_from_none() {
             .trim()
             .to_owned()
     };
-    assert_eq!(tile(story(), ""), "was 1m 31s before");
+    assert_eq!(tile(story(), ""), "was 1m 50s before");
     // Yesterday was counted whole, and nothing passed on it.
     let idle = changed(|c| c.days.retain(|d| d.age != 1));
     assert_eq!(tile(idle, "t t"), "none the day before");
@@ -121,7 +117,11 @@ fn the_usual_run_has_no_mark_and_tells_too_few_from_none() {
     assert_eq!(tile(story(), "t"), "not counted before");
     let two = changed(|c| {
         let mut left = 2;
-        for d in c.days.iter_mut().filter(|d| d.age > 6) {
+        for d in c
+            .days
+            .iter_mut()
+            .filter(|d| d.age > 6 && d.project == FASTGATE)
+        {
             d.whole.truncate(left);
             left -= d.whole.count();
         }
@@ -150,8 +150,10 @@ fn a_target_without_a_counted_time_before_is_not_said_to_have_had_no_runs() {
 #[test]
 fn threads_are_unknown_with_a_reason_when_both_sums_miss_a_run() {
     let doc = changed(|c| {
-        c.days[0].parts_unknown += 1;
-        c.targets[0].cpu_unknown += 1;
+        let day = c.days.iter_mut().find(|d| d.project == FASTGATE);
+        day.expect("a day of fastgate").parts_unknown += 1;
+        let target = c.targets.iter_mut().find(|d| d.project == FASTGATE);
+        target.expect("a target of fastgate").cpu_unknown += 1;
     });
     let screen = page(doc, FULL, "");
     let tiles = line(&screen, "% building");
@@ -229,9 +231,9 @@ fn hundreds_of_targets_with_their_own_tests_are_drawn() {
     // A short box under the list keeps the target's facts; the slowest tests wait for room.
     for (width, height) in [FULL, (200, 60)] {
         stage.screen(width, height);
-        stage.press("4 home");
+        stage.press("5 home enter");
         assert!(stage.screen(width, height).contains("case_0"));
-        stage.press("end up up");
+        stage.press("end up up home esc");
         stage.screen(width, height);
     }
 }
@@ -255,7 +257,7 @@ fn the_time_of_reused_passes_is_not_called_a_shorter_run() {
     for size in [SMALL, FULL] {
         let screen = page(story(), size, "");
         line(&screen, "Tests not re");
-        line(&screen, "507 passes");
+        line(&screen, "44 passes");
         assert!(!screen.to_lowercase().contains("by reuse"), "{screen}");
     }
     let why = super::super::explain::WORDS.iter();

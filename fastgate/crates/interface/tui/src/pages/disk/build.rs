@@ -7,9 +7,12 @@ use super::rows::{Amount, RANGES, Row, What, place, together};
 use crate::cx::{Cx, Gap};
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::model::totals::{Range, days, grouped, outcomes, total};
+use crate::pages::projects;
 use fastgate_status::{Commands, TargetDay};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+
+mod opened;
 
 struct Build<'a> {
     cx: &'a Cx<'a>,
@@ -18,8 +21,8 @@ struct Build<'a> {
     gap: Option<Gap>,
 }
 
-/// Every row in order: the projects, the one storing most first, and the rows
-/// that make them add up to the whole disk.
+/// Every row in order. Of all projects: the one storing most first, and the rows that make them add
+/// up to the whole disk. Of one that is open: its worktrees and its checks.
 pub(super) fn rows(cx: &Cx<'_>) -> Result<Vec<Row>, Gap> {
     let c = cx.commands()?;
     let (held, gap) = match folders(cx) {
@@ -27,6 +30,9 @@ pub(super) fn rows(cx: &Cx<'_>) -> Result<Vec<Row>, Gap> {
         Err(gap) => (Vec::new(), Some(gap)),
     };
     let b = Build { cx, c, gap };
+    if let Some(id) = cx.scope.project() {
+        return Ok(b.opened(id, held));
+    }
     let mut rows = b.projects(held);
     let counted = cx.disks().is_ok_and(|d| {
         let home = life::home(d);
@@ -48,6 +54,8 @@ impl Build<'_> {
         let nobody = by.remove(&None);
         let month = days(self.c, None, Range::Month.window());
         let mut ids: BTreeSet<String> = month.map(|d| d.project.clone()).collect();
+        // One that wrote nothing is listed too, as on every page.
+        ids.extend(projects::shown(self.cx).cloned());
         ids.extend(by.keys().flatten().cloned());
         self.ranked(by, ids, nobody)
     }
@@ -78,7 +86,7 @@ impl Build<'_> {
                 row
             })
             .collect();
-        let at = place(self.cx.scope.range);
+        let at = place(self.cx.range());
         let size = |a: &Amount| Reverse(a.bytes().unwrap_or(0));
         rows.sort_by_key(|r| {
             (
@@ -88,8 +96,7 @@ impl Build<'_> {
                 size(&r.folders),
             )
         });
-        let all = self.cx.scope.project.is_none();
-        rows.extend(nobody.filter(|_| all).map(|own| Row {
+        rows.extend(nobody.map(|own| Row {
             folders: size_of(&own),
             held: self.held(own),
             ..plain(
@@ -102,7 +109,7 @@ impl Build<'_> {
     }
 
     fn project(&self, id: &str, own: Vec<Folder>) -> Row {
-        let range = self.cx.scope.range;
+        let range = self.cx.range();
         let window = range.window();
         let wrote = RANGES.map(|r| total(days(self.c, Some(id), r.window())).written);
         let went = outcomes(self.c, Some(id), window);
@@ -135,30 +142,14 @@ impl Build<'_> {
         own.into_iter().map(named).collect()
     }
 
-    /// The other projects under a filter, what no run wrote, and the whole disk.
-    fn below(&self) -> Vec<Row> {
-        let mut rows = Vec::new();
-        if let Some(shown) = self.cx.scope.project.as_deref() {
-            let others = |w| days(self.c, None, w).filter(|d| d.project != shown);
-            let wrote = RANGES.map(|r| Amount::Of(total(others(r.window())).written));
-            let month = others(Range::Month.window());
-            let names: BTreeSet<&str> = month.map(|d| d.project.as_str()).collect();
-            if !names.is_empty() {
-                let what = What::Others(names.len());
-                rows.push(plain(what, "other projects", wrote));
-            }
-        }
-        rows.push(plain(
-            What::Rest,
-            "everything else",
-            RANGES.map(|r| self.rest(r)),
-        ));
-        rows.push(plain(
-            What::Whole,
-            &self.disk_name(),
-            RANGES.map(|r| self.whole(r)),
-        ));
-        rows
+    /// What no run wrote, and the whole disk.
+    fn below(&self) -> [Row; 2] {
+        let rest = RANGES.map(|r| self.rest(r));
+        let whole = RANGES.map(|r| self.whole(r));
+        [
+            plain(What::Rest, "everything else", rest),
+            plain(What::Whole, &self.disk_name(), whole),
+        ]
     }
 
     /// Named when there are more disks, because then it is not all of them.
@@ -194,7 +185,7 @@ impl Build<'_> {
     }
 
     fn shares(&self, rows: &mut [Row]) {
-        let range = self.cx.scope.range;
+        let range = self.cx.range();
         let whole = self.beside(range);
         for row in rows {
             row.share = match &row.wrote[place(range)] {

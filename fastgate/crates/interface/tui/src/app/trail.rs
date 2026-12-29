@@ -1,12 +1,10 @@
 //! What a person chose on each page, where they came from, so Esc can put it back, and the lists
-//! that `p`, `e` and `w` open.
+//! that `e`, `w` and, with an export, `p` open.
 
-use crate::cx::Cx;
 use crate::model::look::Days;
+use crate::model::scope::{Depth, Scope};
 use crate::model::study::Versions;
-use crate::model::totals::{Scope, outcomes};
 use crate::pages::{Page, RowKey};
-use fastgate_status::Commands;
 use std::path::{Path, PathBuf};
 
 /// Which row is selected. A row is known by what it is, so a document never moves the mark to
@@ -57,12 +55,64 @@ pub(crate) struct PageState {
     pub(crate) find: String,
 }
 
+/// What a page keeps of its list of projects and of the project opened from it, apart from each
+/// other, so a way in and back out finds both as they were left.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Levels {
+    projects: PageState,
+    inside: PageState,
+    /// What `inside` is of.
+    of: Depth,
+}
+
+impl Levels {
+    pub(crate) fn at(&self, depth: &Depth) -> &PageState {
+        match depth {
+            Depth::Projects => &self.projects,
+            _ => &self.inside,
+        }
+    }
+
+    pub(crate) fn at_mut(&mut self, depth: &Depth) -> &mut PageState {
+        match depth {
+            Depth::Projects => &mut self.projects,
+            _ => &mut self.inside,
+        }
+    }
+
+    /// The page opens at `depth`. The rows of another project than the one before start anew.
+    pub(crate) fn open(&mut self, depth: &Depth) {
+        if *depth != Depth::Projects && self.of != *depth {
+            (self.inside, self.of) = (PageState::default(), depth.clone());
+        }
+    }
+
+    /// The page opens anew: both lists start at the row each leads with, or the projects at `row`.
+    pub(crate) fn lead(&mut self, row: Option<RowKey>) {
+        self.projects.lead(row);
+        self.inside.lead(None);
+    }
+}
+
+impl PageState {
+    /// Whether nobody moved in it yet.
+    pub(crate) fn is_new(&self) -> bool {
+        self.choice == Choice::Lead && self.find.is_empty()
+    }
+
+    /// To the top, with `row` selected, or the page's own first row.
+    pub(crate) fn lead(&mut self, row: Option<RowKey>) {
+        self.choice = row.map_or(Choice::Lead, |key| Choice::Row { key, at: 0 });
+        self.top = 0;
+    }
+}
+
 /// One jump: the place that was left, and what the page it went to held before.
 #[derive(Debug)]
 pub(crate) struct Place {
     pub(crate) page: Page,
     pub(crate) scope: Scope,
-    pub(crate) onto: PageState,
+    pub(crate) onto: Levels,
     /// The find text that the jump brought.
     pub(crate) brought: String,
 }
@@ -72,8 +122,6 @@ pub(crate) struct Place {
 pub(crate) enum Pick {
     All,
     One(String),
-    /// Shows the projects in temporary folders, or hides them again.
-    Temporary,
     /// Reads this export. `None`: the runs of this machine.
     Source(Option<PathBuf>),
     /// Compares two versions of fastgate. `None`: the days in view with those before them.
@@ -84,21 +132,16 @@ pub(crate) enum Pick {
 pub(crate) struct Row {
     pub(crate) pick: Pick,
     pub(crate) name: String,
-    /// The folder in view belongs to it.
-    pub(crate) here: bool,
-    /// `None`: the row counts none.
-    pub(crate) runs: Option<u64>,
-    pub(crate) last: String,
+    /// What the name alone does not say.
+    pub(crate) says: String,
 }
 
 impl Row {
-    fn plain(pick: Pick, name: impl Into<String>, last: impl Into<String>) -> Self {
+    fn plain(pick: Pick, name: impl Into<String>, says: impl Into<String>) -> Self {
         Self {
             pick,
             name: name.into(),
-            here: false,
-            runs: None,
-            last: last.into(),
+            says: says.into(),
         }
     }
 }
@@ -106,6 +149,7 @@ impl Row {
 /// What a list offers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum List {
+    /// The projects of an export.
     #[default]
     Projects,
     /// Whose runs Analytics reads.
@@ -142,7 +186,7 @@ impl List {
     }
 }
 
-/// An open list, such as that of the projects. Its rows are fixed while it is open, so a new run
+/// An open list, such as that of the exports. Its rows are fixed while it is open, so a new run
 /// cannot shift them under a finger.
 #[derive(Debug, Default)]
 pub(crate) struct Picker {
@@ -160,41 +204,6 @@ impl Picker {
             rows,
             ..Self::default()
         }
-    }
-
-    /// This folder's project stands first, so `p` and Enter give "only mine". While a project is
-    /// on, all of them do, so the same two keys give "everything again".
-    pub(crate) fn projects(cx: &Cx<'_>) -> Self {
-        let (names, range) = (&cx.facts.names, cx.scope.range.window());
-        let commands = cx.commands().ok();
-        let hidden: Vec<&String> = cx.facts.aside.hidden().collect();
-        let listed = names.projects().iter().filter(|id| !hidden.contains(id));
-        let mut rows: Vec<(Option<i64>, Row)> = listed
-            .map(|id| {
-                let newest = commands.and_then(|c| newest(c, id));
-                let row = Row {
-                    name: names.project(id),
-                    here: cx.facts.here.as_ref() == Some(id),
-                    runs: Some(commands.map_or(0, |c| outcomes(c, Some(id), range).runs())),
-                    last: newest.map_or_else(String::new, |ms| cx.facts.time.ago(ms)),
-                    pick: Pick::One(id.clone()),
-                };
-                (newest, row)
-            })
-            .collect();
-        rows.sort_by(|(a, x), (b, y)| {
-            let mine = y.here.cmp(&x.here);
-            mine.then(b.cmp(a)).then_with(|| x.name.cmp(&y.name))
-        });
-        let mut rows: Vec<Row> = rows.into_iter().map(|(_, row)| row).collect();
-        let all = Row {
-            runs: Some(rows.iter().filter_map(|r| r.runs).sum()),
-            ..Row::plain(Pick::All, ALL, "")
-        };
-        let mine_first = cx.scope.project.is_none() && rows.first().is_some_and(|r| r.here);
-        rows.insert(usize::from(mine_first), all);
-        rows.extend(Self::temporary(cx));
-        Self::new(List::Projects, rows)
     }
 
     /// The projects of an export, which are not those of this machine.
@@ -234,17 +243,6 @@ impl Picker {
         };
         let rows = std::iter::once(days).chain((1..versions.len()).flat_map(pair));
         Self::new(List::Versions, rows.collect())
-    }
-
-    /// The one line for the projects in temporary folders, however many there are.
-    fn temporary(cx: &Cx<'_>) -> Option<Row> {
-        let known = Some(cx.temporary()).filter(|n| *n > 0)?;
-        let (state, does) = match cx.scope.temporary {
-            true => ("shown", "Enter hides them"),
-            false => ("hidden", "Enter shows them"),
-        };
-        let name = format!("{} temporary {state}", crate::fmt::number(known as u64));
-        Some(Row::plain(Pick::Temporary, name, does))
     }
 
     /// The rows whose name or whole ID holds every typed word, because the name shows no ID.
@@ -291,10 +289,4 @@ pub(crate) fn export_name(path: &Path) -> String {
 /// `0.7.0 against 0.7.1`, the earlier one first, as `--fastgate` takes them.
 pub(crate) fn against(before: &str, after: &str) -> String {
     format!("{before} against {after}")
-}
-
-/// When the project's newest listed command started.
-fn newest(c: &Commands, project: &str) -> Option<i64> {
-    let of = c.runs.iter().filter(|r| r.project == project);
-    of.map(|r| r.started_ms).max()
 }

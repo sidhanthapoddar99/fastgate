@@ -66,7 +66,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
 ];
 
-pub(super) fn ahead(n: u64) -> String {
+pub(in crate::pages) fn ahead(n: u64) -> String {
     match n {
         1 => "1 run is dated after today, because the clock was ahead. It is not counted.".into(),
         n => format!(
@@ -93,8 +93,8 @@ pub(super) fn explain(
         if let Some(text) = the_list(counted) {
             say("The list", text);
         }
-        let window = cx.scope.range.window();
-        let stopped = outcomes(c, cx.scope.project.as_deref(), window).interrupted;
+        let window = cx.range().window();
+        let stopped = outcomes(c, cx.scope.project(), window).interrupted;
         if stopped > 0 {
             let text = format!(
                 "{} by someone. The key number counts only runs that came to a result.",

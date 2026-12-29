@@ -99,6 +99,7 @@ pub(super) fn boxed(cx: &Cx<'_>, room: Room) -> Option<Detail> {
         right: legend,
         lines,
         hints,
+        ..Detail::default()
     })
 }
 

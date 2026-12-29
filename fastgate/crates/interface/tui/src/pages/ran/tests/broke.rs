@@ -8,14 +8,14 @@ use fastgate_status::{CommandRun, Part, Status, outcome};
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::style::Color;
 
-const PAGES: [&str; 2] = ["1 home", "2"];
+const PAGES: [&str; 2] = ["1 home", "3 >harbor"];
 /// Each page with the sizes at which its details scroll. Now has them beside its list only.
 const SCROLLING: [(&str, (u16, u16)); 5] = [
     ("1 home", (120, 40)),
     ("1 home", (190, 60)),
-    ("2", (80, 40)),
-    ("2", (120, 40)),
-    ("2", (190, 60)),
+    ("3 >harbor", (80, 40)),
+    ("3 >harbor", (120, 40)),
+    ("3 >harbor", (190, 60)),
 ];
 
 /// Only Friday's failed gate, changed like this, and nothing in the queue.
@@ -135,7 +135,7 @@ fn a_run_whose_tests_failed_names_the_counts_the_test_the_reason_and_the_place()
         ("Place", "crates/api/tests/projects.rs:161"),
     ];
     says(&only(|_| ()), "Why it failed", &rows);
-    let title = stage(&only(|_| ()), "2", (190, 60)).screen(190, 60);
+    let title = stage(&only(|_| ()), "3 >harbor", (190, 60)).screen(190, 60);
     let title = title.lines().find(|l| l.contains("╭ Details"));
     assert!(title.expect("it").ends_with("──╮"), "{title:?}");
 }
@@ -149,7 +149,7 @@ fn the_counts_say_what_they_include() {
         cases.overlap = Some(12);
         cases.not_run = 2;
     });
-    let mut stage = stage(&doc, "2", (190, 60));
+    let mut stage = stage(&doc, "3 >harbor", (190, 60));
     let screen = stage.screen(190, 60);
     for name in ["Failed ", "Passed ", "Skipped ", "Not run "] {
         let from = screen.lines().position(|l| l.contains("│ Why it failed "));
@@ -293,7 +293,7 @@ fn a_run_that_passed_has_no_such_part() {
 #[test]
 fn how_it_ended_has_its_colour_in_the_row_of_the_result() {
     let colour = |doc: &Status, sign: char| -> Color {
-        let stage = stage(doc, "2", (190, 60)).theme(Theme::exact(Scheme::Violet));
+        let stage = stage(doc, "3 >harbor", (190, 60)).theme(Theme::exact(Scheme::Violet));
         let (screen, cells) = (stage.screen(190, 60), stage.styled(190, 60));
         let found = screen
             .lines()
@@ -429,7 +429,7 @@ fn is_rule(line: &str) -> bool {
 
 #[test]
 fn a_rule_without_a_word_stands_over_the_name_of_every_part() {
-    let stage = stage(&only(|_| ()), "2", (190, 60));
+    let stage = stage(&only(|_| ()), "3 >harbor", (190, 60));
     let lines = inside(&stage.screen(190, 60));
     let names = [
         "Run it again",
@@ -474,7 +474,7 @@ fn every_line_of_a_very_long_reason_can_be_read() {
 
 #[test]
 fn the_command_is_copied_by_its_key_and_by_a_click_in_the_scrolled_details() {
-    let mut stage = stage(&only(|_| ()), "2", (120, 40));
+    let mut stage = stage(&only(|_| ()), "3 >harbor", (120, 40));
     let screen = stage.screen(120, 40);
     let found = screen.lines().zip(0u16..).find_map(|(line, y)| {
         let x = line[..line.find("⧉ c")?].chars().count();

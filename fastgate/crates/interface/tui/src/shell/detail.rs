@@ -41,7 +41,8 @@ impl Laid {
             room.rows = Room::ALL;
         }
         let made = spilled(cx.theme, &*shown.model, (cx, at), (room, area.width));
-        let (head, mut lines, hints) = made;
+        let (head, mut lines, hints, spare) = made;
+        fill(&mut lines, spare, inner_room(area).rows.into());
         details::ruled(cx.theme, &mut lines, room.width);
         let mut laid = Self {
             area,
@@ -157,6 +158,9 @@ fn hint_in(area: Rect, (hints, top): (&[Hint], usize), at: Position) -> Option<&
         .find(|h| h.lines.contains(&line) && h.cells.contains(&cell))
 }
 
+/// The head of the box, its lines, what the mouse reads in them, and what may fill the rows left.
+type Spilled = (Head, Vec<Line<'static>>, Vec<Hint>, Vec<Line<'static>>);
+
 /// The detail under its fixed title. A note longer than the top edge has room for stands inside,
 /// as the box's first lines, and the page is asked again for the rows that are left, so that no
 /// word of it is cut.
@@ -165,7 +169,7 @@ fn spilled(
     model: &dyn PageModel,
     (cx, at): (&Cx<'_>, usize),
     (room, width): (Room, u16),
-) -> (Head, Vec<Line<'static>>, Vec<Hint>) {
+) -> Spilled {
     let detail = model.detail(cx, at, room);
     // A title of its own would be lost here, under the fixed one.
     debug_assert!(
@@ -180,7 +184,7 @@ fn spilled(
     };
     let (_, note_fits) = panel::on_edge(&head, width);
     if note_fits {
-        return (head, detail.lines, detail.hints);
+        return (head, detail.lines, detail.hints, detail.spare);
     }
     let mut inside = noted(t, &detail.right, room.width);
     let taken = u16::try_from(inside.len()).unwrap_or(u16::MAX);
@@ -188,7 +192,17 @@ fn spilled(
     let detail = model.detail(cx, at, Room { rows, ..room });
     let hints = said::moved(detail.hints, inside.len()).collect();
     inside.extend(detail.lines);
-    (Head::new(Line::raw(TITLE)), inside, hints)
+    (Head::new(Line::raw(TITLE)), inside, hints, detail.spare)
+}
+
+/// Under the lines, after an empty one, as much of `spare` as the box has rows left for: its
+/// heading with at least one line.
+fn fill(lines: &mut Vec<Line<'static>>, spare: Vec<Line<'static>>, rows: usize) {
+    let left = rows.saturating_sub(lines.len() + 1);
+    if left >= 2 && spare.len() >= 2 {
+        lines.push(Line::default());
+        lines.extend(spare.into_iter().take(left));
+    }
 }
 
 /// The note that the edge has no room for, as lines. One that fits its line keeps its own

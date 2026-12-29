@@ -1,7 +1,7 @@
 //! The documents that every page is drawn with: a full one, the sample, one where nothing could
 //! be read, one of a new machine, and a very large one.
 
-use super::story as made;
+use super::story::{self as made, HARBOR};
 use crate::app::opened::{Opened, What};
 use fastgate_status::{
     Analytics, Builds, CaseLists, Commands, Part, ProjectInsights, Shared, Status, Switch, Timings,
@@ -137,6 +137,17 @@ pub(crate) fn fresh() -> Status {
         for disk in &mut disks.disks {
             disk.days.clear();
         }
+    }
+    doc
+}
+
+/// [`busy`] with every run in harbor, so the list of one project is a long one.
+pub(crate) fn long() -> Status {
+    let mut doc = busy();
+    if let Part::Read(c) = &mut doc.commands {
+        c.runs
+            .iter_mut()
+            .for_each(|run| run.project = HARBOR.into());
     }
     doc
 }

@@ -14,6 +14,7 @@ mod commands;
 mod disks;
 mod first;
 mod insights;
+mod lists;
 mod local;
 mod roots;
 mod stored_parts;
@@ -25,8 +26,8 @@ pub use commands::Runs;
 
 use crate::doc::{
     BEING_MEASURED, Builds, CASES_NOT_ASKED, Capability, CaseLists, ConfigView, Disks, FORMAT,
-    Listed, NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, Shared, Status,
-    TemporaryProjects, Vulnerabilities,
+    Listed, NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, RunsFrom, RunsWanted, Shared,
+    Status, TemporaryProjects, Vulnerabilities,
 };
 use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
@@ -124,6 +125,10 @@ pub struct Gatherer {
     keep_days: u32,
     activity: activity::Reader,
     runs_window: window::Reader,
+    project_runs: lists::Reader,
+    checkout_runs: lists::Reader,
+    /// What the view asked for of the two lists before.
+    runs_wanted: RunsWanted,
     disks: disks::Reader,
     local: local::Reader,
     builds: Arc<Mutex<Option<Part<Shared<Builds>>>>>,
@@ -190,6 +195,9 @@ impl Gatherer {
             commands: commands::Reader::default(),
             activity: activity::Reader::default(),
             runs_window: window::Reader::default(),
+            project_runs: lists::Reader::default(),
+            checkout_runs: lists::Reader::default(),
+            runs_wanted: RunsWanted::default(),
             disks: disks::Reader::default(),
             local: local::Reader::default(),
             storage: None,
@@ -213,6 +221,8 @@ impl Gatherer {
         self.temporary = temporary::Reader::default();
         self.commands = commands::Reader::default();
         self.activity.forget();
+        self.project_runs.forget();
+        self.checkout_runs.forget();
         self.disks = disks::Reader::default();
         self.local = local::Reader::default();
         // A walk already running answers this ask too.
@@ -228,11 +238,11 @@ impl Gatherer {
         self.cases_wanted = wanted;
     }
 
-    /// Lists the newest commands of the project a view shows, or of every project `without` those
-    /// it hides, so others' never push them out.
-    pub fn want_runs_of(&mut self, project: Option<String>, without: Vec<String>) {
-        self.listed.project = project;
-        self.listed.without = without;
+    /// The runs a view shows: the document's list without the projects it hides, and the lists it
+    /// asks for beside that one. The last read of each stays in the document.
+    pub fn want_runs(&mut self, wanted: RunsWanted) {
+        self.listed.without.clone_from(&wanted.without);
+        self.runs_wanted = wanted;
     }
 
     /// Whether the kept commands are added up for the activity: a view asks while it shows it,
@@ -330,6 +340,8 @@ impl Gatherer {
             disks: live.disks,
             activity: self.activity.part(),
             runs_window: self.runs_window.part(),
+            project_runs: self.project_runs.part(),
+            checkout_runs: self.checkout_runs.part(),
             capabilities: self
                 .capabilities
                 .get_or_insert_with(read::capabilities::read)
@@ -485,6 +497,23 @@ impl Gatherer {
         self.activity
             .refresh(home, stamp, (now, at_ms), self.keep_days);
         self.runs_window.refresh(home, stamp, (now, at_ms), every);
+        let RunsWanted {
+            without,
+            project,
+            checkouts,
+        } = &self.runs_wanted;
+        self.project_runs
+            .want(project.as_ref().map(|project| RunsFrom::Project {
+                project: project.clone(),
+                limit: self.listed.limit,
+            }));
+        self.checkout_runs
+            .want(checkouts.then(|| RunsFrom::Checkouts {
+                without: without.clone(),
+            }));
+        for list in [&mut self.project_runs, &mut self.checkout_runs] {
+            list.refresh(home, stamp, (now, at_ms), every);
+        }
         if self.cases_wanted && !Stored::stands(self.cases.as_ref(), stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| {
                 history::read_cases(r, at_ms).map(Shared::from)

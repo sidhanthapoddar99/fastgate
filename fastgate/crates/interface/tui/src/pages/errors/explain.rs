@@ -56,11 +56,17 @@ const YOUNG: &str = "fastgate had counted for less than a day, so it cannot say 
 const FLOOR: &str =
     "At least. One run can meet the fault in several checks, and which of them did is not kept.";
 
-pub(super) fn explain(cx: &Cx<'_>, row: &Row, capped: bool) -> Vec<(String, String)> {
-    let first_today = cx.facts.time.age(row.cause.earliest().first_ms) == Some(0);
-    let cut = format!(
+/// That the document lists the newest causes alone.
+pub(super) fn cut() -> (String, String) {
+    let why = format!(
         "Only the {CAUSES} causes that were met last are listed, for all projects together."
     );
+    ("The list".to_owned(), why)
+}
+
+pub(super) fn explain(cx: &Cx<'_>, row: &Row, capped: bool) -> Vec<(String, String)> {
+    let first_today = cx.facts.time.age(row.cause.earliest().first_ms) == Some(0);
+    let (list, cut) = cut();
     // Each thing that the page could not say, with the reason.
     let gaps = [
         (first_today && !row.fresh, "Since", YOUNG),
@@ -70,7 +76,7 @@ pub(super) fn explain(cx: &Cx<'_>, row: &Row, capped: bool) -> Vec<(String, Stri
             "Why",
             "The run kept no words for it. Its log may say more.",
         ),
-        (capped, "The list", &cut),
+        (capped, &list, &cut),
     ];
     let gaps = gaps.into_iter().filter(|(so, ..)| *so);
     let gaps = gaps.map(|(_, name, why)| (name.to_owned(), why.to_owned()));

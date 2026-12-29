@@ -41,7 +41,7 @@ fn an_export_has_its_own_projects_and_leads_to_no_page_of_this_machine() {
     assert!(copied.contains("fastgate analyze"), "{copied}");
     // Its projects are chosen apart from the filter of the other pages.
     stage.press("p harbor enter");
-    assert!(stage.app().scope.project.is_none());
+    assert!(stage.app().scope.project().is_none());
     let screen = shown(&mut stage);
     assert!(!screen.contains("● notebook"), "{screen}");
     stage.press("e home enter");

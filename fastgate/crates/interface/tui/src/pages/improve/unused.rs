@@ -25,7 +25,7 @@ pub(super) fn all(cx: &Cx<'_>) -> Vec<Suggestion> {
 fn shown(cx: &Cx<'_>, f: &Folder) -> bool {
     match &f.project {
         Some(project) => cx.shows(project),
-        None => cx.scope.project.is_none(),
+        None => cx.scope.project().is_none(),
     }
 }
 
@@ -35,8 +35,7 @@ fn one(cx: &Cx<'_>, f: &Folder, idle: Idle, bytes: u64) -> Suggestion {
         true => format!("{} ago", idle.short()),
         false => format!("not in the {} that are kept", idle.kept()),
     };
-    let project = f.project.as_deref().map(|id| names.project(id));
-    let place = [Fact::maybe("Project", project)];
+    let place = [super::told::project(cx, f.project.as_deref())];
     let place = place.into_iter().flatten();
     let place = place.chain([Fact::new("Worktree", names.worktree(&f.path))]);
     Suggestion {

@@ -13,7 +13,9 @@ mod integrations;
 mod lists;
 mod now;
 pub(crate) mod opened;
+pub(crate) mod projects;
 pub(crate) mod ran;
+pub(crate) mod recent;
 pub(crate) mod runs;
 pub(crate) mod said;
 pub(crate) mod setup;
@@ -35,6 +37,8 @@ use said::{Hint, Tip};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Now,
+    /// The newest runs of every project.
+    Recent,
     Runs,
     Errors,
     Speed,
@@ -65,8 +69,9 @@ pub enum Page {
 
 impl Page {
     /// In the order of the side menu, which the menu's arrows follow.
-    pub const ALL: [Page; 18] = [
+    pub const ALL: [Page; 19] = [
         Page::Now,
+        Page::Recent,
         Page::Runs,
         Page::Errors,
         Page::Speed,
@@ -89,6 +94,7 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Self::Now => "Now",
+            Self::Recent => "Recent",
             Self::Runs => "Runs",
             Self::Errors => "Errors",
             Self::Speed => "Speed",
@@ -134,6 +140,7 @@ impl Page {
     pub(crate) fn question(self) -> &'static str {
         match self {
             Self::Now => "What is running, and why is something waiting?",
+            Self::Recent => "What ran last, in every project?",
             Self::Runs => "How did each run go, and where did its time go?",
             Self::Errors => "What fails, how often, and since when?",
             Self::Speed => "What is slow, and is it getting slower?",
@@ -205,6 +212,32 @@ impl Page {
         )
     }
 
+    /// Whether the page lists projects first and shows the rows of one once it is opened.
+    pub(crate) fn has_projects(self) -> bool {
+        matches!(
+            self,
+            Self::Runs
+                | Self::Errors
+                | Self::Speed
+                | Self::Disk
+                | Self::Activity
+                | Self::Analytics
+                | Self::Improve
+                | Self::Vulnerabilities
+        )
+    }
+
+    /// Whether what it opens is told in tabs.
+    pub(crate) fn has_tabs(self) -> bool {
+        matches!(self, Self::Activity | Self::Analytics)
+    }
+
+    /// Whether the page shows every run, whatever the other pages leave out. It has no filter line
+    /// that could say what is left out.
+    pub(crate) fn shows_every_run(self) -> bool {
+        matches!(self, Self::Now | Self::Recent)
+    }
+
     /// Its place, from 0.
     pub(crate) fn place(self) -> usize {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
@@ -212,19 +245,20 @@ impl Page {
 
     /// The digit that opens it, in the order of the side menu. A page past the ninth or coming
     /// soon has none, because `0` beside a name reads as a count; Tab and a click reach it. Nor
-    /// has Vulnerabilities, so every other page keeps the digit people know it by.
+    /// have Analytics and Vulnerabilities, which a person opens seldom.
     pub(crate) fn key(self) -> Option<char> {
         Some(match self {
             Page::Now => '1',
-            Page::Runs => '2',
-            Page::Errors => '3',
-            Page::Speed => '4',
-            Page::Disk => '5',
-            Page::Activity => '6',
-            Page::Improve => '7',
-            Page::InForce => '8',
-            Page::Global => '9',
+            Page::Recent => '2',
+            Page::Runs => '3',
+            Page::Errors => '4',
+            Page::Speed => '5',
+            Page::Disk => '6',
+            Page::Activity => '7',
+            Page::Improve => '8',
+            Page::InForce => '9',
             Page::Vulnerabilities
+            | Page::Global
             | Page::Project
             | Page::Local
             | Page::Export
@@ -372,6 +406,8 @@ pub(crate) struct RowKey(pub(crate) String);
 const SETTING: &str = "setting:";
 const FILE: &str = "file:";
 const PROJECT: &str = "project:";
+const OPENS: &str = "opens:";
+const ALL: &str = "opens-all";
 
 impl RowKey {
     /// Speed's rows, which Improve opens.
@@ -397,6 +433,31 @@ impl RowKey {
 
     pub(crate) fn as_project(&self) -> Option<&str> {
         self.0.strip_prefix(PROJECT)
+    }
+
+    /// The row of a project that opens it.
+    pub(crate) fn opens(id: &str) -> Self {
+        Self(format!("{OPENS}{id}"))
+    }
+
+    /// The row that opens every project as one. It keeps its place on top, however the projects
+    /// are sorted.
+    pub(crate) fn opens_all() -> Self {
+        Self(ALL.into())
+    }
+
+    pub(crate) fn is_all(&self) -> bool {
+        self.0 == ALL
+    }
+
+    /// The row of a list of projects that opens the page this deep.
+    pub(crate) fn opens_at(depth: &crate::model::scope::Depth) -> Option<Self> {
+        use crate::model::scope::Depth;
+        match depth {
+            Depth::Projects => None,
+            Depth::One(id) => Some(Self::opens(id)),
+            Depth::All => Some(Self::opens_all()),
+        }
     }
 
     /// Whether the row is a project, their sum, or what chooses and removes them.
@@ -547,7 +608,11 @@ pub(crate) struct Section {
     pub(crate) wide: bool,
     /// At the right of the top edge while every row is in view, such as a count.
     pub(crate) note: Option<Line<'static>>,
+    /// What the list leaves out, said at the right of the top edge however many rows are in view.
+    pub(crate) left_out: Option<String>,
     pub(crate) columns: Vec<Column>,
+    /// At most this part of the list, in percent, while a box after it needs the rows.
+    pub(crate) share: Option<u16>,
     /// At most so many rows are in view, and the last row, their sum, always is. For a box on a
     /// page that scrolls as a whole.
     pub(crate) limit: Option<usize>,
@@ -575,7 +640,9 @@ impl Section {
             head,
             wide: false,
             note: None,
+            left_out: None,
             columns,
+            share: None,
             limit: None,
         }
     }
@@ -600,12 +667,15 @@ impl Drawn<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Column {
     /// What a sort calls it.
     pub(crate) name: &'static str,
     pub(crate) head: String,
     pub(crate) size: Size,
     pub(crate) side: Side,
+    /// It holds bars, so its head says what their colours mean where that fits.
+    pub(crate) bars: bool,
 }
 
 /// Exactly one `Rest` in a section. It takes what the others leave.
@@ -640,7 +710,12 @@ impl Column {
             head: name.to_owned(),
             size,
             side,
+            bars: false,
         }
+    }
+
+    pub(crate) fn of_bars(self) -> Self {
+        Self { bars: true, ..self }
     }
 
     /// The head, where it says more than the name, such as a unit.
@@ -672,6 +747,9 @@ pub(crate) struct Detail {
     pub(crate) title: Line<'static>,
     pub(crate) right: Line<'static>,
     pub(crate) lines: Vec<Line<'static>>,
+    /// What stands under them in the rows that they leave, a heading first and as many of the
+    /// others as fit.
+    pub(crate) spare: Vec<Line<'static>>,
     /// What the mouse reads in them.
     pub(crate) hints: Vec<Hint>,
 }
@@ -684,7 +762,7 @@ impl Detail {
             title: Line::raw(crate::widgets::details::TITLE),
             right,
             lines,
-            hints: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -725,7 +803,7 @@ impl Detail {
             title: Line::raw(title.into()),
             right: Line::from(cx.theme.span(Role::Dim, right)),
             lines,
-            hints: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -733,12 +811,15 @@ impl Detail {
 pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     match page {
         Page::Now => now::model(cx),
+        // These two list the projects themselves, each with more than a table of them.
+        Page::Disk => disk::model(cx),
+        Page::Vulnerabilities => vulnerabilities::model(cx),
+        _ if cx.lists_projects() => projects::model(cx),
+        Page::Recent => recent::model(cx),
         Page::Runs => runs::model(cx),
         Page::Errors => errors::model(cx),
         Page::Speed => speed::model(cx),
-        Page::Disk => disk::model(cx),
         Page::Improve => improve::model(cx),
-        Page::Vulnerabilities => vulnerabilities::model(cx),
         Page::Global => setup::model(cx, setup::Shelf::Machine),
         Page::Project => setup::model(cx, setup::Shelf::Project),
         Page::Local => setup::model(cx, setup::Shelf::Local),
@@ -754,6 +835,8 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
 /// What the page needs of `fastgate analyze` or `fastgate improve`, if anything.
 pub(crate) fn asks(page: Page, cx: &Cx<'_>) -> Option<Ask> {
     match page {
+        // The list of projects is made of the sums that Activity has.
+        Page::Analytics if cx.lists_projects() => None,
         Page::Analytics => Some(analytics::asks(cx)),
         Page::Improve => Some(improve::asks(cx)),
         _ => None,

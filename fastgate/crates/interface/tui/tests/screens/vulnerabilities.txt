@@ -2,165 +2,166 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Vulnerabilities   Which packages have a known vulnerability?
  │ 1 ●3  │
- │ 2     │  By the lists as they are now    p  all projects ▾
- │ 3 ✗2  │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
- │ 4     │ │ 5              │ │ 2              │ │ 2           │ │ 1 not read │
- │ 5     │ │ in 2,510       │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ ·     │ ╭ Projects ─────────────────────────────────────────────── 4 of 5 ─╮
- │ ·     │ │ PROJECT           WORST      OPEN  UNKNOWN  PACKAGE     GATE     │
- │ 7     │ │▌● harbor          critical      4        1  tinyxml-r…  ✗ red    │
- │▌· !2  │ │ ● notebook        medium        1        —  smallserv…  warns    │
- │ ·     │ │ ● lumen           unknown       0        1  —           ! stops  │
- │ ·     │ │ ● docs-site       none          0        —  —           warns    │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9 !1  │ ╭ Details ───────────────────────────────────────────────── ✗ red ─╮
- │ ·     │ │ harbor                                                           │
- │ ·     │ │ Open        1 critical, 1 high, 1 medium, 1 of unknown severity  │
- │ ·     │ │ Not known   tools/report/package.json: no lockfile beside it     │
- │ ?     │ │             says which versions it installs.                     │
- │ ·     │ │ To settle   Commit its lockfile, or leave it out with exclude.   │
+ │ 2     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
+ │ 3     │ │ 5              │ │ 2              │ │ 2           │ │ 1 not read │
+ │ 4 ✗2  │ │ in 2,510       │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │       │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 5     │ ╭ Projects ─────────────────────────────────────────── 5 projects ─╮
+ │ 6     │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE          GATE     │
+ │ 7     │ │ ● harbor     critical      4        1  tinyxml-reader…  ✗ red    │
+ │ ·     │ │ ● notebook   medium        1        —  smallserve 5.1…  warns    │
+ │ 8     │ │ ● lumen      unknown       0        1  —                ! stops  │
+ │▌· !2  │ │ ● docs-site  none          0        —  —                warns    │
+ │ 9     │ │▌● fastgate   none          0        —  —                ✓ passes │
+ │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ────────────────────────────────────────────── ✓ passes ─╮
+ │ ·     │ │ fastgate                                                         │
+ │ ·     │ │ Open        nothing known                                        │
+ │       │ │ Gate        ✓ passes  from high on                               │
+ │ ?     │ │ Checked     312 packages in 1 lockfile, 1 minute ago             │
+ │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its findings  / find  c copy  p project     ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  u read lists  ? explain  q quit
 === every project at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
  │ Now           ●3 1 │
- │ Runs             2 │  By the lists as they are now    p  all projects ▾
- │ Errors        ✗2 3 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
- │                    │ │ 5                    │ │ 2                 │ │ 2              │ │ 1 of 4 never read         │
- │ Resources          │ │ in 2,510 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
- │ Speed            4 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
- │ Disk             5 │ ╭ Projects ────────────────────────────────────────╮ ╭ Details ─────────────────────── ✗ red ─╮
- │ Activity         6 │ │ PROJECT                   WORST     OPEN UNKNOWN │ │ harbor                                 │
- │ Remote CI        · │ │▌● harbor                  critical     4       1 │ │ Open        1 critical, 1 high, 1      │
- │                    │ │ ● notebook                medium       1       — │ │             medium, 1 of unknown       │
- │ Analytics          │ │ ● lumen                   unknown      0       1 │ │             severity                   │
- │ Analytics        · │ │ ● docs-site               none         0       — │ │ Aside       2 accepted or only a       │
- │ Improve          7 │ │ ● fastgate                none         0       — │ │             notice                     │
- │▌Vulnerable    !2 · │ │                                                  │ │ Not known   tools/report/package.json: │
- │ AI slop guard    · │ │                                                  │ │             no lockfile beside it says │
- │ Code quality     · │ │                                                  │ │             which versions it          │
- │                    │ │                                                  │ │             installs.                  │
- │ Settings           │ │                                                  │ │ To settle   Commit its lockfile, or    │
- │ In force         8 │ │                                                  │ │             leave it out with exclude. │
- │ Global        !1 9 │ │                                                  │ │ Gate        ✗ red  from high on        │
- │ Project          · │ │                                                  │ │ Checked     1,214 packages in 3        │
- │ Project local    · │ │                                                  │ │             lockfiles, 5 minutes ago   │
- │ Export           · │ │                                                  │ │ Left out    examples/old/package-lock. │
- │                    │ │                                                  │ │             json                       │
- │ Help             ? │ │                                                  │ │ Not checked npm's history of malicious │
- │ Integrations     · │ │                                                  │ │             packages, which is off by  │
- │                    │ │                                                  │ │             default                    │
- │                    │ │                                                  │ │ Folder      ~/projects/harbor/.worktre │
- │ Machine            │ │                                                  │ │             es/slot-1                  │
- │ Processor      72% │ │                                                  │ │ In its folder                          │
- │ Memory         65% │ │                                                  │ │ fastgate vulnerabilities  ⧉ c          │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │                                        │
- │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ │ Recent           2 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
+ │ Runs             3 │ │ 5                    │ │ 2                 │ │ 2              │ │ 1 of 4 never read         │
+ │ Errors        ✗2 4 │ │ in 2,510 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
+ │                    │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
+ │ Resources          │ ╭ Projects ────────────────────────────────────────────────────────────────────── 5 projects ─╮
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE                     GATE      CHECKED        │
+ │ Disk             6 │ │ ● harbor     critical      4        1  tinyxml-reader 2.4.1 → 2.…  ✗ red     5 minutes ago  │
+ │ Activity         7 │ │ ● notebook   medium        1        —  smallserve 5.1.0 → 5.1.4    warns     3 hours ago    │
+ │ Remote CI        · │ │ ● lumen      unknown       0        1  —                           ! stops   20 hours ago   │
+ │                    │ │ ● docs-site  none          0        —  —                           warns     6 days ago     │
+ │ Analytics          │ │▌● fastgate   none          0        —  —                           ✓ passes  1 minute ago   │
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          8 │ ╭ Details ───────────────────────────────────────────────────────────────────────── ✓ passes ─╮
+ │▌Vulnerable    !2 · │ │ fastgate                                                                                    │
+ │ AI slop guard    · │ │                                                                                             │
+ │ Code quality     · │ │ Open        nothing known                                                                   │
+ │                    │ │                                                                                             │
+ │ Settings           │ │ Gate        ✓ passes  from high on                                                          │
+ │ In force         9 │ │                                                                                             │
+ │ Global        !1 · │ │ Checked     312 packages in 1 lockfile, 1 minute ago                                        │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │ Folder      ~/projects/fastgate/.worktrees/slot-3                                           │
+ │ Export           · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ In its folder                                                                               │
+ │ Help             ? │ │ fastgate vulnerabilities  ⧉ c                                                               │
+ │ Integrations     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Machine            │ │                                                                                             │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its findings  / find  s sort  c copy  p project  u read lists                       ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  u read lists                                          ? explain  q quit
 === every project at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
  │ Now           ●3 1 │
- │ Runs             2 │  By the lists as they are now    p  all projects ▾
- │ Errors        ✗2 3 │ ╭ Open findings ───────────────╮ ╭ High or worse ────────────╮ ╭ Not known ──────────────────────╮ ╭ Lists ───────────────────────────╮
- │                    │ │ 5                            │ │ 2                         │ │ 2                               │ │ 1 of 4 never read                │
- │ Resources          │ │ in 2,510 packages            │ │ 2 have a fix              │ │ could not be checked            │ │ the last try failed              │
- │ Speed            4 │ ╰──────────────────────────────╯ ╰───────────────────────────╯ ╰─────────────────────────────────╯ ╰──────────────────────────────────╯
- │ Disk             5 │ ╭ Projects ──────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────── ✗ red ─╮
- │ Activity         6 │ │ PROJECT           WORST      OPEN  UNKNOWN  PACKAGE           GATE     │ │ harbor                                                   │
- │ Remote CI        · │ │▌● harbor          critical      4        1  tinyxml-reader …  ✗ red    │ │                                                          │
- │                    │ │ ● notebook        medium        1        —  smallserve 5.1.…  warns    │ │ Open        1 critical, 1 high, 1 medium, 1 of unknown   │
- │ Analytics          │ │ ● lumen           unknown       0        1  —                 ! stops  │ │             severity                                     │
- │ Analytics        · │ │ ● docs-site       none          0        —  —                 warns    │ │                                                          │
- │ Improve          7 │ │ ● fastgate        none          0        —  —                 ✓ passes │ │ Aside       2 accepted or only a notice                  │
- │▌Vulnerable    !2 · │ │                                                                        │ │                                                          │
- │ AI slop guard    · │ │                                                                        │ │ Not known   tools/report/package.json: no lockfile       │
- │ Code quality     · │ │                                                                        │ │             beside it says which versions it installs.   │
- │                    │ │                                                                        │ │                                                          │
- │ Settings           │ │                                                                        │ │ To settle   Commit its lockfile, or leave it out with    │
- │ In force         8 │ │                                                                        │ │             exclude.                                     │
- │ Global        !1 9 │ │                                                                        │ │                                                          │
- │ Project          · │ │                                                                        │ │ Gate        ✗ red  from high on                          │
- │ Project local    · │ │                                                                        │ │                                                          │
- │ Export           · │ │                                                                        │ │ Checked     1,214 packages in 3 lockfiles, 5 minutes ago │
- │                    │ │                                                                        │ │                                                          │
- │ Help             ? │ │                                                                        │ │ Left out    examples/old/package-lock.json               │
- │ Integrations     · │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ Not checked npm's history of malicious packages, which   │
- │                    │ │                                                                        │ │             is off by default                            │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ Folder      ~/projects/harbor/.worktrees/slot-1          │
- │ Machine            │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
- │ Processor      72% │ │                                                                        │ │ In its folder                                            │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ fastgate vulnerabilities  ⧉ c                            │
- │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │ Memory         65% │ │                                                                        │ │                                                          │
- │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          │
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │ Writes    212 MB/s │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │ fastgate slot-3    │ │                                                                        │ │                                                          │
- │ ○ this project     │ │                                                                        │ │                                                          │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+ │ Recent           2 │ ╭ Open findings ───────────────╮ ╭ High or worse ────────────╮ ╭ Not known ──────────────────────╮ ╭ Lists ───────────────────────────╮
+ │ Runs             3 │ │ 5                            │ │ 2                         │ │ 2                               │ │ 1 of 4 never read                │
+ │ Errors        ✗2 4 │ │ in 2,510 packages            │ │ 2 have a fix              │ │ could not be checked            │ │ the last try failed              │
+ │                    │ ╰──────────────────────────────╯ ╰───────────────────────────╯ ╰─────────────────────────────────╯ ╰──────────────────────────────────╯
+ │ Resources          │ ╭ Projects ────────────────────────────────────────────────────────────────────────────────────────────────────────────── 5 projects ─╮
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE                                                             GATE      CHECKED        │
+ │ Disk             6 │ │ ● harbor     critical      4        1  tinyxml-reader 2.4.1 → 2.4.3                                        ✗ red     5 minutes ago  │
+ │ Activity         7 │ │ ● notebook   medium        1        —  smallserve 5.1.0 → 5.1.4                                            warns     3 hours ago    │
+ │ Remote CI        · │ │ ● lumen      unknown       0        1  —                                                                   ! stops   20 hours ago   │
+ │                    │ │ ● docs-site  none          0        —  —                                                                   warns     6 days ago     │
+ │ Analytics          │ │▌● fastgate   none          0        —  —                                                                   ✓ passes  1 minute ago   │
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          8 │ ╭ Details ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── ✓ passes ─╮
+ │▌Vulnerable    !2 · │ │ fastgate                                                                                                                            │
+ │ AI slop guard    · │ │                                                                                                                                     │
+ │ Code quality     · │ │ Open        nothing known                                                                                                           │
+ │                    │ │                                                                                                                                     │
+ │ Settings           │ │ Gate        ✓ passes  from high on                                                                                                  │
+ │ In force         9 │ │                                                                                                                                     │
+ │ Global        !1 · │ │ Checked     312 packages in 1 lockfile, 1 minute ago                                                                                │
+ │ Project          · │ │                                                                                                                                     │
+ │ Project local    · │ │ Folder      ~/projects/fastgate/.worktrees/slot-3                                                                                   │
+ │ Export           · │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ In its folder                                                                                                                       │
+ │ Help             ? │ │ fastgate vulnerabilities  ⧉ c                                                                                                       │
+ │ Integrations     · │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ Machine            │ │                                                                                                                                     │
+ │ Processor      72% │ │                                                                                                                                     │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                                                     │
+ │ 18.8/23.1/32       │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ Memory         65% │ │                                                                                                                                     │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                                                                     │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ Writes    212 MB/s │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ fastgate slot-3    │ │                                                                                                                                     │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its findings  / find  s sort  c copy  p project  u read lists                                                               ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  u read lists                                                                                  ? explain  q quit
 === one project at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭───────╮  Vulnerabilities   Which packages have a known vulnerability?
- │ 1 ●1  │
- │ 2     │  By the lists as they are now    p [only harbor ▾]
- │ 3 ✗2  │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
- │ 4     │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
- │ 5     │ │ in 1,214       │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ ·     │ ╭ Findings ─────────────────────────────────────────────── 4 of 7 ─╮
- │ ·     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
- │ 7     │ │▌critical  tinyxml-reader              2.4.1         2.4.3        │
- │▌· !2  │ │ high      pathmatch                   6.2.0         6.3.0        │
- │ ·     │ │ medium    datewords                   1.9.0         no fix       │
- │ ·     │ │ unknown   inkblot                     0.7.2         0.8.0        │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9 !1  │ ╭ Details ────────────────────────────────────────────── critical ─╮
+ ╭───────╮  Vulnerabilities › harbor   Which packages have a known vulnerabil…
+ │ 1 ●3  │
+ │ 2     │   ‹ Projects     By the lists as they are now
+ │ 3     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
+ │ 4 ✗2  │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
+ │       │ │ in 1,214       │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 6     │ ╭ Findings ─────────────────────────────────────────────── 5 of 7 ─╮
+ │ 7     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
+ │ ·     │ │▌critical  tinyxml-reader              2.4.1         2.4.3        │
+ │ 8     │ │ high      pathmatch                   6.2.0         6.3.0        │
+ │▌· !2  │ │ medium    datewords                   1.9.0         no fix       │
+ │ 9     │ │ unknown   inkblot                     0.7.2         0.8.0        │
+ │ · !1  │ │ unknown   tools/report/package.json…  —             —            │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ────────────────────────────────────────────── critical ─╮
  │ ·     │ │ tinyxml-reader 2.4.1                                             │
- │ ·     │ │ Severity    critical                                             │
- │ ·     │ │ Fix         2.4.3 or later                                       │
- │ ?     │ │ Gate        ✗ red by this finding                                │
- │ ·     │ │                                                                  │
+ │       │ │ Severity    critical                                             │
+ │ ?     │ │ Fix         2.4.3 or later                                       │
+ │ ·     │ │ Gate        ✗ red by this finding                                │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  Esc all projects       ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  Esc projects              ? explain  q quit
 === one project at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
- │ Now           ●1 1 │
- │ Runs             2 │  By the lists as they are now    p [only harbor ▾]
- │ Errors        ✗2 3 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
+ ╭────────────────────╮  Vulnerabilities › harbor   Which packages have a known vulnerability?
+ │ Now           ●3 1 │
+ │ Recent           2 │   ‹ Projects     By the lists as they are now
+ │ Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
  │                    │ │ 4                    │ │ 2                 │ │ 1              │ │ 1 of 4 never read         │
  │ Resources          │ │ in 1,214 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
- │ Speed            4 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
- │ Disk             5 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ──────────────────── critical ─╮
- │ Activity         6 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ tinyxml-reader 2.4.1                   │
+ │ Speed            5 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
+ │ Disk             6 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ──────────────────── critical ─╮
+ │ Activity         7 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ tinyxml-reader 2.4.1                   │
  │ Remote CI        · │ │▌critical tinyxml-reader 2.4.1         2.4.3      │ │                                        │
  │                    │ │ high     pathmatch 6.2.0              6.3.0      │ │ A crafted document runs code while it  │
  │ Analytics          │ │ medium   datewords 1.9.0              no fix     │ │ is read                                │
  │ Analytics        · │ │ unknown  inkblot 0.7.2                0.8.0      │ │                                        │
- │ Improve          7 │ │ unknown  tools/report/package.json: … —          │ │ Severity    critical                   │
+ │ Improve          8 │ │ unknown  tools/report/package.json: … —          │ │ Severity    critical                   │
  │▌Vulnerable    !2 · │ │ accepted argsplit 1.2.5               1.2.6      │ │                                        │
  │ AI slop guard    · │ │ notice   leftfill 1.3.0               no fix     │ │ Fix         2.4.3 or later             │
  │ Code quality     · │ │                                                  │ │                                        │
  │                    │ │                                                  │ │ Lockfile    services/api/uv.lock       │
  │ Settings           │ │                                                  │ │                                        │
- │ In force         8 │ │                                                  │ │ Brought by  feed-import                │
- │ Global        !1 9 │ │                                                  │ │                                        │
+ │ In force         9 │ │                                                  │ │ Brought by  feed-import                │
+ │ Global        !1 · │ │                                                  │ │                                        │
  │ Project          · │ │                                                  │ │ Gate        ✗ red by this finding      │
  │ Project local    · │ │                                                  │ │                                        │
  │ Export           · │ │                                                  │ │ Also        CVE-2026-90001             │
@@ -175,33 +176,33 @@
  │ Writes    212 MB/s │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  u read lists  Esc all projects                         ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  u read lists  Esc projects                                        ? explain  q quit
 === one project at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
- │ Now           ●1 1 │
- │ Runs             2 │  By the lists as they are now    p [only harbor ▾]
- │ Errors        ✗2 3 │ ╭ Open findings ───────────────╮ ╭ High or worse ────────────╮ ╭ Not known ──────────────────────╮ ╭ Lists ───────────────────────────╮
+ ╭────────────────────╮  Vulnerabilities › harbor   Which packages have a known vulnerability?
+ │ Now           ●3 1 │
+ │ Recent           2 │   ‹ Projects     By the lists as they are now
+ │ Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Open findings ───────────────╮ ╭ High or worse ────────────╮ ╭ Not known ──────────────────────╮ ╭ Lists ───────────────────────────╮
  │                    │ │ 4                            │ │ 2                         │ │ 1                               │ │ 1 of 4 never read                │
  │ Resources          │ │ in 1,214 packages            │ │ 2 have a fix              │ │ could not be checked            │ │ the last try failed              │
- │ Speed            4 │ ╰──────────────────────────────╯ ╰───────────────────────────╯ ╰─────────────────────────────────╯ ╰──────────────────────────────────╯
- │ Disk             5 │ ╭ Findings ──────────────────────────────────────────────────────────────╮ ╭ Details ────────────────────────────────────── critical ─╮
- │ Activity         6 │ │ SEVERITY  PACKAGE                           VERSION       FIXED IN     │ │ tinyxml-reader 2.4.1                                     │
+ │ Speed            5 │ ╰──────────────────────────────╯ ╰───────────────────────────╯ ╰─────────────────────────────────╯ ╰──────────────────────────────────╯
+ │ Disk             6 │ ╭ Findings ──────────────────────────────────────────────────────────────╮ ╭ Details ────────────────────────────────────── critical ─╮
+ │ Activity         7 │ │ SEVERITY  PACKAGE                           VERSION       FIXED IN     │ │ tinyxml-reader 2.4.1                                     │
  │ Remote CI        · │ │▌critical  tinyxml-reader                    2.4.1         2.4.3        │ │                                                          │
  │                    │ │ high      pathmatch                         6.2.0         6.3.0        │ │ A crafted document runs code while it is read            │
  │ Analytics          │ │ medium    datewords                         1.9.0         no fix       │ │                                                          │
  │ Analytics        · │ │ unknown   inkblot                           0.7.2         0.8.0        │ │ Severity    critical                                     │
- │ Improve          7 │ │ unknown   tools/report/package.json: no l…  —             —            │ │                                                          │
+ │ Improve          8 │ │ unknown   tools/report/package.json: no l…  —             —            │ │                                                          │
  │▌Vulnerable    !2 · │ │ accepted  argsplit                          1.2.5         1.2.6        │ │ Fix         2.4.3 or later                               │
  │ AI slop guard    · │ │ notice    leftfill                          1.3.0         no fix       │ │                                                          │
  │ Code quality     · │ │                                                                        │ │ Lockfile    services/api/uv.lock                         │
  │                    │ │                                                                        │ │                                                          │
  │ Settings           │ │                                                                        │ │ Brought by  feed-import                                  │
- │ In force         8 │ │                                                                        │ │                                                          │
- │ Global        !1 9 │ │                                                                        │ │ Gate        ✗ red by this finding                        │
+ │ In force         9 │ │                                                                        │ │                                                          │
+ │ Global        !1 · │ │                                                                        │ │ Gate        ✗ red by this finding                        │
  │ Project          · │ │                                                                        │ │                                                          │
  │ Project local    · │ │                                                                        │ │ Also        CVE-2026-90001                               │
  │ Export           · │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
@@ -224,33 +225,33 @@
  │ Writes    212 MB/s │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ fastgate slot-3    │ │                                                                        │ │                                                          │
- │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  u read lists  Esc all projects                                                                 ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  u read lists  Esc projects                                                                                ? explain  q quit
 === what could not be checked ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
- │ Now           ●1 1 │
- │ Runs             2 │  By the lists as they are now    p [only harbor ▾]
- │ Errors        ✗2 3 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
+ ╭────────────────────╮  Vulnerabilities › harbor   Which packages have a known vulnerability?
+ │ Now           ●3 1 │
+ │ Recent           2 │   ‹ Projects     By the lists as they are now
+ │ Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
  │                    │ │ 4                    │ │ 2                 │ │ 1              │ │ 1 of 4 never read         │
  │ Resources          │ │ in 1,214 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
- │ Speed            4 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
- │ Disk             5 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ───────────────────── unknown ─╮
- │ Activity         6 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ tools/report/package.json              │
+ │ Speed            5 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
+ │ Disk             6 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ───────────────────── unknown ─╮
+ │ Activity         7 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ tools/report/package.json              │
  │ Remote CI        · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │                                        │
  │                    │ │ high     pathmatch 6.2.0              6.3.0      │ │ Not known   No lockfile beside it says │
  │ Analytics          │ │ medium   datewords 1.9.0              no fix     │ │             which versions it          │
  │ Analytics        · │ │ unknown  inkblot 0.7.2                0.8.0      │ │             installs.                  │
- │ Improve          7 │ │▌unknown  tools/report/package.json: … —          │ │                                        │
+ │ Improve          8 │ │▌unknown  tools/report/package.json: … —          │ │                                        │
  │▌Vulnerable    !2 · │ │ accepted argsplit 1.2.5               1.2.6      │ │ To settle   Commit its lockfile, or    │
  │ AI slop guard    · │ │ notice   leftfill 1.3.0               no fix     │ │             leave it out with exclude. │
  │ Code quality     · │ │                                                  │ │ ────────────────────────────────────── │
  │                    │ │                                                  │ │ Check again                            │
  │ Settings           │ │                                                  │ │ fastgate vulnerabilities  ⧉ c          │
- │ In force         8 │ │                                                  │ │                                        │
- │ Global        !1 9 │ │                                                  │ │                                        │
+ │ In force         9 │ │                                                  │ │                                        │
+ │ Global        !1 · │ │                                                  │ │                                        │
  │ Project          · │ │                                                  │ │                                        │
  │ Project local    · │ │                                                  │ │                                        │
  │ Export           · │ │                                                  │ │                                        │
@@ -265,33 +266,33 @@
  │ Writes    212 MB/s │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  u read lists  Esc all projects                         ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  u read lists  Esc projects                                        ? explain  q quit
 === an accepted finding ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
- ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
- │ Now           ●1 1 │
- │ Runs             2 │  By the lists as they are now    p [only harbor ▾]
- │ Errors        ✗2 3 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
+ ╭────────────────────╮  Vulnerabilities › harbor   Which packages have a known vulnerability?
+ │ Now           ●3 1 │
+ │ Recent           2 │   ‹ Projects     By the lists as they are now
+ │ Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
  │                    │ │ 4                    │ │ 2                 │ │ 1              │ │ 1 of 4 never read         │
  │ Resources          │ │ in 1,214 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
- │ Speed            4 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
- │ Disk             5 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ──────────────────── accepted ─╮
- │ Activity         6 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ argsplit 1.2.5                         │
+ │ Speed            5 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
+ │ Disk             6 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ──────────────────── accepted ─╮
+ │ Activity         7 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ argsplit 1.2.5                         │
  │ Remote CI        · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │                                        │
  │                    │ │ high     pathmatch 6.2.0              6.3.0      │ │ An option name can change shared       │
  │ Analytics          │ │ medium   datewords 1.9.0              no fix     │ │ settings                               │
  │ Analytics        · │ │ unknown  inkblot 0.7.2                0.8.0      │ │                                        │
- │ Improve          7 │ │ unknown  tools/report/package.json: … —          │ │ Severity    high                       │
+ │ Improve          8 │ │ unknown  tools/report/package.json: … —          │ │ Severity    high                       │
  │▌Vulnerable    !2 · │ │▌accepted argsplit 1.2.5               1.2.6      │ │                                        │
  │ AI slop guard    · │ │ notice   leftfill 1.3.0               no fix     │ │ Fix         1.2.6 or later             │
  │ Code quality     · │ │                                                  │ │                                        │
  │                    │ │                                                  │ │ Lockfile    web/bun.lock               │
  │ Settings           │ │                                                  │ │                                        │
- │ In force         8 │ │                                                  │ │ Accepted    until 2027-03-01           │
- │ Global        !1 9 │ │                                                  │ │                                        │
+ │ In force         9 │ │                                                  │ │ Accepted    until 2027-03-01           │
+ │ Global        !1 · │ │                                                  │ │                                        │
  │ Project          · │ │                                                  │ │ Because     only the build script      │
  │ Project local    · │ │                                                  │ │             reads it, with our own     │
  │ Export           · │ │                                                  │ │             arguments                  │
@@ -306,74 +307,74 @@
  │ Writes    212 MB/s │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  u read lists  Esc all projects                         ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  u read lists  Esc projects                                        ? explain  q quit
 === the lists were never read ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
  │ Now           ●3 1 │
- │ Runs             2 │  By the lists as they are now    p  all projects ▾
- │ Errors        ✗2 3 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
- │                    │ │ 5                    │ │ 2                 │ │ 2              │ │ never read                │
- │ Resources          │ │ in 2,510 packages    │ │ 2 have a fix      │ │ not checked    │ │ read again each day       │
- │ Speed            4 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
- │ Disk             5 │ ╭ Projects ────────────────────────────────────────╮ ╭ Details ─────────────────────── ✗ red ─╮
- │ Activity         6 │ │ PROJECT                   WORST     OPEN UNKNOWN │ │ harbor                                 │
- │ Remote CI        · │ │▌● harbor                  critical     4       1 │ │ Open        1 critical, 1 high, 1      │
- │                    │ │ ● notebook                medium       1       — │ │             medium, 1 of unknown       │
- │ Analytics          │ │ ● lumen                   unknown      0       1 │ │             severity                   │
- │ Analytics        · │ │ ● docs-site               none         0       — │ │ Aside       2 accepted or only a       │
- │ Improve          7 │ │ ● fastgate                none         0       — │ │             notice                     │
- │▌Vulnerable    !2 · │ │                                                  │ │ Not known   tools/report/package.json: │
- │ AI slop guard    · │ │                                                  │ │             no lockfile beside it says │
- │ Code quality     · │ │                                                  │ │             which versions it          │
- │                    │ │                                                  │ │             installs.                  │
- │ Settings           │ │                                                  │ │ To settle   Commit its lockfile, or    │
- │ In force         8 │ │                                                  │ │             leave it out with exclude. │
- │ Global        !1 9 │ │                                                  │ │ Gate        ✗ red  from high on        │
- │ Project          · │ │                                                  │ │ Checked     1,214 packages in 3        │
- │ Project local    · │ │                                                  │ │             lockfiles, 5 minutes ago   │
- │ Export           · │ │                                                  │ │ Left out    examples/old/package-lock. │
- │                    │ │                                                  │ │             json                       │
- │ Help             ? │ │                                                  │ │ Not checked npm's history of malicious │
- │ Integrations     · │ │                                                  │ │             packages, which is off by  │
- │                    │ │                                                  │ │             default                    │
- │                    │ │                                                  │ │ Folder      ~/projects/harbor/.worktre │
- │ Machine            │ │                                                  │ │             es/slot-1                  │
- │ Processor      72% │ │                                                  │ │ In its folder                          │
- │ Memory         65% │ │                                                  │ │ fastgate vulnerabilities  ⧉ c          │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │                                        │
- │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ │ Recent           2 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
+ │ Runs             3 │ │ 5                    │ │ 2                 │ │ 2              │ │ never read                │
+ │ Errors        ✗2 4 │ │ in 2,510 packages    │ │ 2 have a fix      │ │ not checked    │ │ read again each day       │
+ │                    │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
+ │ Resources          │ ╭ Projects ────────────────────────────────────────────────────────────────────── 5 projects ─╮
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE                     GATE      CHECKED        │
+ │ Disk             6 │ │ ● harbor     critical      4        1  tinyxml-reader 2.4.1 → 2.…  ✗ red     5 minutes ago  │
+ │ Activity         7 │ │ ● notebook   medium        1        —  smallserve 5.1.0 → 5.1.4    warns     3 hours ago    │
+ │ Remote CI        · │ │ ● lumen      unknown       0        1  —                           ! stops   20 hours ago   │
+ │                    │ │ ● docs-site  none          0        —  —                           warns     6 days ago     │
+ │ Analytics          │ │▌● fastgate   none          0        —  —                           ✓ passes  1 minute ago   │
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          8 │ ╭ Details ───────────────────────────────────────────────────────────────────────── ✓ passes ─╮
+ │▌Vulnerable    !2 · │ │ fastgate                                                                                    │
+ │ AI slop guard    · │ │                                                                                             │
+ │ Code quality     · │ │ Open        nothing known                                                                   │
+ │                    │ │                                                                                             │
+ │ Settings           │ │ Gate        ✓ passes  from high on                                                          │
+ │ In force         9 │ │                                                                                             │
+ │ Global        !1 · │ │ Checked     312 packages in 1 lockfile, 1 minute ago                                        │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │ Folder      ~/projects/fastgate/.worktrees/slot-3                                           │
+ │ Export           · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ In its folder                                                                               │
+ │ Help             ? │ │ fastgate vulnerabilities  ⧉ c                                                               │
+ │ Integrations     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Machine            │ │                                                                                             │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its findings  / find  s sort  c copy  p project  u read lists                       ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  u read lists                                          ? explain  q quit
 === a machine that checks nothing ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
  │ Now           ●3 1 │
- │ Runs             2 │  By the lists as they are now    p  all projects ▾
- │ Errors        ✗2 3 │ ╭ Open findings ────────╮ ╭ High or worse ────────╮ ╭ Not known ────────╮ ╭ Lists ────────────╮
- │                    │ │ none yet              │ │ none yet              │ │ none yet          │ │ none yet          │
- │ Resources          │ │                       │ │                       │ │                   │ │                   │
- │ Speed            4 │ ╰───────────────────────╯ ╰───────────────────────╯ ╰───────────────────╯ ╰───────────────────╯
- │ Disk             5 │ ╭ Projects ───────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │ This machine checks no project, because enabled = false.                                    │
+ │ Recent           2 │ ╭ Open findings ────────╮ ╭ High or worse ────────╮ ╭ Not known ────────╮ ╭ Lists ────────────╮
+ │ Runs             3 │ │ none yet              │ │ none yet              │ │ none yet          │ │ none yet          │
+ │ Errors        ✗2 4 │ │                       │ │                       │ │                   │ │                   │
+ │                    │ ╰───────────────────────╯ ╰───────────────────────╯ ╰───────────────────╯ ╰───────────────────╯
+ │ Resources          │ ╭ Projects ───────────────────────────────────────────────────────────────────────────────────╮
+ │ Speed            5 │ │ This machine checks no project, because enabled = false.                                    │
+ │ Disk             6 │ │                                                                                             │
+ │ Activity         7 │ │                                                                                             │
  │ Remote CI        · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Analytics          │ │                                                                                             │
  │ Analytics        · │ │                                                                                             │
- │ Improve          7 │ │                                                                                             │
+ │ Improve          8 │ │                                                                                             │
  │▌Vulnerable       · │ │                                                                                             │
  │ AI slop guard    · │ │                                                                                             │
  │ Code quality     · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Settings           │ │                                                                                             │
- │ In force         8 │ │                                                                                             │
- │ Global        !1 9 │ │                                                                                             │
+ │ In force         9 │ │                                                                                             │
+ │ Global        !1 · │ │                                                                                             │
  │ Project          · │ │                                                                                             │
  │ Project local    · │ │                                                                                             │
  │ Export           · │ │                                                                                             │
@@ -388,56 +389,55 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- p project  u read lists                                                                              ? explain  q quit
+ u read lists                                                                                         ? explain  q quit
 === the help ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Help   Which packages have a known vulnerability?
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ The selected row ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ tools/report/pa…  No lockfile beside it says which versions it installs: commit its lockfile, or leave it out with exclude.         │
- │                    │ │ List of Rust      Read 5 hours ago.                                                                                                 │
- │ Resources          │ │ List of npm       Read 5 hours ago.                                                                                                 │
- │ Speed            4 │ │ List of Python    Read 5 hours ago.                                                                                                 │
- │ Disk             5 │ │ List of Go        Never read here. The last try failed: the server answered 503.                                                    │
- │ Activity         6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Remote CI        · │ ╭ About Vulnerabilities ─────────────────────────────────────────────────╮ ╭ Keys in the menu, then on every page ────────────────────╮
- │                    │ │ The exact versions in each project's lockfiles, held against the       │ │ ↑↓         go through the pages, also j and k, Tab and   │
- │ Analytics          │ │ public lists of known vulnerabilities on this machine. No package name │ │            Shift+Tab                                     │
- │ Analytics        · │ │ leaves it.                                                             │ │ Enter      go into the page, also →                      │
- │ Improve          7 │ │                                                                        │ │ 1 to 9     go to a page                                  │
- │ Vulnerable    !2 · │ │ Checked           When a run, a gate or fastgate vulnerabilities read  │ │ ↑↓         select a row, also j and k                    │
- │ AI slop guard    · │ │                   the project's lockfiles last. The answer is by the   │ │ PgUp PgDn  one screen up or down                         │
- │ Code quality     · │ │                   lists as they are now, so a new finding shows        │ │ Home End   the first or the last, also g and G           │
- │                    │ │                   without a run.                                       │ │ J K        scroll the details, also the wheel over them  │
- │ Settings           │ │ unknown           Something could not be checked: a list was never     │ │ Enter      open the selected row, if it has more to show │
- │ In force         8 │ │                   read or is too old, a lockfile could not be read, or │ │ Esc        undo the last thing, else back to the menu.   │
- │ Global        !1 9 │ │                   a manifest has none. It never means that nothing is  │ │            It never quits                                │
- │ Project          · │ │                   there.                                               │ │ /          find in the table                             │
- │ Project local    · │ │ Gate              warns: no finding makes it red. A project sets a     │ │ s          sort by the next column, S the other way      │
- │ Export           · │ │                   severity with fail-on, and then a finding from it on │ │ p          one project, or all                           │
- │                    │ │                   makes the gate red, and anything unknown stops it.   │ │ t          today, 7 days, 30 days, and on Activity and   │
- │▌Help             ? │ │ accepted          The project accepts the finding until a day, with a  │ │            Analytics all days                            │
- │ Integrations     · │ │                   reason. Then it counts again.                        │ │ n          show or hide narrowed runs, those given       │
- │                    │ │ Lists             u reads them again from the internet, beside the     │ │            --filter or --case                            │
- │                    │ │                   view. fastgate does so by itself after a run when    │ │ P          show or hide the projects in temporary        │
- │                    │ │                   they are old.                                        │ │            folders                                       │
- │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ Tab        the next tab, on Improve the next way to      │
- │ Machine            │ │                   CC0, cut down for fastgate.                          │ │            change the row, on Now and Runs the other     │
- │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │            picture of a run, and Shift+Tab the one       │
- │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            before, also v and V                          │
- │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ z          the graph of a run: each node alone, or the   │
- │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            many in one line again                        │
- │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ x          Improve: set the status of the way in view:   │
- │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            in progress, fixed, dropped, open again       │
- │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ l          Improve: show or hide what its list leaves    │
- │                    │ │ ·         in a small chart: no run that day                            │ │            out                                           │
- │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ d          Global: take the recommended option of the    │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            row                                           │
- │ fastgate slot-3    │                                                                            │ D          Global: list every recommended option not     │
- │ ○ this project     │                                                                            │            taken, and take them all                      │
- ╰────────────────────╯                                                                            │ f          Global: turn on what the row says is off,     │
+ │ Recent           2 │ ╭ The selected row ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Runs             3 │ │ List of Rust      Read 5 hours ago.                                                                                                 │
+ │ Errors        ✗2 4 │ │ List of npm       Read 5 hours ago.                                                                                                 │
+ │                    │ │ List of Python    Read 5 hours ago.                                                                                                 │
+ │ Resources          │ │ List of Go        Never read here. The last try failed: the server answered 503.                                                    │
+ │ Speed            5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Disk             6 │ ╭ About Vulnerabilities ─────────────────────────────────────────────────╮ ╭ Keys in the menu, then on every page ────────────────────╮
+ │ Activity         7 │ │ The exact versions in each project's lockfiles, held against the       │ │ ↑↓         go through the pages, also j and k, Tab and   │
+ │ Remote CI        · │ │ public lists of known vulnerabilities on this machine. No package name │ │            Shift+Tab                                     │
+ │                    │ │ leaves it.                                                             │ │ Enter      go into the page, also →                      │
+ │ Analytics          │ │                                                                        │ │ 1 to 9     go to a page                                  │
+ │ Analytics        · │ │ Checked           When a run, a gate or fastgate vulnerabilities read  │ │ ↑↓         select a row, also j and k                    │
+ │ Improve          8 │ │                   the project's lockfiles last. The answer is by the   │ │ PgUp PgDn  one screen up or down                         │
+ │ Vulnerable    !2 · │ │                   lists as they are now, so a new finding shows        │ │ Home End   the first or the last, also g and G           │
+ │ AI slop guard    · │ │                   without a run.                                       │ │ J K        scroll the details, also the wheel over them  │
+ │ Code quality     · │ │ unknown           Something could not be checked: a list was never     │ │ Enter      open the selected project or row, if it has   │
+ │                    │ │                   read or is too old, a lockfile could not be read, or │ │            more to show                                  │
+ │ Settings           │ │                   a manifest has none. It never means that nothing is  │ │ Esc        undo the last thing, else back to the         │
+ │ In force         9 │ │                   there.                                               │ │            projects, then to the menu. It never quits    │
+ │ Global        !1 · │ │ Gate              warns: no finding makes it red. A project sets a     │ │ Backspace  back, as Esc                                  │
+ │ Project          · │ │                   severity with fail-on, and then a finding from it on │ │ /          find in the table                             │
+ │ Project local    · │ │                   makes the gate red, and anything unknown stops it.   │ │ s          sort by the next column, S the other way      │
+ │ Export           · │ │ accepted          The project accepts the finding until a day, with a  │ │ p          Analytics: one project of the export in view, │
+ │                    │ │                   reason. Then it counts again.                        │ │            or all                                        │
+ │▌Help             ? │ │ Lists             u reads them again from the internet, beside the     │ │ t          in a project: today, 7 days, 30 days, and on  │
+ │ Integrations     · │ │                   view. fastgate does so by itself after a run when    │ │            Activity and Analytics all days               │
+ │                    │ │                   they are old.                                        │ │ n          count full runs, or all runs, also those      │
+ │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │            given --filter or --case                      │
+ │                    │ │                   CC0, cut down for fastgate.                          │ │ P          in a list of projects: show or hide the ones  │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            in temporary folders                          │
+ │ Machine            │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │ Tab        the next tab, on Improve the next way to      │
+ │ Processor      72% │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │            change the row, on Now and Runs the other     │
+ │ ━━━━━━━━━━╸━━╸──── │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            picture of a run, and Shift+Tab the one       │
+ │ 18.8/23.1/32       │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │            before, also v and V                          │
+ │                    │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │ z          the graph of a run: each node alone, or the   │
+ │ Memory         65% │ │ ▂▃▆       other small charts start at zero                             │ │            many in one line again                        │
+ │ ━━━━━━━━━━━╸────── │ │ ·         in a small chart: no run that day                            │ │ x          Improve: set the status of the way in view:   │
+ │ 18.6/41.3/64.0 GiB │ │ ▾         where the usual time would have ended                        │ │            in progress, fixed, dropped, open again       │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │ l          Improve: show or hide what its list leaves    │
+ │ Writes    212 MB/s │                                                                            │            out                                           │
+ │                    │                                                                            │ d          Global: take the recommended option of the    │
+ │ fastgate slot-3    │                                                                            │            row                                           │
+ ╰────────────────────╯                                                                            │ D          Global: list every recommended option not     │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit

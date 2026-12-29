@@ -92,11 +92,17 @@ impl Aside {
             .iter()
     }
 
+    /// Whether this project is hidden.
+    pub(crate) fn hides(&self, project: &str) -> bool {
+        self.left
+            .as_ref()
+            .is_some_and(|left| left.projects.contains(project))
+    }
+
     /// The narrowed commands set aside, of the days and projects `counted` lets through.
     pub(crate) fn commands(&self, counted: impl Fn(&CommandDay) -> bool) -> u64 {
         let days = self.days.iter().map(|(_, d)| d).filter(|d| counted(d));
-        days.map(|d| u64::from(d.passed + d.failed + d.not_run + d.interrupted))
-            .sum()
+        days.map(crate::model::totals::commands_of).sum()
     }
 }
 

@@ -13,10 +13,14 @@ mod say;
 mod tiles;
 
 use crate::cx::{Cx, Gap};
-use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Sort, Tile};
+use crate::pages::{
+    Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile,
+};
 use crate::say::unread;
 use crate::theme::Role;
+pub(super) use cells::{broke as what_broke, run::how_far, wait::why_waits};
 use columns::{ENDED, RUNNING, UNREAD, WAITING};
+pub(super) use explain::WORDS;
 use fastgate_status::{CommandRun, Running, Waiting};
 use ratatui::text::{Line, Span};
 use std::cell::RefCell;
@@ -47,14 +51,27 @@ impl Place {
 
 /// A row with what the document says of it.
 #[derive(Clone, Copy)]
-enum Row<'a> {
+pub(super) enum Row<'a> {
     Run(&'a Running),
     Wait(&'a Waiting),
     Unread(&'a str),
     Ended(&'a CommandRun),
 }
 
-struct Now {
+impl Row<'_> {
+    /// The section it stands in.
+    fn group(&self) -> usize {
+        match self {
+            Self::Run(_) => RUNNING,
+            Self::Wait(_) => WAITING,
+            Self::Unread(_) => UNREAD,
+            Self::Ended(_) => ENDED,
+        }
+    }
+}
+
+/// The rows of Now, which Recent lists in its own columns and more of them.
+pub(super) struct Now {
     /// Only a selected live row needs the Runs page to find its destination. A new document
     /// or filter replaces this model, so its item indices stay valid while the clock ticks.
     destinations: RefCell<BTreeMap<usize, Enter>>,
@@ -64,26 +81,15 @@ struct Now {
     gap: Option<Gap>,
 }
 
+/// The page is about now, so more runs that ended than this belong to Recent.
+const MOST: usize = 10;
+
 const SORTS: &[Sort] = &[Sort::up("Project"), Sort::up("Check"), Sort::down("Left")];
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
-    let (mut places, gap) = match cx.queue() {
-        Ok(q) => (list::live(cx, q), None),
-        Err(Gap::Nothing(_)) => (Vec::new(), None),
-        Err(Gap::Reading) => (Vec::new(), Some(Gap::Reading)),
-        Err(gap) => (vec![Place::Unread], Some(gap)),
-    };
-    places.extend(list::finished(cx));
-    let mut now = Now {
-        destinations: RefCell::default(),
-        lead: 0,
-        places,
-        gap,
-    };
-    let items = (0..now.places.len())
-        .filter_map(|at| Some(list::item(cx, now.places[at].group(), now.at(cx, at)?)));
+    let mut now = Now::with(cx, MOST);
     let fixed = Fixed {
-        items: items.collect(),
+        items: now.items(cx, |row| row.group()),
         sorts: SORTS,
         words: explain::WORDS,
         about: explain::ABOUT,
@@ -95,7 +101,35 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
 }
 
 impl Now {
-    fn at<'a>(&'a self, cx: &Cx<'a>, at: usize) -> Option<Row<'a>> {
+    /// What runs and waits, and the newest runs that ended, at most `most`.
+    pub(super) fn with(cx: &Cx<'_>, most: usize) -> Self {
+        let (mut places, gap) = match cx.queue() {
+            Ok(q) => (list::live(cx, q), None),
+            Err(Gap::Nothing(_)) => (Vec::new(), None),
+            Err(Gap::Reading) => (Vec::new(), Some(Gap::Reading)),
+            Err(gap) => (vec![Place::Unread], Some(gap)),
+        };
+        places.extend(list::finished(cx, most));
+        Self {
+            destinations: RefCell::default(),
+            lead: 0,
+            places,
+            gap,
+        }
+    }
+
+    /// The rows, top to bottom.
+    pub(super) fn rows<'a>(&'a self, cx: &Cx<'a>) -> impl Iterator<Item = Row<'a>> {
+        (0..self.places.len()).filter_map(|at| self.at(cx, at))
+    }
+
+    /// The rows as items, each in the box that `group` puts it in.
+    pub(super) fn items(&self, cx: &Cx<'_>, group: impl Fn(&Row<'_>) -> usize) -> Vec<Item> {
+        let rows = self.rows(cx);
+        rows.map(|row| list::item(cx, group(&row), row)).collect()
+    }
+
+    pub(super) fn at<'a>(&'a self, cx: &Cx<'a>, at: usize) -> Option<Row<'a>> {
         match *self.places.get(at)? {
             Place::Run(at) => cx.queue().ok()?.running.get(at).map(Row::Run),
             Place::Wait(at) => cx.queue().ok()?.waiting.get(at).map(Row::Wait),
@@ -106,11 +140,11 @@ impl Now {
 
     /// Whether this section has a row.
     fn has(&self, group: usize) -> bool {
-        self.places.iter().any(|p| p.group() == group)
+        self.places.iter().any(|place| place.group() == group)
     }
 
     fn runs<'a>(&'a self, cx: &Cx<'a>) -> Vec<&'a Running> {
-        let rows = (0..self.places.len()).filter_map(|at| self.at(cx, at));
+        let rows = self.rows(cx);
         rows.filter_map(|row| match row {
             Row::Run(r) => Some(r),
             _ => None,
@@ -119,7 +153,7 @@ impl Now {
     }
 
     fn waits<'a>(&'a self, cx: &Cx<'a>) -> Vec<&'a Waiting> {
-        let rows = (0..self.places.len()).filter_map(|at| self.at(cx, at));
+        let rows = self.rows(cx);
         rows.filter_map(|row| match row {
             Row::Wait(w) => Some(w),
             _ => None,
@@ -164,7 +198,7 @@ impl PageModel for Now {
             t.span(Role::Text, "Start one with  "),
             Span::styled("fastgate run", t.bold()),
         ];
-        vec![Line::raw(columns::nothing(cx)), Line::from(start)]
+        vec![Line::raw(columns::NOTHING), Line::from(start)]
     }
 
     fn tells_all(&self) -> bool {
@@ -188,7 +222,7 @@ impl PageModel for Now {
             title: Line::raw("Last finished"),
             right: Line::default(),
             lines: unread(cx, &gap),
-            hints: Vec::new(),
+            ..Detail::default()
         })
     }
 

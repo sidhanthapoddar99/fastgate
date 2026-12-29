@@ -50,7 +50,7 @@ fn storage() -> Vec<Entry> {
         ("retention", "old-builds-after-days"),
         "After how many days unused Rust build files are removed. 0 keeps them.",
         number(0, None),
-        Some("2"),
+        Some("3 >harbor"),
     );
     let listed = of(
         ("retention", "listed-runs"),
@@ -61,7 +61,7 @@ fn storage() -> Vec<Entry> {
     let dir = of(("log", "dir"), "The folder of the logs.", words(None), None);
     vec![
         offered(passes),
-        offered(at(clean, "2", Layer::Global, 9)),
+        offered(at(clean, "3 >harbor", Layer::Global, 9)),
         at(listed, "2500", Layer::Global, 8),
         dir,
     ]

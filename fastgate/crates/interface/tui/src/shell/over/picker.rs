@@ -1,4 +1,4 @@
-//! The open list of projects, of exports or of versions.
+//! The open list of exports, of their projects or of versions.
 
 use crate::app::trail::{Picker, Row};
 use crate::fmt;
@@ -82,19 +82,12 @@ fn list_of(
     let width = list.width.saturating_sub(INDENT + 1);
     let names = rows.iter().map(|r| fmt::cells(&r.name)).max().unwrap_or(0);
     let names = u16::try_from(names).unwrap_or(0).clamp(12, width / 2);
-    let counted = rows.iter().any(|row| row.runs.is_some());
     let (top, fit) = window(rows.len(), marked, list.height);
     for (y, (at, row)) in (list.y..).zip(rows.iter().enumerate().skip(top).take(fit)) {
         if let Some(why) = Why::of(at, Some(marked), under) {
             highlight::row(t, buf, Rect::new(list.x, y, list.width, 1), why);
         }
-        put(
-            buf,
-            list.x + INDENT,
-            y,
-            width,
-            line(t, row, (names, counted)),
-        );
+        put(buf, list.x + INDENT, y, width, line(t, row, names));
     }
     if rows.len() > fit {
         let hidden = fmt::number((rows.len() - fit) as u64);
@@ -109,19 +102,8 @@ fn list_of(
     }
 }
 
-/// `counted`: the list has rows that count runs, so each keeps the room for them.
-fn line(t: &Theme, row: &Row, (names, counted): (u16, bool)) -> Line<'static> {
-    if !counted {
-        let mut line = filled(Line::raw(row.name.clone()), names, Side::Left);
-        line.push_span(t.span(Role::Dim, format!("    {}", row.last)));
-        return line;
-    }
-    let here = if row.here { "this folder" } else { "" };
+fn line(t: &Theme, row: &Row, names: u16) -> Line<'static> {
     let mut line = filled(Line::raw(row.name.clone()), names, Side::Left);
-    line.push_span(t.span(Role::Dim, format!("  {here:<11}  ")));
-    let runs = row.runs.map(|runs| fmt::count(runs, "run", "runs"));
-    let runs = runs.unwrap_or_default();
-    line.push_span(Span::raw(format!("{runs:>10}")));
-    line.push_span(t.span(Role::Dim, format!("    {}", row.last)));
+    line.push_span(t.span(Role::Dim, format!("    {}", row.says)));
     line
 }

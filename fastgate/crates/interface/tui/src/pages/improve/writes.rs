@@ -72,10 +72,10 @@ fn comparison(
         CacheAmount::Written(_) => Sure::Measured,
         CacheAmount::Output(_) | CacheAmount::Check(_) => Sure::AtMost,
     };
-    let mut facts = vec![
-        Fact::new("Project", cx.facts.names.project(project)),
-        Fact::new(label, about),
-    ];
+    let mut facts: Vec<Fact> = super::told::project(cx, Some(project))
+        .into_iter()
+        .collect();
+    facts.push(Fact::new(label, about));
     if let Some(line) = brief.other_outcome {
         facts.push(Fact::new("Other outcome", line));
     }

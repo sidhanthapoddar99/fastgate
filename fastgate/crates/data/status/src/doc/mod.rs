@@ -42,7 +42,7 @@ pub use vulnerabilities::{
     AcceptedFinding, FindingKind, KnownVulnerability, NotKnown, PackageVerdict,
     ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList,
 };
-pub use window::{RunWindow, RunsAnchor, RunsAsk, RunsBy};
+pub use window::{RunList, RunWindow, RunsAnchor, RunsAsk, RunsBy, RunsFrom, RunsWanted};
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -92,6 +92,12 @@ pub struct Status {
     /// written in a document.
     #[serde(skip)]
     pub runs_window: Option<Part<Shared<RunWindow>>>,
+    /// The newest runs of the project a live view is in, and the last run of each checkout, as
+    /// last read. `None` before a view asked; never written in a document.
+    #[serde(skip)]
+    pub project_runs: Option<Part<Shared<RunList>>>,
+    #[serde(skip)]
+    pub checkout_runs: Option<Part<Shared<RunList>>>,
     pub config: Part<ConfigView>,
     /// What fastgate can use on this machine, and the command that turns each on.
     pub capabilities: Vec<Capability>,

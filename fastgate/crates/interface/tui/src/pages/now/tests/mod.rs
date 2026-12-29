@@ -110,7 +110,7 @@ fn many_runs_with_long_times_fit_at_every_size() {
 fn a_run_with_no_usual_time_has_no_bar_and_says_so() {
     let doc = with(|q| q.running.iter_mut().for_each(|r| r.usual_ms = None));
     for (width, said) in [(80, "1m 52s, no usual time"), (120, "no usual time yet")] {
-        let screen = Stage::new(doc.clone()).screen(width, 25);
+        let screen = Stage::new(doc.clone()).screen(width, 30);
         let row = line(&screen, "api");
         assert!(row.contains(said), "{screen}");
         assert!(!row.contains('█') && !row.contains('─'), "{screen}");
@@ -255,16 +255,6 @@ fn copy_never_ends_a_run() {
     let sent = format!("{:?}", stage.did);
     assert!(sent.contains("\"fastgate queue\""), "{sent}");
     assert!(!sent.contains("cancel"), "{sent}");
-}
-
-#[test]
-fn the_project_filter_hides_the_others_and_says_so() {
-    let mut stage = Stage::new(story());
-    stage.styled(120, 40);
-    stage.press("p lumen enter");
-    let screen = stage.screen(120, 40);
-    assert!(screen.contains("Nothing of lumen is running."), "{screen}");
-    assert!(!screen.contains("harbor"), "{screen}");
 }
 
 #[test]

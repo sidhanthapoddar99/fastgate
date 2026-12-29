@@ -4,6 +4,7 @@ mod analyses;
 mod world;
 
 use super::*;
+use crate::testing::listed_of;
 use crate::testing::{placed, story};
 use fastgate_status::Part;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -84,7 +85,7 @@ fn a_theme_chosen_just_before_the_end_is_saved() {
                 done = true;
                 let enter = || pressed(KeyCode::Enter);
                 // Into Global from the menu, then find the theme and pick it.
-                let into = [key('9'), enter()];
+                let into = [key('9'), pressed(KeyCode::Down), enter()];
                 let to_theme = "/theme".chars().map(key);
                 let presses = into.into_iter().chain(to_theme);
                 for press in presses.chain([enter(), enter(), key('q')]) {
@@ -105,7 +106,7 @@ fn a_page_chosen_just_before_the_end_is_kept_and_a_slow_disk_gets_only_the_newes
         Box::new(move |frame| {
             if frame.contains("dev-desktop") && !done {
                 done = true;
-                "2345".chars().chain(['q']).for_each(|c| hands.press(c));
+                "3456".chars().chain(['q']).for_each(|c| hands.press(c));
             }
         })
     };
@@ -128,7 +129,7 @@ fn an_install_under_way_ends_before_the_view_closes() {
             if frame.contains("0.1.231 is out") && !done {
                 done = true;
                 let enter = || pressed(KeyCode::Enter);
-                let into = [key('9'), enter()];
+                let into = [key('9'), pressed(KeyCode::Down), enter()];
                 let to_install = "/install update".chars().map(key);
                 let presses = into.into_iter().chain(to_install);
                 for press in presses.chain([enter(), enter(), key('q')]) {
@@ -178,8 +179,9 @@ fn a_command_gets_the_terminal_once_and_the_view_goes_on_after_it() {
         Box::new(move |frame| {
             if frame.contains("dev-desktop") && !done {
                 done = true;
+                // Global has no digit: it stands under In force in the menu.
                 hands.press('9');
-                let presses = [pressed(KeyCode::Enter)];
+                let presses = [pressed(KeyCode::Down), pressed(KeyCode::Enter)];
                 let find = "/bytes a run".chars().map(key);
                 let presses = presses.into_iter().chain(find);
                 for press in presses.chain([pressed(KeyCode::Enter), key('f')]) {
@@ -206,18 +208,26 @@ fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {
         Box::new(move |frame| match step {
             0 if frame.contains("dev-desktop") => {
                 step = 1;
-                hands.press('2');
-                hands
-                    .mail
-                    .send(pressed(KeyCode::Enter))
-                    .expect("the loop listens");
+                hands.press('3');
+                // Into the page, and into the project of the folder in view.
+                for enter in [pressed(KeyCode::Enter), pressed(KeyCode::Enter)] {
+                    hands.mail.send(enter).expect("the loop listens");
+                }
             }
-            1 if frame.contains("How did each run go") => {
+            1 if frame.contains("Runs › fastgate") && frame.contains("14:19") => {
                 step = 2;
                 let mut doc = story();
+                let own = |r: &fastgate_status::CommandRun| r.project.starts_with("fastgate-");
+                let mut project = None;
                 if let Part::Read(c) = &mut doc.commands {
-                    c.runs.remove(0);
+                    let newest = c.runs.iter().position(own).expect("a run of it");
+                    project = Some(c.runs.remove(newest).project);
                 }
+                let wanted = fastgate_status::RunsWanted {
+                    project,
+                    ..Default::default()
+                };
+                let doc = listed_of(doc, &wanted);
                 // The document stands before the key in the queue.
                 *hands.slot.lock().expect("nobody panicked") = Some((Box::new(doc), false));
                 hands.mail.send(Mail::Document).expect("the loop listens");
@@ -228,7 +238,7 @@ fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {
         })
     };
     let played = play(NEVER, copies, real);
-    let drawn = "cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all";
+    let drawn = "cd /home/dev/projects/fastgate/.worktrees/slot-4 && fastgate gate";
     assert_eq!(played.sent, [osc52(drawn)]);
 }
 
@@ -337,13 +347,13 @@ fn a_key_that_waits_when_the_pause_ends_acts_and_the_view_does_not_restart() {
                 0 if frame.contains("the view restarts when you pause") => {
                     jump.store(20_000, Ordering::Relaxed);
                     if with_the_end {
-                        hands.press('2');
+                        hands.press('3');
                     }
                     step = 1;
                 }
                 1 => {
                     if !with_the_end {
-                        hands.press('2');
+                        hands.press('3');
                     }
                     step = 2;
                 }
@@ -481,6 +491,7 @@ fn each_save_holds_up_the_end_until_its_answer_and_nothing_else_does() {
         let source = Stories {
             read: Arc::default(),
             panics_at: NEVER,
+            wanted: fastgate_status::RunsWanted::default(),
         };
         let (mut links, inbox) = Links::start(source, Arc::new(Does::default())).expect("threads");
         let mut screen = Frames {

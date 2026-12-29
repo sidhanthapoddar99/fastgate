@@ -6,14 +6,14 @@ use fastgate_status::{Part, Status};
 
 /// Whether the detail of the target that never reuses a pass names the line.
 fn offered(doc: &Status) -> bool {
-    let screen = marked(doc, "runs though already green").screen(240, 60);
+    let screen = marked(doc, "fastgate", "runs though already green").screen(240, 60);
     assert!(screen.contains("│ Evidence"), "{screen}");
     screen.contains("reuse: false")
 }
 
 #[test]
 fn a_target_that_never_reuses_gets_the_line_its_place_and_its_danger() {
-    let screen = marked(&story(), "runs though already green").screen(240, 60);
+    let screen = marked(&story(), "fastgate", "runs though already green").screen(240, 60);
     let screen = super::said(&screen);
     for says in [
         "Set so reuse: false in .fastgate/boundaries/fastgate.yaml:7",
@@ -42,8 +42,7 @@ fn only_a_target_in_view_that_its_settings_run_every_time_gets_it() {
     };
     assert!(!offered(&unread));
     // The row itself stands in every one of them.
-    let mut stage = on(&unread, "p fastgate enter");
-    let shown = stage.app().scope.project.clone();
-    assert_eq!(shown.as_deref(), Some(FASTGATE));
+    let mut stage = on(&unread, ">fastgate");
+    assert_eq!(stage.app().scope.project(), Some(FASTGATE));
     assert!(stage.screen(240, 48).contains("though already green"));
 }

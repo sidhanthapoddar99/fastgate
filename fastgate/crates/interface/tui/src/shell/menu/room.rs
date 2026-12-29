@@ -1,17 +1,17 @@
 //! What a menu of some height has room for besides its entries: the headings, the blank lines
 //! between the groups, and the foot.
 
-use super::{GROUPS, here, machine};
+use super::{Entry, GROUPS, here, machine};
 use ratatui::layout::Rect;
 
 /// What stands at the foot of the menu, under the entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Foot {
-    /// The machine with its bars, then the folder and the project switch.
+    /// The machine with its bars, then the folder.
     Tall,
-    /// The machine's numbers alone, then the folder and the switch.
+    /// The machine's numbers alone, then the folder.
     Short,
-    /// The folder and the switch.
+    /// The folder.
     Here,
     Nothing,
 }
@@ -38,14 +38,32 @@ pub(super) struct Room {
     /// The groups with a blank line above them.
     pub(super) gaps: [bool; GROUPS.len()],
     pub(super) foot: Foot,
+    /// Whether the pages that are still a plan are listed.
+    planned: bool,
+}
+
+impl Room {
+    /// Whether this entry is listed.
+    pub(super) fn has(&self, entry: Entry) -> bool {
+        self.planned || !is_plan(&entry)
+    }
+}
+
+fn is_plan(entry: &Entry) -> bool {
+    matches!(entry, Entry::Page(page) if page.is_soon())
 }
 
 /// What a menu of this height has room for, worked out from its groups. The entries come first. A
 /// shorter menu gives up the machine's bars, then the blank lines, then the machine, then the
-/// folder with its switch, and the headings last. Rows that are left over become blank lines.
+/// folder, then the headings, and the pages that are still a plan last. Rows that are left over
+/// become blank lines.
 pub(super) fn room(inner: Rect) -> Room {
     let count = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
-    let entries = count(GROUPS.iter().map(|(_, group)| group.len()).sum());
+    let all = GROUPS.iter().flat_map(|(_, group)| group.iter());
+    let plans = count(all.clone().filter(|e| is_plan(e)).count());
+    let entries = count(all.count());
+    let planned = inner.height >= entries;
+    let entries = entries - if planned { 0 } else { plans };
     let heads = count(GROUPS.iter().filter(|(head, _)| head.is_some()).count());
     let free = inner.height.saturating_sub(entries);
     let headed = free >= heads;
@@ -56,7 +74,8 @@ pub(super) fn room(inner: Rect) -> Room {
         _ => foot.rows(),
     };
     let fits = |foot: &Foot| needs(*foot) <= free;
-    let foot = Foot::ALL.into_iter().find(fits).unwrap_or(Foot::Nothing);
+    let foot = Foot::ALL.into_iter().find(fits).filter(|_| headed);
+    let foot = foot.unwrap_or(Foot::Nothing);
     // A heading already parts its group from the one above, so a group without one is first.
     let (headed_groups, bare): (Vec<usize>, Vec<usize>) =
         (1..GROUPS.len()).partition(|n| GROUPS[*n].0.is_some());
@@ -65,5 +84,10 @@ pub(super) fn room(inner: Rect) -> Room {
     for n in bare.into_iter().chain(headed_groups).take(left) {
         gaps[n] = true;
     }
-    Room { headed, gaps, foot }
+    Room {
+        headed,
+        gaps,
+        foot,
+        planned,
+    }
 }

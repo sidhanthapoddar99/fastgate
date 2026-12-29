@@ -24,8 +24,8 @@ pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     // What it wrote in a sentence, first and in bold, where other pages name their row.
     let mut lines = crate::widgets::details::lead(t, &title(cx, row), room.width);
     lines.extend(match row.what {
-        What::Project(_) | What::Nobody => facts(cx, row, room.width),
-        _ => about_disk(cx, row, room.width),
+        What::Rest | What::Whole => about_disk(cx, row, room.width),
+        _ => facts(cx, row, room.width),
     });
     let at = lines.len().min(said_rows(cx, row, room.width));
     lines.splice(at..at, ranges(cx, row, room.width));
@@ -79,20 +79,37 @@ fn facts(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
         true => folders.clone(),
         false => Vec::new(),
     };
-    if !row.targets.is_empty() {
-        lines.extend(told(t, "By check", &wrote(&row.targets), width, NAMES));
-        lines.extend(told(t, "By worktree", &wrote(&row.trees), width, NAMES));
-    } else if row.what != What::Nobody {
+    for (name, by) in [("By check", &row.targets), ("By worktree", &row.trees)] {
+        if !by.is_empty() {
+            lines.extend(told(t, name, &wrote(by), width, NAMES));
+        }
+    }
+    if let Some(each) = a_run(row) {
+        lines.push(label(t, "A run", NAMES, vec![Span::raw(each)]));
+    }
+    if row.targets.is_empty() && row.trees.is_empty() && row.what != What::Nobody {
         let why = match row.reused {
             0 => "nothing ran in these days",
             _ => "every pass was reused, so nothing was written",
         };
-        lines.push(label(t, "By check", NAMES, vec![t.span(Role::Dim, why)]));
+        lines.push(label(t, "Wrote", NAMES, vec![t.span(Role::Dim, why)]));
     }
-    if !warns {
+    if !warns && !matches!(row.what, What::Check { .. }) {
         lines.extend(folders);
     }
     lines
+}
+
+/// `6.5 GB on average, over 138 runs`.
+fn a_run(row: &Row) -> Option<String> {
+    let runs = row.runs.filter(|runs| *runs > 0)?;
+    let each = row.a_run.cell(|bytes| fmt::disk(bytes as u64));
+    let each = each.unwrap_or_else(|| fmt::UNKNOWN.into());
+    let of = match row.what {
+        What::Project(_) => fmt::count(runs, "run", "runs"),
+        _ => fmt::count(runs, "run of a check", "runs of a check"),
+    };
+    Some(format!("{each} on average, over {of}"))
 }
 
 /// `slot-4 31 GB unused for 9 days`.
@@ -106,8 +123,8 @@ fn folder((name, folder): &(String, Folder)) -> (String, Sum) {
     (text, size)
 }
 
-/// As many as fit on one line, and how much the others are together. The first warning, which
-/// starts with `!`, is always named, and the others are counted.
+/// As many as fit on one line, and how much the others are together. The first, which is the
+/// largest or a warning, is always named, and the others are counted.
 fn listed(parts: &[(String, Sum)], room: usize) -> String {
     const MOST: usize = 20;
     let warns = |of: &[(String, Sum)]| of.iter().filter(|(text, _)| text.starts_with('!')).count();
@@ -124,7 +141,7 @@ fn listed(parts: &[(String, Sum)], room: usize) -> String {
         }
         said.join(", ")
     };
-    let least = usize::from(warns(&parts[..parts.len().min(1)]) > 0);
+    let least = parts.len().min(1);
     let most = (least..=parts.len().min(MOST)).rev().map(text);
     let fits = most.into_iter().find(|text| fmt::cells(text) <= room);
     fits.unwrap_or_else(|| text(least))
@@ -132,9 +149,8 @@ fn listed(parts: &[(String, Sum)], room: usize) -> String {
 
 /// What the row is, and for the whole disk which one it is.
 fn about_disk(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
-    let says = match (&row.wrote[place(cx.scope.range)], &row.what) {
+    let says = match (&row.wrote[place(cx.range())], &row.what) {
         (Amount::Unknown(why), _) => format!("{}: {why}.", fmt::UNKNOWN),
-        (_, What::Others(_)) => "The projects that the filter hides. p shows them again.".into(),
         (_, What::Rest) => "All that no fastgate run wrote: the desktop, downloads, editors, and \
                             builds that were started by hand."
             .into(),
@@ -168,14 +184,12 @@ fn about_disk(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
 fn title(cx: &Cx<'_>, row: &Row) -> String {
     let (name, verb) = match &row.what {
         What::Nobody => return "Build folders of no known project".into(),
-        What::Project(_) => (row.name.clone(), "wrote"),
-        What::Others(1) => ("The other project".into(), "wrote"),
-        What::Others(n) => (format!("The other {n} projects"), "wrote"),
+        What::Project(_) | What::Tree(_) | What::Check { .. } => (row.name.clone(), "wrote"),
         What::Rest => ("Everything else".into(), "wrote"),
         What::Whole => (crate::say::first_up(&row.name), "took"),
     };
     let took = disk_took(cx, row);
-    let bytes = match &row.wrote[place(cx.scope.range)] {
+    let bytes = match &row.wrote[place(cx.range())] {
         Amount::Of(sum) if sum.unknown() => "an unknown amount".into(),
         Amount::Of(sum) if sum.known == 0 && sum.exact() => "nothing".into(),
         // Its runs may have written before the disk was counted, but all of its days are here.
@@ -195,7 +209,7 @@ fn title(cx: &Cx<'_>, row: &Row) -> String {
 
 /// `in 7 days`, or `today`.
 fn when(cx: &Cx<'_>) -> String {
-    match head(cx, cx.scope.range).as_str() {
+    match head(cx, cx.range()).as_str() {
         "Today" => "today".into(),
         days => format!("in {days}"),
     }
@@ -207,7 +221,7 @@ pub(super) fn disk_took(cx: &Cx<'_>, row: &Row) -> Option<Took> {
         return None;
     }
     let disk = life::home(cx.disks().ok()?).ok()?;
-    life::took(disk, &cx.facts.time, cx.scope.range.window())
+    life::took(disk, &cx.facts.time, cx.range().window())
 }
 
 /// So much on each of `days`. Empty for one day, which is the number itself.
@@ -219,7 +233,7 @@ fn a_day(bytes: u64, days: u32, least: &str) -> Option<String> {
 /// The days in which the disk was counted, which can be fewer than those of the runs or go back
 /// further, and its average over them. With a part of a day missing there is none.
 fn of_disk(cx: &Cx<'_>, row: &Row, took: &Took) -> (String, Option<String>) {
-    let (w, time) = (cx.scope.range.window(), &cx.facts.time);
+    let (w, time) = (cx.range().window(), &cx.facts.time);
     let runs = cx.commands().map_or(1, |c| covered(c, time, w));
     let days = match took.earlier(w) {
         0 => took.age + 1,
@@ -237,7 +251,7 @@ fn of_disk(cx: &Cx<'_>, row: &Row, took: &Took) -> (String, Option<String>) {
         }
         () => when(cx),
     };
-    let bytes = row.wrote[place(cx.scope.range)].bytes();
+    let bytes = row.wrote[place(cx.range())].bytes();
     let pace = bytes.filter(|_| !took.floor);
     (text, pace.and_then(|bytes| a_day(bytes, days, "")))
 }
@@ -245,8 +259,8 @@ fn of_disk(cx: &Cx<'_>, row: &Row, took: &Took) -> (String, Option<String>) {
 /// The average of a project's runs. A floor when some were not measured.
 fn of_runs(cx: &Cx<'_>, row: &Row) -> Option<String> {
     let c = cx.commands().ok()?;
-    let days = covered(c, &cx.facts.time, cx.scope.range.window());
-    let wrote = &row.wrote[place(cx.scope.range)];
+    let days = covered(c, &cx.facts.time, cx.range().window());
+    let wrote = &row.wrote[place(cx.range())];
     let exact = !matches!(wrote, Amount::Of(sum) if !sum.exact());
     a_day(wrote.bytes()?, days, if exact { "" } else { "at least " })
 }

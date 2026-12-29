@@ -11,6 +11,8 @@ const SLOTS: &str = ".worktrees";
 pub(crate) struct Names {
     short: BTreeMap<String, String>,
     projects: Vec<String>,
+    /// The folder of each: its main checkout, else the shortest known one.
+    folders: BTreeMap<String, String>,
     /// Each known worktree with its project.
     worktrees: BTreeMap<String, String>,
     /// The main checkout of each project, as far as the document tells it.
@@ -56,6 +58,7 @@ impl Names {
         }
         Self {
             short: short(&projects, &folders),
+            folders,
             projects,
             worktrees: found.worktrees,
             mains,
@@ -91,6 +94,11 @@ impl Names {
             .get(id)
             .cloned()
             .unwrap_or_else(|| split_id(id).0.to_owned())
+    }
+
+    /// The project's folder, where a checkout of it is known.
+    pub(crate) fn folder(&self, id: &str) -> Option<&str> {
+        self.folders.get(id).map(String::as_str)
     }
 
     /// `slot-3`, or `main` for the project's main checkout. Any other folder keeps its own name.

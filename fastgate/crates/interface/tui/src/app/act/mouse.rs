@@ -26,8 +26,6 @@ use ratatui::layout::Position;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asks {
     Entry(Entry),
-    /// The switch that shows only the project the view was opened in.
-    ThisProject,
     /// A chip of the filter line, or a tab.
     Chip(Chip),
     /// A place among the listed rows.
@@ -49,7 +47,7 @@ enum Asks {
 
 impl App {
     pub(crate) fn mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
-        // A small window shows nothing to click. The list of projects takes the mouse as its
+        // A small window shows nothing to click. An open list takes the mouse as its
         // keys; another field that takes text keeps the keys until Enter or Esc.
         if matches!(self.place(), Where::Small) {
             return Vec::new();
@@ -86,7 +84,6 @@ impl App {
             Some(Asks::Button(Button::CopyId)) => self.act(Act::CopyId),
             Some(Asks::Button(Button::Open)) => self.act(Act::OpenRun),
             Some(Asks::Button(Button::TurnOn)) => self.act(Act::TurnOn),
-            Some(Asks::ThisProject) => self.this_project(),
             Some(Asks::Chip(chip)) => self.chip(chip),
             Some(Asks::Wheel { menu: true, by }) if matches!(self.mode, Mode::Menu) => {
                 self.act(Act::Turn(by))
@@ -199,10 +196,7 @@ impl App {
                 by: -1,
             }),
             MouseEventKind::Down(MouseButton::Left) if on_menu => {
-                let named = frame.named();
-                let switch =
-                    menu::switch_at(self, frame.menu, named, at).then_some(Asks::ThisProject);
-                switch.or_else(|| menu::entry_at(frame.menu, at.y).map(Asks::Entry))
+                menu::entry_at(frame.menu, at.y).map(Asks::Entry)
             }
             MouseEventKind::Down(MouseButton::Left) if frame.filter.contains(at) => {
                 filter::chip_at(self, frame.filter, at).map(Asks::Chip)
@@ -268,7 +262,7 @@ impl App {
             .filter(|_| matches!(self.mode, Mode::Menu | Mode::Page))
     }
 
-    /// The row under the mouse, of the page's list or of the open list of projects.
+    /// The row under the mouse, of the page's list or of an open list.
     pub(crate) fn row_under(&self) -> Option<usize> {
         let at = self.mouse_at?;
         match &self.mode {
@@ -324,15 +318,18 @@ impl App {
     }
 
     /// A click on a chip of the page's own lines gives the page the keys first, as a click on a
-    /// row does, because a step such as opening the list of projects is the page's and the menu
+    /// row does, because a step such as opening the list of exports is the page's and the menu
     /// refuses it without a word.
     fn chip(&mut self, chip: Chip) -> Vec<Effect> {
         self.step(Step::Into);
         match chip {
             Chip::Days(days) => self.set_days(days),
             Chip::Project => return self.act(Act::Project),
-            Chip::Narrowed => return self.act(Act::Narrowed),
-            Chip::Temporary => return self.act(Act::Temporary),
+            Chip::Up => return self.act(Act::Up),
+            Chip::EveryRun(every) if every != self.scope.narrowed => {
+                return self.act(Act::Narrowed);
+            }
+            Chip::EveryRun(_) => {}
             Chip::Source => return self.act(Act::Source),
             Chip::Against => return self.act(Act::Against),
             Chip::Tab(tab) => {
@@ -344,7 +341,7 @@ impl App {
         Vec::new()
     }
 
-    /// The list of projects: a click on a row picks it as Enter does, a click outside its box
+    /// An open list: a click on a row picks it as Enter does, a click outside its box
     /// closes it as Esc does, and the wheel over the box moves the mark.
     fn picker_mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
         let Mode::Picking(picker) = &self.mode else {
@@ -375,20 +372,6 @@ impl App {
             },
             _ => Vec::new(),
         }
-    }
-
-    /// Only the project the view was opened in, or all again. Outside a project, why not.
-    fn this_project(&mut self) -> Vec<Effect> {
-        let Some(here) = self.cx().and_then(|cx| cx.facts.here.clone()) else {
-            self.say("Open fastgate tui in a project, a folder with .fastgate/ that has run, to filter by it.");
-            return Vec::new();
-        };
-        self.scope.project = match self.scope.project.as_ref() == Some(&here) {
-            true => None,
-            false => Some(here),
-        };
-        self.need = crate::app::Need::Person;
-        Vec::new()
     }
 
     /// Scrolls the detail under the mouse. `false` where none is, or all of it is in view.

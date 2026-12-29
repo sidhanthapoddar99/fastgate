@@ -172,9 +172,10 @@ impl Lists {
         let Some(row) = at.and_then(|at| self.row_at(at)) else {
             return Enter::Nothing;
         };
-        let go = |page, row| Enter::Go {
+        // Under all projects as one, a row still goes into its own project.
+        let go = |page, project: &str, row| Enter::Go {
             page,
-            project: cx.scope.project.clone(),
+            project: Some(project.to_owned()),
             find: String::new(),
             row: Some(row),
         };
@@ -185,9 +186,9 @@ impl Lists {
                 kind,
                 target,
             } if on_speed(cx, (project, kind, target)) => {
-                go(Page::Speed, RowKey::target(project, kind, target))
+                go(Page::Speed, project, RowKey::target(project, kind, target))
             }
-            Goes::Finding(key) => go(Page::Improve, RowKey(key.clone())),
+            Goes::Finding { project, key } => go(Page::Improve, project, RowKey(key.clone())),
             Goes::LeftOut => Enter::LeftOut,
             // The lists of the other pages hold less than what was read here. The command tells of
             // every kept run.
@@ -226,7 +227,7 @@ fn is_listed(cx: &Cx<'_>, id: &str) -> bool {
 
 /// Whether Speed has a row for this unit: a run of it in the days that are chosen there.
 fn on_speed(cx: &Cx<'_>, (project, kind, target): (&str, &str, &str)) -> bool {
-    let window = cx.scope.range.window();
+    let window = cx.range().window();
     let targets = cx.commands().map_or(&[][..], |c| &c.targets);
     targets.iter().any(|day| {
         let same = day.project == project && day.kind == kind && day.target == target;

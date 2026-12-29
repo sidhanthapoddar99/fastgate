@@ -40,7 +40,7 @@ fn opened(doc: Status, size: (u16, u16), log: Option<LogText>) -> Stage {
     let mut stage = Stage::new(doc);
     stage.slow = log.is_some();
     stage.styled(size.0, size.1);
-    stage.press("2 enter");
+    stage.press("3 >harbor enter");
     if let Some(log) = log {
         let asked = stage.did.iter().rev().find_map(|did| match did {
             Effect::ReadLog { ticket, .. } => Some(*ticket),
@@ -114,22 +114,22 @@ fn flowing(screen: &str) -> String {
 #[test]
 fn the_screens_are_the_committed_ones() {
     let mut screens = Vec::new();
-    let mut add = |name: &str, (w, h): (u16, u16), downs: usize, keys: &str| {
+    let mut add = |name: &str, (w, h): (u16, u16), (of, downs): (&str, usize), keys: &str| {
         let mut stage = Stage::new(story());
         stage.styled(w, h);
-        stage.press(&format!("2 {} enter {keys}", "down ".repeat(downs)));
+        stage.press(&format!("3 >{of} {} enter {keys}", "down ".repeat(downs)));
         screens.push((format!("{name} at {w} by {h}"), stage.screen(w, h)));
     };
     for size in [SMALL, FULL, WIDE] {
-        add("a gate that failed", size, 11, "");
+        add("a gate that failed", size, ("harbor", 6), "");
     }
-    add("a gate that passed", SMALL, 2, "");
-    add("a check that could not run", SMALL, 6, "");
-    add("a gate that reused everything", SMALL, 8, "");
-    add("its log alone", FULL, 11, "enter");
+    add("a gate that passed", SMALL, ("fastgate", 0), "");
+    add("a check that could not run", SMALL, ("lumen", 0), "");
+    add("a gate that reused everything", SMALL, ("harbor", 3), "");
+    add("its log alone", FULL, ("harbor", 6), "enter");
     let mut stage = Stage::new(story());
     stage.styled(160, 48);
-    stage.press(&format!("2 {} enter", "down ".repeat(11)));
+    stage.press(&format!("3 >harbor {} enter", "down ".repeat(6)));
     let at = row_of(&stage.screen(160, 48), "web ");
     stage.mouse(MouseEventKind::Moved, at);
     screens.push((
@@ -138,7 +138,7 @@ fn the_screens_are_the_committed_ones() {
     ));
     let mut stage = Stage::new(story());
     stage.styled(120, 40);
-    stage.press("3 end enter");
+    stage.press("4 >notebook end enter");
     screens.push((
         "a cause whose run is gone at 120 by 40".into(),
         stage.screen(120, 40),
@@ -188,7 +188,7 @@ fn the_mouse_over_a_row_of_the_time_line_marks_its_target_as_tab_does() {
 
 #[test]
 fn a_failed_run_fits_every_size() {
-    fits(&story(), &format!("2 {} enter", "down ".repeat(11)));
+    fits(&story(), &format!("3 >harbor {} enter", "down ".repeat(6)));
 }
 
 #[test]
@@ -236,9 +236,9 @@ fn fourteen_targets_leave_the_failed_one_and_the_log_in_sight() {
 fn the_title_names_the_page_that_the_way_back_leads_to() {
     let mut stage = Stage::new(story());
     stage.styled(120, 40);
-    stage.press("3 enter");
+    stage.press("4 >harbor enter");
     says(&stage.screen(120, 40), &["Errors › harbor"]);
-    stage.press("esc 2 enter");
+    stage.press("esc 3 >harbor enter");
     says(&stage.screen(120, 40), &["Runs › harbor"]);
 }
 

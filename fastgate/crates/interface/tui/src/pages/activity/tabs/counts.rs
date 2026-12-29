@@ -80,7 +80,7 @@ pub(in crate::pages::activity) fn graph(
         title: Line::raw(title),
         right: key(cx, data, look),
         lines,
-        hints: Vec::new(),
+        ..Detail::default()
     })
 }
 

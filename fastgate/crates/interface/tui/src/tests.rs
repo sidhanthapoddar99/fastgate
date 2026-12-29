@@ -9,6 +9,7 @@ mod dots;
 mod filters;
 mod frame;
 mod late;
+mod levels;
 mod logs;
 mod menu;
 mod mouse;
@@ -51,7 +52,7 @@ fn place(stage: &mut Stage) -> (Page, Option<String>, String) {
     let app = stage.app();
     (
         app.page,
-        app.scope.project.clone(),
+        app.scope.project().map(str::to_owned),
         app.state().find.clone(),
     )
 }

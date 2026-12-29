@@ -53,16 +53,15 @@ fn each_heading_stands_right_over_its_pages_and_a_gap_ends_the_last_group() {
         .collect();
     for said in [
         "Resources",
-        "Activity 6",
+        "Activity 7",
         "Remote CI ·",
         "Analytics",
         "Analytics ·",
-        "Improve 7",
+        "Improve 8",
         "AI slop guard ·",
         "Code quality ·",
         "Settings",
         "Machine",
-        "○ this project",
     ] {
         assert!(lines.iter().any(|line| line == said), "{said}\n{screen}");
     }
@@ -108,7 +107,10 @@ fn a_shorter_menu_gives_up_the_bars_then_the_gaps_then_the_foot_and_the_headings
     assert!(usual.gaps[1..].iter().all(|gap| *gap));
     let short = room(inner(120, 30));
     assert!(short.headed && short.foot == Foot::Here);
-    assert_eq!(places(inner(80, 24)).len(), all, "all of them at 80 by 24");
+    let plans = |e: &Entry| matches!(e, Entry::Page(page) if page.is_soon());
+    let plans = entries().iter().filter(|e| plans(e)).count();
+    let small = places(inner(80, 24)).len();
+    assert_eq!(small, all - plans, "all but the plans at 80 by 24");
 }
 
 #[test]
@@ -121,7 +123,7 @@ fn the_machine_takes_no_more_rows_than_the_menu_keeps_for_it() {
             let lines = machine::lines(&cx, inner(120, 40).width, tall);
             assert!(lines.len() <= usize::from(rows), "{}", lines.len());
         }
-        let here = here::lines(app, &cx, inner(120, 40).width);
+        let here = here::lines(&cx, inner(120, 40).width);
         assert_eq!(here.len(), usize::from(here::ROWS));
     }
 }

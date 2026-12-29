@@ -148,6 +148,7 @@ pub(in crate::pages::activity) fn graph(
         right: key,
         lines,
         hints: Vec::new(),
+        ..Detail::default()
     })
 }
 

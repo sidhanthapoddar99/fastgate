@@ -94,7 +94,10 @@ fn icon(screen: &str) -> (u16, u16) {
 #[test]
 fn every_line_of_a_command_lights_all_of_it_and_a_click_there_copies_it() {
     // A run's Details, and an opened run.
-    for (keys, size) in [("2 down", (200, 60)), ("2 down enter", (120, 50))] {
+    for (keys, size) in [
+        ("3 >harbor down", (200, 60)),
+        ("3 >harbor down enter", (120, 50)),
+    ] {
         let mut s = stage(keys);
         let screen = s.screen(size.0, size.1);
         s.press("c");
@@ -148,7 +151,7 @@ fn every_line_of_a_command_lights_all_of_it_and_a_click_there_copies_it() {
 
 #[test]
 fn the_icon_on_the_edge_of_an_opened_run_s_box_copies_too() {
-    let mut s = stage("2 down enter");
+    let mut s = stage("3 >harbor down enter");
     let screen = s.screen(120, 50);
     let at = icon(&screen);
     let edge = screen.lines().nth(usize::from(at.1)).expect("its line");
@@ -168,7 +171,7 @@ fn the_icon_on_the_edge_of_an_opened_run_s_box_copies_too() {
 fn a_command_in_a_pop_up_is_copied_by_a_click_and_the_box_stays() {
     let mut s = Stage::new(story()).theme(Theme::plain(Scheme::Violet));
     // The first row of Global whose words name a command.
-    s.press("9 enter");
+    s.press("@Global enter");
     for _ in 0..40 {
         s.press("down enter");
         if s.screen(120, 40).contains('⧉') {
@@ -190,7 +193,10 @@ fn a_command_in_a_pop_up_is_copied_by_a_click_and_the_box_stays() {
 #[test]
 fn the_id_and_its_icon_light_up_together_and_a_click_on_either_copies_it() {
     // In a run's Details, and on the edge of an opened run's box.
-    for (keys, size) in [("2 down", (160, 60)), ("2 down enter", (120, 50))] {
+    for (keys, size) in [
+        ("3 >harbor down", (160, 60)),
+        ("3 >harbor down enter", (120, 50)),
+    ] {
         let mut s = stage(keys);
         s.press("i");
         let keyed = copied(&mut s);
@@ -225,7 +231,7 @@ fn the_smallest_window_shows_the_id_of_an_opened_run_with_every_icon() {
         (theme(), ["⧉ i", "⧉ c"]),
         (theme().on_console(), ["[copy] i", "[copy] c"]),
     ] {
-        let mut s = stage("2 down enter").theme(theme);
+        let mut s = stage("3 >harbor down enter").theme(theme);
         s.press("i");
         let id = copied(&mut s).swap_remove(0);
         let screen = s.screen(width, height);

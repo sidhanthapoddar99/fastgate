@@ -1,7 +1,7 @@
 //! The mark stays on what it is on.
 
 use super::{chosen, listed, said};
-use crate::testing::{Stage, busy, story};
+use crate::testing::{HARBOR, Stage, long, story};
 use fastgate_status::{CommandRun, Part, Status};
 
 fn runs(doc: &mut Status) -> &mut Vec<CommandRun> {
@@ -15,7 +15,7 @@ fn runs(doc: &mut Status) -> &mut Vec<CommandRun> {
 fn one_more() -> Status {
     let mut doc = story();
     let runs = runs(&mut doc);
-    let mut new = runs[3].clone();
+    let mut new = runs[0].clone();
     new.id = "new".into();
     new.started_ms = runs[0].started_ms + 60_000;
     runs.insert(0, new);
@@ -25,7 +25,7 @@ fn one_more() -> Status {
 #[test]
 fn a_new_run_above_a_chosen_row_does_not_take_its_mark() {
     let mut s = Stage::new(story());
-    s.press("2 down down");
+    s.press("3 >harbor down down");
     let before = chosen(&mut s);
     s.document(one_more());
     assert_eq!(chosen(&mut s), before);
@@ -35,7 +35,7 @@ fn a_new_run_above_a_chosen_row_does_not_take_its_mark() {
 #[test]
 fn the_first_row_follows_what_is_new_until_a_person_picks_one() {
     let mut s = Stage::new(story());
-    s.press("2");
+    s.press("3 >harbor");
     s.document(one_more());
     assert_eq!(chosen(&mut s), "run:new");
     s.document(story());
@@ -72,17 +72,24 @@ fn a_waiting_run_that_starts_keeps_the_mark() {
 #[test]
 fn a_row_that_goes_gives_the_one_in_its_place_and_says_so() {
     let mut s = Stage::new(story());
-    s.press("2 down down");
+    s.press("3 >harbor down down");
     let next = listed(&mut s)[3].clone();
     let mut doc = story();
-    runs(&mut doc).remove(2);
+    let harbor = |run: &CommandRun| run.project == HARBOR;
+    let third = |doc: &mut Status| {
+        let own = runs(doc).iter().enumerate().filter(|(_, run)| harbor(run));
+        own.map(|(at, _)| at).nth(2).expect("three runs")
+    };
+    let at = third(&mut doc);
+    runs(&mut doc).remove(at);
     s.document(doc.clone());
     assert_eq!(chosen(&mut s), next);
     assert!(said(s.app()).starts_with("The selected row is gone"));
     s.press("end");
-    runs(&mut doc).pop();
+    let last = runs(&mut doc).iter().rposition(harbor).expect("a run");
+    runs(&mut doc).remove(last);
     s.document(doc.clone());
-    assert_eq!(s.app().position(), Some(13), "the last row at the end");
+    assert_eq!(s.app().position(), Some(7), "the last row at the end");
     runs(&mut doc).clear();
     s.document(doc);
     assert_eq!(s.app().position(), None);
@@ -91,9 +98,9 @@ fn a_row_that_goes_gives_the_one_in_its_place_and_says_so() {
 
 #[test]
 fn a_change_that_hides_the_row_starts_at_the_top_without_a_word() {
-    for hide in ["p enter", "t t", "/ zzz enter esc"] {
+    for hide in ["t t", "/ zzz enter esc"] {
         let mut s = Stage::new(story());
-        s.press("2 end");
+        s.press("3 >harbor end");
         s.press(hide);
         assert_eq!(s.app().position(), Some(0), "{hide}");
         assert_eq!(said(s.app()), "", "{hide}");
@@ -102,26 +109,26 @@ fn a_change_that_hides_the_row_starts_at_the_top_without_a_word() {
 
 #[test]
 fn a_sort_goes_to_the_top_and_equal_rows_never_swap() {
-    let mut s = Stage::new(busy());
-    s.press("2 down down s");
+    let mut s = Stage::new(long());
+    s.press("3 >harbor down down s");
     assert_eq!(s.app().position(), Some(0));
     let first = listed(&mut s);
     for _ in 0..10 {
-        let mut doc = busy();
+        let mut doc = long();
         // The order in which the store gives them must not matter.
         runs(&mut doc).reverse();
         s.document(doc);
         assert_eq!(listed(&mut s), first);
-        s.document(busy());
+        s.document(long());
         assert_eq!(listed(&mut s), first);
     }
 }
 
 #[test]
 fn a_screen_down_leaves_one_row_to_read_on_from() {
-    let mut s = Stage::new(busy());
+    let mut s = Stage::new(long());
     s.styled(120, 40);
-    s.press("2");
+    s.press("3 >harbor");
     let last_shown = |s: &mut Stage| {
         let at = s.app().position();
         let body = crate::shell::layout::Body::of(s.app()).expect("a page");
@@ -140,9 +147,9 @@ fn a_screen_down_leaves_one_row_to_read_on_from() {
 
 #[test]
 fn a_window_that_was_tiny_shows_the_same_rows_again() {
-    let mut s = Stage::new(busy());
+    let mut s = Stage::new(long());
     s.styled(120, 40);
-    s.press("2");
+    s.press("3 >harbor");
     for _ in 0..30 {
         s.press("down");
     }

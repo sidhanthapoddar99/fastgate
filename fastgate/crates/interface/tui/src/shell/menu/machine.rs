@@ -10,21 +10,15 @@ use crate::widgets::gap;
 use fastgate_status::{Share, Switch};
 use ratatui::text::{Line, Span};
 
-/// One line at the foot of the menu, with what it says in words when the mouse rests on it, and
-/// whether a click on it turns the project switch.
+/// One line at the foot of the menu, with what it says in words when the mouse rests on it.
 pub(super) struct Shown {
     pub(super) line: Line<'static>,
     pub(super) says: Option<String>,
-    pub(super) switch: bool,
 }
 
 impl Shown {
     pub(super) fn plain(line: Line<'static>) -> Self {
-        Self {
-            line,
-            says: None,
-            switch: false,
-        }
+        Self { line, says: None }
     }
 }
 
@@ -49,7 +43,6 @@ pub(super) fn lines(cx: &Cx<'_>, width: u16, tall: bool) -> Vec<Shown> {
         let shown = of_part.into_iter().map(|line| Shown {
             line,
             says: says.clone(),
-            switch: false,
         });
         lines.extend(shown);
     }

@@ -50,6 +50,23 @@ pub(in crate::pages::now) fn cells(
     row
 }
 
+/// How long it has left of its usual time, in words.
+pub(in crate::pages) fn how_far(cx: &Cx<'_>, r: &Running, room: usize) -> String {
+    let gone = cx.queue().map_or(0, |q| live::gone(q, cx.now_ms));
+    let usual = say::rough(r.usual_ms.unwrap_or(0));
+    match live::left(r, gone) {
+        Left::For(ms) => {
+            let left = format!("{} left", say::about(ms));
+            fitting(&[format!("{left}, usually {usual}"), left], room)
+        }
+        Left::Over(ms) => {
+            let over = format!("{} over", say::rough(ms));
+            fitting(&[format!("{over} its usual {usual}"), over], room)
+        }
+        Left::Unknown => "no usual time yet".to_owned(),
+    }
+}
+
 fn state(t: &Theme, q: &QueueView, r: &Running) -> Line<'static> {
     if !r.holder_alive {
         return Line::from(t.span(Role::Warn, "! stuck"));

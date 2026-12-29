@@ -4,6 +4,7 @@
 use crate::app::mode::{Mode, RemovalBox, SettingPage, Step};
 use crate::app::trail::Choice;
 use crate::app::{App, Ask, Effect, Need, Notice};
+use crate::model::scope::Depth;
 use crate::pages::{Page, RowKey};
 use crate::projects::{Answer, Errand, List, Removal, bytes, count, size};
 
@@ -222,14 +223,14 @@ impl App {
     /// When the selected project went, the sum under the list is selected, so what is said of the
     /// removal is not covered by the word that a row is gone.
     fn leave_removed(&mut self, removal: &Removal) {
-        let page = Page::Global.place();
-        let Choice::Row { key, at } = &self.pages[page].choice else {
+        let state = self.pages[Page::Global.place()].at_mut(&Depth::Projects);
+        let Choice::Row { key, at } = &state.choice else {
             return;
         };
         let gone = key.as_project();
         if gone.is_some_and(|id| removal.went().any(|one| one.project == id)) {
             let (key, at) = (RowKey::projects_sum(), *at);
-            self.pages[page].choice = Choice::Row { key, at };
+            state.choice = Choice::Row { key, at };
         }
     }
 

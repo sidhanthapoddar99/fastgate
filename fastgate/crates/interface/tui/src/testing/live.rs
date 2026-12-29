@@ -34,7 +34,7 @@ impl Source for Story {
 
     fn want_activity(&mut self, _: bool) {}
 
-    fn want_runs_of(&mut self, _: Option<String>, _: Vec<String>) {}
+    fn want_runs(&mut self, _: fastgate_status::RunsWanted) {}
     fn want_runs_window(&mut self, _: Option<fastgate_status::RunsAsk>) {}
 }
 
