@@ -4,6 +4,8 @@
 
 ## How to see it
 
+`fastgate improve` names it as FG6926 once it came back, with the `reads` line to try. By hand:
+
 - Tests of one part run after an edit in a part that they have nothing to do with.
 - `fastgate why` names the recipe, or says that the toolchain changed.
 - `git grep -n '"\*\*"' .fastgate/` finds a recipe with `reads: ["**"]`, and `recipes:` in the boundaries shows who stands behind it.

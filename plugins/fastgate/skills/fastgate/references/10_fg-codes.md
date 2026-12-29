@@ -57,7 +57,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6923 | advice | a test group writes a lot in each run | `19_analyze.md` § What the tests themselves cost, then `../optimizations/12_tests-that-keep-their-pass.md` § Write little |
 | FG6924 | advice | edits of one Rust package build the same test programs again | the same page, § Rust: tests where their code is |
 | FG6925 | advice | a check misses its pass because something beside the files changes | the same page, § Take nothing from the shell |
-| FG6926 | advice | a check runs again for files that no test opened | the same page, § Open only what you test |
+| FG6926 | advice | a recipe changes files that no test opens, and the tests run again | narrow `reads` as it says, then `../optimizations/02_recipes-that-copy-everything.md` |
 | FG6051 | warning | a Rust test program changed between its build and a listing or case. The warning names the first five affected starts and counts the rest | Results can mix builds even if all tests passed. Once the other build ends, rerun the affected group, for example `fastgate run api.unit --no-cache` |
 | FG8006 | 2 | a `fastgate queue exec` inside a run asks for more threads than the run holds | Ask for a range, such as `--threads 1-4` |
 | FG8011 | 3 | every test needs an explicit request | Keep a default group. A gate with no tests at all can pass, but it cannot silently leave out every configured test |
