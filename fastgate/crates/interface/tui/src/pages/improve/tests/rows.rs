@@ -240,3 +240,45 @@ fn a_change_that_wins_nothing_says_so_and_stands_after_all_that_win_something() 
     let says = "Time nothing: no run of the last 7 days waited for its check alone";
     assert!(said(&screen).contains(says), "{screen}");
 }
+
+#[test]
+fn a_cache_comparison_shows_the_amount_action_and_command_without_the_long_report() {
+    let mut stage = Stage::new(story());
+    stage.slow_analysis = true;
+    stage.styled(ROOMY.0, ROOMY.1);
+    stage.press("7");
+    let mut answer = told();
+    answer.misses.push(fastgate_analyze::MissAdvice {
+        code: "FG6925",
+        project: HARBOR.into(),
+        kind: "test".into(),
+        target: "api".into(),
+        input: "environment".into(),
+        first_name: Some("PATH".into()),
+        misses: 2,
+        check_ms: 48_000,
+        message: "Detailed counter notes".into(),
+        next: ["fastgate", "analyze", "reuse"].map(str::to_owned).to_vec(),
+    });
+    stage.send(crate::app::Msg::Analysed {
+        ask: Ask::Improve { project: None },
+        read: Ok(Answer::Improved(answer)),
+    });
+    let screen = stage.screen(ROOMY.0, ROOMY.1);
+    let lines = rows(&screen);
+    let at = lines
+        .iter()
+        .position(|s| s.contains("FG6925"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert!(lines[at].ends_with("48s"), "{screen}");
+    stage.press("home");
+    for _ in 0..at {
+        stage.press("down");
+    }
+    let shown = said(&stage.screen(ROOMY.0, ROOMY.1));
+    assert!(
+        shown.contains("Check which shell") && shown.contains("fastgate analyze reuse"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Detailed counter notes"));
+}

@@ -157,7 +157,12 @@ fn list(cx: &Cx<'_>, rows: &[Suggestion]) -> List {
         columns.push(Head::words(PROJECT, names, 1));
     }
     columns.push(Head::words("Sure", 8, 2));
-    columns.push(Head::number("Wins", 9, 0));
+    let comparisons = rows.iter().any(|s| matches!(s.wins, Wins::Comparison(_)));
+    columns.push(Head::number(
+        if comparisons { "Amount" } else { "Wins" },
+        if comparisons { 10 } else { 9 },
+        0,
+    ));
     let listed = || rows.iter().filter(|s| !s.aside && s.key != LEFT_OUT);
     let open = listed().filter(|s| s.open).count();
     let title = match listed().count() - open {
@@ -178,7 +183,8 @@ fn wins(s: &Suggestion) -> Cell {
     match s.wins {
         Wins::Time(0) => Cell::dim("nothing"),
         Wins::Time(ms) => Cell::new(fmt::took(ms)),
-        Wins::Bytes(bytes) | Wins::Writes(bytes) => Cell::new(fmt::disk(bytes)),
+        Wins::Bytes(bytes) => Cell::new(fmt::disk(bytes)),
+        Wins::Comparison(amount) => Cell::new(amount.label()),
         Wins::Reading => Cell::dim("reading…"),
         Wins::Unread => Cell::dim("not read"),
         Wins::Unknown(NoTime::Closed) => Cell::none(),

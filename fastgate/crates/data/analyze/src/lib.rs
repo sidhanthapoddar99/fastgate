@@ -8,6 +8,7 @@
 //! are unknown.
 
 mod advice;
+mod brief;
 mod compare;
 #[cfg(any(test, feature = "test-example"))]
 pub mod example;
@@ -29,6 +30,7 @@ mod trend;
 mod writes;
 
 pub use advice::{Advice, Aside, Suggested, advice, left_out, to_do};
+pub use brief::{CacheAmount, CacheBrief};
 pub use compare::{
     Alone, Change, Changes, Comparison, Counts, Did, FEW, Group, Judged, Numbers, One, OnlyIn,
     Pair, RunKey, Side, Sides, StagePair, Table, Taken, TargetKey, TargetPair, TwoRuns, Unlike,
