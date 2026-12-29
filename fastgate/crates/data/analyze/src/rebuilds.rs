@@ -37,7 +37,7 @@ fn edit(run: &Command) -> Option<Edit<'_>> {
     }
     match run.uncommitted? {
         0 => Some((commit, "", None)),
-        1 => Some((commit, &run.worktree, Some(run.saved_ms?))),
+        _ if !run.worktree.is_empty() => Some(("", &run.worktree, Some(run.saved_ms?))),
         _ => None,
     }
 }

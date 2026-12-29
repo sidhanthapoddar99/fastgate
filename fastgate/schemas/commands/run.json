@@ -697,7 +697,7 @@
             "additionalProperties": false,
             "required": ["edited_package", "programs"],
             "properties": {
-              "edited_package": {"type": ["string", "null"], "description": "The workspace package containing the single selected change, when known."},
+              "edited_package": {"type": ["string", "null"], "description": "The workspace package containing all selected changes apart from Markdown, when known."},
               "programs": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "Test program IDs and logical sizes in bytes."}
             }
           }

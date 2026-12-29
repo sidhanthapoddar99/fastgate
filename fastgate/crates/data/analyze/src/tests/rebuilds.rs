@@ -5,7 +5,7 @@ use fastgate_base::rebuilt::Rebuilt;
 fn built(save: i64) -> Command {
     let mut c = run(&save.to_string(), save);
     c.commit = Some("head".into());
-    c.uncommitted = Some(1);
+    c.uncommitted = Some(3);
     c.saved_ms = Some(save);
     c.targets[0].rebuilt.push(Rebuilt {
         edited_package: Some("core".into()),

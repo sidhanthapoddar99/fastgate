@@ -4,7 +4,7 @@ use super::{Binary, BuildMessages, Built, Metadata, rust_binary_id};
 use crate::runner::shared;
 use fastgate_base::rebuilt::Rebuilt;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -54,9 +54,7 @@ impl BuildMessages {
 pub(in crate::runner) fn measure_programs(
     built: &mut Built,
     binaries: &[Arc<Binary>],
-    metadata: &Metadata,
-    changed: &[String],
-    edited: &BTreeSet<PathBuf>,
+    package: Option<&str>,
 ) {
     if built.shared.is_some() {
         return;
@@ -75,15 +73,7 @@ pub(in crate::runner) fn measure_programs(
         }
         built.rebuilt.push(result);
     }
-    if changed.len() == 1
-        && let Some(folder) = edited.first()
-    {
-        let package = metadata
-            .packages
-            .iter()
-            .find(|package| package.manifest_path.parent() == Some(folder.as_path()));
-        built.rebuilt[0].edited_package = package.map(|p| p.name.clone());
-    }
+    built.rebuilt[0].edited_package = package.map(str::to_owned);
 }
 
 #[cfg(test)]

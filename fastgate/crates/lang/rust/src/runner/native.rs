@@ -56,8 +56,8 @@ impl RustRunner<'_> {
         let beside = (!needs_build && !ctx.exclusive_case_setup())
             .then(|| docs::beside::Doctests::new(self, ctx, planned, filter))
             .flatten();
-        let edited = pool::edited::folders(ctx.root, ctx.changed, metadata);
-        cargo::measure_programs(&mut built, &binaries, metadata, ctx.changed, &edited);
+        let (edited, package) = pool::edited::folders(ctx.root, ctx.changed, metadata);
+        cargo::measure_programs(&mut built, &binaries, package);
         let pool = pool::Pool {
             ctx,
             deadline,
