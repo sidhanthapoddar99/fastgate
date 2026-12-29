@@ -12,13 +12,28 @@ pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice) -> Suggestion {
     let project = &row.project;
     let target = &row.target;
     let outcome = &row.outcome;
+    let mut measured = vec![
+        Fact::new("Written", fmt::disk(row.written_bytes)),
+        Fact::new("Median", fmt::disk(row.median_bytes)),
+        Fact::new("Counter", &row.counter),
+    ];
+    let wins = if row.potential_bytes == 0 {
+        Wins::Unknown(fastgate_analyze::NoTime::Unknown)
+    } else {
+        measured.push(Fact::new(
+            "Lightest positive",
+            fmt::disk(row.baseline_bytes),
+        ));
+        measured.push(Fact::new("If matched", fmt::disk(row.potential_bytes)));
+        Wins::Writes(row.potential_bytes)
+    };
     Suggestion {
         key: format!("improve:writes:{project}:{outcome}:{target}"),
         title: format!("{target}: compare writes on {outcome} runs"),
         name: row.message.clone(),
         project: Some(project.clone()),
         about: target.clone(),
-        wins: Wins::Writes(row.potential_bytes),
+        wins,
         sure: None,
         open: true,
         state: None,
@@ -33,12 +48,7 @@ pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice) -> Suggestion {
                 Fact::new("Check", target),
                 Fact::new("Outcome", outcome),
             ],
-            vec![
-                Fact::new("Written", fmt::disk(row.written_bytes)),
-                Fact::new("Lightest positive", fmt::disk(row.baseline_bytes)),
-                Fact::new("If matched", fmt::disk(row.potential_bytes)),
-                Fact::new("Counter", &row.counter),
-            ],
+            measured,
         ],
         more: More::command(&row.next, folder_of(cx, project)),
         goes: Goes::Target {
@@ -52,12 +62,20 @@ pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice) -> Suggestion {
 pub(super) fn programs(cx: &Cx<'_>, row: &fastgate_analyze::RebuildAdvice) -> Suggestion {
     let package = &row.package;
     let project = &row.project;
-    let programs: Vec<_> = row.programs.iter()
+    let programs: Vec<_> = row
+        .programs
+        .iter()
         .map(|p| Fact::new(&p.name, fmt::disk(p.total_bytes)))
         .collect();
-    let name = format!("{package}: {} edits rebuilt the same test programs", row.edits);
+    let name = format!(
+        "{package}: {} edits rebuilt the same test programs",
+        row.edits
+    );
     Suggestion {
-        key: format!("improve:builds:{project}:{package}:{:?}", row.programs.iter().map(|p| &p.name).collect::<Vec<_>>()),
+        key: format!(
+            "improve:builds:{project}:{package}:{:?}",
+            row.programs.iter().map(|p| &p.name).collect::<Vec<_>>()
+        ),
         title: name,
         name: row.message.clone(),
         project: Some(project.clone()),

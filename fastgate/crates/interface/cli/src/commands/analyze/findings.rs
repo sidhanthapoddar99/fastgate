@@ -68,7 +68,11 @@ impl Told {
         let (runs, left_out): (Vec<&Command>, Vec<&Command>) = asked.runs.iter().partition(is_kept);
         let (most, writes, rebuilds) = match view {
             View::Summary => (fastgate_analyze::MOST, Vec::new(), Vec::new()),
-            View::Improve => (usize::MAX, fastgate_analyze::recurring_writes(&runs), fastgate_analyze::recurring_builds(&runs)),
+            View::Improve => (
+                usize::MAX,
+                fastgate_analyze::recurring_writes(&runs),
+                fastgate_analyze::recurring_builds(&runs),
+            ),
         };
         let found = fastgate_analyze::findings(&runs, &days(read)?, most);
         let next = Shown {

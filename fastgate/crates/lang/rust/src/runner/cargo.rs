@@ -4,8 +4,8 @@ pub(super) mod compile_error;
 mod loader;
 mod program;
 mod rebuilt;
-pub(super) use rebuilt::measure_programs;
 pub(super) use program::Replacements;
+pub(super) use rebuilt::measure_programs;
 mod runner;
 
 use super::ids::rust_binary_id;
@@ -852,7 +852,15 @@ impl BuildMessages {
                 ));
             }
             if tests
-                .insert(id.clone(), (executable, package, kind.to_owned(), artifact.fresh == Some(false)))
+                .insert(
+                    id.clone(),
+                    (
+                        executable,
+                        package,
+                        kind.to_owned(),
+                        artifact.fresh == Some(false),
+                    ),
+                )
                 .is_some()
             {
                 return Err(incomplete(

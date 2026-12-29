@@ -26,18 +26,27 @@ impl BuildMessages {
             if artifact.fresh != Some(false) || !artifact.is_test() {
                 continue;
             }
-            let Some(path) = &artifact.executable else { continue };
+            let Some(path) = &artifact.executable else {
+                continue;
+            };
             let Some(size) = files.get(path).and_then(|stamp| stamp["size"].as_u64()) else {
                 continue;
             };
-            let Some(package) = metadata.find(&artifact.package_id) else { continue };
-            let Some(kind) = artifact.target.kind.first() else { continue };
+            let Some(package) = metadata.find(&artifact.package_id) else {
+                continue;
+            };
+            let Some(kind) = artifact.target.kind.first() else {
+                continue;
+            };
             let name = rust_binary_id(&package.name, &artifact.target.name, kind);
             if !name.is_empty() {
                 result.programs.insert(name, size);
             }
         }
-        (!result.programs.is_empty()).then_some(result).into_iter().collect()
+        (!result.programs.is_empty())
+            .then_some(result)
+            .into_iter()
+            .collect()
     }
 }
 
@@ -55,7 +64,9 @@ pub(in crate::runner) fn measure_programs(
     if built.rebuilt.is_empty() {
         let mut result = Rebuilt::default();
         for binary in binaries {
-            if binary.rebuilt && let Some(original) = &binary.original {
+            if binary.rebuilt
+                && let Some(original) = &binary.original
+            {
                 result.programs.insert(binary.id.clone(), original.size());
             }
         }
@@ -64,10 +75,13 @@ pub(in crate::runner) fn measure_programs(
         }
         built.rebuilt.push(result);
     }
-    if changed.len() == 1 && let Some(folder) = edited.first() {
-        let package = metadata.packages.iter().find(|package| {
-            package.manifest_path.parent() == Some(folder.as_path())
-        });
+    if changed.len() == 1
+        && let Some(folder) = edited.first()
+    {
+        let package = metadata
+            .packages
+            .iter()
+            .find(|package| package.manifest_path.parent() == Some(folder.as_path()));
         built.rebuilt[0].edited_package = package.map(|p| p.name.clone());
     }
 }
@@ -92,14 +106,17 @@ mod tests {
             ("tool", Some(false), false),
         ] {
             files.insert(PathBuf::from(name), json!({"size": 55}));
-            build.artifacts.push(serde_json::from_value(json!({
-                "package_id":"pkg", "manifest_path":"Cargo.toml", "executable":name,
-                "target":{"name":name, "kind":[if test { "test" } else { "bin" }]},
-                "profile":{"test":test}, "fresh":fresh,
-            })).unwrap());
+            build.artifacts.push(
+                serde_json::from_value(json!({
+                    "package_id":"pkg", "manifest_path":"Cargo.toml", "executable":name,
+                    "target":{"name":name, "kind":[if test { "test" } else { "bin" }]},
+                    "profile":{"test":test}, "fresh":fresh,
+                }))
+                .unwrap(),
+            );
         }
         let result = build.measured(&metadata, &files);
-        assert_eq!(result[0].programs, [("lib::made".to_owned(),55)].into());
+        assert_eq!(result[0].programs, [("lib::made".to_owned(), 55)].into());
         files.remove(&PathBuf::from("made"));
         assert!(build.measured(&metadata, &files).is_empty());
     }

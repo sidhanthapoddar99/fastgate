@@ -9,7 +9,11 @@ fn built(save: i64) -> Command {
     c.saved_ms = Some(save);
     c.targets[0].rebuilt.push(Rebuilt {
         edited_package: Some("core".into()),
-        programs: [("api".into(), 40_000_000), ("shop::cart".into(), 160_000_000)].into(),
+        programs: [
+            ("api".into(), 40_000_000),
+            ("shop::cart".into(), 160_000_000),
+        ]
+        .into(),
     });
     c
 }
@@ -31,6 +35,8 @@ fn counts_distinct_edits_of_one_package_and_one_program_set() {
     assert_eq!(row.programs[0].total_bytes, 800_000_000);
     assert_eq!(row.ceiling_bytes, 1_000_000_000);
     assert_eq!(row.average_bytes, 200_000_000);
-    runs[7].targets[0].rebuilt[0].programs.insert("api".into(), 39_999_999);
+    runs[7].targets[0].rebuilt[0]
+        .programs
+        .insert("api".into(), 39_999_999);
     assert!(advice(&runs).is_empty());
 }

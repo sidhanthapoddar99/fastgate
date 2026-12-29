@@ -184,7 +184,10 @@ fn many(m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 /// The summary and findings for the requested view.
-fn summed(m: &ArgMatches, view: findings::View) -> Result<(Many<Summary>, findings::Told), Failure> {
+fn summed(
+    m: &ArgMatches,
+    view: findings::View,
+) -> Result<(Many<Summary>, findings::Told), Failure> {
     let many = Many::of(m, |runs, asked| {
         fastgate_analyze::summary(runs, &asked.filter, asked.top)
     })?;

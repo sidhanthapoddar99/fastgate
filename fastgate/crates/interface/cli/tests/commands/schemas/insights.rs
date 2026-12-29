@@ -199,7 +199,11 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
 fn improve_shows_write_comparisons_separately_from_time() {
     let (sample, project) = tracked_sample();
     let mut runs = Vec::new();
-    let samples = [("aaa000000001", 100), ("aaa000000002", 400), ("aaa000000003", 500)];
+    let samples = [
+        ("aaa000000001", 100),
+        ("aaa000000002", 400),
+        ("aaa000000003", 500),
+    ];
     for (id, mb) in samples {
         let mut run = crate::commands::analyze::run(&project, "/code/shop", id, 9);
         run.targets[0].writes = Ok((mb * 1_000_000, "blocks".into()));

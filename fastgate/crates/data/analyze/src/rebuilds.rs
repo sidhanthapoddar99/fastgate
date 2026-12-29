@@ -54,7 +54,9 @@ pub fn recurring_builds(runs: &[&Command]) -> Vec<RebuildAdvice> {
     for run in runs {
         let Some(edit) = edit(run) else { continue };
         for build in run.targets.iter().flat_map(|t| &t.rebuilt) {
-            let Some(package) = build.edited_package.as_deref() else { continue };
+            let Some(package) = build.edited_package.as_deref() else {
+                continue;
+            };
             let names: Vec<_> = build.programs.keys().collect();
             let key = (run.project.as_str(), package, names);
             let group = groups.entry(key).or_insert_with(Group::default);
@@ -65,7 +67,8 @@ pub fn recurring_builds(runs: &[&Command]) -> Vec<RebuildAdvice> {
             }
         }
     }
-    let mut rows: Vec<_> = groups.into_iter()
+    let mut rows: Vec<_> = groups
+        .into_iter()
         .filter_map(|((project, package, _), group)| group.advice(project, package))
         .collect();
     rows.sort_by_key(|row| Reverse(row.ceiling_bytes));
@@ -80,10 +83,14 @@ impl Group<'_> {
             return None;
         }
         let average = ceiling / edits as u64;
-        let mut programs: Vec<_> = self.totals.into_iter().map(|(name, total)| ProgramSize {
-            name: name.to_owned(),
-            total_bytes: total as u64,
-        }).collect();
+        let mut programs: Vec<_> = self
+            .totals
+            .into_iter()
+            .map(|(name, total)| ProgramSize {
+                name: name.to_owned(),
+                total_bytes: total as u64,
+            })
+            .collect();
         programs.sort_by_key(|p| Reverse(p.total_bytes));
         let message = describe(package, edits, &programs, average, ceiling);
         Some(RebuildAdvice {
@@ -95,13 +102,23 @@ impl Group<'_> {
             average_bytes: average,
             ceiling_bytes: ceiling,
             message,
-            next: ["fastgate", "explain", REBUILD_CODE].map(str::to_owned).to_vec(),
+            next: ["fastgate", "explain", REBUILD_CODE]
+                .map(str::to_owned)
+                .to_vec(),
         })
     }
 }
 
-fn describe(package: &str, edits: usize, programs: &[ProgramSize], average: u64, ceiling: u64) -> String {
-    let names = programs.iter().map(|p| format!("{} ({})", p.name, bytes(p.total_bytes)));
+fn describe(
+    package: &str,
+    edits: usize,
+    programs: &[ProgramSize],
+    average: u64,
+    ceiling: u64,
+) -> String {
+    let names = programs
+        .iter()
+        .map(|p| format!("{} ({})", p.name, bytes(p.total_bytes)));
     let names = names.collect::<Vec<_>>().join(", ");
     let n = programs.len();
     let noun = if n == 1 { "program" } else { "programs" };
@@ -110,6 +127,7 @@ fn describe(package: &str, edits: usize, programs: &[ProgramSize], average: u64,
          Program sizes averaged {} per edit. At most {} of program output could be avoided. \
          These are executable sizes, not measured disk writes. Largest first by total size, \
          {names}. Cases that do not need {package} can live in a package that does not depend on it.",
-        bytes(average), bytes(ceiling),
+        bytes(average),
+        bytes(ceiling),
     )
 }

@@ -69,7 +69,10 @@ impl Facts {
             others_wait_ms: ms("others_wait_ms"),
             told: TOLD_WAITS.map(|key| Some(&target[key]).filter(|w| w.is_object()).cloned()),
             shared_builds: super::rows(target, "shared_builds").cloned().collect(),
-            rebuilt: target.get("rebuilt").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+            rebuilt: target
+                .get("rebuilt")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default(),
             cpu_ms: ms("cpu_ms"),
             waiting_ms: ms("waiting_ms"),
             phases: Phases::read(&target["phases"]),
@@ -144,7 +147,10 @@ impl Facts {
                 }
             }),
             shared_builds: each_once(told.iter().flat_map(|part| &part.shared_builds)),
-            rebuilt: told.iter().flat_map(|part| part.rebuilt.iter().cloned()).collect(),
+            rebuilt: told
+                .iter()
+                .flat_map(|part| part.rebuilt.iter().cloned())
+                .collect(),
             cpu_ms: cpu.map(|times| times.into_iter().fold(0, u64::saturating_add)),
             waiting_ms: None,
             phases: all.then(phases).flatten(),

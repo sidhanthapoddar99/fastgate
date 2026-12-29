@@ -379,10 +379,10 @@ code. Run again to test the current code together.",
 pub const RECURRING_WRITES: Code = Code {
     id: "FG6923",
     exit: ExitClass::Warning,
-    title: "a test group repeatedly wrote more than its lightest run",
+    title: "a test group repeatedly wrote a large amount of data",
     explain: "Improve compares whole runs of the same test group over seven days. It separates \
 passes from failures and compares readings from the same counter. Check fixture copies, traces \
-and repeated failure dumps. The saving assumes larger writes could match the smallest positive \
+and repeated failure dumps. A steady heavy writer has no saving estimate. Any estimate compares larger writes to the smallest positive \
 reading. The counter includes builds and cannot tell which file a test wrote.",
     next: Some("fastgate analyze time --by target"),
 };

@@ -70,8 +70,7 @@ fn write(body: &mut String, list: &List, change: &Change, all: bool) {
     if matches!(
         change.cause,
         Some(Rule::UnopenedRecipe | Rule::RedAndGreen | Rule::NeverReused)
-    )
-        && let Some(msg) = &change.message
+    ) && let Some(msg) = &change.message
     {
         let _ = writeln!(body, "{:UNDER$}{msg}", "");
     }
