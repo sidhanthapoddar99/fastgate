@@ -54,7 +54,8 @@ impl Repair {
         view.wait_for("first frame", |v| {
             v.is_raw() && v.text().contains("Integrations")
         });
-        view.press("9\r");
+        // Global has no key of its own: it comes after In force.
+        view.press("9\t\r");
         projects::shows(&view, "1 can be turned on");
         view.press("/writing right now\r");
         projects::shows(&view, "f turn it on now");
