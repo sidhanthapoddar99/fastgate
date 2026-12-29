@@ -341,6 +341,124 @@ fn the_head_over_the_bars_says_their_colours_in_words_or_not_at_all() {
 }
 
 #[test]
+fn analytics_projects_list_draws_unknown_saved_and_unsplit_runs_as_unknown() {
+    use fastgate_status::CommandParts;
+    let mut doc = story();
+    if let Part::Read(a) = &mut doc.activity {
+        for b in &mut a.days {
+            b.saved_ms = 0;
+            if b.reused > 0 {
+                b.saved_unknown = b.reused;
+            }
+        }
+    }
+    if let Part::Read(c) = &mut doc.commands {
+        for d in c.days.iter_mut().filter(|d| d.project == HARBOR) {
+            d.parts = CommandParts::default();
+            d.parts_unknown = d.passed + d.failed + d.not_run;
+        }
+    }
+    let mut s = Stage::new(doc.clone());
+    s.press("@Analytics / harbor enter");
+    let screen = s.screen(SIZE.0, SIZE.1);
+    assert!(!screen.contains("0ms+"), "{screen}");
+    assert!(!screen.contains("nothing in 7 days"), "{screen}");
+    assert!(screen.contains("unknown"), "{screen}");
+    // While activity is still being read, Details says reading… rather than nobody/nothing.
+    let mut loading = doc;
+    loading.activity = Part::None {
+        why: fastgate_status::NOT_READ.into(),
+    };
+    for page in ["7", "@Analytics"] {
+        let mut s = Stage::new(loading.clone());
+        s.press(page);
+        let screen = s.screen(SIZE.0, SIZE.1);
+        assert!(
+            !screen.contains("nobody in 7 days") && !screen.contains("nothing in 7 days"),
+            "{page}\n{screen}"
+        );
+    }
+}
+
+#[test]
+fn runs_projects_list_leaves_stopped_runs_out_of_runs_column() {
+    let mut doc = story();
+    if let Part::Read(c) = &mut doc.commands {
+        let mut day = c.days[0].clone();
+        c.days.retain(|d| d.project != HARBOR || d.age >= 7);
+        (day.age, day.project, day.narrowed) = (1, HARBOR.into(), false);
+        (day.passed, day.failed, day.not_run, day.interrupted) = (0, 0, 0, 3);
+        c.days.push(day);
+    }
+    let mut s = Stage::new(doc);
+    s.press("3");
+    let screen = s.screen(SIZE.0, SIZE.1);
+    let row = screen
+        .lines()
+        .find(|line| line.contains("● harbor"))
+        .expect("harbor row");
+    assert!(!row.contains("  3  "), "{row}");
+}
+
+#[test]
+fn recent_sort_by_time_orders_runs_by_duration() {
+    let mut doc = story();
+    if let Part::Read(q) = &mut doc.queue {
+        q.running.clear();
+        q.waiting.clear();
+    }
+    if let Part::Read(c) = &mut doc.commands {
+        c.runs.truncate(2);
+        c.runs[0].id = "newer-short".into();
+        c.runs[0].whole_ms = 5_000;
+        c.runs[1].id = "older-long".into();
+        c.runs[1].whole_ms = 600_000;
+        c.runs[0].started_ms = c.runs[1].started_ms + 1_000_000;
+    }
+    let mut s = Stage::new(doc);
+    s.press("2 s s s");
+    assert_eq!(
+        listed(&mut s).first().map(String::as_str),
+        Some("run:older-long")
+    );
+}
+
+#[test]
+fn now_enter_finds_a_live_projects_runs_in_project_runs() {
+    use fastgate_status::{RunList, RunsFrom, Shared};
+    let mut doc = story();
+    let moved: Vec<_> = {
+        let Part::Read(c) = &mut doc.commands else {
+            panic!("commands");
+        };
+        let mut kept = Vec::new();
+        let mut harbor = Vec::new();
+        for run in c.runs.drain(..) {
+            if run.project == HARBOR {
+                harbor.push(run);
+            } else {
+                kept.push(run);
+            }
+        }
+        c.runs = kept;
+        harbor
+    };
+    doc.project_runs = Some(Part::Read(Shared::from(RunList {
+        from: RunsFrom::Project {
+            project: HARBOR.into(),
+            limit: 1000,
+        },
+        runs: moved,
+    })));
+    let mut s = Stage::new(doc);
+    s.press("1");
+    // The default lead on Now is the first waiting row, which belongs to harbor.
+    s.press("enter");
+    assert_eq!(place(&mut s).0, Page::Runs);
+    assert_eq!(project(&mut s).as_deref(), Some(HARBOR));
+}
+
+#[test]
 fn the_screens_are_as_committed() {
     let pages = [
         ("Now", "1"),

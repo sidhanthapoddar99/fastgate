@@ -2,7 +2,7 @@
 
 use super::week::{Week, weeks};
 use super::{Row, Table, Who, shown};
-use crate::cx::Cx;
+use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::model::runs::{outcome, run_ended, run_name};
 use crate::model::speed::spread_middle;
@@ -140,7 +140,7 @@ impl Table for Runs {
     fn cell(cx: &Cx<'_>, of: &Of, column: &str, cells: u16) -> Line<'static> {
         let t = cx.theme;
         let none = || Line::from(dash(t));
-        let runs = of.week.outcomes.runs() + of.week.outcomes.interrupted;
+        let runs = of.week.outcomes.runs();
         match column {
             NOW if of.running + of.waiting == 0 => none(),
             NOW => {
@@ -152,10 +152,11 @@ impl Table for Runs {
                 let texts = [now(of, true), now(of, false)];
                 Line::from(t.span(role, fitting(&texts, usize::from(cells))))
             }
-            LAST => of
-                .last
-                .as_ref()
-                .map_or_else(none, |last| last.cell(cx, cells)),
+            LAST => match (&of.last, cx.last_runs()) {
+                (Some(last), _) => last.cell(cx, cells),
+                (None, Err(Gap::Reading)) => Line::from(t.span(Role::Dim, "reading…")),
+                (None, _) => none(),
+            },
             RUNS if runs == 0 => none(),
             RUNS => Line::raw(fmt::number(runs)),
             DAYS => {
@@ -213,7 +214,7 @@ fn last<'a>(cx: &Cx<'a>) -> BTreeMap<&'a str, &'a CommandRun> {
 
 fn vals(cx: &Cx<'_>, id: &str, of: &Of) -> Vec<Val> {
     let o = &of.week.outcomes;
-    let runs = o.runs() + o.interrupted;
+    let runs = o.runs();
     let ended = of
         .last
         .as_ref()

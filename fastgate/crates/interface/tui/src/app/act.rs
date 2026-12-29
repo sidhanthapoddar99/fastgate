@@ -315,7 +315,7 @@ impl App {
         match self.page {
             Page::Activity => look.tab = turned(&Tab::ALL, look.tab, by),
             Page::Analytics => study.view = turned(&View::ALL, study.view, by),
-            Page::Now | Page::Runs => return self.turn_shape(),
+            Page::Now | Page::Recent | Page::Runs => return self.turn_shape(),
             _ => return self.say("Only Activity and Analytics have tabs, and Improve has ways."),
         }
         self.lead();

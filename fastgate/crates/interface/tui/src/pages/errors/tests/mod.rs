@@ -314,3 +314,51 @@ fn the_list_names_each_cause_by_its_kind_and_its_test() {
         assert!(row.contains("assertion"), "{size:?}: {row}");
     }
 }
+
+#[test]
+fn enter_on_a_cause_opens_its_run_from_project_runs() {
+    use crate::app::opened::What;
+    use crate::testing::HARBOR;
+    use fastgate_status::{RunList, RunsFrom, Shared};
+    let mut doc = story();
+    let cause_run = doc
+        .commands
+        .read()
+        .expect("commands")
+        .causes
+        .iter()
+        .find(|cause| cause.project == HARBOR)
+        .expect("harbor cause")
+        .last_command
+        .clone();
+    let moved = {
+        let Part::Read(c) = &mut doc.commands else {
+            panic!("commands");
+        };
+        let at = c
+            .runs
+            .iter()
+            .position(|r| r.id == cause_run)
+            .expect("cause run in global runs");
+        c.runs.remove(at)
+    };
+    let mut s = Stage::new(doc.clone());
+    s.slow_runs = true;
+    s.press("4 >harbor");
+    doc.project_runs = Some(Part::Read(Shared::from(RunList {
+        from: RunsFrom::Project {
+            project: HARBOR.into(),
+            limit: 1000,
+        },
+        runs: vec![moved],
+    })));
+    s.send(crate::app::Msg::Document {
+        doc: Box::new(doc),
+        first: false,
+    });
+    s.press("enter");
+    assert!(
+        matches!(s.app().mode.opened().map(|o| &o.what), Some(What::Run(_))),
+        "expected What::Run from project_runs"
+    );
+}

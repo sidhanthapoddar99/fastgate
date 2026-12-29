@@ -1,10 +1,11 @@
 //! The projects on Activity and on Analytics: how much each ran, tested and took, and under one row
 //! all of them together. Activity says who started the runs, and Analytics where their time went.
 
-use super::week::{add_parts, splits};
+use super::week::splits;
 use super::{Row, Table, Who, ranked, shown};
 use crate::cx::{Cx, Gap, Width};
 use crate::fmt;
+use crate::model::totals::add_parts;
 use crate::pages::activity::{Every, One};
 use crate::pages::lists::Number;
 use crate::pages::projects::detail::Part;
@@ -119,6 +120,9 @@ impl Table for Activity {
     }
 
     fn part(cx: &Cx<'_>, of: &Of, _: u16) -> Option<Part> {
+        if let Some(line) = unread(cx) {
+            return Some(("Started by", vec![line]));
+        }
         let mut lines = of.one.starters(cx);
         if lines.is_empty() {
             lines.push(Line::from(cx.theme.span(Role::Dim, "nobody in 7 days")));
@@ -180,13 +184,25 @@ impl Table for Analytics {
             Err(gap) => return missing(cx, &NAMES[..most], gap),
         };
         let runs = fmt::count(every.all.runs(), "run", "runs");
-        let (saved, more) = every.all.saved();
-        let more = if more { "+" } else { "" };
-        let whole: u64 = Doing::ALL.iter().map(|doing| doing.of(&sums.parts)).sum();
+        let whole = whole_parts(&sums.parts);
         let went = |name, doing: Doing| {
+            if whole == 0 {
+                return match every.all.runs() {
+                    0 => Number::new(name, &["—".into()], &[]),
+                    _ => Number::missing(name, &Gap::Unknown(String::new())),
+                };
+            }
             let ms = doing.of(&sums.parts);
             let share = fmt::percent(ms, whole).unwrap_or_else(|| "—".into());
             Number::new(name, &[share], &[fmt::took(ms)])
+        };
+        let saved = match every.all.saved() {
+            (0, true) => Number::missing(NAMES[4], &Gap::Unknown(String::new())),
+            (ms, more) => Number::new(
+                NAMES[4],
+                &[format!("{}{}", fmt::took(ms), if more { "+" } else { "" })],
+                &["checks not repeated".into(), "not repeated".into()],
+            ),
         };
         let numbers = [
             Number::new(
@@ -197,13 +213,9 @@ impl Table for Analytics {
             went(NAMES[1], Doing::Wait),
             went(NAMES[2], Doing::Build),
             went(NAMES[3], Doing::Test),
-            Number::new(
-                NAMES[4],
-                &[format!("{}{more}", fmt::took(saved))],
-                &["checks not repeated".into(), "not repeated".into()],
-            ),
+            saved,
         ];
-        Number::tiles(cx, &numbers, most)
+        dim_unknown(cx, Number::tiles(cx, &numbers, most))
     }
 
     fn sections(_: &Cx<'_>, _: &[Row<Of>], cells: u16) -> Vec<(&'static str, Vec<Column>)> {
@@ -221,6 +233,9 @@ impl Table for Analytics {
         match column {
             OF_TIME => share(cx, (of.one.time_ms(), of.whole), cells),
             WENT if of.one.runs() == 0 => Line::from(dash(cx.theme)),
+            WENT if whole_parts(&of.parts) == 0 => {
+                Line::from(cx.theme.span(Role::Dim, fmt::UNKNOWN))
+            }
             WENT => Line::from(bar::phases(cx.theme, &of.parts, cells)),
             _ => of.cell(cx, column),
         }
@@ -228,8 +243,11 @@ impl Table for Analytics {
 
     /// Each part of the time with its share.
     fn part(cx: &Cx<'_>, of: &Of, _: u16) -> Option<Part> {
+        if let Some(line) = unread(cx) {
+            return Some(("Time went", vec![line]));
+        }
         let t = cx.theme;
-        let whole: u64 = Doing::ALL.iter().map(|doing| doing.of(&of.parts)).sum();
+        let whole = whole_parts(&of.parts);
         let line = |doing: &Doing| {
             let ms = doing.of(&of.parts);
             let share = fmt::percent(ms, whole)?;
@@ -242,10 +260,33 @@ impl Table for Analytics {
         };
         let mut lines: Vec<Line<'static>> = Doing::ALL.iter().filter_map(line).collect();
         if lines.is_empty() {
-            lines.push(Line::from(t.span(Role::Dim, "nothing in 7 days")));
+            let text = match of.one.runs() {
+                0 => "nothing in 7 days",
+                _ => fmt::UNKNOWN,
+            };
+            lines.push(Line::from(t.span(Role::Dim, text)));
         }
         Some(("Time went", lines))
     }
+}
+
+fn whole_parts(parts: &CommandParts) -> u64 {
+    Doing::ALL.iter().map(|doing| doing.of(parts)).sum()
+}
+
+fn unread(cx: &Cx<'_>) -> Option<Line<'static>> {
+    let gap = cx.activity().err()?;
+    Some(Line::from(cx.theme.span(Role::Dim, gap_word(&gap))))
+}
+
+fn dim_unknown(cx: &Cx<'_>, mut tiles: Vec<Tile>) -> Vec<Tile> {
+    for tile in &mut tiles {
+        let text = tile.value.to_string();
+        if text == fmt::UNKNOWN || text == "—" {
+            tile.value = Line::from(cx.theme.span(Role::Dim, text));
+        }
+    }
+    tiles
 }
 
 fn missing(cx: &Cx<'_>, names: &[&'static str], gap: &Gap) -> Vec<Tile> {

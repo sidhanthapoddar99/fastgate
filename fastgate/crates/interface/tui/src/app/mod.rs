@@ -330,7 +330,7 @@ impl App {
         let named = |id: &&String| here.as_ref() == Some(id) || scope.project() == Some(id);
         let hidden = temporary(&held.doc).iter().filter(|id| !named(id));
         let left = Left {
-            narrowed: scope.narrowed || self.page.shows_every_run(),
+            narrowed: scope.narrowed || !self.page.leaves_out_narrowed(),
             projects: match scope.temporary {
                 true => BTreeSet::new(),
                 false => hidden.cloned().collect(),

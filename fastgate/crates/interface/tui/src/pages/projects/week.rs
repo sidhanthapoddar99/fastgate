@@ -1,6 +1,6 @@
 //! The last 7 days of every project, summed in one pass over the days.
 
-use crate::model::totals::{Outcomes, Range, commands_of};
+use crate::model::totals::{Outcomes, Range, add_parts, commands_of};
 use fastgate_status::{CommandParts, Commands, Spread};
 use std::collections::BTreeMap;
 
@@ -67,12 +67,4 @@ pub(super) fn splits(c: &Commands) -> BTreeMap<&str, CommandParts> {
         add_parts(out.entry(&day.project).or_default(), &day.parts);
     }
     out
-}
-
-pub(super) fn add_parts(sum: &mut CommandParts, parts: &CommandParts) {
-    sum.waited_ms += parts.waited_ms;
-    sum.ready_ms += parts.ready_ms;
-    sum.built_ms += parts.built_ms;
-    sum.tested_ms += parts.tested_ms;
-    sum.finished_ms += parts.finished_ms;
 }

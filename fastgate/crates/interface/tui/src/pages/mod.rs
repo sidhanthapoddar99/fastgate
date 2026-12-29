@@ -238,6 +238,12 @@ impl Page {
         matches!(self, Self::Now | Self::Recent)
     }
 
+    /// Whether `n` leaves narrowed runs out on this page. Analytics and Improve count every run,
+    /// as their commands do; Now and Recent show every run.
+    pub(crate) fn leaves_out_narrowed(self) -> bool {
+        self.has_range() && self != Self::Analytics
+    }
+
     /// Its place, from 0.
     pub(crate) fn place(self) -> usize {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)

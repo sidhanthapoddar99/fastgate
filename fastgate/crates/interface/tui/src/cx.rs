@@ -328,7 +328,27 @@ impl<'a> Cx<'a> {
     /// The last run of each checkout, newest first, read while a page lists projects.
     pub(crate) fn last_runs(&self) -> Result<&'a [CommandRun], Gap> {
         let read = self.doc.checkout_runs.as_ref().ok_or(Gap::Reading)?;
-        shared(read).map(|list| list.runs.as_slice())
+        let list = shared(read)?;
+        let RunsFrom::Checkouts { without } = &list.from else {
+            return Err(Gap::Reading);
+        };
+        let hidden = self.facts.aside.hidden();
+        let current =
+            without.len() == hidden.len() && without.iter().all(|id| self.facts.aside.hides(id));
+        current.then_some(list.runs.as_slice()).ok_or(Gap::Reading)
+    }
+
+    /// Every run held in any list of the document: the newest of every project, the open window on
+    /// Runs, the open project's own list, and the last run of each checkout.
+    pub(crate) fn known_runs(&self) -> impl Iterator<Item = &'a CommandRun> {
+        let window = crate::pages::runs::window::current(self).map(|w| w.runs.as_slice());
+        let newest = self.commands().ok().map(|c| c.runs.as_slice());
+        let own = self.own_runs().map(|list| list.runs.as_slice());
+        let last = self.last_runs().ok();
+        [newest, window, own, last]
+            .into_iter()
+            .flatten()
+            .flat_map(|runs| runs.iter())
     }
 
     /// What everything writes each second to the disks that hold fastgate's home. `None` from a
@@ -382,7 +402,7 @@ impl<'a> Cx<'a> {
 
     /// Whether runs given `--filter` or `--case` count too.
     pub(crate) fn every_run(&self) -> bool {
-        self.scope.narrowed || self.on.shows_every_run()
+        self.scope.narrowed || !self.on.leaves_out_narrowed()
     }
 
     /// How many projects in temporary folders the toggle hides, or would hide while it shows them.

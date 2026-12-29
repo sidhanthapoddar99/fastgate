@@ -99,11 +99,10 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     (fixed, Box::new(runs))
 }
 
-/// Whether the page would list a run that `find` looks for, of the newest runs of every project.
+/// Whether the page would list a run that `find` looks for, among the runs the document holds.
 pub(crate) fn any(cx: &Cx<'_>, find: &str) -> bool {
     let found = finds(find);
-    let newest = cx.commands().map_or(&[][..], |c| &c.runs);
-    let mut shown = newest.iter().filter(|run| row::shows(cx, run));
+    let mut shown = cx.known_runs().filter(|run| row::shows(cx, run));
     shown.any(|run| found(&row::find(cx, run, &run_name(run))))
 }
 

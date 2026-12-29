@@ -104,6 +104,16 @@ impl Names {
     }
 }
 
+/// How long the run has run, waited or took, for the `Time` column and its sort.
+pub(super) fn took_ms(row: Row<'_>) -> Option<u64> {
+    match row {
+        Row::Run(r) => Some(r.running_ms),
+        Row::Wait(w) => Some(w.waited_ms),
+        Row::Ended(r) => Some(r.whole_ms),
+        Row::Unread(_) => None,
+    }
+}
+
 /// What every row says, whatever became of the run.
 struct Said<'a> {
     started_ms: i64,

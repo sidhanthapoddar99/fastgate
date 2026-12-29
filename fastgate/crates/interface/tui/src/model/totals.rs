@@ -110,16 +110,21 @@ pub(crate) fn wholes(c: &Commands, project: Option<&str>, w: Window) -> Spread {
     out
 }
 
+/// Adds one command's five parts into a sum.
+pub(crate) fn add_parts(sum: &mut CommandParts, parts: &CommandParts) {
+    sum.waited_ms += parts.waited_ms;
+    sum.ready_ms += parts.ready_ms;
+    sum.built_ms += parts.built_ms;
+    sum.tested_ms += parts.tested_ms;
+    sum.finished_ms += parts.finished_ms;
+}
+
 /// The five parts, and how many commands could not say.
 pub(crate) fn parts(c: &Commands, project: Option<&str>, w: Window) -> (CommandParts, u64) {
     let mut sum = CommandParts::default();
     let mut unknown = 0;
     for d in commands(c, project, w) {
-        sum.waited_ms += d.parts.waited_ms;
-        sum.ready_ms += d.parts.ready_ms;
-        sum.built_ms += d.parts.built_ms;
-        sum.tested_ms += d.parts.tested_ms;
-        sum.finished_ms += d.parts.finished_ms;
+        add_parts(&mut sum, &d.parts);
         unknown += u64::from(d.parts_unknown);
     }
     (sum, unknown)

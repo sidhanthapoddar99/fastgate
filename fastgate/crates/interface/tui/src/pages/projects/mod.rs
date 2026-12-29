@@ -186,6 +186,17 @@ fn ranked(columns: &[(u8, Column)], rest: u16, cells: u16) -> Vec<Column> {
     }
 }
 
+/// What an empty list of projects says when every known project is a hidden temporary one.
+pub(in crate::pages) fn all_temporary(cx: &Cx<'_>) -> Option<String> {
+    let hidden = cx.facts.aside.hidden().len();
+    (hidden > 0).then(|| {
+        format!(
+            "Every project here is in a temporary folder. P shows {}.",
+            fmt::count(hidden as u64, "project", "projects")
+        )
+    })
+}
+
 /// How many projects a box holds, for its edge.
 pub(in crate::pages) fn counted(cx: &Cx<'_>, count: usize) -> Line<'static> {
     let count = fmt::count(count as u64, "project", "projects");
@@ -230,13 +241,10 @@ impl<T: Table> PageModel for Projects<T> {
 
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
         let said = |text: &str| wrapped(cx.theme, Role::Text, text, 76);
-        match (cx.commands(), cx.facts.aside.hidden().len()) {
+        match (cx.commands(), all_temporary(cx)) {
             (Err(gap), _) => say::unread(cx, &gap),
-            (Ok(_), 0) => said("No run is kept yet. `fastgate run` in a project starts one."),
-            (Ok(_), n) => said(&format!(
-                "Every project here is in a temporary folder. P shows {}.",
-                fmt::count(n as u64, "project", "projects")
-            )),
+            (Ok(_), Some(text)) => said(&text),
+            (Ok(_), None) => said("No run is kept yet. `fastgate run` in a project starts one."),
         }
     }
 

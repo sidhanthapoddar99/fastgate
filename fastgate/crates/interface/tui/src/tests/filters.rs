@@ -372,3 +372,84 @@ fn activity_counts_a_starters_full_runs_while_narrowed_runs_hide_and_every_run_a
         sessions(&mut s)
     );
 }
+
+#[test]
+fn analytics_projects_list_counts_narrowed_runs_too() {
+    use crate::testing::HARBOR;
+    use fastgate_status::{Bucket, CommandParts};
+    let mut doc = story();
+    if let Part::Read(a) = &mut doc.activity {
+        a.days.push(Bucket {
+            age: 1,
+            hour: None,
+            starter: "person".into(),
+            project: HARBOR.into(),
+            narrowed: true,
+            runs: 777,
+            passed: 777,
+            whole_ms: 777_000,
+            ..Bucket::default()
+        });
+    }
+    if let Part::Read(c) = &mut doc.commands {
+        let mut day = c.days[0].clone();
+        day.age = 1;
+        day.project = HARBOR.into();
+        day.narrowed = true;
+        (day.passed, day.failed, day.not_run, day.interrupted) = (777, 0, 0, 0);
+        day.parts = CommandParts {
+            tested_ms: 777_000,
+            ..CommandParts::default()
+        };
+        c.days.push(day);
+    }
+    let harbor = |s: &mut Stage| {
+        s.screen(120, 40)
+            .lines()
+            .find(|line| line.contains("● harbor"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut s = Stage::new(doc);
+    s.press("@Analytics");
+    let before = harbor(&mut s);
+    s.press("3 n @Analytics");
+    let after = harbor(&mut s);
+    assert_eq!(before, after, "without n: {before}\nwith n:    {after}");
+}
+
+#[test]
+fn activity_projects_list_counts_left_out_runs_over_seven_days() {
+    use crate::testing::HARBOR;
+    let mut doc = story();
+    if let Part::Read(c) = &mut doc.commands {
+        let template = c.days[0].clone();
+        c.days.retain(|d| !d.narrowed);
+        for (age, passed) in [(2, 5), (15, 40)] {
+            let mut day = template.clone();
+            (day.age, day.project, day.narrowed) = (age, HARBOR.into(), true);
+            (day.passed, day.failed, day.not_run, day.interrupted) = (passed, 0, 0, 0);
+            c.days.push(day);
+        }
+    }
+    let mut s = Stage::new(doc);
+    s.press("7 >harbor t esc");
+    let title = s.screen(120, 40).lines().nth(1).unwrap_or("").to_owned();
+    assert!(title.contains(" 5 left out"), "{title}");
+}
+
+#[test]
+fn analytics_keeps_its_source_and_compare_chips_at_80_wide() {
+    use crate::shell::layout::Frame;
+    let frame = Frame::of((80, 24));
+    let mut s = Stage::new(story());
+    s.press("@Analytics enter");
+    let summary = right_of_menu(&s.screen(80, 24), frame.filter.y, frame.filter.x);
+    assert!(summary.contains("this machine"), "{summary}");
+    s.press("tab");
+    let compare = right_of_menu(&s.screen(80, 24), frame.filter.y, frame.filter.x);
+    assert!(
+        compare.contains("before") && compare.contains("this machine"),
+        "{compare}"
+    );
+}

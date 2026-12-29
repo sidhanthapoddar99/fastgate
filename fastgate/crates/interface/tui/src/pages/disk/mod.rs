@@ -227,13 +227,18 @@ impl PageModel for Disk {
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
         match &self.gap {
             Some(gap) => say::unread(cx, gap),
-            None => vec![
-                Line::raw("No run has written anything yet."),
-                Line::from(vec![
-                    Span::raw("Start one in a project with  "),
-                    Span::styled("fastgate run", cx.theme.bold()),
-                ]),
-            ],
+            None => {
+                if let Some(said) = projects::all_temporary(cx).filter(|_| !cx.scope.opened()) {
+                    return crate::widgets::wrapped(cx.theme, Role::Text, &said, 76);
+                }
+                vec![
+                    Line::raw("No run has written anything yet."),
+                    Line::from(vec![
+                        Span::raw("Start one in a project with  "),
+                        Span::styled("fastgate run", cx.theme.bold()),
+                    ]),
+                ]
+            }
         }
     }
 

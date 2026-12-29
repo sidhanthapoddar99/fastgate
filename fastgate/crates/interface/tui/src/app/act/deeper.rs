@@ -85,15 +85,7 @@ impl App {
 
     /// A run that any list of the document holds.
     pub(in crate::app) fn run_of(&self, id: &str) -> Option<CommandRun> {
-        let cx = self.cx()?;
-        let window = crate::pages::runs::window::current(&cx).map(|w| w.runs.as_slice());
-        let newest = cx.commands().ok().map(|c| c.runs.as_slice());
-        let last = cx.last_runs().ok();
-        let mut runs = [newest, window, Some(cx.runs()), last]
-            .into_iter()
-            .flatten();
-        runs.find_map(|runs| runs.iter().find(|r| r.id == id))
-            .cloned()
+        self.cx()?.known_runs().find(|r| r.id == id).cloned()
     }
 
     pub(super) fn open_run(&mut self, id: &str) -> Vec<Effect> {
@@ -115,7 +107,7 @@ impl App {
             self.say("This cause is no longer in the list.");
             return Vec::new();
         };
-        let run = c.runs.iter().find(|r| r.id == cause.last_command).cloned();
+        let run = self.run_of(&cause.last_command);
         let opened = match run {
             Some(run) => {
                 let mut opened = Opened::new(What::Run(Box::new(run)), Some(&cause.target));
