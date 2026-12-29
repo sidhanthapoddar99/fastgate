@@ -144,11 +144,13 @@ A failing run can say `api.unit: login passed before on the same recorded inputs
 | FG6926 | `changes[]` with this `code` | at least 2 commands ran tests again only because a recipe changed files that none of these tests opened. It proposes the `reads` line, when the records allow one | anything else changed too, or the watch on opened files had a gap. Only Linux has that watch |
 
 ```text
-FG6924  12 edits in render rebuilt the same 3 test programs over seven days. Program sizes averaged 190.7 MiB per edit.
-        At most 2.2 GiB of program output could be avoided. Largest first by total size, cli (1.3 GiB), tui (620.4 MiB), …
-FG6925  web.unit missed its pass 5 times with only environment changes reported (first variable named was PATH).
-        The check took 7m31s in total and may have overlapped other work.
+ 953.7 MiB  FG6924  render: 5 edits rebuilt the same 2 test programs
+            Move independent cases to a package that does not depend on render. At most 190.7 MiB per edit on average.
+       48s  FG6925  web.unit: 2 misses after PATH changed
+            Check which shell or task launcher sets it each run. At most 48s of check time.
 ```
+
+The first column is a time or a size, and at most what one change wins. `message` in `--json` holds the evidence and the limits of each.
 
 - **Bytes are no minutes.** FG6923 and FG6924 name no time, because fewer writes need not end a run sooner.
 - `potential_bytes` in `writes[]` is a comparison: green runs with the lightest green one, red runs with the median of the green ones (`pass_median_bytes`). It holds only when the runs did the same work. `0` means that there is nothing lighter to compare with, and not that nothing can be saved.
