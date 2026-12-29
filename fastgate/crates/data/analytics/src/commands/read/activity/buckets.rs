@@ -94,18 +94,30 @@ impl Sums {
     }
 }
 
-/// The hours of the last [`HOUR_DAYS`] days, and every older day, up to today. A day after today
-/// was written while the clock was ahead, and is not read until it comes.
-const SQL: &str = "SELECT age, day, CASE WHEN age < ?2 THEN hour END AS h, starter, project,
-     narrowed,
+/// The hours of the last [`HOUR_DAYS`] days read directly along the primary key, and every older
+/// day grouped into day buckets, up to today. Comparing day texts avoids `julianday` on every row,
+/// and the extra starter columns ride along so `hour_sum` is scanned once.
+const SQL: &str = "SELECT day, hour, starter, project, narrowed,
+     runs, passed, failed, not_run, interrupted, whole_ns, waited_ns, built_ns, tested_ns,
+     parts_unknown, tests, tests_unknown, reused, saved_ns, saved_unknown, cpu_ns, cpu_unknown,
+     reserved_most, reserved_unknown, peak_most, peak_unknown, waited_memory, oldest_ms,
+     in_session, everything, no_cache, args_unknown, same_again, same_again_full
+   FROM hour_sum WHERE day BETWEEN date(?1, ?2) AND ?1
+   UNION ALL
+   SELECT day, NULL, starter, project, narrowed,
      sum(runs), sum(passed), sum(failed), sum(not_run), sum(interrupted), sum(whole_ns),
      sum(waited_ns), sum(built_ns), sum(tested_ns), sum(parts_unknown), sum(tests),
      sum(tests_unknown), sum(reused), sum(saved_ns), sum(saved_unknown), sum(cpu_ns),
      sum(cpu_unknown), max(reserved_most), sum(reserved_unknown), max(peak_most),
-     sum(peak_unknown), sum(waited_memory), min(oldest_ms)
-   FROM (SELECT CAST(julianday(?1) - julianday(day) AS INTEGER) AS age, * FROM hour_sum
-     WHERE day <= ?1)
-   GROUP BY age, h, starter, project, narrowed";
+     sum(peak_unknown), sum(waited_memory), min(oldest_ms),
+     sum(in_session), sum(everything), sum(no_cache), sum(args_unknown), sum(same_again),
+     sum(same_again_full)
+   FROM hour_sum WHERE day < date(?1, ?2)
+   GROUP BY day, starter, project, narrowed";
+
+/// Stored starter counts gathered during the `hour_sum` scan, keyed by `(band, starter, narrowed)`:
+/// `[runs, failed, in_session, everything, no_cache, args_unknown, same_again_full, same_again]`.
+pub(super) type StoredCounts = BTreeMap<(usize, String, bool), [u64; 8]>;
 
 /// The sums from column `at` on.
 fn sums(row: &Row<'_>, at: usize) -> rusqlite::Result<Sums> {
@@ -162,11 +174,12 @@ pub(super) fn read(
     conn: &Connection,
     ages: &mut Ages,
     (stored, queued): Summed<'_>,
-    most: usize,
-) -> rusqlite::Result<Lists> {
+    (most, kept): (usize, u32),
+) -> rusqlite::Result<(Lists, StoredCounts)> {
     let mut found: BTreeMap<Order, (Bucket, i64)> = BTreeMap::new();
+    let mut counts = StoredCounts::new();
     if stored {
-        read_stored(conn, ages.today(), &mut found)?;
+        read_stored(conn, ages, kept.max(30), &mut found, &mut counts)?;
     }
     for (key, hour) in &queued.hours {
         let Some(age) = ages.of(conn, &key.day)? else {
@@ -198,27 +211,67 @@ pub(super) fn read(
         lists.take(bucket, most);
     }
     lists.days.sort_by_key(day_key);
-    Ok(lists)
+    Ok((lists, counts))
 }
 
 fn read_stored(
     conn: &Connection,
-    today: &str,
+    ages: &mut Ages,
+    max_days: u32,
     found: &mut BTreeMap<Order, (Bucket, i64)>,
+    counts: &mut StoredCounts,
 ) -> rusqlite::Result<()> {
+    let today = ages.today().to_owned();
+    let recent = format!("-{} days", HOUR_DAYS - 1);
     let mut statement = conn.prepare_cached(SQL)?;
-    let mut rows = statement.query(params![today, HOUR_DAYS])?;
+    let mut rows = statement.query(params![today, recent])?;
     while let Some(row) = rows.next()? {
-        let bucket = Bucket {
-            age: row.get(0)?,
-            day: row.get(1)?,
-            hour: row.get(2)?,
-            starter: row.get(3)?,
-            project: row.get(4)?,
-            narrowed: row.get(5)?,
-            sums: sums(row, 6)?,
+        let day: String = row.get(0)?;
+        let Some(age) = ages.of(conn, &day)? else {
+            continue;
         };
-        found.insert(order(&bucket), (bucket, row.get(28)?));
+        let sums = sums(row, 5)?;
+        let (starter, narrowed): (String, bool) = (row.get(2)?, row.get(4)?);
+        if age < max_days {
+            add_counts(counts, (age, &starter, narrowed), &sums, row)?;
+        }
+        let bucket = Bucket {
+            age,
+            day,
+            hour: row.get(1)?,
+            starter,
+            project: row.get(3)?,
+            narrowed,
+            sums,
+        };
+        found.insert(order(&bucket), (bucket, row.get(27)?));
+    }
+    Ok(())
+}
+
+fn add_counts(
+    counts: &mut StoredCounts,
+    (age, starter, narrowed): (u32, &str, bool),
+    sums: &Sums,
+    row: &Row<'_>,
+) -> rusqlite::Result<()> {
+    let band = [1, 7, 30].into_iter().filter(|&d| age >= d).count();
+    let cell = |col: usize| row.get::<_, i64>(col).map(unsigned);
+    let add = [
+        sums.runs,
+        sums.failed,
+        cell(28)?,
+        cell(29)?,
+        cell(30)?,
+        cell(31)?,
+        cell(33)?,
+        cell(32)?,
+    ];
+    let totals = counts
+        .entry((band, starter.to_owned(), narrowed))
+        .or_default();
+    for (sum, n) in totals.iter_mut().zip(add) {
+        *sum += n;
     }
     Ok(())
 }

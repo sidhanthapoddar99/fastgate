@@ -88,7 +88,7 @@ fn a_settings_page_is_drawn_whatever_was_read_so_far() {
 
 #[test]
 fn the_tab_the_time_the_project_the_search_and_the_run_are_kept_too() {
-    let mut s = at("6 v v t");
+    let mut s = at("7 >* v v t");
     s.press("n");
     let mut then = later(&last(&s));
     let scope = |s: &mut Stage| (s.app().scope.look.tab, s.app().scope.range);
@@ -96,13 +96,13 @@ fn the_tab_the_time_the_project_the_search_and_the_run_are_kept_too() {
     assert_ne!(scope(&mut s).1, Range::Week, "t chose another");
     assert_eq!(then.app().scope.narrowed, s.app().scope.narrowed);
 
-    let mut s = at("2");
-    s.press("p enter / gate enter");
+    let mut s = at("3 >harbor");
+    s.press("/ gate enter");
     let mut then = later(&last(&s));
-    assert!(place(&mut s).1.is_some(), "a project is chosen");
+    assert!(place(&mut s).1.is_some(), "a project is open");
     assert_eq!(place(&mut then), place(&mut s));
 
-    let mut s = at("2 down down");
+    let mut s = at("3 >harbor down down");
     s.press("enter");
     let run = run_of(&mut s);
     assert!(run.is_some(), "a run is open");
@@ -114,7 +114,7 @@ fn the_tab_the_time_the_project_the_search_and_the_run_are_kept_too() {
 #[test]
 fn a_row_a_line_the_mouse_or_time_that_moves_keeps_nothing() {
     use ratatui::crossterm::event::MouseEventKind::{Moved, ScrollDown};
-    for keys in ["2", "2 enter", "3", "5"] {
+    for keys in ["3 >harbor", "3 >harbor enter", "4", "6"] {
         let mut s = at(keys);
         let before = chosen(&mut s);
         s.press("down down up down");
@@ -134,7 +134,7 @@ fn a_row_a_line_the_mouse_or_time_that_moves_keeps_nothing() {
 #[test]
 fn a_view_that_nobody_touches_keeps_nothing() {
     let run = {
-        let mut s = at("2 down");
+        let mut s = at("3 >harbor down");
         s.press("enter");
         last(&s)
     };
@@ -151,7 +151,7 @@ fn a_view_that_nobody_touches_keeps_nothing() {
 
 #[test]
 fn a_person_who_goes_on_before_the_run_is_there_does_not_get_it_the_next_time() {
-    let mut s = at("2 down");
+    let mut s = at("3 >harbor down");
     s.press("enter");
     let mut s = opening(&last(&s));
     s.press("down");
@@ -165,7 +165,7 @@ fn a_person_who_goes_on_before_the_run_is_there_does_not_get_it_the_next_time() 
 fn a_project_whose_records_are_gone_does_not_leave_the_view_empty() {
     let mut s = later("page=Runs\nproject=gone-0123456789ab\n");
     assert_eq!(s.app().page, Page::Runs);
-    assert_eq!(s.app().scope.project, None);
+    assert_eq!(s.app().scope.project(), None);
     assert!(!super::listed(&mut s).is_empty(), "every project's runs");
     assert_eq!(said(s.app()), "");
 }

@@ -14,13 +14,13 @@ fn top(stage: &mut Stage) -> usize {
 
 /// A cell in the middle of the page.
 fn middle() -> (u16, u16) {
-    let page = Frame::of(SIZE).page_of(crate::pages::Page::Global);
+    let page = Frame::of(SIZE).page_of(crate::pages::Page::Global, false);
     (page.x + page.width / 2, page.y + page.height / 2)
 }
 
 /// Whether the selected row is drawn.
 fn marked(screen: &str) -> bool {
-    let page = usize::from(Frame::of(SIZE).page_of(crate::pages::Page::Global).x);
+    let page = usize::from(Frame::of(SIZE).page_of(crate::pages::Page::Global, false).x);
     screen
         .lines()
         .any(|l| l.chars().skip(page).any(|c| c == '▌'))
@@ -116,7 +116,10 @@ fn a_click_on_a_scrolled_page_meets_the_row_that_is_drawn_there() {
     // The page stays where it is, so a second click meets the same row.
     assert_eq!(top(&mut stage), before);
     // The line over the page is no part of it.
-    let above = Position::new(x, Frame::of(SIZE).page_of(crate::pages::Page::Global).y - 1);
+    let above = Position::new(
+        x,
+        Frame::of(SIZE).page_of(crate::pages::Page::Global, false).y - 1,
+    );
     assert!(Body::of(stage.app()).expect("shown").under(above).is_none());
     let down = to(&mut stage, "fact:");
     stage.press(&format!("home {down}"));

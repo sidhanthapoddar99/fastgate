@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::app::mode::Step;
 use crate::app::trail::Picker;
+use crate::model::scope::Depth;
 use crate::model::study::{Export, Versions, View};
 use crate::pages::Page;
 use std::path::PathBuf;
@@ -24,7 +25,7 @@ impl App {
         if !self.on_analytics() {
             return;
         }
-        if self.scope.study.view != View::Compare {
+        if self.scope.study.view != View::Compare || !self.scope.opened() {
             self.say("Only the tab Compare holds runs against others.");
             return;
         }
@@ -61,7 +62,12 @@ impl App {
             path: self.home_in(path),
             project: None,
         });
+        let away = export.is_some();
         (self.scope.study.versions, self.scope.study.export) = (None, export);
+        // An export has projects of its own, so it opens with all of them as one.
+        if away {
+            self.open_at(Depth::All);
+        }
         self.lead();
     }
 

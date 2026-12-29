@@ -18,23 +18,23 @@ use crate::came::{self, Came};
 use crate::copy::Takes;
 use crate::cx::{Cx, Facts};
 use crate::model::aside::Left;
+use crate::model::scope::Scope;
 use crate::model::temporary;
-use crate::model::totals::{Range, Scope};
-use crate::pages::Page;
 use crate::pages::said::Tip;
+use crate::pages::{Page, RowKey};
 use crate::shell::layout;
 use crate::theme::Theme;
 use crate::updates::UpgradeMove;
-use fastgate_status::{Commands, Status};
+use fastgate_status::{Commands, RunsWanted, Status};
 use keys::Where;
 use log::{Log, LogMove};
-pub(crate) use message::{Ask, Clock, Effect, Msg, Notice, RunsOf, Work, is_move};
+pub(crate) use message::{Ask, Clock, Effect, Msg, Notice, Work, is_move};
 use mode::{Mode, SettingPage};
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Position;
 pub(crate) use shown::Shown;
 use std::collections::BTreeSet;
-use trail::{PageState, Place};
+use trail::{Levels, PageState, Place};
 
 /// Why the rows must be worked out again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +81,16 @@ pub(crate) struct App {
     pub(crate) mode: Mode,
     pub(crate) page: Page,
     pub(crate) scope: Scope,
-    pages: [PageState; Page::ALL.len()],
+    pages: [Levels; Page::ALL.len()],
+    /// The project last opened, which a list of projects leads with.
+    last: Option<String>,
+    /// The page opened before it was known how many projects there are, so whether it opens in the
+    /// only one is still to be settled.
+    unsettled: bool,
+    /// The open project's runs are still being read, so its page chooses no row yet.
+    unread: bool,
+    /// The run a person asked for from another page, until its project's runs are read.
+    linked: Option<RowKey>,
     pub(crate) trail: Vec<Place>,
     pub(crate) notice: Option<Notice>,
     pub(crate) theme: Theme,
@@ -92,10 +101,13 @@ pub(crate) struct App {
     home: Option<String>,
     /// The last log asked for.
     tickets: u64,
-    /// Whose runs the document was last asked to list.
-    pub(crate) runs_of: RunsOf,
+    /// The runs the reader was last asked for beside the newest of every project.
+    pub(crate) runs_wanted: RunsWanted,
     /// The window of the list of runs last asked for, while the Runs page shows.
     pub(crate) runs_asked: Option<fastgate_status::RunsAsk>,
+    /// Whether the reader reads the slowest cases now, and the sums of each day.
+    cases_asked: bool,
+    activity_asked: bool,
     /// End was pressed past the runs read: the bottom is asked for, and its last row is selected
     /// when it comes.
     pub(crate) runs_end: bool,
@@ -129,17 +141,12 @@ impl App {
             held: None,
             mode: Mode::Menu,
             page: Page::Now,
-            scope: Scope {
-                project: None,
-                range: Range::Week,
-                look: Default::default(),
-                study: Default::default(),
-                worth: Default::default(),
-                shape: Default::default(),
-                narrowed: false,
-                temporary: false,
-            },
+            scope: Scope::default(),
             pages: Default::default(),
+            last: None,
+            unsettled: true,
+            unread: false,
+            linked: None,
             trail: Vec::new(),
             notice: start.note.map(Notice::Failed),
             theme: start.theme,
@@ -149,8 +156,10 @@ impl App {
             takes: start.takes,
             home: start.home,
             tickets: 0,
-            runs_of: RunsOf::default(),
+            runs_wanted: RunsWanted::default(),
             runs_asked: None,
+            cases_asked: false,
+            activity_asked: false,
             runs_end: false,
             offered: crate::cx::Offered::NotAsked,
             catalogue: crate::cx::Catalogued::NotAsked,
@@ -258,7 +267,8 @@ impl App {
     }
 
     fn resize(&mut self, size: (u16, u16)) {
-        if layout::widths_of(size, self.page) != layout::widths_of(self.size, self.page) {
+        let widths = |size| layout::widths_of(size, self.page, self.scope.opened());
+        if widths(size) != widths(self.size) {
             self.need = Need::Person;
         }
         self.size = size;
@@ -307,6 +317,7 @@ impl App {
         });
         self.need = Need::Document;
         self.leave_out();
+        self.settle_depth();
     }
 
     /// Takes out of the document what the toggles hide now, and puts back what they hide no more.
@@ -316,10 +327,10 @@ impl App {
             return;
         };
         let (scope, here) = (&self.scope, &held.facts.here);
-        let named = |id: &&String| here.as_ref() == Some(id) || scope.project.as_ref() == Some(id);
+        let named = |id: &&String| here.as_ref() == Some(id) || scope.project() == Some(id);
         let hidden = temporary(&held.doc).iter().filter(|id| !named(id));
         let left = Left {
-            narrowed: scope.narrowed,
+            narrowed: scope.narrowed || !self.page.leaves_out_narrowed(),
             projects: match scope.temporary {
                 true => BTreeSet::new(),
                 false => hidden.cloned().collect(),
@@ -364,11 +375,13 @@ impl App {
     pub(crate) fn cx(&self) -> Option<Cx<'_>> {
         let held = self.held.as_ref()?;
         let at_ms = held.doc.at_ms;
-        let (width, list, page, wide) = layout::widths_of(self.size, self.page);
+        let (width, list, page, wide) =
+            layout::widths_of(self.size, self.page, self.scope.opened());
         Some(Cx {
             doc: &held.doc,
             facts: &held.facts,
             scope: &self.scope,
+            on: self.page,
             now_ms: match self.late_for() {
                 Some(_) => at_ms,
                 None => self.clock.wall_ms.max(at_ms),
@@ -385,6 +398,7 @@ impl App {
             list,
             page,
             wide,
+            short: layout::short(self.size),
             runs_asked: self.runs_asked.as_ref(),
         })
     }
@@ -405,11 +419,11 @@ impl App {
     }
 
     pub(crate) fn state(&self) -> &PageState {
-        &self.pages[self.page.place()]
+        self.pages[self.page.place()].at(&self.scope.depth)
     }
 
     fn state_mut(&mut self) -> &mut PageState {
-        &mut self.pages[self.page.place()]
+        self.pages[self.page.place()].at_mut(&self.scope.depth)
     }
 
     fn commands(&self) -> Option<&Commands> {

@@ -7,6 +7,7 @@ pub(crate) mod graph;
 pub(crate) mod look;
 pub(crate) mod names;
 pub(crate) mod runs;
+pub(crate) mod scope;
 pub(crate) mod shape;
 pub(crate) mod speed;
 pub(crate) mod spent;

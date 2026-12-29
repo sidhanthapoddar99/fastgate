@@ -1,4 +1,4 @@
-//! What was written on each of the last days: by the project, by fastgate and to the whole disk.
+//! What was written on each of the last days: by the selected row, by fastgate and to the whole disk.
 
 use super::life::{self, Took};
 use super::rows::{Row, What};
@@ -9,6 +9,7 @@ use crate::model::totals::{Range, Window, covered, days, grouped};
 use crate::pages::Side;
 use crate::theme::Role;
 use crate::widgets::filled;
+use fastgate_status::TargetDay;
 use ratatui::text::{Line, Span};
 
 /// So many days have a line.
@@ -19,14 +20,11 @@ const FEWEST: u16 = 6;
 
 /// One line per day. The disk is left out when a part of fastgate's writes went to another one.
 pub(super) fn each_day(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
-    let project = match &row.what {
-        What::Project(id) => Some(id.as_str()),
-        _ => None,
-    };
+    let own_too = !matches!(row.what, What::Nobody | What::Rest | What::Whole);
     let disk = cx.disks().ok().and_then(|d| life::shared(d).ok());
     let took: [Option<Took>; DAYS] =
         std::array::from_fn(|at| disk.and_then(|v| life::took(v, &cx.facts.time, one(back(at)))));
-    let (own, all) = (each(cx, project), each(cx, None));
+    let (own, all) = (each(cx, Some(&row.what)), each(cx, None));
     let most = (0..DAYS).map(|at| took[at].map_or(0, |t| t.bytes).max(all[at].known));
     let top = most.max().unwrap_or(0);
     let rows: Vec<[Line<'static>; 4]> = (0..DAYS)
@@ -44,18 +42,12 @@ pub(super) fn each_day(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>>
         ]
     };
     // The numbers are never cut: the bars give way first, then the long head of the disk's.
-    let wide = Cells::of(
-        &heads("Whole disk"),
-        &rows,
-        project.is_some(),
-        disk.is_some(),
-        width,
-    );
+    let wide = Cells::of(&heads("Whole disk"), &rows, own_too, disk.is_some(), width);
     let (head, cells) = match wide.fits(width) {
         true => (heads("Whole disk"), wide),
         false => {
             let head = heads("Disk");
-            let cells = Cells::of(&head, &rows, project.is_some(), disk.is_some(), width);
+            let cells = Cells::of(&head, &rows, own_too, disk.is_some(), width);
             (head, cells)
         }
     };
@@ -92,7 +84,7 @@ impl Cells {
     fn of(
         head: &[Line<'static>; 4],
         rows: &[[Line<'static>; 4]],
-        project: bool,
+        own_too: bool,
         disk: bool,
         width: u16,
     ) -> Self {
@@ -100,8 +92,8 @@ impl Cells {
             let all = std::iter::once(&head[at]).chain(rows.iter().map(|row| &row[at]));
             u16::try_from(all.map(Line::width).max().unwrap_or(0)).unwrap_or(u16::MAX)
         };
-        // The project's own head gives way to its numbers, as a name may be long.
-        let own = match project {
+        // The row's own head gives way to its numbers, as a name may be long.
+        let own = match own_too {
             true => rows
                 .iter()
                 .map(|row| row[1].width())
@@ -112,7 +104,7 @@ impl Cells {
         };
         let whole = if disk { widest(3) } else { 0 };
         let (day, all) = (widest(0), widest(2));
-        let apart = 2 * (1 + u16::from(project) + u16::from(disk));
+        let apart = 2 * (1 + u16::from(own_too) + u16::from(disk));
         let left = width.saturating_sub(day + own + all + whole + apart + 2);
         let chart = if left >= FEWEST { left } else { 0 };
         Self {
@@ -157,11 +149,13 @@ fn one(age: u32) -> Window {
     Window { from: age, to: age }
 }
 
-/// What one project or every one wrote on each day.
-fn each(cx: &Cx<'_>, project: Option<&str>) -> [Sum; DAYS] {
+/// What the runs wrote on each day: all of them, or those that `row` counts.
+fn each(cx: &Cx<'_>, row: Option<&What>) -> [Sum; DAYS] {
     let week = Range::Week.window();
+    let open = cx.scope.project();
+    let counts = |d: &&TargetDay| row.is_none_or(|row| row.counts(open, d) == Some(true));
     let by = cx.commands().ok();
-    let by = by.map(|c| grouped(days(c, project, week), |d| d.age));
+    let by = by.map(|c| grouped(days(c, None, week).filter(counts), |d| d.age));
     let on = |at| by.as_ref()?.get(&back(at)).map(|t| t.written);
     std::array::from_fn(|at| on(at).unwrap_or_default())
 }

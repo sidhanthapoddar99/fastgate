@@ -8,6 +8,7 @@ use crate::model::speed::{ENOUGH, spread_middle};
 use crate::model::totals::{Outcomes, Totals, days, outcomes, total, wholes};
 use crate::pages::{self, Tell, Tile, Told};
 use crate::say::{self, fitting};
+use crate::shell::bars::tiles::short_title;
 use fastgate_status::Commands;
 use ratatui::text::{Line, Span};
 
@@ -17,8 +18,10 @@ struct Sums<'a> {
     days: Totals,
 }
 
-pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
-    let of = |c| days(c, cx.scope.project.as_deref(), cx.scope.range.window());
+const REUSED: &str = "Tests not repeated";
+
+pub(in crate::pages) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
+    let of = |c| days(c, cx.scope.project(), cx.range().window());
     let sums = cx.commands().map(|c| Sums {
         c,
         days: total(of(c)),
@@ -32,20 +35,22 @@ pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
         ("Runs", width(17, 24), runs),
         ("Usual whole time", width(18, 23), usual),
         ("Written to disk", width(22, 23), written),
-        ("Tests not repeated", 20, saved),
+        (REUSED, 20, saved),
     ];
-    let mut parts = parts[..if small { 4 } else { 5 }].to_vec();
+    // The list of projects says of each how it ran last.
+    let (from, to) = match (cx.lists_projects(), small) {
+        (true, _) => (1, 5),
+        (false, true) => (0, 4),
+        (false, false) => (0, 5),
+    };
+    let mut parts = parts[from..to].to_vec();
     // Tiles the row does not hold at their own widths each take an even share of it, which is
     // what the frame then draws.
     let widths: Vec<u16> = parts.iter().map(|part| part.1).collect();
     if !cx.tiles_hold(&widths) {
         // Short titles leave the numbers room; the one that says what reuse gives stays whole.
-        for part in &mut parts {
-            part.0 = match part.0 {
-                "Usual whole time" => "Usual time",
-                "Written to disk" => "Written",
-                other => other,
-            };
+        for part in parts.iter_mut().filter(|part| part.0 != REUSED) {
+            part.0 = short_title(part.0);
         }
         let titles: Vec<&str> = parts.iter().map(|part| part.0).collect();
         let rooms = cx.tile_rooms(&titles);
@@ -58,8 +63,8 @@ pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
 }
 
 /// The newest run of the project, whatever the range is.
-fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
-    let Some(run) = sums.c.runs.iter().find(|r| cx.shows_run(r)) else {
+fn last(cx: &Cx<'_>, _: &[()], _: &Sums<'_>, room: usize) -> Told {
+    let Some(run) = cx.runs().iter().find(|r| cx.shows_run(r)) else {
         if !cx.runs_listed_here() {
             return (Line::raw("…"), Line::raw(fitting(&["still reading"], room)));
         }
@@ -68,13 +73,8 @@ fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
     };
     let (sign, _, role) = outcome(&run.result);
     let took = fmt::took(run.whole_ms);
-    let (project, name) = (cx.facts.names.project(&run.project), run_name(run));
     let name = fitting(
-        &[
-            format!("{took}, {project} {name}"),
-            format!("{took}, {name}"),
-            took.clone(),
-        ],
+        &[format!("{took}, {}", run_name(run)), took.clone()],
         room.saturating_sub(2),
     );
     let time = &cx.facts.time;
@@ -86,7 +86,7 @@ fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
 }
 
 fn runs(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
-    let o = outcomes(sums.c, cx.scope.project.as_deref(), cx.scope.range.window());
+    let o = outcomes(sums.c, cx.scope.project(), cx.range().window());
     let others = others(&o);
     let Some(passed) = fmt::percent(o.passed, o.runs()) else {
         return (
@@ -101,6 +101,8 @@ fn runs(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
         &[
             format!("{}, {passed} passed", fmt::number(o.runs())),
             format!("{}, {passed} ok", fmt::number(o.runs())),
+            format!("{passed} of {}", fmt::number(o.runs())),
+            format!("{passed} ok"),
         ],
         room,
     );
@@ -140,15 +142,18 @@ fn signs(o: &Outcomes, apart: &str) -> String {
 /// The middle time of every command in the range, and what it was before. Without a mark,
 /// because it also changes with what was run.
 fn usual(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
-    let of = |window| spread_middle(&wholes(sums.c, cx.scope.project.as_deref(), window));
-    let (now, before) = (of(cx.scope.range.window()), of(cx.scope.range.before()));
+    let of = |window| spread_middle(&wholes(sums.c, cx.scope.project(), window));
+    let (now, before) = (of(cx.range().window()), of(cx.range().before()));
     let Some(now) = now else {
         let why = format!("needs {ENOUGH} runs");
         return (Line::raw("—"), Line::raw(why));
     };
     let context = match before.map(fmt::took) {
         Some(was) => fitting(&[format!("was {was} before"), format!("was {was}")], room),
-        None => fitting(&["nothing to compare", "no days before"], room),
+        None => fitting(
+            &["nothing to compare", "no days before", "none before"],
+            room,
+        ),
     };
     (Line::raw(fmt::took(now)), Line::raw(context))
 }

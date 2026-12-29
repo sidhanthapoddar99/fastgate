@@ -19,10 +19,22 @@ pub(super) fn recent(
     listing: Listing<'_>,
     before_ms: i64,
 ) -> rusqlite::Result<Vec<Command>> {
+    if listing.limit == 0
+        || listing
+            .project
+            .is_some_and(|p| listing.without.iter().any(|w| w == p))
+    {
+        return Ok(Vec::new());
+    }
+    let filter = match listing.project {
+        Some(_) => "c.project = ?3 AND c.started_ms < ?2 AND ?4 IS NOT NULL",
+        None if listing.without.is_empty() => "c.started_ms < ?2 AND ?3 IS NULL AND ?4 = '[]'",
+        None => {
+            "c.started_ms < ?2 AND ?3 IS NULL AND c.project NOT IN (SELECT value FROM json_each(?4))"
+        }
+    };
     let mut statement = conn.prepare(&format!(
-        "SELECT {} FROM command_run c WHERE started_ms < ?2 AND (?3 IS NULL OR project = ?3)
-           AND project NOT IN (SELECT value FROM json_each(?4))
-         ORDER BY started_ms DESC, id DESC LIMIT ?1",
+        "SELECT {} FROM command_run c WHERE {filter} ORDER BY c.started_ms DESC, c.id DESC LIMIT ?1",
         columns(written)
     ))?;
     let limit = i64::try_from(listing.limit).unwrap_or(i64::MAX);

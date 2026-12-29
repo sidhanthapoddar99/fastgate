@@ -16,10 +16,10 @@ mod sections;
 mod updates;
 
 /// The pages' digits and moves: In force is `8`, Global `9`, and the menu goes on from Global.
-const IN_FORCE: &str = "8";
-const GLOBAL: &str = "9";
-const PROJECT: &str = "9 esc down enter";
-const LOCAL: &str = "9 esc down down enter";
+const IN_FORCE: &str = "9";
+const GLOBAL: &str = "@Global";
+const PROJECT: &str = "@Global esc down enter";
+const LOCAL: &str = "@Global esc down down enter";
 
 /// Global in colour, after these keys.
 fn stage(doc: Status, keys: &str, width: u16, height: u16) -> Stage {
@@ -151,7 +151,7 @@ fn long_values_and_problems_fit_at_every_size() {
             held.value = format!("\"{}\"", "a long value ".repeat(40));
         }
     }
-    for keys in ["8", "8 end", "9 end", "9 esc down enter end"] {
+    for keys in ["9", "9 end", "@Global end", "@Global esc down enter end"] {
         for size in [(80, 24), (120, 40), (200, 60)] {
             let stage = on_with(catalogue.clone(), story(), keys, "", size);
             let shown = stage.screen(size.0, size.1);
@@ -161,7 +161,7 @@ fn long_values_and_problems_fit_at_every_size() {
     }
     // The page names the theme, so its words change with it.
     for scheme in Scheme::ALL {
-        for keys in ["9", "9 down down down down down down"] {
+        for keys in ["@Global", "@Global down down down down down down"] {
             fits_in(Theme::exact(scheme), &story(), keys);
         }
     }

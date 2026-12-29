@@ -7,10 +7,11 @@ use ratatui::buffer::Buffer;
 use std::path::PathBuf;
 
 /// The sizes that every page is drawn at.
-const SIZES: [(u16, u16); 6] = [
+const SIZES: [(u16, u16); 7] = [
     (80, 20),
     (80, 24),
     (100, 30),
+    (115, 60),
     (120, 40),
     (160, 48),
     (200, 60),
@@ -123,7 +124,12 @@ fn room(stage: &mut Stage, at: &str) {
         return;
     };
     if let Some(run) = app.mode.opened() {
-        let room = Plan::of(&cx, run, app.size).log_room();
+        let plan = Plan::of(&cx, run, app.size);
+        if plan.tiles.height > 0 {
+            let tiles = crate::pages::opened::tiles(&cx, run);
+            tiles_fit(tiles, plan.tiles.width, at);
+        }
+        let room = plan.log_room();
         let log = crate::pages::opened::log(&cx, run, room);
         assert!(log.lines.len() <= usize::from(room.rows), "{at}: the log");
         picture(&cx, run, app.size, at);
@@ -136,25 +142,7 @@ fn room(stage: &mut Stage, at: &str) {
     let Some(body) = Body::of(app) else {
         return;
     };
-    let sizes = crate::shell::bars::tile_widths(&tiles, body.tiles.width);
-    for (tile, width) in tiles.iter().zip(sizes) {
-        let each = usize::from(width.saturating_sub(SIDES));
-        for text in [&tile.value, &tile.context] {
-            assert!(text.width() <= each, "{at}: {} is cut: {text}", tile.label);
-            let words = crate::widgets::plain(&text.spans);
-            assert!(
-                !words.ends_with('…'),
-                "{at}: {} cuts its words: {words}",
-                tile.label
-            );
-        }
-        let first = tile.label.chars().next();
-        assert!(
-            first.is_none_or(|c| !c.is_lowercase()),
-            "{at}: {} starts small",
-            tile.label
-        );
-    }
+    tiles_fit(tiles, body.tiles.width, at);
     graph_fits(&cx, shown, &body, app.selected(), at);
     if let Some(row) = app.selected()
         && body.detail.height > 0
@@ -188,6 +176,33 @@ fn room(stage: &mut Stage, at: &str) {
                 "{at}: a column has no room: {widths:?}"
             );
         }
+    }
+}
+
+/// No title and no word of a key number is cut in a `row` so wide.
+fn tiles_fit(tiles: Vec<crate::pages::Tile>, row: u16, at: &str) {
+    for (tile, width) in crate::shell::bars::tiles::fitted(tiles, row) {
+        let each = usize::from(width.saturating_sub(crate::widgets::panel::SIDES));
+        assert!(
+            crate::fmt::cells(&tile.label) <= each,
+            "{at}: the title {} is cut",
+            tile.label
+        );
+        for text in [&tile.value, &tile.context] {
+            assert!(text.width() <= each, "{at}: {} is cut: {text}", tile.label);
+            let words = crate::widgets::plain(&text.spans);
+            assert!(
+                !words.ends_with('…'),
+                "{at}: {} cuts its words: {words}",
+                tile.label
+            );
+        }
+        let first = tile.label.chars().next();
+        assert!(
+            first.is_none_or(|c| !c.is_lowercase()),
+            "{at}: {} starts small",
+            tile.label
+        );
     }
 }
 

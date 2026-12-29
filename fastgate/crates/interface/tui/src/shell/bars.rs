@@ -5,14 +5,15 @@
 use crate::app::App;
 use crate::cx::Cx;
 use crate::fmt;
+use crate::model::scope::Depth;
 use crate::model::totals::Range;
-use crate::pages::{Page, Tile};
+use crate::pages::Page;
 use crate::shell::{lines_at, put};
 use crate::theme::Role;
-use crate::widgets::panel::{self, Head, SIDES};
 use crate::widgets::{APART, ends};
 
 pub(crate) mod filter;
+pub(crate) mod tiles;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -117,17 +118,28 @@ pub(super) fn late(app: &App, buf: &mut Buffer, row: Rect) {
     lines_at(buf, row, 1, [Line::from(Span::styled(text, style))]);
 }
 
-/// The page's name, its question dim beside it, and the range and project at the right.
+/// The page's name, with the project it is in, its question dim beside it, and what the page
+/// counts at the right.
 pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     let t = &app.theme;
-    let mut left = Line::from(Span::styled(name.to_owned(), t.bold()));
-    match app.page {
-        // The tabs are the title, and the menu says the page's name.
-        Page::Activity | Page::Analytics => left = Line::from(tabs(app)),
-        _ => left.push_span(t.span(Role::Dim, format!("   {}", app.page.question()))),
-    }
     let right = app.cx().map_or_else(Line::default, |cx| scope(app, &cx));
     let inner = Rect::new(row.x + 1, row.y, row.width.saturating_sub(2), 1);
+    let mut left = Line::from(Span::styled(name.to_owned(), t.bold()));
+    match app.page {
+        page if page.has_tabs() && app.scope.opened() => {
+            left = Line::from(tabs(app, row.width));
+        }
+        page => {
+            if let Some(project) = in_project(app) {
+                left.push_span(t.span(Role::Dim, " › "));
+                left.push_span(Span::styled(project, t.bold()));
+            }
+            let taken = left.width() + 3 + right.width() + 2;
+            let room = usize::from(inner.width).saturating_sub(taken);
+            let asks = question(page, room);
+            left.push_span(t.span(Role::Dim, format!("   {asks}")));
+        }
+    }
     put(
         buf,
         inner.x,
@@ -137,17 +149,44 @@ pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     );
 }
 
-/// The tabs of the page as chips, where a click picks one.
-fn tabs(app: &App) -> Vec<Span<'static>> {
-    filter::tab_pieces(app)
+/// The page's question, or its first half where the whole one has no room.
+fn question(page: Page, room: usize) -> String {
+    let whole = page.question();
+    match whole.split_once(", ") {
+        Some((first, _)) if fmt::cells(whole) > room => format!("{first}?"),
+        _ => whole.to_owned(),
+    }
+}
+
+/// The name of what is open: a project, all of them, or an export.
+fn in_project(app: &App) -> Option<String> {
+    if let Some(export) = app
+        .scope
+        .study
+        .export
+        .as_ref()
+        .filter(|_| app.page == Page::Analytics)
+    {
+        return Some(crate::app::trail::export_name(&export.path));
+    }
+    match &app.scope.depth {
+        Depth::Projects => None,
+        Depth::One(id) => Some(app.cx()?.facts.names.project(id)),
+        Depth::All => Some(crate::pages::projects::ALL.to_owned()),
+    }
+}
+
+/// What is open and the tabs of the page as chips, where a click picks one.
+fn tabs(app: &App, width: u16) -> Vec<Span<'static>> {
+    filter::tab_pieces(app, width)
         .into_iter()
         .map(|(text, style, _)| Span::styled(text, style))
         .collect()
 }
 
 /// What the title says at its right: a sort the list has no room to show, how old Now's numbers
-/// are, since when fastgate counts inside the chosen days, or the folder on Setup. The days and
-/// the project themselves are on the filter line under it.
+/// are, what a list of projects counts, since when fastgate counts inside the chosen days, or the
+/// folder on Setup. The days chosen in a project are on the filter line under it.
 fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let t = &app.theme;
     if app.page.is_setup() {
@@ -175,10 +214,13 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let said = match (app.page, stale(cx)) {
         _ if newer => Some(t.span(Role::Dim, "reading newer runs…")),
         (Page::Now, Some(old)) => Some(t.span(Role::Warn, format!("read {} ago", fmt::took(old)))),
-        (Page::Now | Page::Activity | Page::Analytics | Page::Vulnerabilities, _) => None,
+        // These have no days: they say what is so now, or ran last.
+        (Page::Now | Page::Recent | Page::Vulnerabilities, _) => None,
+        _ if cx.lists_projects() => Some(t.span(Role::Dim, week(app, cx))),
+        (Page::Activity | Page::Analytics, _) => None,
         (page, _) if page.is_soon() => Some(t.span(Role::Dim, "coming soon")),
         (Page::Improve, _) => since(cx, Range::Week).map(|s| t.span(Role::Dim, s)),
-        _ => since(cx, cx.scope.range).map(|s| t.span(Role::Dim, s)),
+        _ => since(cx, cx.range()).map(|s| t.span(Role::Dim, s)),
     };
     if let Some(said) = said {
         if !line.spans.is_empty() {
@@ -187,6 +229,20 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
         line.push_span(said);
     }
     line
+}
+
+/// What a list of projects counts, which is the same on every page: 7 days, and which runs.
+fn week(app: &App, cx: &Cx<'_>) -> String {
+    let mut said = vec!["last 7 days".to_owned()];
+    let counts = filter::counts_runs(app.page);
+    if let Some(left) = filter::left_out(app).filter(|_| counts) {
+        said.push(match app.scope.narrowed {
+            true => "all runs".to_owned(),
+            false => format!("full runs, {left} left out"),
+        });
+    }
+    said.extend(since(cx, Range::Week));
+    said.join(" · ")
 }
 
 /// Whether the list shows this head, with its mark.
@@ -220,92 +276,4 @@ fn stale(cx: &Cx<'_>) -> Option<u64> {
     let queue = cx.queue().ok()?;
     let old = cx.now_ms.saturating_sub(queue.clock.read_at_ms) / 1000 * 1000;
     (old > 2_000 && old > 2 * queue.clock.every_ms).then_some(old)
-}
-
-/// The key numbers, each in a small box of the same width: the label on its edge, the value,
-/// and what to hold it against.
-pub(super) fn tiles(cx: &Cx<'_>, tiles: Vec<Tile>, buf: &mut Buffer, area: Rect) {
-    let t = cx.theme;
-    let widths = tile_widths(&tiles, area.width);
-    let mut x = area.x;
-    for (tile, width) in tiles.into_iter().zip(widths) {
-        let rect = Rect::new(x, area.y, width, area.height);
-        let inner = panel::draw(t, buf, rect, &Head::new(tile.label.clone()));
-        let mut value = tile.value;
-        value.style = t.bold().patch(value.style);
-        let mut context = tile.context;
-        context.style = t.style(Role::Dim).patch(context.style);
-        panel::fill(buf, inner, [value, context]);
-        x = x.saturating_add(width + 1);
-    }
-}
-
-/// The width of each box of key numbers, a gap between two. Each gets what its words need and
-/// the rest is shared out evenly; without room for that, every box is as wide as the others,
-/// which is the room the page fitted its words to.
-pub(crate) fn tile_widths(tiles: &[Tile], width: u16) -> Vec<u16> {
-    let count = u16::try_from(tiles.len()).unwrap_or(1).max(1);
-    let room = width.saturating_sub(count - 1);
-    let need: Vec<u16> = tiles
-        .iter()
-        .map(|tile| {
-            // The title stands two cells in with a space after it, as the words inside do.
-            let words = [
-                fmt::cells(&tile.label) + 1,
-                tile.value.width(),
-                tile.context.width(),
-            ];
-            let most = words.into_iter().max().unwrap_or(0);
-            u16::try_from(most)
-                .unwrap_or(u16::MAX)
-                .saturating_add(SIDES)
-        })
-        .collect();
-    let needed: u16 = need.iter().fold(0, |a, n| a.saturating_add(*n));
-    let mut widths: Vec<u16> = match needed <= room {
-        true => {
-            let spare = (room - needed) / count;
-            need.iter().map(|n| n + spare).collect()
-        }
-        false => short(&need, tiles, room),
-    };
-    // What rounding leaves goes to the last, so the row ends at the page's edge.
-    let used: u16 = widths.iter().sum();
-    if let Some(last) = widths.last_mut() {
-        *last += room.saturating_sub(used);
-    }
-    widths
-}
-
-/// Tiles that do not all fit: each first gets the words inside it whole, because a cut number
-/// says something wrong, then the rest of the row goes to the titles that are cut most. Where even
-/// the words do not fit, an even share, which is the room each page fits its words to.
-fn short(need: &[u16], tiles: &[Tile], room: u16) -> Vec<u16> {
-    let count = u16::try_from(tiles.len()).unwrap_or(1).max(1);
-    let words: Vec<u16> = tiles
-        .iter()
-        .map(|tile| {
-            let most = tile.value.width().max(tile.context.width());
-            u16::try_from(most)
-                .unwrap_or(u16::MAX)
-                .saturating_add(SIDES)
-        })
-        .collect();
-    let least: u16 = words.iter().fold(0, |a, n| a.saturating_add(*n));
-    if least > room {
-        return vec![room / count; tiles.len()];
-    }
-    let mut widths = words;
-    let mut left = room - least;
-    // A cell at a time to the tile that is shortest of what it needs, so none is cut more than
-    // it must be.
-    while left > 0 {
-        let wanting = (0..widths.len())
-            .filter(|i| widths[*i] < need[*i])
-            .max_by_key(|i| need[*i] - widths[*i]);
-        let Some(at) = wanting else { break };
-        widths[at] += 1;
-        left -= 1;
-    }
-    widths
 }

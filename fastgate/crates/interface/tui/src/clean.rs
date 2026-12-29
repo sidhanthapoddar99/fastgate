@@ -2,18 +2,18 @@
 //! characters, which would shift the columns or make a line read as another one.
 
 use fastgate_base::plain;
-use fastgate_status::{CommandRun, Commands, FailureCause, RunWindow, Vulnerabilities};
+use fastgate_status::{CommandRun, Commands, FailureCause, Vulnerabilities};
 
 /// Cleans the texts that came out of a test: what failed, where and why. The commands to copy stay
 /// as they are, because a changed command is another command.
 pub(crate) fn commands(commands: &mut Commands) {
-    failure_texts(&mut commands.runs).for_each(clean);
+    runs(&mut commands.runs);
     cause_texts(&mut commands.causes).for_each(clean);
 }
 
-/// The same for the runs of a window.
-pub(crate) fn window(window: &mut RunWindow) {
-    failure_texts(&mut window.runs).for_each(clean);
+/// The same for runs that were read on their own.
+pub(crate) fn runs(runs: &mut [CommandRun]) {
+    failure_texts(runs).for_each(clean);
 }
 
 /// Cleans the texts of the public lists and the lockfiles.

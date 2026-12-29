@@ -39,13 +39,13 @@ fn a_project_has_one_colour_on_every_page() {
         .collect();
     keys.extend(
         [
-            "2 s s",
-            "4 s",
-            "2 / harbor enter",
+            "3 >harbor s s",
+            "5 s",
+            "3 >harbor / harbor enter",
+            "5 t",
+            "6 t t",
             "4 t",
-            "5 t t",
-            "3 t",
-            "6 v b",
+            "7 v b",
         ]
         .map(String::from),
     );
@@ -117,8 +117,8 @@ fn a_project_has_one_name_on_every_page_and_no_piece_of_an_id() {
     ];
     let mut s = Stage::new(three_of_one_name());
     let mut seen = BTreeMap::new();
-    // Now, Runs, Errors and Speed, then the list of projects.
-    for key in ["1", "2", "3", "4", "2 p"] {
+    // Now, Recent, the projects of Runs, Errors and Speed.
+    for key in ["1", "2", "3", "4", "5"] {
         s.press(key);
         let screen = s.screen(220, 60);
         for label in labels {

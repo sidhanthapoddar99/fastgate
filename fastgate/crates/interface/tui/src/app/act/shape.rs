@@ -89,7 +89,7 @@ impl App {
                 What::Cause(_) => None,
             };
         }
-        let of_runs = matches!(self.page, Page::Now | Page::Runs);
+        let of_runs = matches!(self.page, Page::Now | Page::Recent | Page::Runs);
         let item = self.shown.as_ref()?.item(self.position()?)?;
         let id = item.key.0.strip_prefix("run:").filter(|_| of_runs)?;
         (!self.waits(id)).then(|| id.to_owned())

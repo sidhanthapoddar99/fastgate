@@ -2,7 +2,8 @@
 //! sheet, taller than the window when it must be, and the window shows a part of it. The sheet's
 //! places start where the window does, so a sheet that fits is drawn as it is laid out.
 
-use super::{Body, Boxed, EDGES, Piece, TILE, groups, thumb, window};
+use super::boxes::window;
+use super::{Body, Boxed, EDGES, Piece, TILE, groups, thumb};
 use crate::app::{App, Shown};
 use crate::pages::RowKey;
 use ratatui::layout::{Position, Rect};

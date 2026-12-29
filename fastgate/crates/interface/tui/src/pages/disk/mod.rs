@@ -15,7 +15,7 @@ mod tiles;
 
 use crate::cx::{Cx, Gap};
 use crate::fmt;
-use crate::model::sum::Ratio;
+use crate::pages::projects;
 use crate::pages::{
     Copied, Detail, Drawn, Enter, Fixed, Item, Page, PageModel, Room, RowKey, Section, Tile, Val,
 };
@@ -39,36 +39,48 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Ok(rows) => (rows, None),
         Err(gap) => (Vec::new(), Some(gap)),
     };
+    let one = cx.scope.opened();
     let fixed = Fixed {
-        items: rows.iter().map(item).collect(),
-        sorts: columns::SORTS,
+        items: rows.iter().map(|row| item(row, one)).collect(),
+        sorts: if one {
+            columns::OPENED
+        } else {
+            columns::PROJECTS
+        },
         words: explain::WORDS,
         about: explain::ABOUT,
     };
     (fixed, Box::new(Disk { rows, gap }))
 }
 
-fn item(row: &Row) -> Item {
+/// `one`: the page is in one project.
+fn item(row: &Row, one: bool) -> Item {
     let (key, group) = match &row.what {
-        What::Project(id) => (format!("project:{id}"), 0),
+        What::Project(id) => (RowKey::opens(id).0, 0),
+        What::Tree(path) => (format!("tree:{path}"), 0),
+        What::Check { kind, target } => (format!("check:{kind}:{target}"), 1),
         What::Nobody => ("folders:".into(), 0),
         // Rows without a value are sorted by their keys, so these stay in this order.
-        What::Others(_) => ("total:1".into(), 1),
         What::Rest => ("total:2".into(), 1),
         What::Whole => ("total:3".into(), 1),
     };
     let num = |n: Option<u64>| n.map_or(Val::Missing, Val::Num);
-    let a_run = match row.a_run {
-        Ratio::Exact(v) | Ratio::AtLeast(v) | Ratio::AtMost(v) => Some(v as u64),
-        Ratio::Unknown => None,
-    };
+    let ranges = if one { 3 } else { 2 };
     let mut vals = vec![Val::Text(row.name.clone())];
-    vals.extend(row.wrote.iter().map(|a| num(a.bytes())));
-    vals.extend([num(a_run), num(row.folders.bytes())]);
-    if group == 1 {
+    vals.extend(row.wrote[..ranges].iter().map(|a| num(a.bytes())));
+    let count = if one {
+        row.runs
+    } else {
+        Some(row.places() as u64)
+    };
+    vals.extend([num(count), num(row.folders.bytes())]);
+    if matches!(row.what, What::Rest | What::Whole) {
         vals.fill(Val::Missing);
     }
-    let wrote = row.targets.iter().chain(&row.trees).map(|(name, _)| name);
+    // A project is found by what is in it. In one, a row is found by its own name.
+    let inside = if one { &[][..] } else { &row.targets };
+    let wrote = inside.iter().chain(if one { &[][..] } else { &row.trees });
+    let wrote = wrote.map(|(name, _)| name);
     let words: Vec<&str> = wrote
         .chain(row.held.iter().map(|(name, _)| name))
         .map(String::as_str)
@@ -89,6 +101,23 @@ fn a_run(row: &Row) -> String {
     }
 }
 
+/// So many of them, or a dash for none.
+fn count(n: u64) -> String {
+    match n {
+        0 => "—".into(),
+        n => fmt::number(n),
+    }
+}
+
+/// What the build folders hold, with a sign when nobody uses one of them.
+fn held(cx: &Cx<'_>, row: &Row) -> Line<'static> {
+    let size = row.folders.show();
+    match row.held.iter().any(|(_, folder)| folder.idle.is_some()) {
+        true => Line::from(cx.theme.span(Role::Warn, format!("! {size}"))),
+        false => cell(cx, size),
+    }
+}
+
 /// A number in the colour of what it says: what is not known, or does not exist, is dim.
 fn cell(cx: &Cx<'_>, text: String) -> Line<'static> {
     let dim = text == fmt::UNKNOWN || text == "—";
@@ -100,12 +129,12 @@ fn cell(cx: &Cx<'_>, text: String) -> Line<'static> {
 fn share(cx: &Cx<'_>, row: &Row, width: u16) -> Line<'static> {
     const NUMBER: u16 = 5;
     let blank = || Line::raw(" ".repeat(usize::from(width)));
-    if row.what == What::Whole || matches!(row.wrote[place(cx.scope.range)], Amount::Not) {
+    if row.what == What::Whole || matches!(row.wrote[place(cx.range())], Amount::Not) {
         return blank();
     }
     let (part, text) = match &row.share {
         Ok((bytes, whole)) => {
-            let floor = matches!(&row.wrote[place(cx.scope.range)], Amount::Of(s) if !s.exact());
+            let floor = matches!(&row.wrote[place(cx.range())], Amount::Of(s) if !s.exact());
             let text = match floor {
                 true => fmt::percent_least(*bytes, *whole).map(|text| text + "+"),
                 false => fmt::percent(*bytes, *whole),
@@ -123,27 +152,56 @@ fn share(cx: &Cx<'_>, row: &Row, width: u16) -> Line<'static> {
 
 impl PageModel for Disk {
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
-        tiles::tiles(cx)
+        tiles::tiles(cx, &self.rows)
     }
 
     fn graph_rows(&self, cx: &Cx<'_>) -> u16 {
-        if cx.storage().is_some() { 8 } else { 4 }
+        // In a short window one line says the size and the space, and one what to do about it.
+        if cx.short && cx.storage().is_some() {
+            return 3 + u16::from(!storage::fine(cx));
+        }
+        // Its longest line wraps where the page is not wide.
+        match (cx.storage(), cx.wide) {
+            (None, _) => 4,
+            (Some(_), 118..) => 6,
+            (Some(_), 74..) => 7,
+            (Some(_), _) => 8,
+        }
     }
 
     fn graph(&self, cx: &Cx<'_>, room: Room, at: Option<usize>) -> Option<Detail> {
-        let stored = at.and_then(|i| self.rows[i].stored);
+        // In a project the box is about it whatever row is selected.
+        let row = at.or_else(|| (cx.scope.opened() && !self.rows.is_empty()).then_some(0));
+        let stored = row.and_then(|i| self.rows[i].stored);
         Some(storage::summary(cx, room, stored))
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        let section = |title: &str, head| Section::new(Some(title.into()), head, columns::all(cx));
-        vec![section("Who wrote", true), section("This disk", false)]
+        let section = |title: &str, head, folders| {
+            Section::new(Some(title.into()), head, columns::all(cx, folders))
+        };
+        if cx.scope.opened() {
+            return vec![
+                section("Worktrees", true, true),
+                section("Checks", true, false),
+            ];
+        }
+        let projects = self.rows.iter();
+        let projects = projects.filter(|row| matches!(row.what, What::Project(_)));
+        vec![
+            Section {
+                note: Some(projects::counted(cx, projects.count())),
+                left_out: projects::left_out(cx),
+                ..section("Projects", true, true)
+            },
+            section("This disk", false, true),
+        ]
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         let row = &self.rows[at];
         // The range looked at stands out from the others, or the one that holds the same days.
-        let near = &NAMES[..=place(cx.scope.range)];
+        let near = &NAMES[..=place(cx.range())];
         let bright = near.iter().rfind(|name| drawn.has(name));
         // A project has its dot; the other rows keep its place, so the names stand in one line.
         let dot = match &row.what {
@@ -151,11 +209,14 @@ impl PageModel for Disk {
             _ => None,
         };
         drawn.row(|name, width| match name {
-            "Who wrote" => crate::widgets::dotted(dot, row.name.clone()),
+            columns::WHO if cx.scope.opened() => Line::raw(row.name.clone()),
+            columns::WHO => crate::widgets::dotted(dot, row.name.clone()),
             "Share" => share(cx, row, width),
-            "Runs" => cell(cx, row.runs.map_or_else(|| "—".into(), fmt::number)),
-            "A run" => cell(cx, a_run(row)),
-            "Folders" => cell(cx, row.folders.show()),
+            columns::TREES => cell(cx, count(row.places() as u64)),
+            columns::RAN => cell(cx, count(row.runs.unwrap_or(0))),
+            columns::EACH => cell(cx, a_run(row)),
+            columns::REUSED => cell(cx, count(row.reused)),
+            columns::FOLDERS => held(cx, row),
             range => {
                 let at = NAMES.iter().position(|name| *name == range);
                 let text = at.map_or_else(String::new, |at| row.wrote[at].show());
@@ -170,18 +231,23 @@ impl PageModel for Disk {
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
         match &self.gap {
             Some(gap) => say::unread(cx, gap),
-            None => vec![
-                Line::raw("No run has written anything yet."),
-                Line::from(vec![
-                    Span::raw("Start one in a project with  "),
-                    Span::styled("fastgate run", cx.theme.bold()),
-                ]),
-            ],
+            None => {
+                if let Some(said) = projects::all_temporary(cx).filter(|_| !cx.scope.opened()) {
+                    return crate::widgets::wrapped(cx.theme, Role::Text, &said, 76);
+                }
+                vec![
+                    Line::raw("No run has written anything yet."),
+                    Line::from(vec![
+                        Span::raw("Start one in a project with  "),
+                        Span::styled("fastgate run", cx.theme.bold()),
+                    ]),
+                ]
+            }
         }
     }
 
     fn more(&self, cx: &Cx<'_>, hidden: &[usize]) -> String {
-        let at = place(cx.scope.range);
+        let at = place(cx.range());
         let sums = hidden
             .iter()
             .filter_map(|i| match &self.rows[*i].wrote[at] {
@@ -195,17 +261,23 @@ impl PageModel for Disk {
         detail::of(cx, &self.rows[at], room)
     }
 
-    fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
-        match at.map(|at| &self.rows[at]) {
-            // A project without a run in the range has nothing to show there.
-            Some(row) if row.runs.is_some_and(|runs| runs > 0) => match &row.what {
-                What::Project(id) => Enter::Go {
-                    page: Page::Runs,
-                    project: Some(id.clone()),
-                    find: String::new(),
-                    row: None,
-                },
-                _ => Enter::Nothing,
+    fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter {
+        let Some(row) = at.map(|at| &self.rows[at]) else {
+            return Enter::Nothing;
+        };
+        let find = match &row.what {
+            What::Project(id) => return Enter::Project(id.clone()),
+            What::Tree(_) => row.name.clone(),
+            What::Check { target, .. } => target.clone(),
+            What::Nobody | What::Rest | What::Whole => return Enter::Nothing,
+        };
+        // Without a run in these days there is nothing to show.
+        match row.runs {
+            Some(1..) => Enter::Go {
+                page: Page::Runs,
+                project: cx.scope.project().map(str::to_owned),
+                find,
+                row: None,
             },
             _ => Enter::Nothing,
         }

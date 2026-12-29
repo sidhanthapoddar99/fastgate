@@ -125,7 +125,12 @@ fn a_script_that_failed_is_said_once_and_never_as_a_fault_of_each_target() {
     for size in [(120, 40), (160, 48)] {
         // The list marks the script, and the details name it and what did not run.
         let screen = s.screen(size.0, size.1);
-        says(&screen, &["! ui-bundle"]);
+        let marked = if size.0 == 120 {
+            "! ui-bundle"
+        } else {
+            "! not run"
+        };
+        says(&screen, &[marked]);
         never(&screen, &["! browser"]);
     }
     // The part stands below what the box shows at first.

@@ -1,12 +1,11 @@
 //! The open page worked out: its rows in order and its sections.
 
-use super::message::RunsOf;
 use super::trail::Choice;
 use super::{App, Ask, Effect, Need, Work, listing};
 use crate::cx::Gap;
 use crate::pages::runs::window::{self as runs_window, NEAR};
 use crate::pages::{Enter, Fixed, Item, Page, PageModel, Paged, RowKey, Section};
-use fastgate_status::{RunsAnchor, RunsAsk};
+use fastgate_status::{RunsAnchor, RunsAsk, RunsWanted};
 
 /// The open page, worked out once and drawn many times.
 pub(crate) struct Shown {
@@ -102,26 +101,39 @@ impl App {
         self.runs_asked = self.runs_window();
         self.remake_now();
         self.scroll();
-        let cases = self.page == Page::Speed;
-        if cases != (before == Page::Speed) {
-            effects.push(Effect::Ask(Ask::Cases(cases)));
-        }
-        let activity = self.page == Page::Activity;
-        if activity != (before == Page::Activity) {
-            effects.push(Effect::Ask(Ask::Activity(activity)));
-        }
+        self.ask_details(effects);
         let hidden = self.held.as_ref().map(|held| held.facts.aside.hidden());
-        let runs_of = RunsOf {
-            project: self.scope.project.clone(),
+        let wanted = RunsWanted {
             without: hidden.into_iter().flatten().cloned().collect(),
+            project: self.scope.project().map(str::to_owned),
+            // The lists of projects say of each how its checkouts went last.
+            checkouts: self.page.has_projects() && !self.scope.opened(),
         };
-        if self.runs_of != runs_of {
-            self.runs_of.clone_from(&runs_of);
-            effects.push(Effect::Ask(Ask::RunsOf(runs_of)));
+        if self.runs_wanted != wanted {
+            self.runs_wanted.clone_from(&wanted);
+            effects.push(Effect::Ask(Ask::Runs(wanted)));
         }
         self.runs_asked = self.runs_window();
         if self.runs_asked != asked {
             effects.push(Effect::Ask(Ask::RunsWindow(self.runs_asked.clone())));
+        }
+    }
+
+    /// Asks for what one page alone shows while that page is open: the slowest cases of a project,
+    /// and the sums of its days or of every project.
+    fn ask_details(&mut self, effects: &mut Vec<Effect>) {
+        let opened = self.scope.opened();
+        let cases = self.page == Page::Speed && opened;
+        if std::mem::replace(&mut self.cases_asked, cases) != cases {
+            effects.push(Effect::Ask(Ask::Cases(cases)));
+        }
+        let activity = match self.page {
+            Page::Activity => true,
+            Page::Analytics => !opened,
+            _ => false,
+        };
+        if std::mem::replace(&mut self.activity_asked, activity) != activity {
+            effects.push(Effect::Ask(Ask::Activity(activity)));
         }
     }
 
@@ -147,9 +159,9 @@ impl App {
     /// The window of runs the Runs page needs: about the top for the page's own first row, the
     /// bottom after End past the runs read, and about the selected run once it comes near an edge
     /// of them past which the list goes on. Else the window asked for stays. `None` on any other
-    /// page.
+    /// page, and at the list of projects.
     fn runs_window(&self) -> Option<RunsAsk> {
-        if self.page != Page::Runs {
+        if self.page != Page::Runs || !self.scope.opened() {
             return None;
         }
         let cx = self.cx()?;
@@ -212,6 +224,14 @@ impl App {
             fixed,
             model,
         };
+        // A list that is not read yet has no row to choose, so the choice waits for its rows.
+        let runs_unread = self.page == Page::Runs && self.scope.opened() && !cx.runs_listed_here();
+        let analysis_unread = || {
+            let ask = crate::pages::asks(self.page, &cx);
+            ask.is_some_and(|ask| matches!(self.analyses.answer(&ask), Err(Gap::Reading)))
+        };
+        let unread = runs_unread || analysis_unread();
+        let need = if self.unread { Need::Person } else { need };
         let mut choice = state.choice.clone();
         let bottom = self.runs_end
             && self
@@ -222,9 +242,10 @@ impl App {
             && shown
                 .paged()
                 .is_some_and(|p| p.offset + shown.rows.len() >= p.total);
-        let other = !ended && choice.settle(&shown.keys(), need == Need::Document);
+        let other = !ended && !unread && choice.settle(&shown.keys(), need == Need::Document);
         let last = shown.rows.len().checked_sub(1);
         self.shown = Some(shown);
+        self.unread = unread;
         self.state_mut().choice = choice;
         // A window that moved keeps the same runs on the screen.
         if let Some((before, now)) = moved {
@@ -237,6 +258,12 @@ impl App {
         }
         if other {
             self.say("The selected row is gone. The one in its place is selected.");
+        }
+        if !unread && let Some(key) = self.linked.take() {
+            let at = self.position().and_then(|at| self.shown.as_ref()?.item(at));
+            if self.page == Page::Runs && at.is_none_or(|item| item.key != key) {
+                self.say("Its run is older than the days shown; t shows more.");
+            }
         }
     }
 }

@@ -3,12 +3,12 @@
 
 use super::story;
 use crate::LogText;
-use crate::app::{App, Ask, Clock, Effect, Msg, RunsOf, Start, Work};
+use crate::app::{App, Ask, Clock, Effect, Msg, Start, Work};
 use crate::copy::Takes;
 use crate::projects::{Answer, Errand};
 use crate::shell;
 use crate::theme::{Scheme, Theme};
-use fastgate_status::{Part, Status};
+use fastgate_status::{Part, RunList, RunsFrom, RunsWanted, Status};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -233,8 +233,8 @@ impl Stage {
                     let path = path.clone();
                     self.send(Msg::ConfigFile { path, read });
                 }
-                Effect::Ask(Ask::RunsOf(_) | Ask::RunsWindow(_)) if self.slow_runs => {}
-                Effect::Ask(Ask::RunsOf(_) | Ask::RunsWindow(_)) => {
+                Effect::Ask(Ask::Runs(_) | Ask::RunsWindow(_)) if self.slow_runs => {}
+                Effect::Ask(Ask::Runs(_) | Ask::RunsWindow(_)) => {
                     if let Some(whole) = self.whole.clone() {
                         let doc = Box::new(self.as_read(whole));
                         self.send(Msg::Document { doc, first: false });
@@ -350,10 +350,15 @@ impl Stage {
     }
 
     /// Words name keys: `down`, `enter`, `esc`, `ctrl+w`. Any other word is typed letter by
-    /// letter, so `/ api enter` finds `api`.
+    /// letter, so `/ api enter` finds `api`. `@Global` is a click on that page in the menu, with
+    /// `_` for a space in its name, and `>harbor` finds that project in the page's list and opens it.
     pub(crate) fn press(&mut self, keys: &str) {
         for word in keys.split_whitespace() {
-            if let Some(code) = named(word) {
+            if let Some(name) = word.strip_prefix('@') {
+                self.menu(name);
+            } else if let Some(name) = word.strip_prefix('>') {
+                self.open(name);
+            } else if let Some(code) = named(word) {
                 self.key(code, KeyModifiers::NONE);
             } else if let Some(letter) = word.strip_prefix("ctrl+") {
                 for c in letter.chars() {
@@ -364,6 +369,50 @@ impl Stage {
                     self.key(KeyCode::Char(c), KeyModifiers::NONE);
                 }
             }
+        }
+    }
+
+    /// A click on the page of this name in the menu, for a page that has no digit.
+    fn menu(&mut self, name: &str) {
+        let size = self.app.get_mut().size;
+        let menu = shell::layout::Frame::of(size).menu;
+        let is = |y: &u16| {
+            let entry = shell::menu::entry_at(menu, *y);
+            entry.is_some_and(|e| matches!(e, shell::menu::Entry::Page(p) if p.menu_name() == name.replace('_', " ")))
+        };
+        let y = (menu.y..menu.bottom())
+            .find(is)
+            .expect("a page of the menu");
+        let click = MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left);
+        self.mouse(click, (menu.x + 2, y));
+        // The click on another page than the open one leaves the keys with the menu.
+        if matches!(self.app.get_mut().mode, crate::app::mode::Mode::Menu) {
+            self.press("enter");
+        }
+    }
+
+    /// Opens the page with this key in `project`, or in the one that `keys` open first, and presses
+    /// the keys there.
+    pub(crate) fn within(&mut self, page: &str, project: &str, keys: &str) {
+        self.press(page);
+        if !keys.starts_with('>') {
+            self.press(&format!(">{project}"));
+        }
+        self.press(keys);
+    }
+
+    /// `*`: all projects as one, which is the first row. Nothing where the page is in its only
+    /// project already.
+    fn open(&mut self, name: &str) {
+        // A page without a project has nothing to open.
+        let any = |shown: &crate::app::Shown| !shown.rows.is_empty();
+        if !self.app.get_mut().shown.as_ref().is_some_and(any) {
+            return;
+        }
+        if name == "*" {
+            self.press("home enter");
+        } else if !self.app.get_mut().scope.opened() {
+            self.press(&format!("/ ctrl+u {name} enter enter"));
         }
     }
 
@@ -451,29 +500,47 @@ fn named(word: &str) -> Option<KeyCode> {
     })
 }
 
-/// The document with the runs of `of` alone, as the reader lists them when the view asks for one
-/// project.
 impl Stage {
-    /// `whole` as the reader would give it now: the runs of the project the view lists, and the
-    /// window of the list of runs it last asked for.
+    /// `whole` as the reader would give it now: with the runs the view wants beside the newest of
+    /// every project, and the window of the list of runs it last asked for.
     fn as_read(&self, whole: Status) -> Status {
         let app = self.app.borrow();
-        let listed = listed_of(whole.clone(), app.runs_of.clone());
+        let listed = listed_of(whole.clone(), &app.runs_wanted);
         super::window::windowed(listed, &whole, app.runs_asked.as_ref())
     }
 }
 
-fn listed_of(mut doc: Status, of: RunsOf) -> Status {
-    if let Part::Read(c) = &mut doc.commands {
-        if let Some(project) = &of.project {
-            c.runs.retain(|r| &r.project == project);
-        }
-        c.runs.retain(|r| !of.without.contains(&r.project));
-        if let Ok(limit @ 1..) = usize::try_from(c.listed.limit) {
-            c.runs.truncate(limit);
-        }
-        c.listed.project = of.project;
-        c.listed.without = of.without;
+/// What the reader gives when the view asks for these runs.
+pub(crate) fn listed_of(mut doc: Status, wanted: &RunsWanted) -> Status {
+    let Part::Read(c) = &mut doc.commands else {
+        return doc;
+    };
+    let limit = c.listed.limit;
+    let most = usize::try_from(limit).unwrap_or(usize::MAX).max(1);
+    if let Some(project) = &wanted.project {
+        let own = c.runs.iter().filter(|r| r.project == *project);
+        let list = RunList {
+            runs: own.take(most).cloned().collect(),
+            from: RunsFrom::Project {
+                project: project.clone(),
+                limit,
+            },
+        };
+        doc.project_runs = Some(Part::Read(list.into()));
     }
+    c.runs.retain(|r| !wanted.without.contains(&r.project));
+    if wanted.checkouts {
+        let mut seen = std::collections::BTreeSet::new();
+        let last = c.runs.iter().filter(|r| seen.insert(r.worktree.clone()));
+        let list = RunList {
+            runs: last.cloned().collect(),
+            from: RunsFrom::Checkouts {
+                without: wanted.without.clone(),
+            },
+        };
+        doc.checkout_runs = Some(Part::Read(list.into()));
+    }
+    c.runs.truncate(most);
+    c.listed.without.clone_from(&wanted.without);
     doc
 }

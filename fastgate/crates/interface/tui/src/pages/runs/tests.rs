@@ -2,7 +2,7 @@ mod truth;
 mod waited;
 mod windowed;
 
-use crate::testing::{Stage, blank, committed, fits, fresh, story};
+use crate::testing::{HARBOR, Stage, blank, committed, fits, fresh, story};
 use fastgate_status::{CommandParts, CommandRun, Commands, Part, Status};
 
 const SMALL: (u16, u16) = (80, 24);
@@ -26,10 +26,22 @@ fn only(pick: impl Fn(&CommandRun) -> bool, change: impl FnOnce(&mut CommandRun)
     doc
 }
 
+/// Runs, in the project of the newest run.
+fn open(stage: &mut Stage) {
+    stage.press("3");
+    let cx = stage.app().cx().expect("a document");
+    if cx.facts.names.projects().is_empty() {
+        return;
+    }
+    let newest = cx.commands().ok().and_then(|c| c.runs.first());
+    let id = newest.map_or(HARBOR.into(), |run| run.project.clone());
+    stage.press(&format!(">{id}"));
+}
+
 fn screen(doc: Status, size: (u16, u16), keys: &str) -> String {
     let mut stage = Stage::new(doc);
     stage.styled(size.0, size.1);
-    stage.press("2");
+    open(&mut stage);
     stage.press(keys);
     stage.screen(size.0, size.1)
 }
@@ -38,7 +50,7 @@ fn screen(doc: Status, size: (u16, u16), keys: &str) -> String {
 fn screens(doc: Status, size: (u16, u16), keys: &str) -> String {
     let mut stage = Stage::new(doc);
     stage.styled(size.0, size.1);
-    stage.press("2");
+    open(&mut stage);
     stage.press(keys);
     stage.screens(size.0, size.1)
 }
@@ -89,7 +101,7 @@ fn says(screen: &str, words: &[&str]) {
 
 #[test]
 fn the_screens_are_the_committed_ones() {
-    let failed = "down ".repeat(11);
+    let failed = "down ".repeat(6);
     let of = |name: &str, doc: Status, size: (u16, u16), keys: &str| {
         let name = format!("{name} at {} by {}", size.0, size.1);
         (name, screen(doc, size, keys))
@@ -117,7 +129,7 @@ fn the_screens_are_the_committed_ones() {
 #[test]
 fn a_run_that_broke_says_why_and_where_at_every_size() {
     for size in [SMALL, (100, 30), FULL, WIDE, (200, 60)] {
-        let screen = screens(story(), size, "down ".repeat(11).as_str());
+        let screen = screens(story(), size, "down ".repeat(6).as_str());
         says(
             &screen,
             &["Result ✗ failed", "3 tests", "rename returns 200"],
@@ -145,7 +157,7 @@ fn a_run_older_than_a_week_shows_its_date_and_its_time() {
 #[test]
 fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
     // With its detail read a little further down.
-    let keys = "down ".repeat(8) + &"J ".repeat(3);
+    let keys = "down ".repeat(3);
     let screen = screen(story(), FULL, &keys);
     let row = row(&screen, "13:31");
     // The row says it where it has the columns, else the detail does.
@@ -188,7 +200,7 @@ fn only_the_flag_for_fresh_runs_keeps_a_run_from_a_pass() {
 fn the_reason_stands_on_the_reused_line_and_on_the_opened_run() {
     let why = "a run with --no-cache reuses no pass";
     let fresh = || started(Some("web --no-cache"), None);
-    let said = flowing(&screen(fresh(), WIDE, "")).join(" ");
+    let said = flowing(&screen(fresh(), (200, 60), "")).join(" ");
     assert!(said.contains("Reused 0 of "), "{said}");
     assert!(said.contains(why), "{said}");
     let opened = screen(fresh(), WIDE, "enter");
@@ -224,7 +236,7 @@ fn a_saving_that_nobody_knows_is_not_0() {
 #[test]
 fn the_time_of_reused_tests_is_not_called_time_saved() {
     let screen = screen(story(), FULL, "");
-    says(&screen, &["Tests not repeated", "from 507 passes"]);
+    says(&screen, &["Tests not repeated", "from 124 passes"]);
     assert!(
         !screen.to_lowercase().contains("saved by reuse"),
         "{screen}"
@@ -268,8 +280,8 @@ fn a_run_of_no_time_draws() {
             }
         },
     );
-    fits(&doc, "2");
-    fits(&doc, "2 enter");
+    fits(&doc, "3 >harbor");
+    fits(&doc, "3 >harbor enter");
     let screen = screen(doc, FULL, "");
     says(&screen, &["0ms"]);
     // The head of the bars' column shows their signs; no row has one.
@@ -284,8 +296,8 @@ fn a_run_of_no_time_draws() {
 fn copying_a_gate_without_its_kept_words_says_so() {
     let mut stage = Stage::new(story());
     stage.styled(120, 40);
-    stage.press("2");
-    stage.press(&"down ".repeat(11));
+    stage.press("3 >harbor");
+    stage.press(&"down ".repeat(6));
     stage.press("c");
     let screen = stage.screen(120, 40);
     says(&screen, &["fastgate gate", "not kept"]);
@@ -363,7 +375,7 @@ fn behind_newer_runs() -> Status {
     let newer = (0..1_000).map(|n| run(n, &model.project, i64::try_from(n).unwrap() * 1_000));
     let older = (0..41).map(|n| run(n, "quietly", 3_600_000 + i64::try_from(n).unwrap() * 60_000));
     c.runs = newer.chain(older).collect();
-    // The days count every kept command, so the picker knows the project.
+    // The days count every kept command, so the list of projects knows the project.
     let mut day = c.days[0].clone();
     day.project = "quietly".into();
     c.days.push(day);
@@ -373,16 +385,15 @@ fn behind_newer_runs() -> Status {
 #[test]
 fn a_project_behind_newer_runs_of_others_lists_its_own_and_its_last_run() {
     let mut stage = Stage::new(behind_newer_runs());
-    stage.press("2");
+    stage.press("3 >harbor");
     let all = stage.screen(FULL.0, FULL.1);
     assert!(!all.contains("quietly"), "{all}");
-    stage.press("p quietly enter");
+    stage.press("esc >quietly");
     let screen = stage.screen(FULL.0, FULL.1);
     says(&screen, &["of 41"]);
-    let last = boxes(&screen).take(3).collect::<Vec<_>>().join("\n");
     assert!(
-        last.contains("quietly"),
-        "Last run names the quiet project's newest\n{screen}"
+        screen.contains("│ 1 hour ago "),
+        "Last run is the quiet project's newest\n{screen}"
     );
 }
 
@@ -390,7 +401,7 @@ fn a_project_behind_newer_runs_of_others_lists_its_own_and_its_last_run() {
 fn a_project_just_picked_is_read_and_never_said_to_have_no_run() {
     let mut stage = Stage::new(behind_newer_runs());
     stage.slow_runs = true;
-    stage.press("2 p quietly enter");
+    stage.press("3 >quietly");
     let screen = stage.screen(FULL.0, FULL.1);
     says(&screen, &["Reading the runs of quietly…", "still reading"]);
     assert!(!screen.contains("no run is kept"), "{screen}");
@@ -399,14 +410,14 @@ fn a_project_just_picked_is_read_and_never_said_to_have_no_run() {
 
 #[test]
 fn the_bar_goes_before_any_core_column() {
-    let core = [
-        "STARTED", "RESULT", "PROJECT", "WHAT RAN", "WORKTREE", "TIME",
-    ];
+    let core = ["STARTED", "RESULT", "WHAT RAN", "WORKTREE", "TIME"];
     for width in 80..=220 {
         let screen = screen(story(), (width, 40), "");
         let head = boxes(&screen).find(|l| l.contains("STARTED"));
         let head = head.unwrap_or_else(|| panic!("no head at {width}\n{screen}"));
-        let bar = head.contains(super::row::BARS[0]) || head.contains("WHERE THE TIME WENT");
+        let bar = ["Wait", "WHERE THE TIME WENT", "SPLIT"]
+            .iter()
+            .any(|said| head.contains(said));
         if bar {
             for name in core {
                 assert!(

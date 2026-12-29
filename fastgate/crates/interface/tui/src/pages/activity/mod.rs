@@ -3,6 +3,7 @@
 //! each has a graph across the page whose selected column is the selected row.
 
 mod data;
+mod every;
 mod explain;
 mod say;
 mod sums;
@@ -11,6 +12,8 @@ mod tabs;
 mod tests;
 mod tiles;
 mod timeline;
+
+pub(in crate::pages) use every::{Every, One};
 
 use tabs::{agents, calendar, counts, machine, summary};
 
@@ -75,7 +78,7 @@ impl PageModel for Activity {
 
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
         match &self.data {
-            Ok(data) if data.kept => tiles::tiles(cx, data),
+            Ok(data) if data.kept => tiles::tiles(cx, &data.numbers(cx)),
             _ => Vec::new(),
         }
     }

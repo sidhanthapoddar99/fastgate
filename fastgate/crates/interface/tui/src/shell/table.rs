@@ -6,12 +6,12 @@ use crate::app::{App, Shown};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::pages::{Column, Drawn, Section};
-use crate::shell::layout::{Body, Boxed, Piece, gap, widths};
+use crate::shell::layout::{Body, Boxed, Piece, gap, groups, widths};
 use crate::theme::{Role, Theme};
 use crate::widgets::details::{self, Button};
-use crate::widgets::filled;
 use crate::widgets::highlight::{self, Why};
 use crate::widgets::panel::{self, Head, count};
+use crate::widgets::{filled, legend};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
@@ -64,7 +64,7 @@ fn one(
     let holds = at.is_some_and(|at| boxed.rows.contains(&at));
     let head = Head {
         title: Line::raw(section.title.clone().unwrap_or_default()),
-        note: note(app, cx, section, boxed),
+        note: note(app, cx, (shown, body), boxed),
         focused: holds,
     };
     let inner = panel::draw(t, buf, boxed.area, &head);
@@ -173,8 +173,69 @@ pub(crate) fn button_at(
     button.contains(&(at.x - from)).then_some(cells.row)
 }
 
-/// The page's own note, or how many rows are in view when not all of them are.
-fn note(app: &App, cx: &Cx<'_>, section: &Section, boxed: &Boxed) -> Line<'static> {
+/// The page's own note, or how many rows are in view when not all of them are, and what the list
+/// leaves out.
+fn note(app: &App, cx: &Cx<'_>, (shown, body): (&Shown, &Body), boxed: &Boxed) -> Line<'static> {
+    let section = &shown.sections[boxed.group];
+    let count = counted(app, cx, section, boxed);
+    let (more, hidden_left) = without_room(shown, body, boxed);
+    let said: Vec<String> = more
+        .into_iter()
+        .chain(section.left_out.clone())
+        .chain(hidden_left)
+        .collect();
+    if said.is_empty() {
+        return count;
+    }
+    let said = Line::from(cx.theme.span(Role::Dim, said.join(" · ")));
+    let mut whole = count;
+    if whole.width() > 0 {
+        whole.push_span(cx.theme.span(Role::Dim, " · "));
+    }
+    whole.extend(said.spans.clone());
+    // The count gives way first: a person sees the rows, and not what is left out.
+    let head = |note: &Line<'static>| Head {
+        title: Line::raw(section.title.clone().unwrap_or_default()),
+        note: note.clone(),
+        focused: false,
+    };
+    match panel::on_edge(&head(&whole), boxed.area.width) {
+        (_, true) => whole,
+        _ => said,
+    }
+}
+
+/// The boxes that have no room in a small window, on the edge of the last one that has: the way
+/// to them and their rows, as `↓ Not running 2`, and anything those hidden boxes left out.
+fn without_room(shown: &Shown, body: &Body, boxed: &Boxed) -> (Vec<String>, Vec<String>) {
+    if body.sheet.is_some()
+        || body
+            .boxes
+            .last()
+            .is_none_or(|last| last.group != boxed.group)
+    {
+        return (Vec::new(), Vec::new());
+    }
+    let drawn = |group: usize| body.boxes.iter().any(|b| b.group == group);
+    let mut more = Vec::new();
+    let mut left_out = Vec::new();
+    for (group, rows) in groups(shown)
+        .into_iter()
+        .filter(|(group, _)| !drawn(*group))
+    {
+        let Some(section) = shown.sections.get(group) else {
+            continue;
+        };
+        if let Some(title) = section.title.as_deref() {
+            let way = if group < boxed.group { "↑" } else { "↓" };
+            more.push(format!("{way} {title} {}", rows.len()));
+        }
+        left_out.extend(section.left_out.clone());
+    }
+    (more, left_out)
+}
+
+fn counted(app: &App, cx: &Cx<'_>, section: &Section, boxed: &Boxed) -> Line<'static> {
     let t = cx.theme;
     let sum = usize::from(boxed.sum);
     let shown = boxed.shown() - sum;
@@ -229,6 +290,9 @@ fn heads(
 ) -> Line<'static> {
     let style = t.style(Role::Dim).add_modifier(Modifier::BOLD);
     let cells = columns.iter().zip(widths).map(|(column, width)| {
+        if let Some(legend) = legend::line(t, *width).filter(|_| column.bars) {
+            return legend;
+        }
         let mark = match sorted {
             Some((head, true)) if head == column.name => "▾",
             Some((head, false)) if head == column.name => "▴",

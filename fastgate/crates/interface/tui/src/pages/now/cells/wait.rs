@@ -48,6 +48,12 @@ pub(in crate::pages::now) fn cells(cx: &Cx<'_>, w: &Waiting, widths: &[u16]) -> 
     row
 }
 
+/// Why it waits, in the queue's own words where they fit.
+pub(in crate::pages) fn why_waits(cx: &Cx<'_>, w: &Waiting, room: usize) -> String {
+    let q = cx.queue();
+    q.map_or_else(|_| String::new(), |q| short_why(cx, q, w, room))
+}
+
 /// `waited 48s for memory`, or the queue's own words for what this view has no words for.
 fn waits_for(cx: &Cx<'_>, q: &QueueView, w: &Waiting, waited: &str, room: usize) -> String {
     match w.kind.as_deref().and_then(for_what) {

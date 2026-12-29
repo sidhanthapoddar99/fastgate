@@ -81,7 +81,7 @@ fn failures(cx: &Cx<'_>, opened: &Opened, width: u16) -> Option<Detail> {
         title: Line::from(cx.theme.span(role, title)),
         right: note,
         lines,
-        hints: Vec::new(),
+        ..Detail::default()
     })
 }
 
@@ -121,7 +121,7 @@ pub(crate) fn log(cx: &Cx<'_>, opened: &Opened, room: Room) -> Detail {
         title,
         right: place,
         lines: view.lines,
-        hints: Vec::new(),
+        ..Detail::default()
     }
 }
 

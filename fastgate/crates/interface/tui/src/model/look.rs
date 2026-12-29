@@ -123,6 +123,16 @@ impl Days {
         }
     }
 
+    /// `7d`, where even [`Self::short`] would push other choices off the line.
+    pub(crate) fn brief(self) -> &'static str {
+        match self {
+            Self::Today => "1d",
+            Self::Week => "7d",
+            Self::Month => "30d",
+            Self::Kept => "All",
+        }
+    }
+
     /// The same days before them, in words.
     pub(crate) fn before_name(self) -> &'static str {
         match self {

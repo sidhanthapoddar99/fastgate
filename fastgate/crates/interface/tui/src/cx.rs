@@ -4,16 +4,17 @@
 use crate::model::aside::{Aside, Left};
 use crate::model::causes;
 use crate::model::names::Names;
+use crate::model::scope::Scope;
 use crate::model::time::Time;
-use crate::model::totals::Scope;
+use crate::model::totals::Range;
+use crate::pages::Page;
 use crate::theme::Theme;
 use crate::widgets::panel::SIDES;
 use fastgate_status::{
     Builds, CaseLists, CommandRun, Commands, ConfigView, Disks, Machine, Part, ProjectInsights,
-    QueueView, Share, Shared, Status, Vulnerabilities,
+    QueueView, RunList, RunsFrom, Share, Shared, Status, Vulnerabilities,
 };
-use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::cell::OnceCell;
 
 /// What `fastgate setup` offers on this machine, as the program read it for the view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -127,6 +128,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) doc: &'a Status,
     pub(crate) facts: &'a Facts,
     pub(crate) scope: &'a Scope,
+    /// The page that is open.
+    pub(crate) on: Page,
     /// The wall clock, or the last document's time while no new one comes, so a late page does
     /// not count on by itself.
     pub(crate) now_ms: u64,
@@ -153,16 +156,19 @@ pub(crate) struct Cx<'a> {
     pub(crate) page: Width,
     /// The cells inside a box that spans the page.
     pub(crate) wide: u16,
+    /// The window is short: a box over the list says its first thing alone, so the list keeps rows.
+    pub(crate) short: bool,
     /// The window of the list of runs the view last asked for, if any.
     pub(crate) runs_asked: Option<&'a fastgate_status::RunsAsk>,
 }
 
 /// Worked out once per document.
 pub(crate) struct Facts {
-    /// The Errors badge for each project filter the menu has shown.
-    failing: RefCell<BTreeMap<Option<String>, usize>>,
-    /// The places of the listed runs by what they did, for whoever looks for runs like one.
-    pub(crate) by_work: OnceCell<Vec<usize>>,
+    /// The Errors badge.
+    failing: OnceCell<usize>,
+    /// The places of the listed runs by what they did, for whoever looks for runs like one: of
+    /// every project's, and of those of the open project.
+    pub(crate) by_work: [OnceCell<Vec<usize>>; 2],
     pub(crate) names: Names,
     pub(crate) time: Time,
     /// The project of the folder in view.
@@ -177,8 +183,8 @@ impl Facts {
     pub(crate) fn of(doc: &Status, home: Option<&str>) -> Self {
         let names = Names::of(doc, home);
         Self {
-            failing: RefCell::default(),
-            by_work: OnceCell::new(),
+            failing: OnceCell::new(),
+            by_work: Default::default(),
             here: names.here(&doc.folder),
             time: Time::of(doc),
             names,
@@ -195,8 +201,13 @@ impl Facts {
         self.bring_back(doc);
         self.aside = Aside::take(doc, left);
         // What was worked out from the rows of before.
-        (self.failing, self.by_work) = (RefCell::default(), OnceCell::new());
+        (self.failing, self.by_work) = Default::default();
         true
+    }
+
+    /// Another project is open, so what was worked out from the runs of the last one is void.
+    pub(crate) fn other_project(&mut self) {
+        self.by_work[1] = OnceCell::new();
     }
 
     /// Puts every row that was taken out of `doc` back in its place.
@@ -266,30 +277,80 @@ impl<'a> Cx<'a> {
         shared(&self.doc.commands)
     }
 
-    /// Group causes only when the menu needs their count. Failures still open count in
-    /// every time range, so only the project filter matters within one document.
+    /// The failures still open, of every project shown and in any time. The causes are grouped once
+    /// for a document.
     pub(crate) fn failing(&self) -> Result<usize, Gap> {
         let commands = self.commands()?;
-        let mut counts = self.facts.failing.borrow_mut();
-        if let Some(&count) = counts.get(&self.scope.project) {
-            return Ok(count);
+        let count = || causes::failing(&causes::cause_rows(commands.causes.iter()));
+        Ok(*self.facts.failing.get_or_init(count))
+    }
+
+    /// The days the page counts: always 7 in a list of projects, so every one of them says the
+    /// same, else those a person chose.
+    pub(crate) fn range(&self) -> Range {
+        match self.lists_projects() {
+            true => Range::Week,
+            false => self.scope.range,
         }
-        let mine = commands.causes.iter().filter(|c| self.shows(&c.project));
-        let count = causes::failing(&causes::cause_rows(mine));
-        counts.insert(self.scope.project.clone(), count);
-        Ok(count)
     }
 
-    /// Whether the listed runs are those of the project the view shows. Just after another
-    /// project is picked they are still the last one's, until the reader lists the new one's.
+    /// Whether the page shows its projects, not the rows of one.
+    pub(crate) fn lists_projects(&self) -> bool {
+        self.on.has_projects() && !self.scope.opened()
+    }
+
+    /// The runs of the open project, once the reader listed them. Just after it was opened there
+    /// are none yet, or still those of the one before.
+    fn own_runs(&self) -> Option<&'a RunList> {
+        let read = self.doc.project_runs.as_ref()?.read()?;
+        let of = |from: &RunsFrom| match from {
+            RunsFrom::Project { project, .. } => self.scope.project() == Some(project),
+            RunsFrom::Checkouts { .. } => false,
+        };
+        of(&read.from).then_some(&**read)
+    }
+
+    /// Whether the runs of what the page shows are listed.
     pub(crate) fn runs_listed_here(&self) -> bool {
-        self.commands()
-            .is_ok_and(|c| c.listed.project == self.scope.project)
+        match self.scope.project() {
+            Some(_) => self.own_runs().is_some(),
+            None => self.commands().is_ok(),
+        }
     }
 
-    /// The listed runs, newest first. None while they are not read.
+    /// The listed runs, newest first: those of the open project, else the newest of every one.
+    /// None while they are not read.
     pub(crate) fn runs(&self) -> &'a [CommandRun] {
-        self.commands().map_or(&[], |c| &c.runs)
+        match self.scope.project() {
+            Some(_) => self.own_runs().map_or(&[], |list| &list.runs),
+            None => self.commands().map_or(&[], |c| &c.runs),
+        }
+    }
+
+    /// The last run of each checkout, newest first, read while a page lists projects.
+    pub(crate) fn last_runs(&self) -> Result<&'a [CommandRun], Gap> {
+        let read = self.doc.checkout_runs.as_ref().ok_or(Gap::Reading)?;
+        let list = shared(read)?;
+        let RunsFrom::Checkouts { without } = &list.from else {
+            return Err(Gap::Reading);
+        };
+        let hidden = self.facts.aside.hidden();
+        let current =
+            without.len() == hidden.len() && without.iter().all(|id| self.facts.aside.hides(id));
+        current.then_some(list.runs.as_slice()).ok_or(Gap::Reading)
+    }
+
+    /// Every run held in any list of the document: the newest of every project, the open window on
+    /// Runs, the open project's own list, and the last run of each checkout.
+    pub(crate) fn known_runs(&self) -> impl Iterator<Item = &'a CommandRun> {
+        let window = crate::pages::runs::window::current(self).map(|w| w.runs.as_slice());
+        let newest = self.commands().ok().map(|c| c.runs.as_slice());
+        let own = self.own_runs().map(|list| list.runs.as_slice());
+        let last = self.last_runs().ok();
+        [newest, window, own, last]
+            .into_iter()
+            .flatten()
+            .flat_map(|runs| runs.iter())
     }
 
     /// What everything writes each second to the disks that hold fastgate's home. `None` from a
@@ -336,22 +397,34 @@ impl<'a> Cx<'a> {
         part(&self.doc.config)
     }
 
-    /// Whether the project filter lets this project through.
+    /// Whether the page shows this project: the open one, or any while none is.
     pub(crate) fn shows(&self, project: &str) -> bool {
-        self.scope.project.as_deref().is_none_or(|p| p == project)
+        self.scope.project().is_none_or(|p| p == project)
+    }
+
+    /// Whether runs given `--filter` or `--case` count too.
+    pub(crate) fn every_run(&self) -> bool {
+        self.scope.narrowed || !self.on.leaves_out_narrowed()
     }
 
     /// How many projects in temporary folders the toggle hides, or would hide while it shows them.
     pub(crate) fn temporary(&self) -> usize {
-        let (here, only) = (self.facts.here.as_ref(), self.scope.project.as_ref());
-        let known = crate::model::temporary(self.doc).iter();
-        known
-            .filter(|id| here != Some(id) && only != Some(id))
-            .count()
+        self.temporary_known().unwrap_or(0)
     }
 
-    /// Whether the project filter and the narrowed toggle let this run through.
+    /// The same, or why it is not known.
+    pub(crate) fn temporary_known(&self) -> Result<usize, Gap> {
+        if let Part::Unknown { why } = &self.doc.temporary {
+            return Err(Gap::Unknown(why.clone()));
+        }
+        let (here, only) = (self.facts.here.as_deref(), self.scope.project());
+        let known = crate::model::temporary(self.doc).iter();
+        let toggled = known.filter(|id| here != Some(id.as_str()) && only != Some(id.as_str()));
+        Ok(toggled.count())
+    }
+
+    /// Whether the page shows this run: of its project, and full unless every run counts.
     pub(crate) fn shows_run(&self, run: &CommandRun) -> bool {
-        self.shows(&run.project) && (self.scope.narrowed || !crate::model::runs::narrowed(run))
+        self.shows(&run.project) && (self.every_run() || !crate::model::runs::narrowed(run))
     }
 }

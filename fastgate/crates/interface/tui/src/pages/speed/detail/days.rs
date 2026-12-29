@@ -32,7 +32,7 @@ pub(super) fn block(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
 
 fn head(cx: &Cx<'_>, mark: Option<u16>, width: u16) -> Line<'static> {
     let t = cx.theme;
-    let (each, before) = match cx.scope.range {
+    let (each, before) = match cx.range() {
         Range::Today => ("Each day", "the day before"),
         Range::Week => ("Each day", "the week before"),
         Range::Month => ("Each week", "30 days before"),

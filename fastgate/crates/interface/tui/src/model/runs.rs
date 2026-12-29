@@ -168,7 +168,7 @@ fn by_work(runs: &[CommandRun]) -> Vec<usize> {
 /// asked the same.
 pub(crate) fn runs_like<'a>(r: &CommandRun, cx: &Cx<'a>) -> Vec<&'a CommandRun> {
     let runs = cx.runs();
-    let places = cx.facts.by_work.get_or_init(|| by_work(runs));
+    let places = cx.facts.by_work[usize::from(cx.scope.opened())].get_or_init(|| by_work(runs));
     let same = work(r);
     let from = places.partition_point(|at| work(&runs[*at]) < same);
     let like = &places[from..];
@@ -213,7 +213,7 @@ pub(crate) fn run_ended(r: &CommandRun) -> i64 {
 /// By the day it ended, as the totals of the days count. Without the local time, by how long ago
 /// that was.
 pub(crate) fn run_in_range(cx: &Cx<'_>, run: &CommandRun) -> bool {
-    let window = cx.scope.range.window();
+    let window = cx.range().window();
     let ended = run_ended(run);
     let time = &cx.facts.time;
     match (time.age(time.at_ms), time.age(ended)) {
@@ -229,14 +229,16 @@ pub(crate) fn narrowed(run: &CommandRun) -> bool {
     run.filter.is_some()
 }
 
-/// The narrowed commands of the shown projects on the days of `window`, which the toggle set
-/// aside, counted from the day sums, so a store that lists fewer runs than it keeps counts them
-/// all. `None` when the commands could not be read or none was kept, so nothing was looked at.
+/// The narrowed commands of the shown projects on the days of `window`, set aside or not, counted
+/// from the day sums, so a store that lists fewer runs than it keeps counts them all. `None` when
+/// the commands could not be read or none was kept, so nothing was looked at.
 pub(crate) fn narrowed_in(cx: &Cx<'_>, window: Window) -> Option<u64> {
     let c = cx.commands().ok()?;
     let counted = |d: &CommandDay| window.holds(d.age) && cx.shows(&d.project);
     let hidden = cx.facts.aside.commands(counted);
-    (hidden > 0 || !c.days.is_empty()).then_some(hidden)
+    let shown = c.days.iter().filter(|d| d.narrowed && counted(d));
+    let shown: u64 = shown.map(crate::model::totals::commands_of).sum();
+    (hidden + shown > 0 || !c.days.is_empty()).then_some(hidden + shown)
 }
 
 /// Sign, word and colour of `result`, or of the `status` of a target or a failure: the one table for

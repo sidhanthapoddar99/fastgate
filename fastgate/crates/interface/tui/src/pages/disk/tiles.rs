@@ -4,7 +4,9 @@
 pub(super) mod storage;
 
 use super::columns::head;
+use super::folders::Folder;
 use super::life;
+use super::rows::{Row, together};
 use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::model::sum::Sum;
@@ -21,30 +23,32 @@ const ELSEWHERE: &str = "? says why";
 /// Under this share of the disk, the room left is a warning.
 const LITTLE: f64 = 0.05;
 
-pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
-    let range = cx.scope.range;
+/// `rows`: those of the page, which say what the folders of an open project hold.
+pub(super) fn tiles(cx: &Cx<'_>, rows: &[Row]) -> Vec<Tile> {
+    let range = cx.range();
     let before = match range {
         Range::Today => "Yesterday".to_owned(),
         _ => head(cx, range),
     };
     // A title starts with a capital, and a name keeps its own letters, so the day comes first.
     let disk = match cx.disks().ok().and_then(life::among_more) {
-        Some(disk) => format!("Today, {}", fmt::fit(&disk.name, 10)),
-        None => "Today, whole disk".to_owned(),
-    };
-    // The sizes are those of every project, also while one is chosen.
-    let held = match cx.scope.project {
-        None => "Build folders",
-        Some(_) => "All folders",
+        Some(disk) => fmt::fit(&disk.name, 10),
+        None => "whole disk".to_owned(),
     };
     let widths = widths(cx);
     let room = widths.map(|width: u16| usize::from(width.saturating_sub(4)));
     let parts = [
         (label(cx, "Today", room[0]), ours_today(cx, room[0])),
-        (disk, whole_today(cx, room[1])),
+        (
+            titled("Today", &disk, "Whole disk", room[1]),
+            whole_today(cx, room[1]),
+        ),
         (label(cx, &before, room[2]), ours_in(cx, range, room[2])),
-        ("Disk wear".into(), wear(cx, room[3])),
-        (held.into(), build_folders(cx, room[4])),
+        match cx.scope.opened() {
+            true => ("Unused builds".into(), unused(cx, rows)),
+            false => ("Disk wear".into(), wear(cx, room[3])),
+        },
+        ("Build folders".into(), build_folders(cx, rows, room[4])),
     ];
     let shown = parts
         .into_iter()
@@ -104,7 +108,7 @@ fn written(cx: &Cx<'_>, w: Window, room: usize, context: impl FnOnce(u64) -> Str
         Ok(c) => c,
         Err(gap) => return lost(cx, &gap, room),
     };
-    let all = total(days(c, cx.scope.project.as_deref(), w));
+    let all = total(days(c, cx.scope.project(), w));
     if all.written.of == 0 {
         let why = match all.reused {
             0 => ["no run in this time", "no run"],
@@ -116,13 +120,20 @@ fn written(cx: &Cx<'_>, w: Window, room: usize, context: impl FnOnce(u64) -> Str
     say::sum(cx.theme, &all.written, fmt::disk, room, || context(known))
 }
 
-/// Whose numbers these are, and of which days: `fastgate today`, or the chosen project's.
-/// `Today, fastgate`, or the chosen project's name in place of fastgate.
+/// Whose numbers these are, and of which days: `Today, fastgate`, or the open project's name.
 fn label(cx: &Cx<'_>, when: &str, room: usize) -> String {
-    let project = cx.scope.project.as_deref();
+    let project = cx.scope.project();
     let name = project.map_or_else(|| "fastgate".into(), |id| cx.facts.names.project(id));
-    let when = format!("{when}, ");
-    when.clone() + &fmt::fit(&name, room.saturating_sub(fmt::cells(&when)))
+    titled(when, &name, when, room)
+}
+
+/// `when, whose`, or `short` where the tile has no room for both.
+fn titled(when: &str, whose: &str, short: &str, room: usize) -> String {
+    let long = format!("{when}, {whose}");
+    match fmt::cells(&long) <= room {
+        true => long,
+        false => short.to_owned(),
+    }
 }
 
 fn ours_today(cx: &Cx<'_>, room: usize) -> Told {
@@ -226,7 +237,50 @@ fn wear(cx: &Cx<'_>, room: usize) -> Told {
     )
 }
 
-fn build_folders(cx: &Cx<'_>, room: usize) -> Told {
+/// The build folders of the open project that no run used for a week.
+fn unused(cx: &Cx<'_>, rows: &[Row]) -> Told {
+    if let Err(gap) = cx.builds() {
+        return (Line::from(widgets::gap(cx.theme, &gap)), Line::default());
+    }
+    let idle = held(rows).filter(|folder| folder.idle.is_some());
+    let (bytes, count) = summed(idle);
+    match count {
+        0 => (Line::raw("none"), Line::raw("each used in 7 days")),
+        _ => (
+            Line::from(
+                cx.theme
+                    .span(Role::Warn, format!("! {}", bytes.show(fmt::disk))),
+            ),
+            Line::raw(format!("in {}", fmt::count(count, "worktree", "worktrees"))),
+        ),
+    }
+}
+
+fn held(rows: &[Row]) -> impl Iterator<Item = &Folder> {
+    rows.iter()
+        .flat_map(|row| &row.held)
+        .map(|(_, folder)| folder)
+}
+
+fn summed<'a>(folders: impl Iterator<Item = &'a Folder>) -> (Sum, u64) {
+    let sizes: Vec<Sum> = folders.map(Folder::sum).collect();
+    let count = sizes.len() as u64;
+    (together(sizes.into_iter()), count)
+}
+
+/// What the build folders hold: those of the open project, or of all with the room that is left.
+fn build_folders(cx: &Cx<'_>, rows: &[Row], room: usize) -> Told {
+    if let (true, Ok(_)) = (cx.scope.opened(), cx.builds()) {
+        let (bytes, count) = summed(held(rows));
+        let places = fmt::count(count, "worktree", "worktrees");
+        return match count {
+            0 => (Line::raw("none"), Line::default()),
+            _ => (
+                Line::raw(bytes.show(fmt::disk)),
+                Line::raw(say::fitting(&[format!("in {places}"), places], room)),
+            ),
+        };
+    }
     let free = free(cx, room);
     match cx.builds() {
         Ok(builds) => {

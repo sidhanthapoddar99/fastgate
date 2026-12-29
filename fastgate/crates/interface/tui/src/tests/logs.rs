@@ -6,7 +6,7 @@ use crate::app::opened::{BEFORE, Opened, Pane};
 use crate::testing::{Stage, story};
 
 /// The gate of the story whose `api` failed, with its log.
-const OPEN: &str = "2 / slot-3 space failed space gate enter enter";
+const OPEN: &str = "3 >harbor / slot-3 space failed space gate enter enter";
 
 fn run(s: &mut Stage) -> &Opened {
     s.app().mode.opened().expect("a run is open")
@@ -22,7 +22,7 @@ fn at_failure(s: &mut Stage) -> String {
 #[test]
 fn a_failed_run_opens_at_its_first_failure_however_long_the_log() {
     let mut s = Stage::new(story());
-    s.press("2 / web enter enter");
+    s.press("3 >harbor / web enter enter");
     assert!(
         matches!(run(&mut s).log, LogState::Missing(_)),
         "no log is kept"

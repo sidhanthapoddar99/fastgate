@@ -100,10 +100,16 @@ fn sentences(message: &str) -> (&str, &str) {
     (first.trim_end_matches('.'), rest)
 }
 
+/// The project of a row, unless the page is in one project, whose title names it.
+pub(super) fn project(cx: &Cx<'_>, id: Option<&str>) -> Option<Fact> {
+    let id = id.filter(|_| cx.scope.project().is_none())?;
+    Some(Fact::new("Project", cx.facts.names.project(id)))
+}
+
 fn about(cx: &Cx<'_>, one: &Advice, way: Option<&Stored<'_>>) -> Group {
     let part = way.and_then(|way| way.tracked.about()?.2);
     let facts = [
-        Some(Fact::new("Project", cx.facts.names.project(&one.project))),
+        project(cx, Some(&one.project)),
         Fact::maybe("Check", one.target.as_ref()),
         Fact::maybe("Kind", one.kind.as_ref()),
         Fact::maybe("Part", part),
@@ -126,10 +132,7 @@ fn left_out(cx: &Cx<'_>, one: &Advice) -> Group {
 /// What is known of a finding, in the words of the analyzer.
 pub(in crate::pages) fn facts(cx: &Cx<'_>, finding: &Finding) -> Vec<Group> {
     let what = [
-        Some(Fact::new(
-            "Project",
-            cx.facts.names.project(&finding.project),
-        )),
+        project(cx, Some(&finding.project)),
         Fact::maybe("Check", finding.target.as_ref()),
         Fact::maybe("Kind", finding.kind.as_ref()),
     ];

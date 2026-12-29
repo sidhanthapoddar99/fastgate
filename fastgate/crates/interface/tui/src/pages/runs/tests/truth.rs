@@ -96,7 +96,7 @@ fn a_stopped_run_is_told_its_usual_time_without_a_mark() {
 #[test]
 fn a_failed_row_says_what_broke_at_every_size() {
     for size in SIZES {
-        let screen = screens(story(), size, "down ".repeat(11).as_str());
+        let screen = screens(story(), size, "down ".repeat(6).as_str());
         // The detail of the widest window stands beside the list.
         let row: String = row(&screen, "Fri 16:48").chars().take(110).collect();
         // A failed row with a bar marks at its end how much failed; the detail says what.
@@ -110,7 +110,7 @@ fn a_failed_row_says_what_broke_at_every_size() {
             false => says(&screen, &["3 tests", "rename returns 200"]),
         }
     }
-    let long = screens(story(), (158, 48), "down ".repeat(11).as_str());
+    let long = screens(story(), (158, 48), "down ".repeat(6).as_str());
     says(&long, &["rename returns", "projects.rs:161"]);
 }
 
@@ -178,7 +178,7 @@ fn a_commit_as_an_opened_run_shows_it_finds_the_run() {
     let commit = opened.split("commit ").nth(1).expect("its commit");
     let commit: String = commit.chars().take_while(char::is_ascii_hexdigit).collect();
     let found = screen(doc, FULL, &format!("/ {commit} enter"));
-    says(&found, &["1 of 16 match"]);
+    says(&found, &["1 of 10 match"]);
 }
 
 #[test]

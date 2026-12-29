@@ -20,23 +20,19 @@ pub(crate) const FPS: u64 = 8;
 const FRAME_MS: u64 = 1_000 / FPS;
 const SIZE: (u16, u16) = (120, 36);
 
-/// Keys, and when in milliseconds they are pressed. Six rows down in Runs is the harbor api run
-/// that failed earlier today, under the two commands that end in the first seconds.
+/// Keys, and when in milliseconds they are pressed. In harbor's runs the api run that failed
+/// earlier today stands under those that end in the first seconds.
 const KEYS: &[(u64, &str)] = &[
-    (7_000, "2"),
+    (7_000, "3 >harbor"),
     (7_750, "down"),
     (8_000, "down"),
-    (8_250, "down"),
-    (8_500, "down"),
-    (8_750, "down"),
-    (9_000, "down"),
     (9_750, "enter"),
     (13_000, "esc"),
-    (17_000, "3"),
-    (20_500, "6"),
+    (17_000, "4"),
+    (20_500, "7"),
     (22_500, "v"),
     // The theme is the first row of Global's General box.
-    (24_000, "9"),
+    (24_000, "@Global"),
     (24_250, "home"),
     (27_500, "1"),
 ];

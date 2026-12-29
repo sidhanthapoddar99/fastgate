@@ -2,7 +2,6 @@
 
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::model::time::Time;
-use crate::pages::Page;
 use fastgate_status::{CommandDay, CommandParts, Commands, Spread, TargetDay};
 use std::collections::BTreeMap;
 
@@ -54,44 +53,6 @@ impl Window {
     }
 }
 
-/// What every page is narrowed to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Scope {
-    pub(crate) project: Option<String>,
-    pub(crate) range: Range,
-    /// How Activity is looked at.
-    pub(crate) look: super::look::Look,
-    /// How Analytics is.
-    pub(crate) study: super::study::Study,
-    /// What Improve shows beside its list.
-    pub(crate) worth: super::worth::Worth,
-    /// Which picture of a run is drawn, and which of its folds are open.
-    pub(crate) shape: super::shape::Shape,
-    /// Runs given `--filter` or `--case` are shown. They are hidden at first, because an agent
-    /// makes many and each tells little of how the project goes.
-    pub(crate) narrowed: bool,
-    /// Projects in temporary folders are shown. They are hidden at first, because trials and tests
-    /// make many of them and nobody works in one.
-    pub(crate) temporary: bool,
-}
-
-impl Scope {
-    /// The project that `page` shows, or every project.
-    pub(crate) fn project_on(&self, page: Page) -> Option<&String> {
-        match (page, &self.study.export) {
-            (Page::Analytics, Some(export)) => export.project.as_ref(),
-            _ => self.project.as_ref(),
-        }
-    }
-
-    pub(crate) fn project_on_mut(&mut self, page: Page) -> &mut Option<String> {
-        match (page, &mut self.study.export) {
-            (Page::Analytics, Some(export)) => &mut export.project,
-            _ => &mut self.project,
-        }
-    }
-}
-
 /// How commands went.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Outcomes {
@@ -102,6 +63,13 @@ pub(crate) struct Outcomes {
 }
 
 impl Outcomes {
+    pub(crate) fn add(&mut self, day: &CommandDay) {
+        self.passed += u64::from(day.passed);
+        self.failed += u64::from(day.failed);
+        self.not_run += u64::from(day.not_run);
+        self.interrupted += u64::from(day.interrupted);
+    }
+
     /// Without the interrupted ones, which a person ended.
     pub(crate) fn runs(&self) -> u64 {
         self.passed + self.failed + self.not_run
@@ -122,14 +90,14 @@ fn commands<'a>(
         .filter(move |d| w.holds(d.age) && is(project, &d.project))
 }
 
+/// Every command a day's row counts, however it ended.
+pub(crate) fn commands_of(d: &CommandDay) -> u64 {
+    u64::from(d.passed + d.failed + d.not_run + d.interrupted)
+}
+
 pub(crate) fn outcomes(c: &Commands, project: Option<&str>, w: Window) -> Outcomes {
     let mut out = Outcomes::default();
-    for d in commands(c, project, w) {
-        out.passed += u64::from(d.passed);
-        out.failed += u64::from(d.failed);
-        out.not_run += u64::from(d.not_run);
-        out.interrupted += u64::from(d.interrupted);
-    }
+    commands(c, project, w).for_each(|d| out.add(d));
     out
 }
 
@@ -142,16 +110,21 @@ pub(crate) fn wholes(c: &Commands, project: Option<&str>, w: Window) -> Spread {
     out
 }
 
+/// Adds one command's five parts into a sum.
+pub(crate) fn add_parts(sum: &mut CommandParts, parts: &CommandParts) {
+    sum.waited_ms += parts.waited_ms;
+    sum.ready_ms += parts.ready_ms;
+    sum.built_ms += parts.built_ms;
+    sum.tested_ms += parts.tested_ms;
+    sum.finished_ms += parts.finished_ms;
+}
+
 /// The five parts, and how many commands could not say.
 pub(crate) fn parts(c: &Commands, project: Option<&str>, w: Window) -> (CommandParts, u64) {
     let mut sum = CommandParts::default();
     let mut unknown = 0;
     for d in commands(c, project, w) {
-        sum.waited_ms += d.parts.waited_ms;
-        sum.ready_ms += d.parts.ready_ms;
-        sum.built_ms += d.parts.built_ms;
-        sum.tested_ms += d.parts.tested_ms;
-        sum.finished_ms += d.parts.finished_ms;
+        add_parts(&mut sum, &d.parts);
         unknown += u64::from(d.parts_unknown);
     }
     (sum, unknown)

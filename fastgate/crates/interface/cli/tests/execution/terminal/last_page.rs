@@ -80,7 +80,7 @@ fn a_view_whose_terminal_closes_opens_there_again_and_a_plain_one_opens_on_now()
     in_session(|| {
         let sample = sample();
         let mut view = ready(&sample, &["tui"]);
-        view.press("3");
+        view.press("4");
         view.wait_for("page kept", |_| page(&sample).as_deref() == Some("Errors"));
         view.close();
         view.ends();
@@ -94,7 +94,7 @@ fn a_view_whose_terminal_closes_opens_there_again_and_a_plain_one_opens_on_now()
         assert_eq!(turn(&view, &sample), "Speed", "the page after Errors");
         killed(view, Signal::KILL);
         let view = ready(&sample, &["tui"]);
-        assert_eq!(turn(&view, &sample), "Runs", "the page after Now");
+        assert_eq!(turn(&view, &sample), "Recent", "the page after Now");
     });
 }
 
@@ -104,9 +104,9 @@ fn of_two_views_the_last_change_counts() {
         let sample = sample();
         let views = [(); 2].map(|()| ready(&sample, &["tui"]));
         for (view, key, name) in [
-            (&views[0], "3", "Errors"),
-            (&views[1], "5", "Disk"),
-            (&views[0], "2", "Runs"),
+            (&views[0], "4", "Errors"),
+            (&views[1], "6", "Disk"),
+            (&views[0], "3", "Runs"),
         ] {
             view.press(key);
             view.wait_for("page kept", |_| page(&sample).as_deref() == Some(name));
@@ -135,7 +135,7 @@ fn a_broken_place_or_a_home_that_takes_no_file_does_not_disturb_the_view() {
         let mode = |bits| std::fs::Permissions::from_mode(bits);
         std::fs::set_permissions(home(&sample), mode(0o500)).expect("read-only");
         let refuses = std::fs::write(home(&sample).join("probe"), "").is_err();
-        view.press("3");
+        view.press("4");
         view.wait_for("the page", |v| v.text().contains("Errors"));
         view.press("q");
         let status = view.ends();

@@ -57,7 +57,8 @@ fn the_view_removes_a_chosen_project_after_a_yes_and_leaves_the_others() {
         }
         assert_eq!(listed(&sample), ["shop", "trial"]);
         let view = last_page::ready(&sample, &["tui"]);
-        view.press("9\r");
+        // Global has no key of its own: it comes after In force.
+        view.press("9\t\r");
         shows(&view, "Global   What");
         // Only the row of the project has this word.
         view.press("/trial\r");

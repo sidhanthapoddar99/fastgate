@@ -152,7 +152,7 @@ pub(in crate::pages::activity) fn graph(
         title: Line::raw(title),
         right: key,
         lines,
-        hints: Vec::new(),
+        ..Detail::default()
     })
 }
 

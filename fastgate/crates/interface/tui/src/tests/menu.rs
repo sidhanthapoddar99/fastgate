@@ -13,7 +13,7 @@ fn the_menu_arrows_turn_pages_and_the_page_arrows_move_rows() {
     let screen = s.screen(120, 40);
     let footer = screen.lines().last().expect("a footer");
     assert!(footer.contains("Enter go in"), "{footer}");
-    s.press("down down");
+    s.press("down down down");
     assert_eq!(s.app().page, Page::Errors, "down goes through the pages");
     s.press("up");
     assert_eq!(s.app().page, Page::Runs);
@@ -42,7 +42,7 @@ fn the_menu_arrows_turn_pages_and_the_page_arrows_move_rows() {
 #[test]
 fn the_page_shows_no_selection_while_the_menu_has_the_keys() {
     let mut s = Stage::new(story());
-    s.press("2");
+    s.press("3");
     let inside = s.screen(120, 40);
     s.press("esc");
     let outside = s.screen(120, 40);

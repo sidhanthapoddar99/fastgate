@@ -65,7 +65,7 @@ const TIME_LINE: &str = "[Time line]  Graph  v";
 
 #[test]
 fn a_key_switches_the_picture_and_the_run_and_its_target_stay_chosen() {
-    let mut s = at(with_run(graphs::thirteen(false)), LARGE, "2");
+    let mut s = at(with_run(graphs::thirteen(false)), LARGE, "3 >harbor");
     let row = chosen(&mut s);
     s.press("v");
     assert_eq!((shows(&mut s), chosen(&mut s)), (Shows::Graph, row.clone()));
@@ -90,7 +90,7 @@ fn a_key_switches_the_picture_and_the_run_and_its_target_stay_chosen() {
 fn a_click_on_the_name_of_a_picture_shows_it() {
     // In the details the title stands below a rule, and in the opened run in the edge of a box.
     let run = with_run(graphs::thirteen(false));
-    for (keys, under) in [("2", "Runs"), ("2 enter", "Run it again")] {
+    for (keys, under) in [("3 >harbor", "Runs"), ("3 >harbor enter", "Run it again")] {
         let mut s = at(run.clone(), LARGE, keys);
         scroll(&mut s, TIME_LINE);
         s.mouse(CLICK, cell(&s, LARGE, (under, "Graph  v")));
@@ -107,7 +107,7 @@ fn a_click_on_the_name_of_a_picture_shows_it() {
 #[test]
 fn a_click_on_a_node_opens_the_run_at_its_target_and_there_chooses_it() {
     let doc = with_run(graphs::thirteen(false));
-    let mut s = at(doc, LARGE, "2 v");
+    let mut s = at(doc, LARGE, "3 >harbor v");
     scroll(&mut s, GRAPH);
     s.mouse(CLICK, cell(&s, LARGE, (GRAPH, "contract")));
     assert_eq!(target(&mut s), "contract");
@@ -128,7 +128,7 @@ fn a_click_on_a_node_opens_the_run_at_its_target_and_there_chooses_it() {
 #[test]
 fn a_fold_opens_by_a_click_and_by_its_key() {
     let doc = with_run(graphs::hundred(false));
-    for keys in ["2 v", "2 enter v"] {
+    for keys in ["3 >harbor v", "3 >harbor enter v"] {
         let mut s = at(doc.clone(), LARGE, keys);
         scroll(&mut s, GRAPH);
         let folded = |s: &Stage| s.screen(LARGE.0, LARGE.1).matches(" more ").count();
@@ -151,7 +151,7 @@ fn a_fold_opens_by_a_click_and_by_its_key() {
         assert!(of(&mut s), "{keys}: all are open");
     }
     // Opened, it is longer than the box, and the wheel turns it.
-    let mut s = at(doc, LARGE, "2 enter v z");
+    let mut s = at(doc, LARGE, "3 >harbor enter v z");
     let place = cell(&s, LARGE, (GRAPH, "crate-01"));
     s.mouse(MouseEventKind::ScrollDown, place);
     let screen = s.screen(LARGE.0, LARGE.1);
@@ -163,7 +163,7 @@ fn a_fold_opens_by_a_click_and_by_its_key() {
 
 #[test]
 fn a_key_that_has_nothing_to_do_says_why() {
-    let mut s = at(with_run(graphs::thirteen(false)), LARGE, "2 z");
+    let mut s = at(with_run(graphs::thirteen(false)), LARGE, "3 >harbor z");
     assert!(said(s.app()).contains("v shows it"), "{}", said(s.app()));
     // A run that waits has neither a time nor a result.
     let mut s = at(story(), LARGE, "1");
@@ -203,7 +203,7 @@ fn the_foot_names_the_other_picture() {
         let last = screen.lines().rfind(|line| !line.trim().is_empty());
         last.unwrap_or_default().to_owned()
     };
-    let mut s = at(doc, LARGE, "2 enter");
+    let mut s = at(doc, LARGE, "3 >harbor enter");
     assert!(foot(&s).contains("v graph"), "{}", foot(&s));
     s.press("v");
     assert!(foot(&s).contains("v time line"), "{}", foot(&s));
@@ -216,7 +216,7 @@ fn the_foot_names_the_other_picture() {
 #[test]
 fn the_mouse_lights_a_node_and_not_its_line() {
     let theme = Theme::exact(Scheme::Violet);
-    for keys in ["2 v", "2 enter v"] {
+    for keys in ["3 >harbor v", "3 >harbor enter v"] {
         let mut s = Stage::new(with_run(graphs::thirteen(false))).theme(theme);
         s.styled(LARGE.0, LARGE.1);
         s.press(keys);
@@ -236,7 +236,7 @@ fn the_mouse_lights_a_node_and_not_its_line() {
 
 #[test]
 fn a_later_view_shows_the_same_picture() {
-    let mut s = at(with_run(graphs::thirteen(false)), LARGE, "2");
+    let mut s = at(with_run(graphs::thirteen(false)), LARGE, "3 >harbor");
     s.did.clear();
     s.press("v");
     let kept = s.did.iter().rev().find_map(|effect| match effect {
@@ -269,11 +269,38 @@ fn a_run_without_targets_has_no_empty_graph() {
 
 #[test]
 fn an_opened_run_without_a_record_says_so_over_its_time_line() {
-    let mut s = at(story(), LARGE, "2 enter v");
+    let mut s = at(story(), LARGE, "3 >harbor enter v");
     let opened = s.app().mode.opened().expect("an opened run");
     assert!(matches!(&opened.what, What::Run(run) if run.graph.is_none()));
     let screen = s.screen(LARGE.0, LARGE.1);
     let says = screen.find("Nothing is recorded of what the checks");
     let line = screen.find("whole run");
     assert!(says.is_some() && says < line, "{screen}");
+}
+
+#[test]
+fn recent_turns_its_run_picture_with_tab_and_v_and_folds_with_z() {
+    let mut doc = with_run(graphs::thirteen(false));
+    if let Part::Read(q) = &mut doc.queue {
+        q.running.clear();
+        q.waiting.clear();
+    }
+    let mut s = at(doc, LARGE, "2");
+    let foot = s
+        .screen(LARGE.0, LARGE.1)
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(foot.contains("Tab graph"), "{foot}");
+    s.press("tab");
+    assert_eq!(shows(&mut s), Shows::Graph, "{}", said(s.app()));
+    s.press("z");
+    assert!(
+        !said(s.app()).contains("no run with a graph"),
+        "{}",
+        said(s.app())
+    );
+    s.press("v");
+    assert_eq!(shows(&mut s), Shows::TimeLine, "{}", said(s.app()));
 }

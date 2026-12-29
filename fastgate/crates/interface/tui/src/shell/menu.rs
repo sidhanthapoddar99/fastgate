@@ -33,6 +33,7 @@ const GROUPS: [(Option<&str>, &[Entry]); 5] = [
         None,
         &[
             Entry::Page(Page::Now),
+            Entry::Page(Page::Recent),
             Entry::Page(Page::Runs),
             Entry::Page(Page::Errors),
         ],
@@ -111,9 +112,12 @@ fn spots(inner: Rect) -> Vec<(Spot, u16)> {
     for (n, (head, group)) in GROUPS.iter().enumerate() {
         y += u16::from(room.gaps[n]);
         let head = head.filter(|_| room.headed).map(Spot::Heading);
-        let lines = head
-            .into_iter()
-            .chain(group.iter().map(|e| Spot::Entry(*e)));
+        let lines = head.into_iter().chain(
+            group
+                .iter()
+                .filter(|e| room.has(**e))
+                .map(|e| Spot::Entry(*e)),
+        );
         for spot in lines {
             if y >= inner.bottom() {
                 return spots;
@@ -190,7 +194,7 @@ fn foot(app: &App, area: Rect, named: bool) -> Option<(Rect, Vec<machine::Shown>
         Foot::Here => Vec::new(),
         Foot::Nothing => return None,
     };
-    lines.extend(here::lines(app, &cx, inner.width));
+    lines.extend(here::lines(&cx, inner.width));
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
     let top = inner.bottom().checked_sub(height)?;
     Some((Rect::new(inner.x, top, inner.width, height), lines))
@@ -213,11 +217,6 @@ pub(crate) fn hover_at(app: &App, area: Rect, named: bool, at: Position) -> Opti
         Some(_) => Some(NO_PROJECT.to_owned()),
         None => foot_line(app, area, named, at)?.says,
     }
-}
-
-/// Whether `at` is on the project switch.
-pub(crate) fn switch_at(app: &App, area: Rect, named: bool, at: Position) -> bool {
-    foot_line(app, area, named, at).is_some_and(|l| l.switch)
 }
 
 /// One entry: the mark and a raised ground when it is open, its name, its count and its key.
@@ -288,13 +287,13 @@ fn keys_only(app: &App, entry: Entry, count: Option<(String, Role)>) -> Line<'st
     Line::from(spans)
 }
 
-/// The count beside a page's name, of the project that everything on the page follows. `None`:
-/// nothing to say, because it is zero or still being read.
+/// The count beside a page's name, of every project, whichever one is open. `None`: nothing to
+/// say, because it is zero or still being read.
 pub(crate) fn count(cx: &Cx<'_>, page: Page) -> Option<(String, Role)> {
     let (sign, count, role) = match page {
         Page::Now => {
-            let mine = |r: &&Running| !r.claim && cx.shows(&r.project);
-            let count = cx.queue().map(|q| q.running.iter().filter(mine).count());
+            let runs = |r: &&Running| !r.claim;
+            let count = cx.queue().map(|q| q.running.iter().filter(runs).count());
             ("●", count, Role::Info)
         }
         Page::Errors => ("✗", cx.failing(), Role::Bad),

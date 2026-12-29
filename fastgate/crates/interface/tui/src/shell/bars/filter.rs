@@ -1,6 +1,6 @@
-//! The filter line under the title, the same on every page: the days the page counts, the
-//! project it shows, and whether it shows temporary projects and narrowed runs, each choice a chip that a click or its
-//! key picks. The tabs in a title are chips too. Drawing and the mouse both ask
+//! The filter line under the title of a page that has something to choose: the way back to the
+//! projects, the days the page counts, and whether full runs count alone, each choice a chip that
+//! a click or its key picks. The tabs in a title are chips too. Drawing and the mouse both ask
 //! [`chips`], so they never disagree.
 
 use crate::app::App;
@@ -8,11 +8,9 @@ use crate::app::trail::{HERE, against, export_name};
 use crate::fmt::{self, cells as fmt_cells};
 use crate::model::look::{Days, Tab};
 use crate::model::study::View;
-use crate::model::totals::Window;
 use crate::pages::Page;
 use crate::theme::{Role, Theme};
 use crate::widgets::tabs;
-use fastgate_status::Part;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
@@ -22,12 +20,12 @@ use ratatui::text::Span;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Chip {
     Days(Days),
-    /// Opens the list of projects.
+    /// Back to the page's list of projects.
+    Up,
+    /// Opens the list of an export's projects.
     Project,
-    /// Shows or hides the projects in temporary folders.
-    Temporary,
-    /// Shows or hides the runs given `--filter` or `--case`.
-    Narrowed,
+    /// Counts every run, or full runs alone, those without `--filter` and `--case`.
+    EveryRun(bool),
     /// A tab of the page's title, by its place among them.
     Tab(usize),
     /// Opens the list of exports.
@@ -46,6 +44,7 @@ struct Piece {
 /// The days the page can count, in the order `t` goes through them. Empty: it has none.
 pub(crate) fn days_of(app: &App) -> &'static [Days] {
     match app.page {
+        page if page.has_projects() && !app.scope.opened() => &[],
         Page::Analytics if app.scope.study.compares().is_some() => &[],
         Page::Activity | Page::Analytics => &[Days::Today, Days::Week, Days::Month, Days::Kept],
         page if page.has_range() => &[Days::Today, Days::Week, Days::Month],
@@ -121,104 +120,111 @@ fn words(t: &Theme, role: Role, text: &str) -> Piece {
     }
 }
 
-/// Whether the page has a filter line. A page without one starts in its row.
-pub(crate) fn has_line(page: Page) -> bool {
-    !page.is_setup() && !page.is_soon()
+/// Whether the page has a filter line. A page without one starts in its row: one that shows this
+/// moment, a list of projects, which always counts 7 days, and the settings.
+pub(crate) fn has_line(page: Page, opened: bool) -> bool {
+    let none = page.is_setup() || page.is_soon() || page.shows_every_run();
+    !none && (opened || !page.has_projects())
 }
 
-/// Whether the page counts runs, so hiding the narrowed ones changes it. Analytics and Improve
-/// count every run, because their numbers are those of a command that does.
+/// Whether the page lists projects now, where `P` shows the temporary ones.
+pub(crate) fn lists_projects(app: &App) -> bool {
+    app.cx().is_some_and(|cx| cx.lists_projects())
+}
+
+/// Whether the page counts runs, so leaving out the narrowed ones changes it. Analytics and
+/// Improve count every run, because their numbers are those of a command that does.
 pub(crate) fn counts_runs(page: Page) -> bool {
-    has_line(page)
-        && !matches!(
-            page,
-            Page::Vulnerabilities | Page::Analytics | Page::Improve
-        )
+    page.leaves_out_narrowed()
 }
 
-/// What hiding narrowed runs leaves out on `page`, for `?`. `None` on a page that has no runs.
+/// What full runs are on `page`, and what counting them alone leaves out, for `?`. `None` on a
+/// page that has no runs.
 pub(crate) fn narrowed_says(page: Page) -> Option<&'static str> {
+    if matches!(page, Page::Now | Page::Recent) {
+        return Some("This page shows every run, also those given --filter or --case.");
+    }
     if matches!(page, Page::Analytics | Page::Improve) {
-        return Some("This page counts every run, narrowed ones too, as its command does.");
+        return Some(
+            "This page counts every run, also those given --filter or --case, as its command does.",
+        );
     }
     counts_runs(page).then_some(())?;
     Some(match page {
-        Page::Now => {
-            "n hides the runs given --filter or --case that ended today, and their part of the \
-             sums. What runs now is always shown."
-        }
         Page::Runs => {
-            "n hides the runs given --filter or --case: their rows and their part of the sums."
+            "A full run was not given --filter or --case. Full runs count alone until n takes in \
+             all runs: their rows and their part of the sums."
         }
         Page::Errors => {
-            "n hides the runs given --filter or --case from the sums. A failure one of them met \
-             still stands in the list, because it is still a failure."
+            "A full run was not given --filter or --case. Full runs count alone until n takes in \
+             all runs. A failure that a narrowed run met stands in the list either way, because \
+             it is still a failure."
         }
         Page::Speed => {
-            "n hides the runs given --filter or --case from the runs and time counted. A usual \
-             time counts full runs only either way."
-        }
-        Page::Disk => "n hides what the runs given --filter or --case wrote from the day sums.",
-        Page::Activity => {
-            "n hides the runs given --filter or --case from every chart and sum. Shown, each \
-             starter's numbers count every run, else full runs only."
-        }
-        _ => "n hides the runs given --filter or --case.",
-    })
-}
-
-/// Whether the projects in temporary folders can be hidden on the page. Analytics counts them, as
-/// its command does, and says what they took.
-fn hides_temporary(page: Page) -> bool {
-    has_line(page) && page != Page::Analytics
-}
-
-/// What hiding temporary projects leaves out on `page`, for `?`.
-pub(crate) fn temporary_says(page: Page) -> Option<&'static str> {
-    hides_temporary(page).then_some(())?;
-    Some(match page {
-        Page::Now => {
-            "P hides the projects whose every folder is a temporary one, such as a trial's or a \
-             test's. A run of theirs that is active now stays, because it uses the machine."
+            "A full run was not given --filter or --case. Full runs count alone until n takes in \
+             all runs. A usual time counts full runs only either way."
         }
         Page::Disk => {
-            "P hides the projects whose every folder is a temporary one, such as a trial's or a \
-             test's. What the drives hold and what fastgate keeps count them either way."
-        }
-        Page::Activity => {
-            "P hides the projects whose every folder is a temporary one, such as a trial's or a \
-             test's. The numbers of each starter count them either way."
+            "A full run was not given --filter or --case. The day sums count what full runs \
+             wrote until n takes in all runs."
         }
         _ => {
-            "P hides the projects whose every folder is a temporary one, such as a trial's or a \
-             test's. The project of the folder in view always stays. Global can remove them."
+            "A full run was not given --filter or --case. Full runs count alone in every chart \
+             and sum until n takes in all runs."
         }
     })
 }
 
-/// The pieces of the filter line, left to right, with the shorter words where the longer ones
-/// have no `room`.
-fn pieces(app: &App, room: u16) -> Vec<Piece> {
-    let long = pieces_in(app, false);
-    let cells: usize = long.iter().map(|p| fmt_cells(&p.text)).sum();
-    match cells < usize::from(room) {
-        true => long,
-        false => pieces_in(app, true),
+/// What a list of projects leaves out, for `?`.
+pub(crate) fn temporary_says(page: Page) -> Option<&'static str> {
+    if page == Page::Recent {
+        return Some(
+            "The runs of projects whose every folder is a temporary one, such as a trial's or a \
+             test's, are left out once they ended. The box says how many projects these are.",
+        );
     }
+    page.has_projects().then_some(
+        "P shows the projects whose every folder is a temporary one, such as a trial's or a \
+         test's, or hides them again. The project of the folder in view always stays. Global can \
+         remove them.",
+    )
 }
 
-fn pieces_in(app: &App, short: bool) -> Vec<Piece> {
+/// The pieces of the filter line, left to right, with shorter words where the longer ones have no
+/// `room`.
+fn pieces(app: &App, room: u16) -> Vec<Piece> {
+    let fits =
+        |line: &[Piece]| line.iter().map(|p| fmt_cells(&p.text)).sum::<usize>() < room.into();
+    let forms = [
+        pieces_in(app, false, false),
+        pieces_in(app, true, false),
+        pieces_in(app, true, true),
+    ];
+    forms
+        .into_iter()
+        .find(|line| fits(line))
+        .unwrap_or_else(|| pieces_in(app, true, true))
+}
+
+fn pieces_in(app: &App, short: bool, brief_days: bool) -> Vec<Piece> {
     let t = &app.theme;
     let mut line = Vec::new();
+    if !has_line(app.page, app.scope.opened()) {
+        return line;
+    }
+    let between = || gap(if short { 2 } else { 4 });
     let days = days_of(app);
+    if app.has_projects_above() {
+        let back = if short { "‹" } else { "‹ Projects" };
+        line.push(chip(t, back, false, (Chip::Up, Look::Choice)));
+        line.push(between());
+    }
     if app.page == Page::Analytics && app.scope.study.export.is_some() {
         // First, so no narrow terminal leaves out that these are the runs of another machine.
         line.extend(source(app, short));
-        line.push(gap(4));
+        line.push(between());
     }
     match app.page {
-        page if !has_line(page) => return line,
-        Page::Now => line.push(words(t, Role::Dim, "Right now")),
         Page::Improve => line.push(words(t, Role::Dim, "The last 7 days, always")),
         Page::Vulnerabilities => line.push(words(t, Role::Dim, "By the lists as they are now")),
         Page::Analytics if days.is_empty() => line.push(words(t, Role::Dim, "Every kept run")),
@@ -226,37 +232,19 @@ fn pieces_in(app: &App, short: bool) -> Vec<Piece> {
             line.extend(key(t, "t"));
             let now = days_now(app);
             let look = |d: &Days| (Chip::Days(*d), Look::Choice);
+            let label = |d: &Days| if brief_days { d.brief() } else { d.short() };
             line.extend(apart(
-                days.iter().map(|d| chip(t, d.short(), *d == now, look(d))),
+                days.iter().map(|d| chip(t, label(d), *d == now, look(d))),
             ));
         }
     }
-    line.push(gap(4));
-    line.extend(key(t, "p"));
-    let of = app.scope.project_on(app.page);
-    let project = match (of, app.cx()) {
-        (Some(id), Some(cx)) => format!("only {} ▾", cx.facts.names.project(id)),
-        _ => "all projects ▾".to_owned(),
-    };
-    line.push(chip(
-        t,
-        &project,
-        of.is_some(),
-        (Chip::Project, Look::Choice),
-    ));
     if app.page == Page::Analytics {
         line.extend(studied(app, short));
         return line;
     }
-    if let Some(temporary) = temporary(app, short) {
-        line.push(gap(2));
-        line.extend(key(t, "P"));
-        line.push(temporary);
-    }
-    if counts_runs(app.page) {
-        line.push(gap(2));
-        line.extend(key(t, "n"));
-        line.push(narrowed(app));
+    if let Some(runs) = full_or_all(app, short).filter(|_| counts_runs(app.page)) {
+        line.push(between());
+        line.extend(runs);
     }
     line
 }
@@ -269,16 +257,35 @@ fn studied(app: &App, short: bool) -> Vec<Piece> {
     if study.view == View::Compare {
         let with = match &study.versions {
             Some((before, after)) => against(before, after),
-            None if short => "the days before".to_owned(),
+            None if short => "before".to_owned(),
             None => format!("against {}", days_now(app).before_name()),
         };
         line.push(gap(2));
         let on = study.versions.is_some();
         line.extend(choice(&app.theme, "w", &with, (on, Chip::Against)));
     }
-    if study.export.is_none() {
-        line.push(gap(2));
-        line.extend(source(app, short));
+    match &study.export {
+        None => {
+            line.push(gap(2));
+            line.extend(source(app, short));
+        }
+        Some(export) => {
+            let of = export.project.as_ref();
+            let name = of.map_or_else(
+                || "all projects".to_owned(),
+                |id| match app.cx() {
+                    Some(cx) => format!("only {}", cx.facts.names.project(id)),
+                    None => id.clone(),
+                },
+            );
+            line.push(gap(2));
+            line.extend(choice(
+                &app.theme,
+                "p",
+                &name,
+                (of.is_some(), Chip::Project),
+            ));
+        }
     }
     line
 }
@@ -300,69 +307,53 @@ fn choice(t: &Theme, letter: &str, text: &str, (on, which): (bool, Chip)) -> Vec
     key(t, letter).into_iter().chain([chip]).collect()
 }
 
-/// The days the page counts its runs in: Now today, Improve always a week, the rest their range.
-fn counted(app: &App) -> Days {
-    match app.page {
-        Page::Now => Days::Today,
-        Page::Improve => Days::Week,
-        _ => days_now(app),
+/// Whether full runs count alone or all runs do, with how many the first leaves out in the page's
+/// days, so none go without a word. `None` where there is none to leave out.
+fn full_or_all(app: &App, short: bool) -> Option<Vec<Piece>> {
+    let t = &app.theme;
+    let every = app.scope.narrowed;
+    let left = left_out(app)?;
+    let mut line: Vec<Piece> = key(t, "n").into();
+    if short {
+        let text = match every {
+            true => "All runs".to_owned(),
+            false => format!("Full, {left} out"),
+        };
+        line.push(chip(t, &text, true, (Chip::EveryRun(!every), Look::Choice)));
+        return Some(line);
     }
+    let chips = [("Full runs", false), ("All runs", true)];
+    line.extend(apart(chips.into_iter().map(|(text, all)| {
+        chip(t, text, every == all, (Chip::EveryRun(all), Look::Choice))
+    })));
+    if !every {
+        line.push(gap(3));
+        line.push(words(t, Role::Dim, &format!("{left} left out")));
+    }
+    Some(line)
 }
 
-/// The toggle of temporary projects, with how many it hides. `None` when there is none to hide, or
-/// nothing was read yet.
-fn temporary(app: &App, short: bool) -> Option<Piece> {
-    let t = &app.theme;
+/// How many narrowed runs the shown projects have in the page's days, those that counting full
+/// runs alone leaves out. `None`: there is none, or it is not known.
+pub(crate) fn left_out(app: &App) -> Option<String> {
     let cx = app.cx()?;
-    let number = crate::fmt::number(cx.temporary() as u64);
-    let (state, role) = match app.scope.temporary {
-        true => ("shown", Role::Warn),
-        false => ("hidden", Role::Dim),
+    let days = match app.page {
+        Page::Activity if !cx.lists_projects() => app.scope.look.days,
+        _ => Days::of(cx.range()),
     };
-    let (text, role) = match (cx.temporary(), &cx.doc.temporary) {
-        (0, Part::Unknown { .. }) => ("temporary unknown".to_owned(), Role::Warn),
-        (0, _) => return None,
-        _ if short => (format!("{number} {state}"), role),
-        _ => (format!("{number} temporary {state}"), role),
+    let window = crate::model::totals::Window {
+        from: 0,
+        to: days.count() - 1,
     };
-    Some(Piece {
-        text: format!(" {text} "),
-        style: t.chip(false).patch(t.style(role)),
-        chip: Some(Chip::Temporary),
-    })
+    let count = crate::model::runs::narrowed_in(&cx, window).filter(|n| *n > 0)?;
+    Some(fmt::number(count))
 }
 
-/// The narrowed toggle: in the warning colour while narrowed runs are shown, dim while they are
-/// hidden, then with how many it hides in the page's days, so none vanish without a word. The
-/// words say the state without colour too.
-fn narrowed(app: &App) -> Piece {
-    let t = &app.theme;
-    let (text, role) = match (app.scope.narrowed, app.cx()) {
-        (true, _) => ("narrowed shown".to_owned(), Role::Warn),
-        (false, Some(cx)) => {
-            let days = Window {
-                from: 0,
-                to: counted(app).count() - 1,
-            };
-            let text = match crate::model::runs::narrowed_in(&cx, days) {
-                Some(0) => "narrowed none hidden".to_owned(),
-                Some(n) => format!("narrowed {} hidden", crate::fmt::number(n)),
-                None => "narrowed hidden".to_owned(),
-            };
-            (text, Role::Dim)
-        }
-        (false, None) => ("narrowed hidden".to_owned(), Role::Dim),
-    };
-    Piece {
-        text: format!(" {text} "),
-        style: t.chip(false).patch(t.style(role)),
-        chip: Some(Chip::Narrowed),
-    }
-}
-
-/// The names of the page's tabs, and the place of the open one. `None` on a page without tabs.
+/// The names of the page's tabs, and the place of the open one. `None` on a page without tabs, and
+/// at a list of projects.
 pub(crate) fn tabs_of(app: &App) -> Option<(Vec<&'static str>, usize)> {
     let place = |at: Option<usize>| at.unwrap_or(0);
+    app.scope.opened().then_some(())?;
     Some(match app.page {
         Page::Activity => (
             Tab::ALL.iter().map(|tab| tab.name()).collect(),
@@ -380,18 +371,35 @@ pub(crate) fn tabs_of(app: &App) -> Option<(Vec<&'static str>, usize)> {
     })
 }
 
-/// The page's tabs as chips, for the title line. They stand as far in as the key letter sets the
-/// days in, so the first tab starts over the first day.
-pub(crate) fn tab_pieces(app: &App) -> Vec<(String, Style, Option<Chip>)> {
+/// The page's tabs as chips, for a title line of `width` cells. What is open stands before them,
+/// with the page's name where there is room for both.
+pub(crate) fn tab_pieces(app: &App, width: u16) -> Vec<(String, Style, Option<Chip>)> {
     let t = &app.theme;
     let Some((names, open)) = tabs_of(app) else {
         return Vec::new();
     };
     let tabs = (names.iter().enumerate())
         .map(|(at, name)| chip(t, name, at == open, (Chip::Tab(at), Look::Tab)));
-    let indent: usize = key(t, "t").iter().map(|p| fmt_cells(&p.text)).sum();
-    std::iter::once(gap(indent))
-        .chain(apart(tabs))
+    let tabs = apart(tabs);
+    let taken: usize = tabs.iter().map(|p| fmt_cells(&p.text)).sum();
+    let room = usize::from(width).saturating_sub(taken + 2);
+    let mut line = Vec::new();
+    if let Some(of) = super::in_project(app) {
+        let bold = |text: &str| Piece {
+            text: text.to_owned(),
+            style: t.bold(),
+            chip: None,
+        };
+        let (page, arrow, space) = (app.page.title(), " › ", 2);
+        if fmt_cells(page) + fmt_cells(arrow) + fmt_cells(&of) + space <= room {
+            line.extend([bold(page), words(t, Role::Dim, arrow)]);
+        }
+        if fmt_cells(&of) + space <= room {
+            line.extend([bold(&of), gap(space)]);
+        }
+    }
+    line.into_iter()
+        .chain(tabs)
         .map(|p| (p.text, p.style, p.chip))
         .collect()
 }
@@ -442,7 +450,7 @@ pub(crate) fn chip_at(app: &App, row: Rect, at: Position) -> Option<Chip> {
 
 /// Each tab of the page's title in `row` with the cells it takes. None on a page without tabs.
 pub(crate) fn tab_chips(app: &App, row: Rect) -> Vec<(Rect, Chip)> {
-    let pieces = tab_pieces(app)
+    let pieces = tab_pieces(app, row.width)
         .into_iter()
         .map(|(text, style, chip)| Piece { text, style, chip })
         .collect();

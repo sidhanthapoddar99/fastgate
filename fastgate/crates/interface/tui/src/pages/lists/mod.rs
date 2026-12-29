@@ -10,6 +10,7 @@ use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::pages::{Copied, Detail, Drawn, Enter, Item, Page, Room, RowKey, Section, Tile};
 use crate::say::fitting;
+use crate::shell::bars::tiles::short_title;
 use crate::theme::Role;
 use crate::widgets::details::{Shown, command, heading, lead};
 use ratatui::text::Line;
@@ -48,9 +49,9 @@ impl Number {
     }
 
     /// The cells of its words in their longest forms, each no wider than `most`. `None` when a
-    /// line has no form as short as that, or when its name needs more.
-    fn cells(&self, most: usize) -> Option<usize> {
-        let name = fmt::cells(self.name) + 1;
+    /// line has no form as short as that, or when `name` needs more.
+    fn cells(&self, name: &str, most: usize) -> Option<usize> {
+        let name = fmt::cells(name) + 1;
         let of = |forms: &Vec<String>| match forms.is_empty() {
             true => Some(0),
             false => forms.iter().map(|f| fmt::cells(f)).find(|f| *f <= most),
@@ -61,27 +62,38 @@ impl Number {
 }
 
 /// The cells inside each tile. While the row does not hold them, the widest one that has shorter
-/// words takes them. Where none has any, all share the row alike, and what is longer is cut.
+/// words takes them, and only then the titles are short. Where that is not enough either, all
+/// share the row alike, and what is longer is cut.
 fn rooms(cx: &Cx<'_>, numbers: &[Number]) -> Vec<usize> {
-    let longest = |number: &Number| number.cells(usize::MAX).unwrap_or(0);
+    let long = rooms_with(cx, numbers, |number| number.name);
+    let short = || rooms_with(cx, numbers, |number| short_title(number.name));
+    long.or_else(short).unwrap_or_else(|| {
+        let even = cx.tile_room(u16::try_from(numbers.len()).unwrap_or(1));
+        vec![even; numbers.len()]
+    })
+}
+
+/// The cells inside each tile under these titles. `None` when the row does not hold them.
+fn rooms_with(
+    cx: &Cx<'_>,
+    numbers: &[Number],
+    title: impl Fn(&Number) -> &'static str,
+) -> Option<Vec<usize>> {
+    let cells = |number: &Number, most| number.cells(title(number), most);
+    let longest = |number: &Number| cells(number, usize::MAX).unwrap_or(0);
     let mut rooms: Vec<usize> = numbers.iter().map(longest).collect();
     loop {
         let wide = |room: &usize| u16::try_from(room + 2).unwrap_or(u16::MAX);
         if cx.tiles_hold(&rooms.iter().map(wide).collect::<Vec<_>>()) {
-            return rooms;
+            return Some(rooms);
         }
         let shorter = numbers.iter().zip(&rooms).enumerate();
         let shorter = shorter.filter_map(|(at, (number, room))| {
-            let cells = number.cells(room.checked_sub(1)?)?;
+            let cells = cells(number, room.checked_sub(1)?)?;
             Some((*room, at, cells))
         });
-        match shorter.max() {
-            Some((_, at, cells)) => rooms[at] = cells,
-            None => {
-                let even = cx.tile_room(u16::try_from(numbers.len()).unwrap_or(1));
-                return vec![even; numbers.len()];
-            }
-        }
+        let (_, at, cells) = shorter.max()?;
+        rooms[at] = cells;
     }
 }
 
@@ -172,9 +184,10 @@ impl Lists {
         let Some(row) = at.and_then(|at| self.row_at(at)) else {
             return Enter::Nothing;
         };
-        let go = |page, row| Enter::Go {
+        // Under all projects as one, a row still goes into its own project.
+        let go = |page, project: &str, row| Enter::Go {
             page,
-            project: cx.scope.project.clone(),
+            project: Some(project.to_owned()),
             find: String::new(),
             row: Some(row),
         };
@@ -185,9 +198,9 @@ impl Lists {
                 kind,
                 target,
             } if on_speed(cx, (project, kind, target)) => {
-                go(Page::Speed, RowKey::target(project, kind, target))
+                go(Page::Speed, project, RowKey::target(project, kind, target))
             }
-            Goes::Finding(key) => go(Page::Improve, RowKey(key.clone())),
+            Goes::Finding { project, key } => go(Page::Improve, project, RowKey(key.clone())),
             Goes::LeftOut => Enter::LeftOut,
             // The lists of the other pages hold less than what was read here. The command tells of
             // every kept run.
@@ -226,7 +239,7 @@ fn is_listed(cx: &Cx<'_>, id: &str) -> bool {
 
 /// Whether Speed has a row for this unit: a run of it in the days that are chosen there.
 fn on_speed(cx: &Cx<'_>, (project, kind, target): (&str, &str, &str)) -> bool {
-    let window = cx.scope.range.window();
+    let window = cx.range().window();
     let targets = cx.commands().map_or(&[][..], |c| &c.targets);
     targets.iter().any(|day| {
         let same = day.project == project && day.kind == kind && day.target == target;

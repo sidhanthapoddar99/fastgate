@@ -64,7 +64,7 @@ fn by_target<'a>(cx: &Cx<'a>, c: &'a Commands) -> ByTarget<'a> {
         days.entry(key_of(d)).or_default().push(d);
     }
     let mut newest = BTreeMap::new();
-    for run in &c.runs {
+    for run in cx.runs() {
         for t in &run.targets {
             let key = (run.project.as_str(), t.kind.as_str(), t.target.as_str());
             newest.entry(key).or_insert(run);
@@ -106,9 +106,9 @@ fn tests_of(cx: &Cx<'_>, rows: &[SpeedRow]) -> Vec<Result<Vec<CaseTimes>, Gap>> 
 
 pub(super) fn rows(cx: &Cx<'_>, c: &Commands) -> Vec<Row> {
     let kept = by_target(cx, c);
-    let found = speed_rows(c, cx.scope.project.as_deref(), cx.scope.range);
+    let found = speed_rows(c, cx.scope.project(), cx.range());
     let tests = tests_of(cx, &found);
-    let before_counted = all_counted(c, &cx.facts.time, cx.scope.range.before());
+    let before_counted = all_counted(c, &cx.facts.time, cx.range().before());
     let row = |(speed, tests): (SpeedRow, _)| {
         let key = (&*speed.project, &*speed.kind, &*speed.target);
         let days = kept.days.get(&key).map(Vec::as_slice).unwrap_or_default();
@@ -125,7 +125,7 @@ pub(super) fn rows(cx: &Cx<'_>, c: &Commands) -> Vec<Row> {
 }
 
 fn bars(cx: &Cx<'_>, days: &[&TargetDay]) -> Vec<Bar> {
-    let (count, each) = match cx.scope.range {
+    let (count, each) = match cx.range() {
         Range::Month => (4, 7),
         Range::Today | Range::Week => (7, 1),
     };
@@ -207,9 +207,8 @@ pub(super) fn item(row: &Row) -> Item {
     Item {
         key: RowKey::target(&s.project, &s.kind, &s.target),
         group: usize::from(!row.is_test()),
-        find: format!("{} {} {}", row.project, s.target, s.kind).to_lowercase(),
+        find: format!("{} {}", s.target, s.kind).to_lowercase(),
         vals: vec![
-            Val::Text(format!("{} {}", row.project, s.target)),
             Val::Text(s.target.clone()),
             s.usual.map_or(Val::Missing, Val::Num),
             match s.change {

@@ -55,14 +55,14 @@ fn before_the_first_document_the_digits_and_q_work() {
     let mut s = Stage::reading().takes(crate::copy::Takes::Maybe);
     assert!(s.screen(120, 40).contains("Reading…"));
     s.wait(6_000);
-    s.press("3 / p ? enter c esc t");
+    s.press("4 / p ? enter c esc t");
     assert!(s.screen(120, 40).contains("Still reading after 6s."));
     assert_eq!(place(&mut s).0, Page::Errors);
     s.press("esc q");
     assert_eq!(s.did.last(), Some(&Effect::Quit));
     s.first(story());
     assert!(s.screen(120, 40).contains("dev-desktop"));
-    s.press("2");
+    s.press("3 >harbor");
     s.first(blank());
     assert!(
         !s.screen(120, 40).contains("the store is locked"),
@@ -91,7 +91,8 @@ fn a_day_at_rest_draws_at_most_once_a_second() {
 #[test]
 fn the_case_lists_are_read_only_while_speed_is_open() {
     let mut s = Stage::new(story());
-    s.press("4 5");
+    // The list of projects shows no case.
+    s.press("5 >harbor 6");
     let asked: Vec<&Effect> = s
         .did
         .iter()
@@ -110,7 +111,7 @@ fn the_case_lists_are_read_only_while_speed_is_open() {
 fn the_sums_behind_activity_are_read_only_while_it_is_open() {
     let mut s = Stage::new(story());
     // Its tabs and its days are not a new page, so they ask for nothing.
-    s.press("6 v t 1");
+    s.press("7 v t 1");
     let asked: Vec<&Effect> = s
         .did
         .iter()

@@ -9,6 +9,7 @@ use fastgate_base::starter::Starter;
 use std::path::Path;
 use std::time::Duration;
 
+mod equivalence;
 mod speed;
 mod summaries;
 

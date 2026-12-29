@@ -15,7 +15,7 @@ use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 #[test]
 fn the_id_of_a_run_is_in_its_details_at_every_size_with_its_whole_button() {
     let mut seen = Vec::new();
-    for keys in ["1", "2"] {
+    for keys in ["1", "3 >harbor"] {
         for theme in [
             Theme::plain(Scheme::Violet),
             Theme::plain(Scheme::Violet).on_console(),
@@ -70,7 +70,7 @@ fn the_id_is_copied_by_a_click_in_a_small_and_in_a_large_panel() {
     let small = LEAST;
     for (width, height) in [small, (100, 30), (190, 50)] {
         let mut s = Stage::new(story());
-        s.press("2 down");
+        s.press("3 >harbor down");
         let screen = s.screen(width, height);
         s.did.clear();
         s.press("i");
@@ -112,7 +112,7 @@ fn the_details_of_a_run_say_its_version_and_unknown_where_nothing_says_it() {
         said.split_whitespace().next().expect("a word").to_owned()
     };
     // A run that goes on, and one that ended.
-    for keys in ["1 up", "2 down"] {
+    for keys in ["1 up", "3 >harbor down"] {
         assert_eq!(version(story(), keys), "0.1.230", "{keys}");
     }
     let mut old = story();
@@ -127,7 +127,7 @@ fn the_details_of_a_run_say_its_version_and_unknown_where_nothing_says_it() {
         .runs
         .iter_mut()
         .for_each(|run| run.fastgate = "unknown".into());
-    for keys in ["1 up", "2 down"] {
+    for keys in ["1 up", "3 >harbor down"] {
         assert_eq!(version(old.clone(), keys), "unknown", "{keys}");
     }
 }

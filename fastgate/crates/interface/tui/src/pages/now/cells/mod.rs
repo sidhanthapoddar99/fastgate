@@ -93,7 +93,7 @@ pub(super) fn ended(cx: &Cx<'_>, r: &CommandRun) -> Vec<Line<'static>> {
 }
 
 /// The first thing that went wrong, so a person knows whether to look.
-pub(super) fn broke(r: &CommandRun) -> Option<String> {
+pub(in crate::pages) fn broke(r: &CommandRun) -> Option<String> {
     let first = r.failures.first();
     let why = first.and_then(|f| cause::kept(f).or_else(|| f.case_id.clone()));
     let edited = || {

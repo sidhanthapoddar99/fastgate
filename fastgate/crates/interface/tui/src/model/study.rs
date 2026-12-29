@@ -82,6 +82,13 @@ pub(crate) struct Export {
 }
 
 impl Study {
+    /// The project of the export in view, or every one of them. Without an export it means nothing.
+    pub(crate) fn of_export(&mut self, project: Option<String>) {
+        if let Some(export) = &mut self.export {
+            export.project = project;
+        }
+    }
+
     /// What one fastgate tells the next of it, as [`Page::handed_name`]: names that both sides
     /// spell the same.
     ///

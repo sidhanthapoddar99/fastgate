@@ -94,12 +94,17 @@ impl Activity {
     ];
 
     pub(crate) fn word(self) -> &'static str {
-        ["Wait", "Build", "Test", "Others"][self.place()]
+        ["Wait", "Build", "Test", "Other"][self.place()]
     }
 
     /// The parts of a run that count under it.
     pub(super) fn phases(self) -> impl Iterator<Item = Phase> {
         Phase::ALL.into_iter().filter(move |p| p.activity() == self)
+    }
+
+    /// How long a run did it.
+    pub(crate) fn of(self, parts: &CommandParts) -> u64 {
+        self.phases().map(|phase| phase.of(parts)).sum()
     }
 
     pub(super) fn place(self) -> usize {

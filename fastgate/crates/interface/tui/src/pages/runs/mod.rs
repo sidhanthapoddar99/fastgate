@@ -7,6 +7,9 @@ mod row;
 mod tiles;
 pub(crate) mod window;
 
+pub(super) use explain::ahead;
+pub(super) use tiles::tiles;
+
 use crate::app::listing::finds;
 use crate::cx::Cx;
 use crate::fmt;
@@ -39,7 +42,7 @@ struct Counted {
     counted: u64,
     /// The rows.
     shown: u64,
-    /// Those that the document lists, of every project and time.
+    /// Those of the project that the reader lists, of any time.
     listed: u64,
     /// The store reads the list in windows, so it has every run of the range.
     paged: bool,
@@ -62,15 +65,15 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     });
     let (made, counted) = match cx.commands() {
         Ok(c) => {
-            let o = outcomes(c, cx.scope.project.as_deref(), cx.scope.range.window());
+            let o = outcomes(c, cx.scope.project(), cx.range().window());
             let rows = match window {
                 Some(w) => row::rows(cx, &w.runs, false),
-                None => row::rows(cx, &c.runs, true),
+                None => row::rows(cx, cx.runs(), true),
             };
             let counted = Counted {
                 counted: o.runs() + o.interrupted,
                 shown: paged.map_or(rows.len(), |p| p.total) as u64,
-                listed: c.runs.len() as u64,
+                listed: cx.runs().len() as u64,
                 paged: paged.is_some(),
             };
             (rows, counted)
@@ -96,10 +99,10 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     (fixed, Box::new(runs))
 }
 
-/// Whether the page would list a run that `find` looks for, of the runs the document lists.
+/// Whether the page would list a run that `find` looks for, among the runs the document holds.
 pub(crate) fn any(cx: &Cx<'_>, find: &str) -> bool {
     let found = finds(find);
-    let mut shown = cx.runs().iter().filter(|run| row::shows(cx, run));
+    let mut shown = cx.known_runs().filter(|run| row::shows(cx, run));
     shown.any(|run| found(&row::find(cx, run, &run_name(run))))
 }
 
@@ -107,8 +110,8 @@ impl Runs {
     /// The run of a row. The rows were made from this same document.
     fn run<'a>(&self, cx: &Cx<'a>, at: usize) -> Option<&'a CommandRun> {
         let runs = match self.paged {
-            Some(_) => &window::current(cx)?.runs,
-            None => &cx.commands().ok()?.runs,
+            Some(_) => window::current(cx)?.runs.as_slice(),
+            None => cx.runs(),
         };
         runs.get(self.rows.get(at)?.at)
     }
@@ -171,7 +174,7 @@ impl PageModel for Runs {
 
     /// The bar of a row, part by part.
     fn tip(&self, cx: &Cx<'_>, at: usize, column: &str) -> Option<Tip> {
-        let run = self.run(cx, at).filter(|_| row::BARS.contains(&column))?;
+        let run = self.run(cx, at).filter(|_| column == row::BARS)?;
         crate::pages::ran::whole(run)
     }
 
@@ -206,11 +209,11 @@ impl PageModel for Runs {
 impl Runs {
     /// Why the list is empty although the runs were read.
     fn none(&self, cx: &Cx<'_>, c: &Commands) -> String {
-        let of = cx.scope.project.as_deref();
+        let of = cx.scope.project();
         let of = of.map_or_else(String::new, |id| {
             format!(" of {}", cx.facts.names.project(id))
         });
-        let when = say::during(cx.scope.range);
+        let when = say::during(cx.range());
         if !cx.runs_listed_here() {
             return format!("Reading the runs{of}…");
         }
@@ -219,7 +222,7 @@ impl Runs {
                 "No run is kept yet. `fastgate run` in a project starts one.".to_owned()
             }
             0 => {
-                let wider = match cx.scope.range {
+                let wider = match cx.range() {
                     Range::Month => "",
                     _ => " t widens the range.",
                 };
