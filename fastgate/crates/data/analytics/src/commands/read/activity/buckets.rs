@@ -1,12 +1,11 @@
 //! The sums of each local hour of the last 7 days and of each kept day, per starter and project,
 //! narrowed runs apart, read from the hours' summaries with the queued commands added; the hours
-//! of a day are added into it here, and the starters' range counts come out of the same pass.
+//! of a day are added into it here.
 
-mod scan;
-
-use super::Summed;
-use crate::commands::read::Ages;
-use rusqlite::Connection;
+use super::{Ages, HOUR_DAYS, Summed};
+use crate::commands::read::{duration, unsigned};
+use rusqlite::{Connection, Row, params};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
@@ -95,84 +94,62 @@ impl Sums {
     }
 }
 
-/// The starter counts accumulated for one age band and one view (full runs only or every run).
-#[derive(Debug, Default, Clone, Copy)]
-pub(super) struct CountBand {
-    pub(super) runs: u64,
-    pub(super) failed: u64,
-    pub(super) in_session: u64,
-    pub(super) everything: u64,
-    pub(super) no_cache: u64,
-    pub(super) args_unknown: u64,
-    pub(super) same_again: u64,
-}
+/// The hours of the last [`HOUR_DAYS`] days read directly along the primary key, and every older
+/// day grouped into day buckets, up to today. Comparing day texts avoids `julianday` on every row,
+/// and the extra starter columns ride along so `hour_sum` is scanned once.
+const SQL: &str = "SELECT day, hour, starter, project, narrowed,
+     runs, passed, failed, not_run, interrupted, whole_ns, waited_ns, built_ns, tested_ns,
+     parts_unknown, tests, tests_unknown, reused, saved_ns, saved_unknown, cpu_ns, cpu_unknown,
+     reserved_most, reserved_unknown, peak_most, peak_unknown, waited_memory, oldest_ms,
+     in_session, everything, no_cache, args_unknown, same_again, same_again_full
+   FROM hour_sum WHERE day BETWEEN date(?1, ?2) AND ?1
+   UNION ALL
+   SELECT day, NULL, starter, project, narrowed,
+     sum(runs), sum(passed), sum(failed), sum(not_run), sum(interrupted), sum(whole_ns),
+     sum(waited_ns), sum(built_ns), sum(tested_ns), sum(parts_unknown), sum(tests),
+     sum(tests_unknown), sum(reused), sum(saved_ns), sum(saved_unknown), sum(cpu_ns),
+     sum(cpu_unknown), max(reserved_most), sum(reserved_unknown), max(peak_most),
+     sum(peak_unknown), sum(waited_memory), min(oldest_ms),
+     sum(in_session), sum(everything), sum(no_cache), sum(args_unknown), sum(same_again),
+     sum(same_again_full)
+   FROM hour_sum WHERE day < date(?1, ?2)
+   GROUP BY day, starter, project, narrowed";
 
-impl CountBand {
-    fn add_numbers(&mut self, numbers: [u64; 6], same_again: u64) {
-        let [runs, failed, in_session, everything, no_cache, args_unknown] = numbers;
-        self.runs += runs;
-        self.failed += failed;
-        self.in_session += in_session;
-        self.everything += everything;
-        self.no_cache += no_cache;
-        self.args_unknown += args_unknown;
-        self.same_again += same_again;
-    }
+/// Stored starter counts gathered during the `hour_sum` scan, keyed by `(band, starter, narrowed)`:
+/// `[runs, failed, in_session, everything, no_cache, args_unknown, same_again_full, same_again]`.
+pub(super) type StoredCounts = BTreeMap<(usize, String, bool), [u64; 8]>;
 
-    pub(super) fn add(&mut self, o: &Self) {
-        self.runs += o.runs;
-        self.failed += o.failed;
-        self.in_session += o.in_session;
-        self.everything += o.everything;
-        self.no_cache += o.no_cache;
-        self.args_unknown += o.args_unknown;
-        self.same_again += o.same_again;
-    }
-}
-
-/// Starter counts gathered during the single scan of `hour_sum`, split into four disjoint age
-/// bands (`<1`, `1..7`, `7..30`, `30..kept`) and two views (`[full runs, every run]`).
-#[derive(Default)]
-pub(super) struct StarterCounts {
-    pub(super) by: BTreeMap<String, [[CountBand; 2]; 4]>,
-}
-
-impl StarterCounts {
-    pub(super) fn add(
-        &mut self,
-        age: u32,
-        kept: u32,
-        (starter, narrowed): (&str, bool),
-        numbers: [u64; 6],
-        again: [u64; 2],
-    ) {
-        let Some(band) = band_of(age, kept) else {
-            return;
-        };
-        let bands = match self.by.get_mut(starter) {
-            Some(bands) => bands,
-            None => self.by.entry(starter.to_owned()).or_default(),
-        };
-        let views = &mut bands[band];
-        if !narrowed {
-            views[0].add_numbers(numbers, again[0]);
-        }
-        views[1].add_numbers(numbers, again[1]);
-    }
-}
-
-fn band_of(age: u32, kept: u32) -> Option<usize> {
-    if age < 1 {
-        Some(0)
-    } else if age < 7 {
-        Some(1)
-    } else if age < 30 {
-        Some(2)
-    } else if kept > 30 && age < kept {
-        Some(3)
-    } else {
-        None
-    }
+/// The sums from column `at` on.
+fn sums(row: &Row<'_>, at: usize) -> rusqlite::Result<Sums> {
+    let count =
+        |n: usize| Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(at + n)?.map_or(0, unsigned));
+    let time = |n: usize| duration(row, at + n).map(Option::unwrap_or_default);
+    let most =
+        |n: usize| Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(at + n)?.map(unsigned));
+    Ok(Sums {
+        runs: count(0)?,
+        passed: count(1)?,
+        failed: count(2)?,
+        not_run: count(3)?,
+        interrupted: count(4)?,
+        whole: time(5)?,
+        waited: time(6)?,
+        built: time(7)?,
+        tested: time(8)?,
+        parts_unknown: count(9)?,
+        tests: count(10)?,
+        tests_unknown: count(11)?,
+        reused: count(12)?,
+        saved: time(13)?,
+        saved_unknown: count(14)?,
+        cpu: time(15)?,
+        cpu_unknown: count(16)?,
+        reserved_most: most(17)?,
+        reserved_unknown: count(18)?,
+        peak_most: most(19)?,
+        peak_unknown: count(20)?,
+        waited_memory: count(21)?,
+    })
 }
 
 /// The two lists, bounded, with what the bound left out.
@@ -190,13 +167,118 @@ pub(super) struct Lists {
 /// A day of one starter in one project, narrowed or not.
 type DayKey = (u32, String, String, bool);
 
+/// The order the buckets are taken in: newest first, the hours of a day before the day.
+type Order = (u32, Reverse<Option<u8>>, String, String, bool);
+
 pub(super) fn read(
     conn: &Connection,
     ages: &mut Ages,
-    summed: Summed<'_>,
+    (stored, queued): Summed<'_>,
     (most, kept): (usize, u32),
-) -> rusqlite::Result<(Lists, StarterCounts)> {
-    scan::read(conn, ages, summed, (most, kept))
+) -> rusqlite::Result<(Lists, StoredCounts)> {
+    let mut found: BTreeMap<Order, (Bucket, i64)> = BTreeMap::new();
+    let mut counts = StoredCounts::new();
+    if stored {
+        read_stored(conn, ages, kept.max(30), &mut found, &mut counts)?;
+    }
+    for (key, hour) in &queued.hours {
+        let Some(age) = ages.of(conn, &key.day)? else {
+            continue;
+        };
+        let bucket = Bucket {
+            age,
+            day: key.day.clone(),
+            hour: (age < HOUR_DAYS).then_some(key.hour),
+            starter: key.starter.clone(),
+            project: key.project.clone(),
+            narrowed: key.narrowed,
+            sums: hour.sums.clone(),
+        };
+        match found.entry(order(&bucket)) {
+            std::collections::btree_map::Entry::Occupied(mut at) => {
+                let (kept, oldest) = at.get_mut();
+                kept.sums.add(&bucket.sums);
+                *oldest = (*oldest).min(hour.oldest_ms);
+            }
+            std::collections::btree_map::Entry::Vacant(at) => {
+                at.insert((bucket, hour.oldest_ms));
+            }
+        }
+    }
+    let mut lists = Lists::default();
+    for (bucket, oldest) in found.into_values() {
+        lists.oldest_ms = Some(lists.oldest_ms.map_or(oldest, |o| o.min(oldest)));
+        lists.take(bucket, most);
+    }
+    lists.days.sort_by_key(day_key);
+    Ok((lists, counts))
+}
+
+fn read_stored(
+    conn: &Connection,
+    ages: &mut Ages,
+    max_days: u32,
+    found: &mut BTreeMap<Order, (Bucket, i64)>,
+    counts: &mut StoredCounts,
+) -> rusqlite::Result<()> {
+    let today = ages.today().to_owned();
+    let recent = format!("-{} days", HOUR_DAYS - 1);
+    let mut statement = conn.prepare_cached(SQL)?;
+    let mut rows = statement.query(params![today, recent])?;
+    while let Some(row) = rows.next()? {
+        let day: String = row.get(0)?;
+        let Some(age) = ages.of(conn, &day)? else {
+            continue;
+        };
+        let sums = sums(row, 5)?;
+        let (starter, narrowed): (String, bool) = (row.get(2)?, row.get(4)?);
+        if age < max_days {
+            add_counts(counts, (age, &starter, narrowed), &sums, row)?;
+        }
+        let bucket = Bucket {
+            age,
+            day,
+            hour: row.get(1)?,
+            starter,
+            project: row.get(3)?,
+            narrowed,
+            sums,
+        };
+        found.insert(order(&bucket), (bucket, row.get(27)?));
+    }
+    Ok(())
+}
+
+fn add_counts(
+    counts: &mut StoredCounts,
+    (age, starter, narrowed): (u32, &str, bool),
+    sums: &Sums,
+    row: &Row<'_>,
+) -> rusqlite::Result<()> {
+    let band = [1, 7, 30].into_iter().filter(|&d| age >= d).count();
+    let cell = |col: usize| row.get::<_, i64>(col).map(unsigned);
+    let add = [
+        sums.runs,
+        sums.failed,
+        cell(28)?,
+        cell(29)?,
+        cell(30)?,
+        cell(31)?,
+        cell(33)?,
+        cell(32)?,
+    ];
+    let totals = counts
+        .entry((band, starter.to_owned(), narrowed))
+        .or_default();
+    for (sum, n) in totals.iter_mut().zip(add) {
+        *sum += n;
+    }
+    Ok(())
+}
+
+fn order(b: &Bucket) -> Order {
+    let (starter, project) = (b.starter.clone(), b.project.clone());
+    (b.age, Reverse(b.hour), starter, project, b.narrowed)
 }
 
 fn day_key(b: &Bucket) -> DayKey {
@@ -204,12 +286,11 @@ fn day_key(b: &Bucket) -> DayKey {
 }
 
 impl Lists {
-    pub(super) fn note_oldest(&mut self, oldest_ms: i64) {
-        self.oldest_ms = Some(self.oldest_ms.map_or(oldest_ms, |o| o.min(oldest_ms)));
-    }
-
-    /// Keeps an hour bucket that comes newest first while there is room, and adds it into its day.
-    pub(super) fn take_hour(&mut self, bucket: Bucket, most: usize) {
+    /// Keeps a bucket that comes newest first while there is room, and adds an hour into its day.
+    fn take(&mut self, bucket: Bucket, most: usize) {
+        if bucket.hour.is_none() {
+            return self.keep_day(bucket, most);
+        }
         let key = day_key(&bucket);
         if let Some(&at) = self.day_at.get(&key) {
             self.days[at].sums.add(&bucket.sums);
@@ -228,20 +309,10 @@ impl Lists {
         }
     }
 
-    pub(super) fn keep_day(&mut self, bucket: Bucket, most: usize) {
+    fn keep_day(&mut self, bucket: Bucket, most: usize) {
         match self.days.len() < most {
             true => self.days.push(bucket),
             false => self.left_out += 1,
         }
-    }
-
-    pub(super) fn finish(&mut self) {
-        self.days.sort_by(|a, b| {
-            a.age
-                .cmp(&b.age)
-                .then_with(|| a.starter.cmp(&b.starter))
-                .then_with(|| a.project.cmp(&b.project))
-                .then_with(|| a.narrowed.cmp(&b.narrowed))
-        });
     }
 }

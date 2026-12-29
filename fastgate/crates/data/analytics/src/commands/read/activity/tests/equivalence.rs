@@ -1,6 +1,6 @@
-//! Checks the single-pass activity reader against both a full in-memory fold of every kept
-//! command and the old grouped/four-scan SQL queries, across projects, worktrees, failures,
-//! narrowed runs, tight bucket bounds, and queued rows.
+//! Checks the activity reader against both a full in-memory fold of every kept command and
+//! per-range SQL queries, across projects, worktrees, failures, narrowed runs, tight bucket
+//! bounds, and queued rows.
 
 use super::{
     DAY, HOUR, MINUTE, NOW, agent, command, keep, measured, midnight, reader, reused, store,
