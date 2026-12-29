@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- After a killed run, `fastgate resources gc` and a run with services no longer stop with FG8011 "systemd reports another owner" for a slice of fastgate's own that ends at that moment. A slice that belongs to somebody else is still refused.
+
 ## 0.10.5
 
 - `fastgate improve` and the live view group repeated misses by project, input category and first variable. FG6925 names the three costliest checks. Groups below 30 seconds of check time appear only in JSON. Each `misses` row keeps its check and adds `group_checks`, `group_misses` and `group_check_ms`.
