@@ -5,7 +5,7 @@ use super::live;
 use crate::frame::spec::Failure;
 use fastgate_analytics::insights::{self, track};
 use fastgate_analyze::{Advice, Aside, Finding, NoTime, Rule, Suggested, Sure};
-use fastgate_diag::{Diagnostic, codes::home::HOME_IO};
+use fastgate_diag::{Diagnostic, codes::home::HOME_IO, codes::run::UNOPENED_INPUTS};
 use fastgate_status::Tracked;
 use fastgate_store::ProjectId;
 use serde::Serialize;
@@ -115,8 +115,7 @@ impl List {
                 target: advice.target,
                 kind: advice.kind,
                 cause: advice.cause,
-                code: (advice.cause == Some(Rule::UnopenedRecipe))
-                    .then_some(insights::UNOPENED_INPUTS_CODE),
+                code: (advice.cause == Some(Rule::UnopenedRecipe)).then_some(UNOPENED_INPUTS.id),
                 time_ms: advice.wins.and_then(Result::ok),
                 no_time: advice.wins.and_then(Result::err),
                 sure: advice.sure,

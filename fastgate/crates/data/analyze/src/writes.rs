@@ -2,9 +2,9 @@
 //! A lighter execution is an observed comparison, not a promise about any one file.
 
 use fastgate_analytics::commands::Command;
-use fastgate_analytics::insights::WRITE_CODE;
 use fastgate_analytics::outcome::{FAILED, PASSED};
 use fastgate_base::format::bytes;
+use fastgate_diag::codes::run::RECURRING_WRITES;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -82,7 +82,7 @@ impl<'a> Samples<'a> {
             target,
         ];
         let mut advice = WriteAdvice {
-            code: WRITE_CODE,
+            code: RECURRING_WRITES.id,
             project: project.into(),
             target: target.into(),
             outcome: outcome.into(),
