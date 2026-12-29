@@ -24,9 +24,9 @@
 <circle cx="185.9" cy="124" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="128" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">46.1 → 0.31</text>
 <text x="28" y="149" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">15+ private crates</text>
-<path d="M281.9 145H183.4" stroke="#6b6b6b" stroke-width="2"/>
+<path d="M281.9 145H183.3" stroke="#6b6b6b" stroke-width="2"/>
 <circle cx="281.9" cy="145" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
-<circle cx="183.4" cy="145" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="183.3" cy="145" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="149" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">54.5 → 0.27</text>
 <text x="28" y="170" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
 <path d="M231.5 166H199.4" stroke="#6b6b6b" stroke-width="2"/>
@@ -34,9 +34,9 @@
 <circle cx="199.4" cy="166" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="170" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.6 → 0.64</text>
 <text x="28" y="191" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
-<path d="M287.7 187H171.2" stroke="#6b6b6b" stroke-width="2"/>
+<path d="M287.7 187H171.1" stroke="#6b6b6b" stroke-width="2"/>
 <circle cx="287.7" cy="187" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
-<circle cx="171.2" cy="187" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="171.1" cy="187" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="191" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">74.1 → 0.14</text>
 <text x="28" y="212" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">elysia</text>
 <path d="M230.9 208H162.9" stroke="#6b6b6b" stroke-width="2"/>
@@ -44,8 +44,8 @@
 <circle cx="162.9" cy="208" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="212" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.5 → 0.09</text>
 <text x="28" y="233" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
-<path d="M229.9 229H179.5" stroke="#6b6b6b" stroke-width="2"/>
-<circle cx="229.9" cy="229" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<path d="M229.8 229H179.5" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="229.8" cy="229" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
 <circle cx="179.5" cy="229" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="233" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.3 → 0.22</text>
 <text x="28" y="254" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
@@ -81,9 +81,9 @@
 <circle cx="641.5" cy="124" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="128" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">46.2 → 1.7</text>
 <text x="452" y="149" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">15+ private crates</text>
-<path d="M706.6 145H644.6" stroke="#6b6b6b" stroke-width="2"/>
-<circle cx="706.6" cy="145" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
-<circle cx="644.6" cy="145" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<path d="M706.5 145H644.5" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="706.5" cy="145" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="644.5" cy="145" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="149" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">56.3 → 2</text>
 <text x="452" y="170" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
 <path d="M669.1 166H672.1" stroke="#6b6b6b" stroke-width="2"/>
@@ -101,8 +101,8 @@
 <circle cx="637.9" cy="208" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="212" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.5 → 1.4</text>
 <text x="452" y="233" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
-<path d="M653.9 229H656.5" stroke="#6b6b6b" stroke-width="2"/>
-<circle cx="653.9" cy="229" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<path d="M653.8 229H656.5" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="653.8" cy="229" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
 <circle cx="656.5" cy="229" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="233" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.3 → 3.8</text>
 <text x="452" y="254" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
@@ -148,9 +148,9 @@
 <circle cx="292.9" cy="435" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="439" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">103 → 98.1</text>
 <text x="28" y="460" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
-<path d="M287.7 456H264.1" stroke="#6b6b6b" stroke-width="2"/>
+<path d="M287.7 456H264.0" stroke="#6b6b6b" stroke-width="2"/>
 <circle cx="287.7" cy="456" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
-<circle cx="264.1" cy="456" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="264.0" cy="456" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="460" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">74.1 → 20.8</text>
 <text x="28" y="481" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">elysia</text>
 <path d="M230.9 477H212.5" stroke="#6b6b6b" stroke-width="2"/>
@@ -158,9 +158,9 @@
 <circle cx="212.5" cy="477" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="481" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.5 → 1.3</text>
 <text x="28" y="502" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
-<path d="M229.9 498H233.0" stroke="#6b6b6b" stroke-width="2"/>
-<circle cx="229.9" cy="498" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
-<circle cx="233.0" cy="498" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<path d="M229.8 498H232.9" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="229.8" cy="498" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="232.9" cy="498" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="428" y="502" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.3 → 3.9</text>
 <text x="28" y="523" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
 <path d="M254.9 519H255.3" stroke="#6b6b6b" stroke-width="2"/>
@@ -200,9 +200,9 @@
 <circle cx="684.4" cy="414" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="418" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">211 → 17.1</text>
 <text x="452" y="439" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
-<path d="M716.8 435H706.5" stroke="#6b6b6b" stroke-width="2"/>
+<path d="M716.8 435H706.4" stroke="#6b6b6b" stroke-width="2"/>
 <circle cx="716.8" cy="435" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
-<circle cx="706.5" cy="435" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="706.4" cy="435" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="439" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">97.9 → 56</text>
 <text x="452" y="460" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
 <path d="M715.3 456H690.3" stroke="#6b6b6b" stroke-width="2"/>
@@ -215,8 +215,8 @@
 <circle cx="637.9" cy="477" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="481" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.4 → 1.4</text>
 <text x="452" y="502" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
-<path d="M657.0 498H659.2" stroke="#6b6b6b" stroke-width="2"/>
-<circle cx="657.0" cy="498" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<path d="M656.9 498H659.2" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="656.9" cy="498" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
 <circle cx="659.2" cy="498" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="502" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.9 → 4.4</text>
 <text x="452" y="523" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
@@ -320,8 +320,8 @@
 <circle cx="637.9" cy="746" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="750" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.6 → 1.4</text>
 <text x="452" y="771" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
-<path d="M657.0 767H659.2" stroke="#6b6b6b" stroke-width="2"/>
-<circle cx="657.0" cy="767" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<path d="M656.9 767H659.2" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="656.9" cy="767" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
 <circle cx="659.2" cy="767" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
 <text x="852" y="771" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.9 → 4.4</text>
 <text x="452" y="792" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Draw the README's four charts, each in a dark and a light version.
+"""Draw the README's five charts, each in a dark and a light version.
 
-    python3 scripts/dev/speed-chart.py        writes assets/{ruff,seconds,pull-requests,commits}-*.svg
+    python3 scripts/dev/speed-chart.py        writes assets/{ruff,seconds,pull-requests,commits,disk-writes}-*.svg
 
 - ruff: its test times as bars, and which bad tests each tool catches.
 - seconds: every project in every situation, on one logarithmic scale.
 - pull-requests: a ruff pull request from an empty build folder, as CI checks one, for each tool.
 - commits: twenty ruff commits one after another on a warm machine, for each tool and each commit.
+- disk-writes: what forty Rust edits in four worktrees write to the SSD, with the RAM cache off and at 8 GiB.
 
-The numbers are averages of scripts/bench/ on EC2 m7a.2xlarge servers. Change them here and in the
-README's table together.
+The seconds are averages of scripts/bench/ on EC2 m7a.2xlarge servers. The disk writes are single runs
+on EC2 i4i.8xlarge servers. Change them here and in the README's tables together.
 """
 from math import log10
 from pathlib import Path
@@ -19,29 +20,31 @@ SITUATIONS = ["Nothing changed", "Small edit", "Shared code edited", "New worktr
 # a string says why a measured cell is left out.
 FAILED = "own tests failed"
 SECONDS = {
-    "ruff": [(46.1, 0.63), (46.2, 2.2), (96.2, 87.3), (298, 8.6), None, (292, 281)],
-    "15+ private crates": [(54.5, 0.4), (56.3, 2.1), (64.6, 29), (211, 17.5), (779, 34.4), (211, 141)],
-    "prometheus": [(3.6, 1.1), (7.5, 9.2), (103, 99.3), (97.9, 55.6), (274, 172), (175, 168)],
-    "pydantic": [(74.1, 0.18), (74.3, 21.7), (74.1, 21.9), (90, 24.9), (95.3, 66.4), (89.5, 36.4)],
-    "elysia": [(3.5, 0.11), (3.5, 1.4), (3.5, 1.3), (3.4, 1.4), FAILED, (3.6, 1.4)],
-    "vite": [(3.3, 0.27), (3.3, 3.9), (3.3, 4.8), (3.9, 4.5), None, (3.9, 4.3)],
-    "metro": [(12.7, 0.11), (12.8, 12.8), (12.7, 15.4), (19.8, 20), (58.3, 64.9), (19.7, 19.7)],
-    "mbedtls": [(13.6, 3.7), (13.6, 7.7), (26.2, 21.2), (27, 20.1), (71.9, 60.5), (27.2, 28.5)],
-    "abseil": [(21.7, 0.11), (24.5, 24.7), (223, 206), (236, 44.8), (950, 136), (232, 211)],
+    "ruff": [(46.1, 0.31), (46.2, 1.7), (96.2, 75.1), (298, 8), None, (292, 275)],
+    "15+ private crates": [(54.5, 0.27), (56.3, 2), (64.6, 26.1), (211, 17.1), (779, 33.5), (211, 138)],
+    "prometheus": [(3.6, 0.64), (7.5, 8.8), (103, 98.1), (97.9, 56), (274, 171), (175, 174)],
+    "pydantic": [(74.1, 0.14), (74.3, 21), (74.1, 20.8), (90, 23.5), (95.3, 67.2), (84, 24.4)],
+    "elysia": [(3.5, 0.09), (3.5, 1.4), (3.5, 1.3), (3.4, 1.4), FAILED, (3.6, 1.4)],
+    "vite": [(3.3, 0.22), (3.3, 3.8), (3.3, 3.9), (3.9, 4.4), None, (3.9, 4.4)],
+    "metro": [(12.7, 0.09), (12.8, 12.8), (12.7, 13), (19.8, 20.1), (58.3, 65.5), (19.7, 19.9)],
+    "mbedtls": [(13.6, 0.12), (13.6, 0.98), (26.2, 21.2), (27, 19.9), (71.9, 61.5), (27.2, 28.5)],
+    "abseil": [(21.7, 0.1), (24.5, 6.5), (223, 209), (236, 35.8), (950, 100), (232, 214)],
 }
 # ruff pull requests, each in an empty build folder as CI checks one: the average seconds of five.
-PULL_REQUESTS = [("cargo test", 292.6), ("cargo test, no debug info", 268.2), ("cargo nextest", 318.6), ("fastgate", 219.2)]
+PULL_REQUESTS = [("cargo test", 292.6), ("cargo test, no debug info", 268.2), ("cargo nextest", 318.6), ("fastgate", 214.5)]
 # Twenty ruff commits one after another on a warm machine: what each changed, then the seconds of
 # cargo test, cargo test without debug info, cargo nextest and fastgate.
 COMMITS = [
-    ("dependency", 54.46, 52.55, 76.99, 49.1), ("dependency", 49.97, 48.35, 76.1, 49.09), ("ty", 196.51, 170.48, 211.15, 161.73),
-    ("ty", 135.44, 115.58, 158.16, 99.4), ("ty", 155.46, 133.01, 179.5, 125.74), ("ty", 103.15, 89.19, 126.48, 77.8),
-    ("linter", 66.61, 60.11, 88.35, 62.61), ("ty", 49.82, 48.49, 75.99, 52.89), ("ty", 155.58, 126.9, 171.67, 118.34),
-    ("ty", 200.86, 182.04, 227.05, 167.34), ("linter", 189, 152.01, 215, 135.67), ("ty", 111.83, 97.94, 151.6, 94.8),
-    ("ty", 160.9, 120.43, 161.95, 113.34), ("ty", 51.16, 48.61, 91.73, 70.75), ("docs", 49.53, 50.19, 76.02, 49.31),
-    ("ty", 133.39, 110.44, 161.24, 108.87), ("ty", 159.81, 137.22, 183.07, 129.5), ("ty", 156.47, 126.27, 175.48, 118.94),
-    ("linter", 71.84, 63.33, 93.77, 69.58), ("ty", 163.58, 133.93, 197.87, 123.27),
+    ("dependency", 54.46, 52.55, 76.99, 43.15), ("dependency", 49.97, 48.35, 76.1, 42.8), ("ty", 196.51, 170.48, 211.15, 157.25),
+    ("ty", 135.44, 115.58, 158.16, 93.35), ("ty", 155.46, 133.01, 179.5, 118.45), ("ty", 103.15, 89.19, 126.48, 69.2),
+    ("linter", 66.61, 60.11, 88.35, 53.3), ("ty", 49.82, 48.49, 75.99, 43.25), ("ty", 155.58, 126.9, 171.67, 110.85),
+    ("ty", 200.86, 182.04, 227.05, 160.85), ("linter", 189, 152.01, 215, 123.75), ("ty", 111.83, 97.94, 151.6, 82.45),
+    ("ty", 160.9, 120.43, 161.95, 105.3), ("ty", 51.16, 48.61, 91.73, 56.75), ("docs", 49.53, 50.19, 76.02, 42.95),
+    ("ty", 133.39, 110.44, 161.24, 99.4), ("ty", 159.81, 137.22, 183.07, 116.35), ("ty", 156.47, 126.27, 175.48, 112.2),
+    ("linter", 71.84, 63.33, 93.77, 58.75), ("ty", 163.58, 133.93, 197.87, 114.3),
 ]
+# Gigabytes that forty edits in four worktrees wrote to the SSD: the RAM cache off, then at 8 GiB.
+DISK_WRITES = [("fastgate itself", 92.8, 22.4), ("ruff", 61.0, 25.2), ("3 private crates", 13.9, 0.25)]
 # The rows of ruff's own chart: the words, and which situation.
 SPEED = [(words, *SECONDS["ruff"][SITUATIONS.index(name)]) for words, name in (
     ("Nothing changed", "Nothing changed"), ("One small edit", "Small edit"),
@@ -250,6 +253,33 @@ def draw_commits(c):
     return picture(c, bottom + 30, describe_commits(), out)
 
 
+def gigabytes(value):
+    return f"{value:.1f} GB" if value >= 1 else f"{value:g} GB"
+
+
+def describe_disk_writes():
+    return ("Gigabytes written to the SSD during forty Rust edits in four worktrees, with fastgate's RAM cache off and at 8 GiB: "
+            + "; ".join(f"{name} {gigabytes(off)} and {gigabytes(on)}" for name, off, on in DISK_WRITES) + ".")
+
+
+def draw_disk_writes(c):
+    out = [text(28, 38, 19, c["ink"], "Written to the SSD during 40 Rust edits", weight=600),
+           text(28, 61, 14, c["soft"], "Gigabytes, shorter is better. Four worktrees, 16 cores."),
+           box(560, 27, 12, 12, c["other"]), text(578, 38, 14, c["soft"], "RAM cache off"),
+           box(700, 27, 12, 12, c["ours"]), text(718, 38, 14, c["soft"], "8 GiB RAM cache")]
+    scale = 440 / max(off for _, off, _ in DISK_WRITES)
+    y = 94
+    for name, off, on in DISK_WRITES:
+        out.append(text(194, y + 25, 15, c["ink"], name, "end"))
+        for value, fill, ink, at in ((off, c["other"], c["soft"], y), (on, c["ours"], c["ink"], y + BAR + 2)):
+            width = max(value * scale, 3)
+            out += [box(LEFT, at, width, BAR, fill), text(LEFT + width + 9, at + 14, 13, ink, gigabytes(value))]
+        out.append(text(RIGHT, y + 25, 17, c["ink"], f"{(off - on) / off * 100:.0f}% less", "end", 600))
+        y += 62
+    out.append(f'<path d="M210 86V{y - 14}" stroke="{c["line"]}"/>')
+    return picture(c, y + 6, describe_disk_writes(), out)
+
+
 if __name__ == "__main__":
     assets = Path(__file__).resolve().parents[2] / "assets"
     for theme, colours in THEMES.items():
@@ -257,4 +287,5 @@ if __name__ == "__main__":
         (assets / f"seconds-{theme}.svg").write_text(draw_seconds(colours), encoding="utf-8")
         (assets / f"pull-requests-{theme}.svg").write_text(draw_pull_requests(colours), encoding="utf-8")
         (assets / f"commits-{theme}.svg").write_text(draw_commits(colours), encoding="utf-8")
-    print(describe(), describe_seconds(), describe_pull_requests(), describe_commits(), sep="\n")
+        (assets / f"disk-writes-{theme}.svg").write_text(draw_disk_writes(colours), encoding="utf-8")
+    print(describe(), describe_seconds(), describe_pull_requests(), describe_commits(), describe_disk_writes(), sep="\n")
