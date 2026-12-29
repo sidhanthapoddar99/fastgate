@@ -113,7 +113,7 @@ fn a_run_whose_checkout_builds_elsewhere_puts_every_check_on_disk() {
     assert_eq!(finish(command(&sample, None, &BOTH)).1, 0);
     let (first, _) = finish(command(&sample, None, &BOTH));
     assert_eq!(placements(&first), [("ram", ""); 2], "{first:#}");
-    let folders = sample.runtime().join("fastgate/queue/v5/ram-builds-v2");
+    let folders = sample.runtime().join("fastgate/queue/v5/ram-builds-v3");
     let mut folders = fs::read_dir(folders).expect("RAM folders");
     let folder = folders.next().expect("the checkout's").expect("folder");
     // A live run of the checkout holds this lock.
@@ -160,4 +160,32 @@ esac
     home(&sample, RESERVE);
     let (doc, exit) = finish(command(&sample, Some(&path), &["run", "rust.beta"]));
     assert_eq!(exit, 1, "on disk the failure is the project's: {doc:#}");
+}
+
+#[test]
+fn overlapping_checkout_writes_disk_sessions_without_consuming_the_pinned_copy() {
+    let Some(sample) = project() else { return };
+    let args = ["run", "rust.beta"];
+    assert_eq!(finish(command(&sample, None, &args)).1, 0);
+    let root = sample.dir.path();
+    write(root, "beta/src/lib.rs", "#[test] fn one() {}");
+    let (doc, exit) = finish(command(&sample, None, &args));
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(placements(&doc)[0].0, "ram");
+    let folders = sample.runtime().join("fastgate/queue/v5/ram-builds-v3");
+    let owner = folders.read_dir().unwrap().next().unwrap().unwrap().path();
+    let pin = fs::File::open(owner.join("pin")).unwrap();
+    pin.try_lock().unwrap();
+    let before = fastgate_base::fs::size::allocated(&owner.join("target")).unwrap();
+    write(root, "beta/src/lib.rs", "#[test] fn two() { panic!() }");
+    let (doc, exit) = finish(command(&sample, None, &args));
+    assert_eq!(exit, 1, "{doc:#}");
+    assert_eq!(placements(&doc)[0].0, "disk");
+    assert_eq!(
+        before,
+        fastgate_base::fs::size::allocated(&owner.join("target")).unwrap()
+    );
+    drop(pin);
+    write(root, "beta/src/lib.rs", "#[test] fn three() {}");
+    assert_eq!(finish(command(&sample, None, &args)).1, 0);
 }

@@ -44,6 +44,12 @@ pub(crate) fn idle_for_admission(_: &Store, _: u64, _: Option<&std::path::Path>)
 pub enum Cache {}
 
 impl Cache {
+    pub fn saved_bytes(&self) -> u64 {
+        match *self {}
+    }
+    pub fn placement_report(&self) -> (Vec<String>, u64, u64) {
+        match *self {}
+    }
     pub fn directory(&self) -> &std::path::Path {
         match *self {}
     }
@@ -63,4 +69,16 @@ impl crate::Lease {
         let _ = (budget, grant);
         Err(NOT_OFFERED.unwrap_or_default().to_owned())
     }
+}
+
+impl crate::Lease {
+    pub fn finished_notes(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
+pub fn disarm() {}
+
+pub fn shutdown_unit() -> Option<&'static str> {
+    None
 }

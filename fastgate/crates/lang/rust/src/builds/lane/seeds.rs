@@ -16,6 +16,8 @@ pub(in crate::builds) struct Seeds {
     pub id: String,
     pub workspace: PathBuf,
     pub units: BTreeSet<PathBuf>,
+    #[serde(default)]
+    pub outputs: fastgate_queue::builds::packages::policy::Outputs,
 }
 
 impl Seeds {
@@ -45,6 +47,8 @@ impl Seeds {
             id: lane.id.clone(),
             workspace: workspace.to_owned(),
             units,
+            outputs: fastgate_queue::builds::packages::policy::outputs()
+                .map_err(|e| e.to_string())?,
         })
     }
 }

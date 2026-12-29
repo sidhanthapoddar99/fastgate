@@ -49,13 +49,18 @@ impl Plan<'_> {
             mask_scratch_warnings(&mut scratch_warnings, loaded, work.filter);
         }
         diags.extend(scratch_warnings);
-        Ok(self.answer(
+        let outcome = self.answer(
             &ready.id,
             &run_dir,
             ready.machine.as_ref().map(machine::Reserved::lease),
             results,
             diags,
-        ))
+        );
+        let cache = ready
+            .machine
+            .as_ref()
+            .and_then(machine::Reserved::claimed_builds);
+        Ok(machine::builds::account(outcome, cache))
     }
 
     fn warnings(&self, tracked: Option<&[String]>) -> Result<Vec<Diagnostic>, Failure> {

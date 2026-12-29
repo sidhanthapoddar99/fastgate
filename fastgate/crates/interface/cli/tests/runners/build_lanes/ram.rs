@@ -21,7 +21,10 @@ fn budget(lab: &Lab, gib: u32) {
 /// Runs the tests as most people's shells do, whose new folders others may read. Cargo keeps no
 /// incremental files where `CI` is set.
 fn build(lab: &Lab, tree: &Path) -> Report {
-    let run = lab.command(tree, &RUN);
+    build_with(lab.command(tree, &RUN), tree)
+}
+
+fn build_with(run: Command, tree: &Path) -> Report {
     let mut shell = Command::new("sh");
     shell.args(["-c", "umask 022; exec \"$0\" \"$@\""]);
     shell.arg(run.get_program()).args(run.get_args());
@@ -61,7 +64,7 @@ fn ram(lab: &Lab, tree: &Path) -> PathBuf {
     let key = fastgate_store::ProjectId::from_git_common_dir(tree);
     lab.sample
         .runtime()
-        .join("fastgate/queue/v5/ram-builds-v2")
+        .join("fastgate/queue/v5/ram-builds-v3")
         .join(key.folder_name())
         .join("target")
 }
@@ -193,4 +196,131 @@ fn a_lane_cleaned_under_its_ram_links_gives_a_normal_compile() {
         fs::remove_dir_all(unit).unwrap();
     }
     goes_on(&lab, &a);
+}
+
+#[test]
+fn pressure_saves_the_current_session_before_a_worktree_returns() {
+    let Some(lab) = lab() else { return };
+    let a = lab.checkout("a", 2);
+    let b = lab.checkout("b", 3);
+    budget(&lab, 2);
+    build(&lab, &a).built_in(1, 0);
+    build(&lab, &b).built_in(1, 0);
+    Lab::give(&a, 6, 6);
+    // This tiny package needs a lower threshold to exercise a real save.
+    let mut cmd = lab.command(&a, &RUN);
+    cmd.env("FG_TEST_RAM_SECONDS", "0");
+    build_with(cmd, &a).went(0, "ram", "build lane 1");
+    let root = ram(&lab, &a);
+    let newest = sessions(&root)
+        .into_iter()
+        .filter(|s| !s.is_symlink())
+        .collect::<Vec<_>>();
+    assert!(!newest.is_empty());
+    let bytes = fastgate_base::fs::size::allocated(&root).unwrap();
+    let kib = bytes.div_ceil(1024) + 96;
+    lab.settings(&format!(
+        "reserve: {{ disk-floor: 0KiB }}\nram: {{ budget: {kib}KiB }}\n"
+    ));
+    Lab::give(&b, 5, 5);
+    let report = build(&lab, &b);
+    assert_eq!(report.exit, 0, "{report:?}");
+    assert!(
+        report.doc["ram_builds"]["save_bytes"].as_u64() > Some(0),
+        "{report:?}"
+    );
+    for path in &newest {
+        let unit = path.parent().unwrap().file_name().unwrap();
+        let saved = disk(&lab).join(unit).join(path.file_name().unwrap());
+        assert!(saved.is_dir(), "lost {}: {report:?}", saved.display());
+        assert!(!path.exists(), "session never left RAM");
+    }
+    budget(&lab, 2);
+    Lab::give(&a, 7, 6);
+    build(&lab, &a).went(1, "ram", "build lane 1");
+}
+
+fn measure_notes(lab: &Lab, tree: &Path) {
+    build(lab, tree).built_in(1, 0);
+    Lab::give(tree, 3, 3);
+    let first = build(lab, tree);
+    first.went(0, "ram", "build lane 1");
+    assert_eq!(first.doc["ram_builds"]["output_admitted_bytes"], 0);
+}
+
+#[test]
+fn a_unit_link_survives_handoff_and_a_red_test_stays_red() {
+    let Some(lab) = lab() else { return };
+    budget(&lab, 2);
+    let a = lab.checkout("a", 2);
+    let b = lab.checkout("b", 3);
+    measure_notes(&lab, &a);
+    Lab::give(&a, 4, 5);
+    let report = build(&lab, &a);
+    report.went(1, "ram", "build lane 1");
+    let package = disk(&lab).parent().unwrap().join("build/app");
+    let links: Vec<_> = fs::read_dir(&package)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_symlink())
+        .collect();
+    assert!(!package.is_symlink() && !links.is_empty(), "{report:?}");
+    assert!(links.iter().all(|link| link.join("fingerprint").is_dir()));
+    build(&lab, &b).built_in(1, 0);
+    assert!(links.iter().all(|link| link.is_symlink() && link.is_dir()));
+    build(&lab, &a).went(1, "ram", "build lane 1");
+    Lab::give(&a, 5, 5);
+    build(&lab, &a).went(0, "ram", "build lane 1");
+}
+
+#[test]
+fn a_restart_without_the_ram_disk_rebuilds_the_missing_units() {
+    let Some(lab) = lab() else { return };
+    budget(&lab, 2);
+    let tree = lab.checkout("a", 2);
+    measure_notes(&lab, &tree);
+    Lab::give(&tree, 4, 4);
+    build(&lab, &tree).went(0, "ram", "build lane 1");
+    let package = disk(&lab).parent().unwrap().join("build/app");
+    let linked = || {
+        fs::read_dir(&package)
+            .unwrap()
+            .flatten()
+            .any(|e| e.path().is_symlink())
+    };
+    assert!(linked());
+    let root = ram(&lab, &tree);
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    budget(&lab, 0);
+    Lab::give(&tree, 7, 4);
+    build(&lab, &tree).built_in(1, 1);
+    assert!(!linked());
+}
+
+#[test]
+fn private_trial_keeps_outputs_on_disk_and_times_each_rustc() {
+    let Some(lab) = lab() else { return };
+    budget(&lab, 2);
+    let tree = lab.checkout("a", 2);
+    measure_notes(&lab, &tree);
+    Lab::give(&tree, 4, 4);
+    let mut cmd = lab.command(&tree, &RUN);
+    cmd.env("FG_TEST_RAM_SECONDS", "20")
+        .env("FG_TEST_RAM_OUTPUTS", "never");
+    let report = build_with(cmd, &tree);
+    report.went(0, "ram", "build lane 1");
+    assert_eq!(report.doc["ram_builds"]["output_admitted_bytes"], 0);
+    assert_eq!(report.doc["ram_builds"]["output_spilled_bytes"], 0);
+    let path = ram(&lab, &tree).parent().unwrap().join("owner-v3.json");
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let pool = &record["packages"];
+    assert_eq!(pool["trial"]["minimum_us"], 20_000_000);
+    let units = pool["slots"].as_object().unwrap();
+    assert!(!units.is_empty());
+    assert!(
+        units
+            .values()
+            .all(|s| s["output"] == false && s["work_us"].as_u64() > Some(0))
+    );
 }

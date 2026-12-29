@@ -14,6 +14,7 @@ const FIRST_GRANT: u64 = 4 * GIB;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Report {
+    pub shutdown_unit: Option<&'static str>,
     pub mode: &'static str,
     pub configured_bytes: Option<u64>,
     pub effective_bytes: Option<u64>,
@@ -33,6 +34,7 @@ pub(super) struct Report {
 impl Report {
     fn empty(config: &RamSection, checkouts: u32) -> Self {
         Self {
+            shutdown_unit: None,
             mode: if config.budget.is_some() {
                 "configured"
             } else {
@@ -80,6 +82,7 @@ impl Report {
         let limits = crate::commands::queue::limits(&global.reserve).map_err(|d| d.cause)?;
         let budget = crate::commands::queue::ram_budget(&global.ram, seen.memory_total)?;
         self.record_budget(budget);
+        self.shutdown_unit = builds::shutdown_unit();
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
         self.occupied_bytes = Some(inventory.occupied_bytes);
@@ -142,6 +145,9 @@ impl Report {
                 "  {} machine-wide budget from {source}",
                 bytes(amount)
             );
+        }
+        if let Some(unit) = self.shutdown_unit {
+            let _ = writeln!(text, "  shutdown save through {unit}");
         }
         if let Some(used) = self.occupied_bytes {
             let _ = writeln!(text, "  {} occupied", bytes(used));

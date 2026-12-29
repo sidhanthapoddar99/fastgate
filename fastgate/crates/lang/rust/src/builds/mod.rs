@@ -32,6 +32,9 @@ pub fn cargo_command(placement: &Placement, mut args: Vec<String>) -> Vec<String
     let mut chosen = match placement {
         Placement::Lane(lane) => lane::cargo_args(lane),
         Placement::Ram(_) => Vec::new(),
+        Placement::Read(dir, _) => {
+            lane::config("rustc-wrapper", &dir.join(incremental::READER)).to_vec()
+        }
         Placement::Disk(_) | Placement::Mixed => return args,
     };
     if let Some(path) = placement.ram() {
@@ -156,6 +159,9 @@ pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Pla
     }
     let ram = |choice, cache: &Path, lane| incremental::prepare(choice, run, cache, lane, entry);
     let placed = match cache {
+        Placement::Read(cache, why) => free_choice(root, run)
+            .and_then(|choice| ram(choice, cache, None))
+            .map(|dir| Placement::Read(dir, why.clone())),
         Placement::Ram(cache) => free_choice(root, run)
             .and_then(|choice| ram(choice, cache, None))
             .map(Placement::Ram),
@@ -218,6 +224,12 @@ fn namespace_key(workspace: &Path, output: &Path) -> String {
     digest.update(workspace.as_os_str().as_encoded_bytes());
     digest.update([0]);
     digest.update(output.as_os_str().as_encoded_bytes());
+    // A lane removed and made again at the same path has a different seed.
+    if let Ok(meta) = output.symlink_metadata() {
+        use std::os::unix::fs::MetadataExt;
+        digest.update(meta.dev().to_le_bytes());
+        digest.update(meta.ino().to_le_bytes());
+    }
     fastgate_base::hex::encode(digest.finalize())
 }
 

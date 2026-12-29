@@ -504,6 +504,17 @@ pub(super) fn guarded_build(
         }),
     };
     let compiler_version = compiler.version.clone();
+    #[cfg(target_os = "linux")]
+    if let Some(version) = compiler_version.as_deref()
+        && let Some(dir) = ctx.placement.and_then(|placement| match placement {
+            Placement::Read(dir, _) => Some(dir.as_path()),
+            _ => placement.ram(),
+        })
+        && let Err(why) = crate::builds::incremental::unit::record(dir, version)
+    {
+        ctx.launcher
+            .note(&format!("fastgate: compiler notes on SSD: {why}"));
+    }
     session.compiler = compiler;
     session.track_lane(ctx.placement);
     let session = Arc::new(Mutex::new(session));

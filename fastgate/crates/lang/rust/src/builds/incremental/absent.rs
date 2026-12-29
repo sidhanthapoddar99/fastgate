@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 const REFUSED: &str = "incremental files in RAM require Linux";
 pub(super) const WRAPPER: &str = "fastgate-incremental-rustc";
+pub(super) const READER: &str = "fastgate-reader-rustc";
 
 pub enum Seeds {}
 
@@ -32,5 +33,9 @@ pub(super) fn prepare(
 }
 
 pub fn stand_in_for_rustc() -> Option<std::process::ExitCode> {
+    None
+}
+
+pub fn save_on_exit() -> Option<std::process::ExitCode> {
     None
 }

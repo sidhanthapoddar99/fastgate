@@ -179,7 +179,7 @@ pub(super) fn node_stat(parent: &OwnedFd, name: &OsStr) -> rustix::io::Result<St
     fs::fstat(&node)
 }
 
-fn allocated(directory: &OwnedFd, seen: &mut BTreeSet<u64>) -> io::Result<u64> {
+pub(super) fn allocated(directory: &OwnedFd, seen: &mut BTreeSet<u64>) -> io::Result<u64> {
     let mut bytes = blocks(&fs::fstat(directory)?, seen);
     for entry in Dir::read_from(directory)? {
         super::check_deadline()?;

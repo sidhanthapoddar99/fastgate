@@ -29,6 +29,7 @@ toml.workspace = true
 # cannot allow. Build lanes exist only on Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 fastgate-base = { workspace = true, features = ["test-git", "test-wait"] }

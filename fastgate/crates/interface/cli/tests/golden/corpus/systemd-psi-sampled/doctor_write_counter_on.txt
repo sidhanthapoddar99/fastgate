@@ -43,6 +43,7 @@ exit: Some(0)
     "applied": false
   },
   "ram_builds": {
+    "shutdown_unit": null,
     "mode": "disk",
     "configured_bytes": null,
     "effective_bytes": 0,

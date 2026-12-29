@@ -184,6 +184,7 @@ pub(crate) struct LeafWork {
 pub(crate) enum BuildFolder {
     /// The pinned folder for optional incremental copies inside the run's spare memory.
     Ram(std::path::PathBuf),
+    Read(std::path::PathBuf, String),
     /// In the build lane the run holds.
     Lane(fastgate_run::placement::Lane),
     /// Where Cargo puts them on disk, and why.

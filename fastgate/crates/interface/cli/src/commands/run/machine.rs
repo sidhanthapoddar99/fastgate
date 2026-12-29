@@ -248,6 +248,7 @@ impl Reserved {
 /// The worker's build folder as a language [`Placement`].
 pub(super) fn placement(folder: &BuildFolder) -> Placement {
     match folder.clone() {
+        BuildFolder::Read(path, reason) => Placement::Read(path, reason),
         BuildFolder::Ram(path) => Placement::Ram(path),
         BuildFolder::Lane(lane) => Placement::Lane(lane),
         BuildFolder::Disk(why) => Placement::Disk(why),

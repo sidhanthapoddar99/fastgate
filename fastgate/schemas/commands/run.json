@@ -8,6 +8,17 @@
     {
       "type": "object",
       "properties": {
+        "ram_builds": {
+          "type": "object",
+          "description": "Incremental cache activity when the run claimed a RAM folder.",
+          "properties": {
+            "output_admitted_bytes": { "type": "integer", "minimum": 0 },
+            "output_spilled_bytes": { "type": "integer", "minimum": 0 },
+            "save_bytes": { "type": "integer", "minimum": 0 },
+            "notes": { "type": "array", "items": { "type": "string" } }
+          },
+          "required": ["save_bytes", "notes"]
+        },
         "wide_selection": { "type": "string" },
         "insights": { "type": "array", "items": { "$ref": "envelope.json#/$defs/insight" }, "description": "Only in a kept report of fastgate 0.9.0 or older, as `fastgate last` shows it. `fastgate improve` works the suggestions out." },
         "vulnerabilities": { "$ref": "envelope.json#/$defs/packages" },

@@ -178,6 +178,7 @@
                 null
               ]
             },
+            "shutdown_unit": { "type": ["string", "null"] },
             "occupied_bytes": {
               "type": [
                 "integer",
