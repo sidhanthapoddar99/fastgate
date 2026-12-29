@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.10.5
 
 - `fastgate improve` and the live view group repeated misses by project, input category and first variable. FG6925 names the three costliest checks. Groups below 30 seconds of check time appear only in JSON. Each `misses` row keeps its check and adds `group_checks`, `group_misses` and `group_check_ms`.
 - FG6923 shows green and red writes for the same test group together. JSON keeps the two outcomes separate.
@@ -13,6 +13,7 @@
 - **The live view says `Full runs` or `All runs`**, with how many are left out, where it said "narrowed".
 - Disk shows inside a project what each worktree and each check wrote. Both lists add up to the project.
 - In a window of 80 by 24 the lists have more rows, and no title of a key number is cut.
+- Activity and the runs of one project open faster when the history is long.
 
 ## 0.10.4
 
