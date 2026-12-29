@@ -14,10 +14,17 @@ fn cache_history(project: &str, n: i64) -> fastgate_analytics::commands::Command
     run.uncommitted = Some(2);
     let t = &mut run.targets[0];
     t.target = "shop.unit".into();
-    t.writes = Ok((if n == 1 { 100_000_000 } else {400_000_000}, "io.stat".into()));
+    t.writes = Ok((
+        if n == 1 { 100_000_000 } else { 400_000_000 },
+        "io.stat".into(),
+    ));
     t.rebuilt.push(Rebuilt {
         edited_package: Some("core".into()),
-        programs: [("api".into(), 40_000_000), ("shop::cart".into(), 160_000_000)].into(),
+        programs: [
+            ("api".into(), 40_000_000),
+            ("shop::cart".into(), 160_000_000),
+        ]
+        .into(),
     });
     if n <= 2 {
         t.why_ran = Some(WhyRan {
@@ -55,9 +62,17 @@ fn improve_reports_all_four_cache_suggestions_with_the_same_text_and_json() {
     let text = crate::common::stdout(&out);
     assert_eq!(code(&out), 0, "{text}");
     println!("{text}\n{doc}");
-    for (key, id) in [("writes","FG6923"), ("rebuilds","FG6924"), ("misses","FG6925"), ("changes","FG6926")] {
+    for (key, id) in [
+        ("writes", "FG6923"),
+        ("rebuilds", "FG6924"),
+        ("misses", "FG6925"),
+        ("changes", "FG6926"),
+    ] {
         let rows = doc[key].as_array().expect("advice");
-        let row = rows.iter().find(|r| r["code"] == id).unwrap_or_else(|| panic!("{id} missing in {doc}"));
+        let row = rows
+            .iter()
+            .find(|r| r["code"] == id)
+            .unwrap_or_else(|| panic!("{id} missing in {doc}"));
         assert!(text.contains(id), "{text}");
         assert!(text.contains(row["message"].as_str().unwrap()), "{text}");
         let words = row["next"].as_array().unwrap();
