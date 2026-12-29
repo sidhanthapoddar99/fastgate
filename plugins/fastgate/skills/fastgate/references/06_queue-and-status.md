@@ -112,7 +112,9 @@ Set `ram.budget` to `0GiB` to turn it off. All worktrees share the budget. Each 
 
 Before sending a compiler to disk, fastgate can free room immediately by dropping whole idle worktrees from the cache, oldest first. This works when nothing in those worktrees needs saving. Fastgate clears the files in the background.
 
-When a save is needed, one low-priority worker moves idle outputs to disk first. It compresses test programs and restores them before listing or running tests. It then takes the compiler files of one idle worktree at a time. Compilers can keep working on disk without waiting for a save. If the memory disk fills mid-build, only that compiler retries on disk.
+When a save is needed, one low-priority worker moves idle outputs to disk first. It compresses test programs and restores them before listing or running tests. It then takes the compiler files of one idle worktree at a time.
+
+If one worktree fills the cache on its own, fastgate makes room for the next edit by releasing compiler files from packages that this run has left untouched, least recently used first. Compilers can keep working on disk without waiting for a save. If the memory disk fills mid-build, only that compiler retries on disk.
 
 Fastgate saves changed compiler files only for packages with at least a minute of compiler time since their last disk copy. It adds the time across the package’s compilers. The same rule applies at shutdown. When you return to an older worktree, the first edit can take longer because Cargo has to redo work that fell below the cutoff.
 

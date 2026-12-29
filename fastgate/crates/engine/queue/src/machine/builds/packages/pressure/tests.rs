@@ -104,30 +104,110 @@ fn copy(ram: &Path, source: &Path, _: &AtomicU64) -> io::Result<packages::Publis
     Ok(Box::new(|| Ok(())))
 }
 
+fn hold_save(source: &Path) -> UnixDatagram {
+    let started = UnixDatagram::bind(source.join("started")).unwrap();
+    started
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    started
+}
+
+fn finish_save(cache: &Cache, source: &Path, started: &UnixDatagram) {
+    let serial = fs::File::open(cache.store.root().join("save-ram.lock")).unwrap();
+    assert!(serial.try_lock().is_err());
+    started.send_to(b"1", source.join("resume")).unwrap();
+    let _finished = FileLock::exclusive(serial).unwrap();
+}
+
 #[test]
 fn one_pass_takes_the_second_edit_from_two_units_in_ram_to_all_five() {
     let (temp, cache, dir) = super::super::tests::with_stage(copy);
     let source = temp.path();
     let saved = idle(&cache, source);
     let bucket = parent(&cache.dir).unwrap();
-    let queue = cache.store.root();
-    let started = UnixDatagram::bind(source.join("started")).unwrap();
-    started
-        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
-        .unwrap();
+    let started = hold_save(source);
     start(&cache);
     let count = edit(source, &dir, || {
         started.recv(&mut [0]).unwrap();
     });
-    let serial = fs::File::open(queue.join("save-ram.lock")).unwrap();
-    assert!(serial.try_lock().is_err());
-    started.send_to(b"1", source.join("resume")).unwrap();
-    let _finished = FileLock::exclusive(serial).unwrap();
+    finish_save(&cache, source, &started);
     assert_eq!(count, 2);
     let (usage, _) = packages::usage(bucket, &cache.boot).unwrap();
     assert_eq!(usage.used, ACTIVE + IDLE - saved);
     start(&cache);
     assert_eq!(edit(source, &dir, || panic!("second refusal")), 5);
+}
+
+const UNIT: u64 = 8 * PAGE;
+
+/// A shared edit left three of six packages in RAM. The oldest one
+/// needs a save. The others can go without a copy.
+fn half_full(cache: &Cache, source: &Path) {
+    let bucket = parent(&cache.dir).unwrap();
+    let mut entry = disk::entry(bucket, &cache.boot).unwrap();
+    entry.retained = 3 * UNIT;
+    let pool = entry.packages.as_mut().unwrap();
+    pool.budget = entry.growth + entry.retained;
+    pool.initial = entry.retained;
+    for i in 0..6 {
+        let key = PathBuf::from(format!("workspace/p{i}"));
+        pool.claim(&key, source, UNIT, 0, Kind::Notes(format!("p{i}")))
+            .unwrap();
+        if i < 3 {
+            let path = cache.dir.join(&key);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("work"), vec![1; UNIT as usize]).unwrap();
+            let slot = pool.slots.get_mut(&key).unwrap();
+            slot.bytes = UNIT;
+            slot.work_us = if i == 0 {
+                packages::policy::SAVE_AFTER_US
+            } else {
+                1
+            };
+        }
+    }
+    disk::save(bucket, &entry).unwrap();
+}
+
+#[test]
+fn one_tree_with_room_for_half_its_packages_admits_the_second_edit() {
+    let (temp, cache, dir) = super::super::tests::with_stage(copy);
+    let source = temp.path();
+    half_full(&cache, source);
+    let started = hold_save(source);
+    let edit = || packages::borrow(&dir.join("p5"), source, UNIT, Kind::Notes("p5".into()));
+    assert_eq!(edit().unwrap_err().to_string(), "ram.budget is full");
+    started.recv(&mut [0]).unwrap();
+    assert!(dir.join("p0").exists());
+    finish_save(&cache, source, &started);
+    assert!(!dir.join("p0").exists());
+    assert!(!dir.join("p1").exists());
+    assert!(dir.join("p2").exists());
+    let bucket = parent(&cache.dir).unwrap();
+    let mut entry = disk::entry(bucket, &cache.boot).unwrap();
+    let pool = entry.packages.as_mut().unwrap();
+    pool.demand = Demand::default();
+    pool.initial = entry.retained;
+    disk::save(bucket, &entry).unwrap();
+    let _compiler = edit().expect("second edit fits in RAM");
+}
+
+#[test]
+fn a_new_request_for_a_sibling_protects_the_package_during_a_slow_save() {
+    let (temp, cache, dir) = super::super::tests::with_stage(copy);
+    let source = temp.path();
+    half_full(&cache, source);
+    let started = hold_save(source);
+    let request = |key: &str, package: &str| {
+        packages::borrow(&dir.join(key), source, UNIT, Kind::Notes(package.into()))
+    };
+    assert!(request("p5", "p5").is_err());
+    started.recv(&mut [0]).unwrap();
+    assert!(request("p0-test", "p0").is_err());
+    finish_save(&cache, source, &started);
+    assert!(dir.join("p0/work").is_file());
+    assert!(!dir.join("p1").exists());
+    assert!(!dir.join("p2").exists());
 }
 
 #[test]

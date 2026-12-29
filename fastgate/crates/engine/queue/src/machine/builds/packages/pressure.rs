@@ -5,7 +5,7 @@ use super::{Stage, lock, save::Work};
 use crate::machine::procs;
 use fastgate_base::fs::flock::{self, FileLock};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
@@ -46,7 +46,7 @@ impl Saver {
         let spilled = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let saver = Self {
-            address: name,
+            address: name.clone(),
             written: written.clone(),
             spilled: spilled.clone(),
             stop: stop.clone(),
@@ -59,6 +59,7 @@ impl Saver {
             .spawn(move || {
                 let work = Work {
                     bucket: &bucket,
+                    address: &name,
                     boot: &boot,
                     written: &written,
                     spilled: &spilled,
@@ -88,6 +89,10 @@ impl Drop for Saver {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct Demand {
+    // A refused unit may have no slot. Protect all its siblings until
+    // the next run resets demand, even after the compiler exits.
+    #[serde(default)]
+    pub(super) touched: BTreeSet<String>,
     peak: u64,
     missed: BTreeMap<PathBuf, Miss>,
 }

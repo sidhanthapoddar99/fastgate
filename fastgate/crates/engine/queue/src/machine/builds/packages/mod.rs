@@ -225,11 +225,11 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
         }
         if let Some(p) = &entry.packages {
             usage.headroom = usage.headroom.saturating_add(p.headroom());
-            for slot in p.slots.values().filter(|s| s.output) {
-                usage.outputs = usage
-                    .outputs
-                    .saturating_add(slot.bytes)
-                    .saturating_add(slot.pending);
+            // Only idle outputs can move to disk to cover a shortage.
+            if entry.idle.is_some() {
+                for slot in p.slots.values().filter(|s| s.output) {
+                    usage.outputs = usage.outputs.saturating_add(slot.bytes);
+                }
             }
         }
         let retained = entry.idle.unwrap_or(entry.retained);
@@ -319,6 +319,9 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
     }
     let allowed = usage.admit(bucket, &entry, pool, size, growth, output);
     let pool = entry.packages.as_mut().expect("verified pool");
+    if let Kind::Notes(package) = &kind {
+        pool.demand.touched.insert(package.clone());
+    }
     let jobs = match allowed.and_then(|jobs| {
         pool.track(key, growth, jobs.is_some(), output)?;
         Ok(jobs.unwrap_or_default())

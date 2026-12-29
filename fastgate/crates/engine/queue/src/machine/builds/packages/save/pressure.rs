@@ -21,6 +21,7 @@ fn job(tree: &str, package: &str, age: u64, bytes: u64, output: bool) -> Job {
         key: package.into(),
         slot,
         active: tree == "a",
+        touched: false,
         discard: false,
         used_at: if tree == "a" { 1 } else { 2 },
         age,
@@ -56,7 +57,7 @@ fn only_the_idle_tree_gives_up_its_output_and_then_its_notes() {
     ];
     assert!(jobs.iter().map(|j| j.slot.bytes).sum::<u64>() < pool.budget);
     jobs.sort_by(|a, b| a.rank().cmp(&b.rank()));
-    let plan = idle_trees(&jobs);
+    let plan = batches(&jobs, Path::new("another"));
     assert_eq!(plan.len(), 2);
     assert_eq!(plan[0][0].slot.bytes, 1_041_174_528);
     assert_eq!(plan[1].len(), 3);
@@ -74,12 +75,32 @@ fn release_idle_outputs_first_then_one_whole_tree_at_a_time() {
     ];
     jobs[2].used_at = 3;
     jobs.sort_by(|a, b| a.rank().cmp(&b.rank()));
-    let plan = idle_trees(&jobs);
+    let plan = batches(&jobs, Path::new("another"));
     assert_eq!(plan.len(), 3);
     assert!(plan[0][0].slot.output);
     assert_eq!(plan[1].len(), 2);
     assert_eq!(plan[1][0].bucket, Path::new("b"));
     assert_eq!(plan[2][0].bucket, Path::new("c"));
+}
+
+#[test]
+fn our_untouched_packages_follow_the_last_idle_tree() {
+    let mut jobs = [
+        job("a", "old", 1, 10, false),
+        job("a", "old", 1, 10, false),
+        job("a", "busy", 2, 10, false),
+        job("a", "new", 3, 10, false),
+        job("a", "library", 2, 10, true),
+        job("b", "idle", 4, 10, false),
+    ];
+    jobs[2].touched = true;
+    jobs.sort_by(|a, b| a.rank().cmp(&b.rank()));
+    let plan = batches(&jobs, Path::new("a"));
+    assert_eq!(plan.len(), 3);
+    assert_eq!(plan[0][0].slot.package, "idle");
+    assert_eq!(plan[1].len(), 2);
+    assert_eq!(plan[1][0].slot.package, "old");
+    assert_eq!(plan[2][0].slot.package, "new");
 }
 
 #[test]

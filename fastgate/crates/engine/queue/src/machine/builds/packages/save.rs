@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(super) struct Work<'a> {
     pub(super) bucket: &'a Path,
+    pub(super) address: &'a str,
     pub(super) boot: &'a str,
     pub(super) written: &'a AtomicU64,
     pub(super) spilled: &'a AtomicU64,
@@ -24,7 +25,7 @@ impl Work<'_> {
         mut extend: impl FnMut() -> (u64, u64),
     ) -> io::Result<()> {
         let jobs = candidates(parent(self.bucket)?, self.boot)?;
-        for batch in idle_trees(&jobs) {
+        for batch in batches(&jobs, self.bucket) {
             let notes = !batch[0].slot.output;
             if need.0 == 0 || (notes && need.1 == 0) {
                 need = extend();
@@ -48,7 +49,8 @@ impl Work<'_> {
 
     fn free(&self, job: &Job) -> io::Result<u64> {
         let before = self.written.load(Ordering::Relaxed);
-        job.save(self.boot, self.stage, self.written)?;
+        let owner = (job.bucket == self.bucket).then_some(self.address);
+        job.save(self.boot, self.stage, self.written, owner)?;
         if job.slot.output {
             self.spilled.fetch_add(
                 self.written.load(Ordering::Relaxed).saturating_sub(before),
@@ -65,6 +67,7 @@ struct Job {
     key: PathBuf,
     slot: Slot,
     active: bool,
+    touched: bool,
     used_at: u64,
     age: u64,
     discard: bool,
@@ -93,6 +96,7 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
                     payload: entry.payload,
                     key,
                     discard: !pool.policy.keep(&slot, work),
+                    touched: active && pool.demand.touched.contains(&slot.package),
                     slot,
                     active,
                     used_at: entry.used_at,
@@ -105,20 +109,27 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
     Ok(jobs)
 }
 
-/// Spill idle outputs first, one unit at a time. If that is not enough,
-/// take all notes from the least recently used idle checkout together.
-fn idle_trees(jobs: &[Job]) -> Vec<&[Job]> {
+/// Move idle outputs first, then whole idle trees. Only the requesting
+/// tree can give up individual packages, oldest untouched package first.
+fn batches<'a>(jobs: &'a [Job], caller: &Path) -> Vec<&'a [Job]> {
     let mut notes = Vec::new();
     let mut outputs = Vec::new();
     for tree in jobs.chunk_by(|a, b| a.bucket == b.bucket) {
-        if tree[0].active {
-            continue;
-        }
         let (sessions, artifacts) = tree.split_at(tree.partition_point(|j| !j.slot.output));
-        if !sessions.is_empty() {
-            notes.push(sessions);
+        if !tree[0].active {
+            if !sessions.is_empty() {
+                notes.push(sessions);
+            }
+            outputs.extend(artifacts.chunks(1));
+        } else if tree[0].bucket == caller {
+            // The sort puts active trees last and groups all units of
+            // a package under its latest use.
+            notes.extend(
+                sessions
+                    .chunk_by(|a, b| a.slot.package == b.slot.package)
+                    .filter(|package| !package[0].touched),
+            );
         }
-        outputs.extend(artifacts.chunks(1));
     }
     outputs.extend(notes);
     outputs
@@ -144,7 +155,13 @@ impl Job {
         )
     }
 
-    fn save(&self, boot: &str, stage: Stage, written: &AtomicU64) -> io::Result<()> {
+    fn save(
+        &self,
+        boot: &str,
+        stage: Stage,
+        written: &AtomicU64,
+        owner: Option<&str>,
+    ) -> io::Result<()> {
         let _owner = self
             .slot
             .output
@@ -156,43 +173,31 @@ impl Job {
         if Identity::of(&disk.symlink_metadata()?) != self.slot.identity {
             return Err(rustix::io::Errno::STALE.into());
         }
-        let publish = (!self.discard)
-            .then(|| stage(&ram, disk, written))
-            .transpose()?;
-        {
-            let _lock = lock(&self.bucket)?;
-            let entry = disk::entry(&self.bucket, boot)?;
-            if !entry
-                .packages
-                .as_ref()
-                .and_then(|p| p.slots.get(&self.key))
-                .is_some_and(|s| s.stamp == self.slot.stamp && s.pending == 0)
+        if !self.discard {
+            let publish = stage(&ram, disk, written)?;
             {
-                return Err(rustix::io::Errno::STALE.into());
+                let _lock = lock(&self.bucket)?;
+                self.validate(&disk::entry(&self.bucket, boot)?, owner)?;
             }
-        }
-        if let Some(publish) = publish {
             publish()?;
         }
+        self.retire(boot, owner)
+    }
+
+    fn retire(&self, boot: &str, owner: Option<&str>) -> io::Result<()> {
         let _lock = lock(&self.bucket)?;
         let mut entry = disk::entry(&self.bucket, boot)?;
-        let _idle = if self.slot.output {
-            None
-        } else {
-            if entry.used_at != self.used_at {
-                return Err(rustix::io::Errno::STALE.into());
-            }
-            Some(disk::pin(&self.bucket)?)
-        };
+        self.validate(&entry, owner)?;
+        let _idle = (!self.slot.output && owner.is_none())
+            .then(|| disk::pin(&self.bucket))
+            .transpose()?;
         let _pin = FileLock::try_exclusive(pin(&self.bucket, &self.key)?)?;
         let slot = entry
             .packages
             .as_mut()
             .and_then(|p| p.slots.get_mut(&self.key))
-            .filter(|s| s.stamp == self.slot.stamp && s.pending == 0)
             .ok_or(rustix::io::Errno::STALE)?;
-        if entry.payload != self.payload || Identity::of(&disk.symlink_metadata()?) != slot.identity
-        {
+        if Identity::of(&slot.source.symlink_metadata()?) != slot.identity {
             return Err(rustix::io::Errno::STALE.into());
         }
         self.remove()?;
@@ -201,6 +206,24 @@ impl Job {
         slot.bytes = 0;
         slot.work_us = 0;
         disk::save(&self.bucket, &entry)
+    }
+
+    // A sibling can start while a save is staging or publishing. Only
+    // this run's own saver may remove notes under its checkout pin.
+    fn validate(&self, entry: &super::Entry, owner: Option<&str>) -> io::Result<()> {
+        let pool = entry.packages.as_ref().ok_or(rustix::io::Errno::STALE)?;
+        let slot = pool.slots.get(&self.key).ok_or(rustix::io::Errno::STALE)?;
+        if entry.payload != self.payload
+            || entry.used_at != self.used_at
+            || slot.stamp != self.slot.stamp
+            || slot.pending != 0
+            || owner.is_some_and(|id| {
+                pool.wake != id || slot.output || pool.demand.touched.contains(&slot.package)
+            })
+        {
+            return Err(rustix::io::Errno::STALE.into());
+        }
+        Ok(())
     }
 
     fn remove(&self) -> io::Result<()> {
@@ -230,7 +253,7 @@ pub(super) fn shutdown(root: &Path, boot: &str, stage: Stage) -> io::Result<u64>
         if std::time::Instant::now() >= end {
             break;
         }
-        if let Err(why) = job.save(boot, stage, &written) {
+        if let Err(why) = job.save(boot, stage, &written, None) {
             // A returning build can finish moving this unit back to disk
             // after the snapshot but before the saver reaches it.
             let moved = disk::entry(&job.bucket, boot)
@@ -300,14 +323,14 @@ mod tests {
             Ok(Box::new(|| panic!("a late save published")))
         }
         let written = AtomicU64::new(0);
-        let error = jobs[0].save(&boot, edit, &written).unwrap_err();
+        let error = jobs[0].save(&boot, edit, &written, None).unwrap_err();
         assert_eq!(
             error.raw_os_error(),
             Some(rustix::io::Errno::STALE.raw_os_error())
         );
         assert_eq!(fs::read(dir.join("a/work")).unwrap(), b"new");
         jobs[1]
-            .save(&boot, |_, _, _| Ok(Box::new(|| Ok(()))), &written)
+            .save(&boot, |_, _, _| Ok(Box::new(|| Ok(()))), &written, None)
             .unwrap();
         assert!(!dir.join("b").exists());
         assert!(dir.is_dir());
