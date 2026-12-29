@@ -128,10 +128,33 @@ Start with the first one and run its last line. The hours are time from a comman
 
 - A check with both red and green runs appears in `fastgate improve` even below one percent of the time or with no recorded time alone. Other findings below one percent are left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
 - A finding says only what the records show. A run in which a check does not say when it ran counts for no check, and a time that some runs do not know names how many.
-- FG6923 in `fastgate improve` and the Improve page compares whole executions of each test group over seven days, separately for passes and failures. It needs one consistent counter, at least three measured runs, at least 1 GB in total and at least two readings 100 MB or more above the smallest positive one. JSON `writes` lists the largest `potential_bytes` first. This sums the excess over `baseline_bytes`. Zeros contribute no excess and `unknown` counts missing readings. Actual writes include builds. The comparison gives no time estimate and identifies no files.
 - `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one check all show the time of that check. They stand under the finding that they answer, as one entry with one time, and a suggestion about one long test counts at most what splitting that test wins, not the whole check. The same holds for the setup of its tests, and a time limit counts only the runs that ran into it. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the check got slower before the last 7 days.
 
 A failing run can say `api.unit: login passed before on the same recorded inputs` (`previous_pass` in JSON). It checks recent commands in the project, looking back up to 100. The work and its supporting input records must match, and the earlier execution must have passed that case on its first try. A skipped or reused case cannot supply that evidence. The failure still counts.
+
+## What the tests themselves cost
+
+`fastgate improve` and the Improve page also read seven days of whole runs for four habits of tests that spoil reuse or write to the disk. Each shows only when it was measured and came back. They have no id and no status, because they are worked out anew each time and go away by themselves. `../optimizations/12_tests-that-keep-their-pass.md` has the repairs.
+
+| Code | JSON | It says | It stays silent when |
+|---|---|---|---|
+| FG6923 | `writes[]` | a group wrote 1 GB or more in at least 3 whole runs, green and red ones apart | a run had a filter, or its writes were not measured or came from another kind of counter |
+| FG6924 | `rebuilds[]` | at least 5 edits of one Rust package built the same test programs again, 1 GB or more together | the edits lie in several packages, or the run doesn't know what changed, as in a run by name |
+| FG6925 | `misses[]` | a green check missed its pass at least twice, and only the variables, the tools, the toolchain or the settings differed | a file changed too, or nobody recorded the reason |
+| FG6926 | `unopened[]` | a check ran again for files that no test of it opened | not every run watched which files the tests open |
+
+```text
+FG6924  12 edits in render rebuilt the same 3 test programs over seven days. Program sizes averaged 190.7 MiB per edit.
+        At most 2.2 GiB of program output could be avoided. Largest first by total size, cli (1.3 GiB), tui (620.4 MiB), …
+FG6925  web.unit missed its pass 5 times with only environment changes reported (first variable named was PATH).
+        The check took 7m31s in total and may have overlapped other work.
+```
+
+- **Bytes are no minutes.** FG6923 and FG6924 name no time, because fewer writes need not end a run sooner.
+- `potential_bytes` in `writes[]` is a comparison: green runs with the lightest green one, red runs with the usual green one. `0` means that there is nothing lighter to compare with, and not that nothing can be saved.
+- A write counter includes what the build wrote, and it names no file. The sizes in `rebuilds[]` are those of the programs, and not measured writes.
+- FG6925 is no advice to hide the variable or the tool. Find what sets it anew: a shell start file, a task launcher, a version manager.
+- FG6924 needs some days of runs after an update, because older records hold no program sizes.
 
 ## The same in the live view
 

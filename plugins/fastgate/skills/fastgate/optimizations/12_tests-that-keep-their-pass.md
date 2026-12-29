@@ -14,10 +14,10 @@ fastgate run --all                  # twice: what ran the second time?
 |---|---|---|
 | one group never reuses a pass, and its reason names Docker, a remote or `reuse: false` | a few tests need something live, and all others wait in the same group | Keep live tests apart |
 | the same check is red and green at the same commit | the result depends on time, order or chance | Same files, same result |
-| FG6923: a group writes a lot in each run | fixtures copied for each test, traces of every test, a dump for each failure | Write little |
-| a small edit builds several test programs again | tests stand in a package that depends on the edited code, and don't use it | Rust: tests where their code is |
-| a pass ends when a file changes that no test uses | a test lists or reads a whole folder | Open only what you test |
-| a pass ends in each new terminal | a test reads a variable of the shell | Take nothing from the shell |
+| FG6923: a group writes a lot in its runs | fixtures copied for each test, traces of every test, a dump for each failure | Write little |
+| FG6924: edits of one package build the same test programs again | tests stand in a package that depends on the edited code, and don't use it | Rust: tests where their code is |
+| FG6926: a check runs again for files that no test opened | a test lists or reads a whole folder | Open only what you test |
+| FG6925: a check misses its pass and no file changed | a variable, a tool or a setting is new each time | Take nothing from the shell |
 
 Repair only what one of these shows. A test that nobody waits for needs no rewrite.
 
