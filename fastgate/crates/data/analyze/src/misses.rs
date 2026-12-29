@@ -2,9 +2,9 @@
 
 use crate::numbers::{millis, own_time};
 use fastgate_analytics::commands::{Command, WhyRan};
-use fastgate_analytics::insights::INPUT_CHANGES_CODE;
 use fastgate_analytics::outcome::PASSED;
 use fastgate_base::format::duration;
+use fastgate_diag::codes::run::INPUT_CHANGES;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -139,7 +139,7 @@ impl Key<'_> {
             self.target,
         ];
         MissAdvice {
-            code: INPUT_CHANGES_CODE,
+            code: INPUT_CHANGES.id,
             project: self.project.into(),
             kind: self.kind.into(),
             target: self.target.into(),

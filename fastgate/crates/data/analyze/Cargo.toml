@@ -15,6 +15,7 @@ test-example = []
 [dependencies]
 fastgate-analytics.workspace = true
 fastgate-base.workspace = true
+fastgate-diag.workspace = true
 fastgate-store.workspace = true
 serde.workspace = true
 

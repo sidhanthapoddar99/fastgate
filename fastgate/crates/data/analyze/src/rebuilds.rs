@@ -1,8 +1,8 @@
 //! One comparison per edited member and exact set of rebuilt test programs.
 
 use fastgate_analytics::commands::Command;
-use fastgate_analytics::insights::REBUILD_CODE;
 use fastgate_base::format::bytes;
+use fastgate_diag::codes::run::REBUILT_PROGRAMS;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,7 +94,7 @@ impl Group<'_> {
         programs.sort_by_key(|p| Reverse(p.total_bytes));
         let message = describe(package, edits, &programs, average, ceiling);
         Some(RebuildAdvice {
-            code: REBUILD_CODE,
+            code: REBUILT_PROGRAMS.id,
             project: project.into(),
             package: package.into(),
             edits,
@@ -102,7 +102,7 @@ impl Group<'_> {
             average_bytes: average,
             ceiling_bytes: ceiling,
             message,
-            next: ["fastgate", "explain", REBUILD_CODE]
+            next: ["fastgate", "explain", REBUILT_PROGRAMS.id]
                 .map(str::to_owned)
                 .to_vec(),
         })

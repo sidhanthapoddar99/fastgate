@@ -94,7 +94,7 @@ struct TargetAcc<'a> {
 pub fn causes(runs: &[&Command]) -> Vec<UnopenedCause> {
     let mut out = Vec::new();
     for (project, proj_runs) in crate::summary::groups(runs, |run| run.project.clone()) {
-        for (recipe, acc) in collect(&proj_runs) {
+        for (recipe, acc) in collect(&proj_runs, false) {
             if acc.proven_runs > 0 {
                 out.push(to_cause(&project, recipe, &acc, &proj_runs));
             }
@@ -115,14 +115,14 @@ pub(super) fn found<'a>(runs: &[&'a Command], improve: bool) -> Vec<Found<'a>> {
     let Some(project) = runs.first().map(|run| run.project.as_str()) else {
         return Vec::new();
     };
-    collect(runs)
+    collect(runs, improve)
         .into_iter()
         .filter(|(_, acc)| acc.proven_runs >= if improve { 2 } else { 1 })
         .map(|(recipe, acc)| finding::build(project, recipe, acc, runs, improve))
         .collect()
 }
 
-fn collect<'a>(runs: &[&'a Command]) -> BTreeMap<&'a str, Acc<'a>> {
+fn collect<'a>(runs: &[&'a Command], improve: bool) -> BTreeMap<&'a str, Acc<'a>> {
     let mut by_recipe: BTreeMap<&'a str, Acc<'a>> = BTreeMap::new();
     for &run in runs {
         let mut in_run: BTreeMap<&'a str, Vec<(&'a TargetCost, &'a RecipeCause)>> = BTreeMap::new();
@@ -138,7 +138,7 @@ fn collect<'a>(runs: &[&'a Command]) -> BTreeMap<&'a str, Acc<'a>> {
             }
         }
         for (recipe, entries) in in_run {
-            record_run(by_recipe.entry(recipe).or_default(), run, &entries);
+            record_run(by_recipe.entry(recipe).or_default(), run, &entries, improve);
         }
     }
     by_recipe
@@ -148,6 +148,7 @@ fn record_run<'a>(
     acc: &mut Acc<'a>,
     run: &'a Command,
     entries: &[(&'a TargetCost, &'a RecipeCause)],
+    improve: bool,
 ) {
     acc.total_runs += 1;
     let mut proven_targets: BTreeSet<&'a str> = BTreeSet::new();
@@ -156,7 +157,8 @@ fn record_run<'a>(
         let entry = acc.targets.entry(target.target.as_str()).or_default();
         entry.total += 1;
         entry.obs.push(Obs { run, cause: rc });
-        if measured(run, target, rc) {
+        // A run can report its own proof. Improve also needs a comparable pass.
+        if rc.unopened_proven && (!improve || measured(run, target, rc)) {
             entry.proven += 1;
             let own = own_time(target);
             entry.time = entry.time.saturating_add(own);
@@ -187,8 +189,7 @@ fn record_run<'a>(
 }
 
 fn measured(run: &Command, target: &TargetCost, rc: &RecipeCause) -> bool {
-    rc.unopened_proven
-        && rc.watch_complete
+    rc.watch_complete
         && rc.only_recipe_changed
         && !rc.service_reads_made
         && !rc.has_reads

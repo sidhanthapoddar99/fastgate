@@ -4,6 +4,7 @@ use super::{Acc, TargetAdvice, UnopenedTarget, to_cause};
 use crate::findings::{Found, Next, Rule, Sure, count, id, said};
 use fastgate_analytics::commands::Command;
 use fastgate_base::format::duration;
+use fastgate_diag::codes::run::UNOPENED_INPUTS;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -20,10 +21,7 @@ pub(super) fn build<'a>(
     let title =
         format!("recipe {recipe}: {groups_label} ({group_names}) ran again on unopened files");
     let title = if improve {
-        format!(
-            "{}  {title}",
-            fastgate_analytics::insights::UNOPENED_INPUTS_CODE
-        )
+        format!("{}  {title}", UNOPENED_INPUTS.id)
     } else {
         title
     };
