@@ -67,6 +67,14 @@ fn failure_and_pass_comparisons_are_ranked_by_bytes() {
     assert!(rows[0].message.contains("at most"));
     assert_eq!(rows[1].outcome, outcome::PASSED);
     assert!(rows[1].message.contains("fixture copies"));
+    let entries = crate::WriteAdvice::briefs(&rows);
+    assert_eq!(entries.len(), 1);
+    let (_, brief) = &entries[0];
+    assert_eq!(brief.amount, crate::CacheAmount::Output(1_000_000_000));
+    assert!(brief.title.contains("red runs"));
+    assert!(brief.action.contains("green runs wrote"));
+    assert!(brief.action.contains("failure dumps"));
+    assert!(brief.action.contains("fixture copies"));
 }
 
 #[test]

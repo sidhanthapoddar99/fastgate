@@ -20,6 +20,9 @@ pub struct MissAdvice {
     pub first_name: Option<String>,
     pub misses: usize,
     pub check_ms: u64,
+    pub group_checks: usize,
+    pub group_misses: usize,
+    pub group_check_ms: u64,
     pub message: String,
     pub next: Vec<String>,
 }
@@ -27,10 +30,10 @@ pub struct MissAdvice {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Key<'a> {
     project: &'a str,
-    kind: &'a str,
-    target: &'a str,
     input: &'a str,
     first: Option<&'a str>,
+    kind: &'a str,
+    target: &'a str,
 }
 
 type Groups<'a> = BTreeMap<Key<'a>, (usize, Duration)>;
@@ -104,11 +107,28 @@ pub fn recurring_misses(runs: &[&Command]) -> Vec<MissAdvice> {
             }
         }
     }
-    let mut rows = Vec::new();
-    for (key, (count, time)) in groups {
-        let ms = millis(time);
-        if count >= 2 && ms > 0 {
-            rows.push(key.advice(count, ms));
+    comparisons(groups)
+}
+
+fn comparisons(groups: Groups<'_>) -> Vec<MissAdvice> {
+    let mut rows: Vec<_> = groups
+        .into_iter()
+        .filter_map(|(key, (count, time))| {
+            let ms = millis(time);
+            (count >= 2 && ms > 0).then(|| key.advice(count, ms))
+        })
+        .collect();
+    // Key orders checks by cause first. Count only checks with recurring misses.
+    for group in rows.chunk_by_mut(|a, b| a.cause() == b.cause()) {
+        let checks = group.len();
+        let misses = group.iter().map(|row| row.misses).sum();
+        let ms = group
+            .iter()
+            .fold(0u64, |n, row| n.saturating_add(row.check_ms));
+        for row in group {
+            row.group_checks = checks;
+            row.group_misses = misses;
+            row.group_check_ms = ms;
         }
     }
     rows.sort_by_key(|row| Reverse(row.check_ms));
@@ -147,6 +167,9 @@ impl Key<'_> {
             first_name: self.first.map(str::to_owned),
             misses,
             check_ms,
+            group_checks: 1,
+            group_misses: misses,
+            group_check_ms: check_ms,
             message,
             next: next.map(str::to_owned).to_vec(),
         }

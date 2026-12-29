@@ -3,6 +3,8 @@
 use crate::{MissAdvice, RebuildAdvice, WriteAdvice};
 use fastgate_analytics::outcome::FAILED;
 use fastgate_base::format::{bytes, duration};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheAmount {
@@ -27,19 +29,59 @@ pub struct CacheBrief {
 }
 
 impl WriteAdvice {
-    pub fn brief(&self) -> CacheBrief {
-        let (color, action) = if self.outcome == FAILED {
-            ("red", "Check for repeated failure dumps.")
+    /// Keep the larger comparison first. A measured total and a ceiling cannot be added.
+    pub fn briefs(rows: &[Self]) -> Vec<(&Self, CacheBrief)> {
+        let mut positions = BTreeMap::<_, usize>::new();
+        let mut entries: Vec<(&Self, CacheBrief)> = Vec::new();
+        for row in rows {
+            let key = (&row.project, &row.target);
+            if let Some(&at) = positions.get(&key) {
+                let brief = &mut entries[at].1;
+                brief.action.push_str(&format!(
+                    "\n{} runs wrote {} (median). {}",
+                    row.color(),
+                    bytes(row.median_bytes),
+                    row.comparison().1
+                ));
+            } else {
+                positions.insert(key, entries.len());
+                entries.push((row, row.brief()));
+            }
+        }
+        entries
+    }
+
+    fn color(&self) -> &'static str {
+        if self.outcome == FAILED {
+            "red"
         } else {
-            ("green", "Check for repeated fixture copies or traces.")
-        };
+            "green"
+        }
+    }
+
+    pub fn brief(&self) -> CacheBrief {
+        let color = self.color();
         let title = format!(
             "{}  {}: {color} runs wrote {} (median)",
             self.code,
             self.target,
             bytes(self.median_bytes)
         );
-        let (amount, action) = if self.potential_bytes == 0 {
+        let (amount, action) = self.comparison();
+        CacheBrief {
+            amount,
+            title,
+            action,
+        }
+    }
+
+    fn comparison(&self) -> (CacheAmount, String) {
+        let action = if self.outcome == FAILED {
+            "Check for repeated failure dumps."
+        } else {
+            "Check for repeated fixture copies or traces."
+        };
+        if self.potential_bytes == 0 {
             let total = bytes(self.written_bytes);
             (
                 CacheAmount::Written(self.written_bytes),
@@ -57,11 +99,6 @@ impl WriteAdvice {
                 CacheAmount::Output(self.potential_bytes),
                 format!("{action} Matching the {base} {basis} could save at most {limit}."),
             )
-        };
-        CacheBrief {
-            amount,
-            title,
-            action,
         }
     }
 }
@@ -86,18 +123,58 @@ impl RebuildAdvice {
 }
 
 impl MissAdvice {
-    pub fn brief(&self) -> CacheBrief {
+    pub(crate) fn cause(&self) -> (&str, &str, Option<&str>) {
+        (&self.project, &self.input, self.first_name.as_deref())
+    }
+
+    pub fn group_next(&self) -> &[String] {
+        match self.next.as_slice() {
+            [project @ .., flag, _] if self.group_checks > 1 && flag == "--target" => project,
+            args => args,
+        }
+    }
+
+    /// The rows are already ordered by check time, highest first.
+    pub fn briefs(rows: &[Self]) -> Vec<(&Self, CacheBrief)> {
+        let mut groups = BTreeMap::new();
+        for row in rows.iter().filter(|row| row.group_check_ms >= 30_000) {
+            let names = groups.entry(row.cause()).or_insert_with(Vec::new);
+            if names.len() < 3 {
+                names.push(row);
+            }
+        }
+        let mut entries: Vec<_> = groups
+            .into_values()
+            .map(|top| (top[0], top[0].brief(&top)))
+            .collect();
+        entries.sort_by_key(|(row, _)| Reverse(row.group_check_ms));
+        entries
+    }
+
+    fn brief(&self, top: &[&Self]) -> CacheBrief {
         let input = self.first_name.as_deref().unwrap_or(&self.input);
+        let mut names = top
+            .iter()
+            .map(|r| r.target.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if self.group_checks > top.len() {
+            names.push_str(&format!(" and {} more", self.group_checks - top.len()));
+        }
+        let subject = match self.group_checks {
+            1 => "1 check missed its pass".to_owned(),
+            n => format!("{n} checks missed their pass"),
+        };
         CacheBrief {
-            amount: CacheAmount::Check(self.check_ms),
+            amount: CacheAmount::Check(self.group_check_ms),
             title: format!(
-                "{}  {}: {} misses after {input} changed",
-                self.code, self.target, self.misses
+                "{}  {input} changed: {subject} {} times",
+                self.code, self.group_misses
             ),
             action: format!(
-                "{} At most {} of check time.",
-                action(&self.input),
-                duration(self.check_ms)
+                "At most {} of check time across {names}. {}",
+                duration(self.group_check_ms),
+                action(&self.input)
             ),
         }
     }

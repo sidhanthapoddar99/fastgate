@@ -10,7 +10,7 @@ use crate::fmt;
 use crate::model::worth::Ways;
 use crate::pages::lists::facts::{Fact, Group};
 use crate::pages::lists::{Goes, More, Part};
-use fastgate_analyze::{Advice, Finding, NoTime, Suggested, Sure};
+use fastgate_analyze::{Advice, Finding, MissAdvice, NoTime, Suggested, Sure, WriteAdvice};
 use fastgate_status::{Insight, InsightProject, Tracked};
 
 /// What a change wins.
@@ -103,12 +103,12 @@ pub(super) fn rows(cx: &Cx<'_>, improved: Result<&Improved, &Gap>) -> Rows {
     // The room of a folder comes after every time, and before what has none.
     let timed = |s: &Suggestion| s.open && !s.aside && matches!(s.wins, Wins::Time(1..));
     let end = rows.iter().position(|s| !timed(s)).unwrap_or(rows.len());
-    let writes = improved.into_iter().flat_map(|answer| &answer.writes);
-    let writes = writes.map(|row| super::writes::one(cx, row));
+    let writes = improved.into_iter().flat_map(|a| WriteAdvice::briefs(&a.writes));
+    let writes = writes.map(|(row, brief)| super::writes::one(cx, row, brief));
     let builds = improved.into_iter().flat_map(|answer| &answer.rebuilds);
     let builds = builds.map(|row| super::writes::programs(cx, row));
-    let misses = improved.into_iter().flat_map(|answer| &answer.misses);
-    let misses = misses.map(|row| super::writes::miss(cx, row));
+    let misses = improved.into_iter().flat_map(|a| MissAdvice::briefs(&a.misses));
+    let misses = misses.map(|(row, brief)| super::writes::miss(cx, row, brief));
     rows.splice(
         end..end,
         writes.chain(builds).chain(misses).chain(unused::all(cx)),

@@ -241,6 +241,24 @@ fn a_change_that_wins_nothing_says_so_and_stands_after_all_that_win_something() 
     assert!(said(&screen).contains(says), "{screen}");
 }
 
+fn miss(target: &str, name: &str, ms: u64) -> fastgate_analyze::MissAdvice {
+    fastgate_analyze::MissAdvice {
+        code: "FG6925",
+        project: HARBOR.into(),
+        kind: "test".into(),
+        target: target.into(),
+        input: "environment".into(),
+        first_name: Some(name.into()),
+        misses: 2,
+        check_ms: ms,
+        group_checks: if name == "PATH" { 2 } else { 1 },
+        group_misses: if name == "PATH" { 4 } else { 2 },
+        group_check_ms: if name == "PATH" { 48_000 } else { ms },
+        message: "Detailed counter notes".into(),
+        next: ["fastgate", "analyze", "reuse"].map(str::to_owned).to_vec(),
+    }
+}
+
 #[test]
 fn a_cache_comparison_shows_the_amount_action_and_command_without_the_long_report() {
     let mut stage = Stage::new(story());
@@ -248,18 +266,11 @@ fn a_cache_comparison_shows_the_amount_action_and_command_without_the_long_repor
     stage.styled(ROOMY.0, ROOMY.1);
     stage.press("7");
     let mut answer = told();
-    answer.misses.push(fastgate_analyze::MissAdvice {
-        code: "FG6925",
-        project: HARBOR.into(),
-        kind: "test".into(),
-        target: "api".into(),
-        input: "environment".into(),
-        first_name: Some("PATH".into()),
-        misses: 2,
-        check_ms: 48_000,
-        message: "Detailed counter notes".into(),
-        next: ["fastgate", "analyze", "reuse"].map(str::to_owned).to_vec(),
-    });
+    answer.misses = vec![
+        miss("api", "PATH", 25_000),
+        miss("web", "PATH", 23_000),
+        miss("tiny", "HOME", 247),
+    ];
     stage.send(crate::app::Msg::Analysed {
         ask: Ask::Improve { project: None },
         read: Ok(Answer::Improved(answer)),
@@ -271,6 +282,7 @@ fn a_cache_comparison_shows_the_amount_action_and_command_without_the_long_repor
         .position(|s| s.contains("FG6925"))
         .unwrap_or_else(|| panic!("{screen}"));
     assert!(lines[at].ends_with("48s"), "{screen}");
+    assert_eq!(lines.iter().filter(|s| s.contains("FG6925")).count(), 1);
     stage.press("home");
     for _ in 0..at {
         stage.press("down");
@@ -280,5 +292,6 @@ fn a_cache_comparison_shows_the_amount_action_and_command_without_the_long_repor
         shown.contains("Check which shell") && shown.contains("fastgate analyze reuse"),
         "{shown}"
     );
+    assert!(shown.contains("api, web"), "{shown}");
     assert!(!shown.contains("Detailed counter notes"));
 }

@@ -2,7 +2,7 @@
 
 use super::list::{Change, List, Row};
 use fastgate_analytics::insights::track;
-use fastgate_analyze::{NoTime, Rule};
+use fastgate_analyze::{CacheBrief, MissAdvice, NoTime, Rule, WriteAdvice};
 use fastgate_base::format::duration;
 use fastgate_status::{ShownBy, Tracked};
 use std::fmt::Write as _;
@@ -10,8 +10,8 @@ use std::fmt::Write as _;
 /// Each entry with its time and its suggestions under it, and what is left out. `all`: list that
 /// too. `mine` is the version that is installed.
 pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
-    let comparisons =
-        !list.writes.is_empty() || !list.rebuilds.is_empty() || !list.misses.is_empty();
+    let entries = comparisons(list);
+    let comparisons = !entries.is_empty();
     if list.changes.is_empty() && !comparisons {
         return "no suggestions yet: they come from what the runs and gates here measure\n".into();
     }
@@ -27,7 +27,9 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
     for change in &listed {
         write(&mut body, list, change, all, width);
     }
-    comparisons_text(&mut body, list, width);
+    for (brief, next) in entries {
+        comparison(&mut body, brief, next, width);
+    }
     if let Some((_, words)) = &list.left_out {
         let how = match all {
             true => ":",
@@ -51,17 +53,25 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
     body
 }
 
-fn comparisons_text(body: &mut String, list: &List, width: usize) {
+fn comparisons(list: &List) -> Vec<(CacheBrief, &[String])> {
+    let writes = WriteAdvice::briefs(&list.writes)
+        .into_iter()
+        .map(|(r, brief)| (brief, r.next.as_slice()));
+    let builds = list.rebuilds.iter().map(|r| (r.brief(), r.next.as_slice()));
+    let misses = MissAdvice::briefs(&list.misses)
+        .into_iter()
+        .map(|(r, brief)| (brief, r.group_next()));
+    writes.chain(builds).chain(misses).collect()
+}
+
+fn comparison(body: &mut String, brief: CacheBrief, next: &[String], width: usize) {
     let under = width + 2;
-    let writes = list.writes.iter().map(|r| (r.brief(), &r.next));
-    let builds = list.rebuilds.iter().map(|r| (r.brief(), &r.next));
-    let misses = list.misses.iter().map(|r| (r.brief(), &r.next));
-    for (brief, next) in writes.chain(builds).chain(misses) {
-        let amount = brief.amount.label();
-        let _ = writeln!(body, "{amount:>width$}  {}", brief.title);
-        let _ = writeln!(body, "{:under$}{}", "", brief.action);
-        let _ = writeln!(body, "{:under$}see more: {}", "", next.join(" "));
+    let amount = brief.amount.label();
+    let _ = writeln!(body, "{amount:>width$}  {}", brief.title);
+    for line in brief.action.lines() {
+        let _ = writeln!(body, "{:under$}{line}", "");
     }
+    let _ = writeln!(body, "{:under$}see more: {}", "", next.join(" "));
 }
 
 const TIMES: &str = "time: what the runs of the last 7 days could win by one change of the entry at most, so do not add up those of one target. `fastgate analyze` shows how it is worked out\n";

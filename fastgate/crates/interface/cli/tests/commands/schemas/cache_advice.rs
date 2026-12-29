@@ -96,7 +96,8 @@ fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_js
 fn check_compact_output(text: &str, doc: &serde_json::Value) {
     assert!(text.contains("1.1 GiB  FG6923  shop.unit: green runs wrote 381.5 MiB (median)"));
     assert!(text.contains("953.7 MiB  FG6924  core: 5 edits rebuilt the same 2 test programs"));
-    assert!(text.contains("48s  FG6925  shop.unit: 2 misses after PATH changed"));
+    assert!(text.contains("48s  FG6925  PATH changed: 1 check missed its pass 2 times"));
+    assert!(text.contains("At most 48s of check time across shop.unit."));
     assert!(!text.contains("would save") && !text.contains("counter includes"));
     assert!(
         doc["writes"][0]["message"]
@@ -108,4 +109,63 @@ fn check_compact_output(text: &str, doc: &serde_json::Value) {
     assert!(doc["writes"][0].get("time_ms").is_none());
     assert_eq!(doc["rebuilds"][0]["ceiling_bytes"], 1_000_000_000);
     assert_eq!(doc["misses"][0]["misses"], 2);
+}
+
+#[test]
+fn improve_groups_by_cause_and_keeps_short_checks_in_json() {
+    let (sample, project) = tracked_sample();
+    let mut runs: Vec<_> = (1..=6).map(|n| cache_history(&project, n)).collect();
+    for (i, run) in runs.iter_mut().enumerate() {
+        let check = &mut run.targets[0];
+        let (target, name, seconds) =
+            [("slow", "PATH", 9), ("fast", "PATH", 6), ("tiny", "HOME", 1)][i / 2];
+        check.target = target.into();
+        check.wall = std::time::Duration::from_secs(seconds);
+        check.rerun_cause = None;
+        let mut why = fastgate_analytics::commands::WhyRan::new("changed");
+        why.changed.push("environment".into());
+        why.name = Some(name.into());
+        check.why_ran = Some(why);
+    }
+    sample.keep(&runs);
+    let (doc, out) = sample.json(&["improve"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    check(&validator(&bundled("improve.json")), &doc, "grouped misses");
+    let rows = doc["misses"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["check_ms"], 18_000);
+    assert_eq!(rows[1]["check_ms"], 12_000);
+    for row in &rows[..2] {
+        assert_eq!(row["group_checks"], 2);
+        assert_eq!(row["group_misses"], 4);
+        assert_eq!(row["group_check_ms"], 30_000);
+    }
+    assert_eq!(rows[2]["group_check_ms"], 2_000);
+    let text = crate::common::stdout(&sample.run(&["improve", "--all"]));
+    assert_eq!(text.matches("FG6925").count(), 1, "{text}");
+    assert!(text.contains("30s  FG6925  PATH changed: 2 checks missed their pass 4 times"));
+    assert!(text.contains("slow, fast"));
+    assert!(!text.contains("HOME changed"));
+}
+
+#[test]
+fn improve_pairs_outcomes_in_text_and_retains_both_write_rows() {
+    let (sample, project) = tracked_sample();
+    let mut runs: Vec<_> = (1..=6).map(|n| cache_history(&project, n)).collect();
+    for run in &mut runs[3..] {
+        run.exit = 1;
+        run.targets[0].status = "failed".into();
+        run.targets[0].writes = Ok((600_000_000, "io.stat".into()));
+    }
+    runs[0].targets[0].writes = Ok((400_000_000, "io.stat".into()));
+    sample.keep(&runs);
+    let (doc, out) = sample.json(&["improve"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["writes"].as_array().unwrap().len(), 2);
+    let text = crate::common::stdout(&sample.run(&["improve"]));
+    assert_eq!(text.matches("FG6923").count(), 1, "{text}");
+    assert!(text.contains("green runs wrote 381.5 MiB"));
+    assert!(text.contains("red runs wrote 572.2 MiB"));
+    let more = "see more: fastgate analyze time --by target --full";
+    assert_eq!(text.matches(more).count(), 1);
 }

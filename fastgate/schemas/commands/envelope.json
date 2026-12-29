@@ -414,7 +414,7 @@
     "miss_advice": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "project", "kind", "target", "input", "first_name", "misses", "check_ms", "message", "next"],
+      "required": ["code", "project", "kind", "target", "input", "first_name", "misses", "check_ms", "group_checks", "group_misses", "group_check_ms", "message", "next"],
       "properties": {
         "code": {"const": "FG6925"},
         "project": {"type": "string"},
@@ -424,6 +424,9 @@
         "first_name": {"type": ["string", "null"], "description": "The first environment variable named, when recorded."},
         "misses": {"type": "integer", "minimum": 2},
         "check_ms": {"type": "integer", "minimum": 1, "description": "Check time, which may overlap other work."},
+        "group_checks": {"type": "integer", "minimum": 1, "description": "Checks with repeated misses for this project, input category and first variable."},
+        "group_misses": {"type": "integer", "minimum": 2, "description": "Misses across those checks. Every row in the group repeats this total."},
+        "group_check_ms": {"type": "integer", "minimum": 1, "description": "Sum of check_ms across those checks, including overlapping time. Text shows the group at 30000 ms or more."},
         "message": {"type": "string"},
         "next": {"type": "array", "items": {"type": "string"}}
       }

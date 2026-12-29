@@ -8,17 +8,14 @@ use crate::pages::lists::{Goes, More};
 use fastgate_analyze::{CacheAmount, CacheBrief, MissAdvice, RebuildAdvice, Sure, WriteAdvice};
 use fastgate_base::format::bytes;
 
-pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice) -> Suggestion {
-    let key = format!(
-        "improve:writes:{}:{}:{}",
-        row.project, row.outcome, row.target
-    );
+pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice, brief: CacheBrief) -> Suggestion {
+    let key = format!("improve:writes:{}:{}", row.project, row.target);
     comparison(
         cx,
         key,
         &row.project,
-        (&row.target, Some("test")),
-        row.brief(),
+        ("Check", &row.target, Some("test")),
+        brief,
         &row.next,
     )
 }
@@ -31,7 +28,7 @@ pub(super) fn programs(cx: &Cx<'_>, row: &RebuildAdvice) -> Suggestion {
         cx,
         key,
         &row.project,
-        (&row.package, None),
+        ("Package", &row.package, None),
         row.brief(),
         &row.next,
     );
@@ -43,18 +40,23 @@ pub(super) fn programs(cx: &Cx<'_>, row: &RebuildAdvice) -> Suggestion {
     advice
 }
 
-pub(super) fn miss(cx: &Cx<'_>, row: &MissAdvice) -> Suggestion {
+pub(super) fn miss(cx: &Cx<'_>, row: &MissAdvice, brief: CacheBrief) -> Suggestion {
     let key = format!(
-        "improve:misses:{}:{}:{}:{}:{:?}",
-        row.project, row.kind, row.target, row.input, row.first_name
+        "improve:misses:{}:{}:{:?}",
+        row.project, row.input, row.first_name
     );
+    let label = if row.group_checks > 1 {
+        "Costliest check"
+    } else {
+        "Check"
+    };
     comparison(
         cx,
         key,
         &row.project,
-        (&row.target, Some(&row.kind)),
-        row.brief(),
-        &row.next,
+        (label, &row.target, Some(&row.kind)),
+        brief,
+        row.group_next(),
     )
 }
 
@@ -62,7 +64,7 @@ fn comparison(
     cx: &Cx<'_>,
     key: String,
     project: &str,
-    (about, kind): (&str, Option<&str>),
+    (label, about, kind): (&str, &str, Option<&str>),
     brief: CacheBrief,
     next: &[String],
 ) -> Suggestion {
@@ -86,7 +88,7 @@ fn comparison(
         parts: Vec::new(),
         facts: vec![vec![
             Fact::new("Project", cx.facts.names.project(project)),
-            Fact::new(if kind.is_some() { "Check" } else { "Package" }, about),
+            Fact::new(label, about),
         ]],
         more: More::command(next, folder_of(cx, project)),
         goes: kind.map_or(Goes::Nowhere, |kind| Goes::Target {
