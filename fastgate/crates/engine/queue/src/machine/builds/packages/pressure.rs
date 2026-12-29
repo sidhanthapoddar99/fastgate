@@ -212,7 +212,7 @@ fn need(work: &Work<'_>, seen: &mut u64) -> io::Result<(u64, u64)> {
     }
     *seen = pool.demand.peak;
     let needed = usage
-        .used
+        .live()
         .saturating_sub(pool.pending()?)
         .saturating_add(*seen)
         .saturating_sub(pool.budget);

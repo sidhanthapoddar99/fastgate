@@ -70,6 +70,22 @@ impl Trial {
 }
 
 impl Pool {
+    /// Most recent use and work since the last disk copy, grouped across
+    /// the package's units. A live compiler protects its package.
+    pub(super) fn activity(&self) -> std::collections::BTreeMap<String, (u64, u64)> {
+        let mut ages = std::collections::BTreeMap::new();
+        for slot in self.slots.values().filter(|slot| !slot.output) {
+            let (age, work) = ages.entry(slot.package.clone()).or_insert((0u64, 0u64));
+            *work = work.saturating_add(slot.work_us);
+            *age = if slot.pending > 0 {
+                u64::MAX
+            } else {
+                (*age).max(slot.stamp)
+            };
+        }
+        ages
+    }
+
     pub(super) fn notes_first(&self) -> bool {
         self.trial.is_some_and(|t| t.outputs == Outputs::NotesFirst)
     }

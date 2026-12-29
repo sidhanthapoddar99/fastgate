@@ -252,7 +252,11 @@ pub(super) fn prepare(path: &Path, chosen: &Entry, pin: CachePin) -> io::Result<
     }
     let target = tree::Target::open(&bucket, read.payload)?;
     let cargo = target.lock_cargo()?;
-    target.allocated()?;
+    // A settled package cache was measured under its checkout pin. The
+    // Cargo lock walk still checks the mount boundary before the rename.
+    if read.packages.is_none() || read.idle.is_none() {
+        target.allocated()?;
+    }
     Ok(Removal {
         path: path.to_owned(),
         bucket,
@@ -277,6 +281,14 @@ impl Removal {
     pub(super) fn restore(&mut self) -> io::Result<()> {
         self.bucket
             .rename(self.path.file_name().expect("opened bucket"))
+    }
+
+    /// Keep the retirement record visible during cleanup. Removing its
+    /// marker and pin is the only part that needs the catalogue lock.
+    pub(super) fn finish_detached(self) -> io::Result<()> {
+        self.target.remove(&self.bucket)?;
+        let _lock = super::packages::lock(&self.path)?;
+        finish_stage(self.bucket, &self.pin)
     }
 
     pub(super) fn finish(self) -> io::Result<()> {

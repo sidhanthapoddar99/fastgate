@@ -84,19 +84,13 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
     let mut jobs = Vec::new();
     for item in root.read_dir()? {
         let bucket = item?.path();
+        if super::journal::pending(&bucket) {
+            continue;
+        }
         let entry = disk::entry(&bucket, boot)?;
         let Some(pool) = entry.packages else { continue };
         let active = disk::pin(&bucket).is_err();
-        let mut ages = std::collections::BTreeMap::new();
-        for slot in pool.slots.values().filter(|slot| !slot.output) {
-            let (age, work) = ages.entry(slot.package.clone()).or_insert((0u64, 0u64));
-            *work = work.saturating_add(slot.work_us);
-            *age = if slot.pending > 0 {
-                u64::MAX
-            } else {
-                (*age).max(slot.stamp)
-            };
-        }
+        let ages = pool.activity();
         for (key, slot) in pool.slots {
             let (age, work) = if slot.output {
                 (slot.stamp, 0)
@@ -289,7 +283,7 @@ impl Job {
             if usage.pending.saturating_add(extra) > disk::free(caller)? {
                 return Ok(0);
             }
-            if !super::room(&entry, pool, usage, extra)? {
+            if !super::room(&entry, pool, &usage, extra)? {
                 return Ok(0);
             }
             entry.growth = super::sum(entry.growth, extra)?;
@@ -364,7 +358,11 @@ pub(super) fn shutdown(root: &Path, boot: &str, stage: Stage) -> io::Result<u64>
 
 pub(super) fn dirty(root: &Path, boot: &str) -> io::Result<bool> {
     for item in root.read_dir()? {
-        let entry = disk::entry(&item?.path(), boot)?;
+        let path = item?.path();
+        if super::journal::pending(&path) {
+            continue;
+        }
+        let entry = disk::entry(&path, boot)?;
         if entry
             .packages
             .is_some_and(|pool| pool.slots.values().any(|s| s.pending > 0 || s.bytes > 0))

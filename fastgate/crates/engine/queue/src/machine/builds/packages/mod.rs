@@ -2,13 +2,14 @@
 //! The catalogue lock covers accounting only. No claimant waits for a save.
 
 mod claim;
+mod detach;
 mod pressure;
 mod save;
 #[cfg(test)]
 mod tests;
 pub mod trial;
 
-use super::{Cache, Entry, Identity, disk, sum, tree};
+use super::{Cache, Entry, Identity, disk, journal, sum, tree};
 use crate::machine::cgroup;
 use fastgate_base::fs::flock::{self, FileLock};
 use fastgate_base::kernel_files;
@@ -197,6 +198,8 @@ pub(super) fn reap(bucket: &Path, entry: &mut Entry) -> io::Result<bool> {
 
 #[derive(Default)]
 struct Usage {
+    retiring: u64,
+    idle: Vec<(PathBuf, Entry)>,
     outputs: u64,
     headroom: u64,
     used: u64,
@@ -208,6 +211,16 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
     let mut usage = Usage::default();
     for item in parent(bucket)?.read_dir()? {
         let path = item?.path();
+        if journal::pending(&path) {
+            let bytes = if let Some(bytes) = journal::retiring(&path, boot) {
+                usage.retiring = sum(usage.retiring, bytes)?;
+                bytes
+            } else {
+                disk::quarantined(&path)?
+            };
+            usage.used = sum(usage.used, bytes)?;
+            continue;
+        }
         let mut entry = disk::entry(&path, boot)?;
         if reap(&path, &mut entry)? {
             disk::save(&path, &entry)?;
@@ -226,12 +239,17 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
         usage.pending = sum(usage.pending, entry.growth)?;
         if path == bucket {
             mine = Some(entry);
+        } else if entry.growth == 0
+            && entry.idle.is_some_and(|n| n > 0)
+            && entry.packages.as_ref().is_some_and(|p| p.trial.is_some())
+        {
+            usage.idle.push((path, entry));
         }
     }
     Ok((usage, mine.ok_or(rustix::io::Errno::NOENT)?))
 }
 
-fn room(entry: &Entry, pool: &Pool, usage: Usage, growth: u64) -> io::Result<bool> {
+fn room(entry: &Entry, pool: &Pool, usage: &Usage, growth: u64) -> io::Result<bool> {
     let local = entry.retained.saturating_sub(pool.initial);
     let request = sum(entry.growth, growth)?;
     if sum(local, request)? > pool.grant {
@@ -255,7 +273,7 @@ fn room(entry: &Entry, pool: &Pool, usage: Usage, growth: u64) -> io::Result<boo
     if growth > pool.budget {
         return Err(io::Error::other("the package exceeds ram.budget"));
     }
-    Ok(sum(usage.used, growth)? <= pool.budget)
+    Ok(sum(usage.live(), growth)? <= pool.budget)
 }
 
 /// The caller keeps the returned descriptor through exec. A refused request
@@ -303,39 +321,28 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
     if output {
         growth = sum(growth, last)?;
     }
-    let free = disk::free_tmpfs(bucket)?;
-    let allowed = if output
-        && pool.notes_first()
-        && (pool.initial == 0
-            || usage
-                .used
-                .saturating_add(growth)
-                .saturating_add(usage.headroom)
-                > pool.budget)
-    {
-        Err(io::Error::other("space kept for compiler notes"))
-    } else if size == 0 {
-        Err(io::Error::other("no measured incremental session"))
-    } else if sum(usage.pending, growth)? > free {
-        Err(io::Error::other("insufficient free tmpfs space"))
-    } else {
-        room(&entry, pool, usage, growth)
-    };
+    let allowed = usage.admit(bucket, &entry, pool, size, growth, output);
     let pool = entry.packages.as_mut().expect("verified pool");
-    if let Err(why) = allowed.and_then(|fits| pool.track(key, growth, fits, output)) {
-        pool.notes.push(format!(
-            "{} on SSD: {why}",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        ));
-        disk::save(bucket, &entry)?;
-        return Err(why);
-    }
+    let jobs = match allowed.and_then(|jobs| {
+        pool.track(key, growth, jobs.is_some(), output)?;
+        Ok(jobs.unwrap_or_default())
+    }) {
+        Ok(jobs) => jobs,
+        Err(why) => {
+            pool.notes.push(format!(
+                "{} on SSD: {why}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            disk::save(bucket, &entry)?;
+            return Err(why);
+        }
+    };
     let held = pin(bucket, key)?;
     held.try_lock_shared()?;
     rustix::io::fcntl_setfd(&held, rustix::io::FdFlags::empty())?;
     pool.claim(key, source, size, growth, kind)?;
     entry.growth = sum(entry.growth, growth)?;
-    disk::save(bucket, &entry)?;
+    detach::publish(bucket, &entry, jobs)?;
     Ok(held)
 }
 
