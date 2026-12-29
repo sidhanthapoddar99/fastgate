@@ -117,19 +117,14 @@ pub fn recurring_misses(runs: &[&Command]) -> Vec<MissAdvice> {
 
 impl Key<'_> {
     fn advice(self, misses: usize, check_ms: u64) -> MissAdvice {
-        let action = match self.input {
-            "environment" => "Check which shell startup file or task launcher sets it on each run.",
-            "tools" => "Check which setup step installs or selects the tools on each run.",
-            "toolchain" => "Check the version manager and the toolchain selected in each checkout.",
-            _ => "Check the project settings and any overrides supplied by the launcher.",
-        };
+        let action = crate::brief::action(self.input);
         let first = self.first.map_or(String::new(), |name| {
             format!(" (first variable named was {name})")
         });
         let message = format!(
             "{} missed its pass {misses} times with only {} changes reported{first}. \
              The check took {} in total and may have overlapped other work. {action} \
-             Keep every input that can change the result.",
+             Only the first variable is recorded for environment changes. Keep every input that can change the result.",
             self.target,
             self.input,
             duration(check_ms),

@@ -51,7 +51,7 @@ fn cache_history(project: &str, n: i64) -> fastgate_analytics::commands::Command
 }
 
 #[test]
-fn improve_reports_all_four_cache_suggestions_with_the_same_text_and_json() {
+fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_json() {
     let (sample, project) = tracked_sample();
     let runs: Vec<_> = (1..=5).map(|n| cache_history(&project, n)).collect();
     sample.keep(&runs);
@@ -73,12 +73,23 @@ fn improve_reports_all_four_cache_suggestions_with_the_same_text_and_json() {
             .iter()
             .find(|r| r["code"] == id)
             .unwrap_or_else(|| panic!("{id} missing in {doc}"));
-        assert!(text.contains(id), "{text}");
-        assert!(text.contains(row["message"].as_str().unwrap()), "{text}");
+        assert!(row["message"].as_str().is_some_and(|s| !s.is_empty()));
+        let mut lines = text.lines();
+        let heading = lines.find(|line| line.contains(id)).expect("advice heading");
+        assert_eq!(heading.find(id), Some(12), "{heading}");
+        let action = lines.next().expect("what to change");
+        assert!(action.to_lowercase().contains("at most"), "{action}");
+        assert!(lines.next().unwrap().trim_start().starts_with("see more: "));
+
         let words = row["next"].as_array().unwrap();
         let args: Vec<_> = words.iter().skip(1).map(|s| s.as_str().unwrap()).collect();
         assert_eq!(code(&sample.run(&args)), 0, "{args:?}");
     }
+    assert!(text.contains("1.1 GiB  FG6923  shop.unit: green runs wrote 381.5 MiB (median)"));
+    assert!(text.contains("953.7 MiB  FG6924  core: 5 edits rebuilt the same 2 test programs"));
+    assert!(text.contains("48s  FG6925  shop.unit: 2 misses after PATH changed"));
+    assert!(!text.contains("would save") && !text.contains("counter includes"));
+    assert!(doc["writes"][0]["message"].as_str().unwrap().contains("counter includes"));
     assert_eq!(doc["writes"][0]["potential_bytes"], 1_200_000_000);
     assert!(doc["writes"][0].get("time_ms").is_none());
     assert_eq!(doc["rebuilds"][0]["ceiling_bytes"], 1_000_000_000);

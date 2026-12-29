@@ -208,7 +208,8 @@ fn time(wins: Wins) -> Fact {
     let says = match wins {
         Wins::Time(0) => "nothing: no run of the last 7 days waited for its check alone".into(),
         Wins::Time(ms) => fmt::took(ms),
-        Wins::Bytes(bytes) | Wins::Writes(bytes) => fmt::disk(bytes),
+        Wins::Bytes(bytes) => fmt::disk(bytes),
+        Wins::Comparison(amount) => amount.label(),
         Wins::Reading => "being read".into(),
         Wins::Unread => "not known: the runs could not be read".into(),
         Wins::Unknown(NoTime::Closed) => "none, because it is closed".into(),

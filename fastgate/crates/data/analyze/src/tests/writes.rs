@@ -58,6 +58,10 @@ fn failure_and_pass_comparisons_are_ranked_by_bytes() {
     assert_eq!(rows[0].outcome, outcome::FAILED);
     assert!(rows[0].message.contains("failure dumps"));
     assert_eq!(rows[0].pass_median_bytes, Some(450_000_000));
+    let brief = rows[0].brief();
+    assert!(brief.title.contains("red runs"));
+    assert!(brief.action.contains("green median"));
+    assert!(brief.action.contains("at most"));
     assert_eq!(rows[0].baseline_bytes, 450_000_000);
     assert_eq!(rows[0].potential_bytes, 1_000_000_000);
     assert!(rows[0].message.contains("at most"));
@@ -74,6 +78,10 @@ fn steady_heavy_writers_have_no_fictitious_saving() {
     assert_eq!(row.baseline_bytes, 250_000_000);
     assert_eq!(row.potential_bytes, 0);
     assert!(!row.message.contains("save"));
+    let brief = row.brief();
+    assert_eq!(brief.amount, crate::CacheAmount::Written(1_000_000_000));
+    assert!(!brief.action.contains("save"));
+    assert!(brief.action.contains("in all"));
     assert!(
         row.message
             .contains("Record traces only in a run that looks for a failure.")

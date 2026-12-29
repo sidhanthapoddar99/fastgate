@@ -21,7 +21,7 @@ pub(super) enum Wins {
     /// So much room on the disk, once.
     Bytes(u64),
     /// A comparison over seven days, separate from removable folders.
-    Writes(u64),
+    Comparison(fastgate_analyze::CacheAmount),
     /// Nothing says how much.
     Unknown(NoTime),
     /// The runs that say it are being read.
@@ -185,7 +185,7 @@ impl Stored<'_> {
             wins: match self.wins {
                 Wins::Time(ms) => Some(Ok(ms)),
                 Wins::Unknown(why) => Some(Err(why)),
-                Wins::Bytes(_) | Wins::Writes(_) | Wins::Reading | Wins::Unread => None,
+                Wins::Bytes(_) | Wins::Comparison(_) | Wins::Reading | Wins::Unread => None,
             },
         }
     }

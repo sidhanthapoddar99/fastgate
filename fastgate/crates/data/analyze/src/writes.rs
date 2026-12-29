@@ -164,7 +164,7 @@ impl WriteAdvice {
             }
         } else if self.potential_bytes > 0 {
             message.push_str(&format!(
-                " If larger writes matched the lightest nonzero one ({}), that would save {}.",
+                " Matching the lightest positive pass ({}) could save at most {}.",
                 bytes(self.baseline_bytes),
                 bytes(self.potential_bytes),
             ));
