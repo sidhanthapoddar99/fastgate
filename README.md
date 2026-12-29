@@ -191,9 +191,37 @@ Two more questions about ruff: how long a pull request takes from an empty build
 
 In a pull request, fastgate runs what the change can reach, with `--changed` against the commit before it, while the other commands run everything. Each starts with no build and no earlier pass. Each of the five takes 212 to 220 s. Four of them change test data, and the config says which packages read it (`data-readers`), so the other packages keep their passes. fastgate was faster than `cargo test` on 19 of the 20 commits. On commit 14 it took 57 s against 51 s. `cargo test` ended red on 2 of the 5 pull requests and 9 of the 20 commits, from one or two `ty_server` tests that pass when they run in a process of their own, as they do under nextest and fastgate.
 
+### Disk writes of Rust builds
+
+Every Rust edit writes compiler files and test programs to your SSD, often gigabytes at a time. On Linux, fastgate can keep them in RAM instead. With an 8 GiB cache, forty edits in four worktrees wrote 59 to 98% less and took no longer.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/disk-writes-dark.svg">
+    <img src="assets/disk-writes-light.svg" width="880" alt="Gigabytes written to the SSD during forty Rust edits in four worktrees, with fastgate's RAM cache off and at 8 GiB: fastgate itself 92.8 GB and 22.4 GB; ruff 61.0 GB and 25.2 GB; 3 private crates 13.9 GB and 0.25 GB.">
+  </picture>
+</p>
+
+| Project | Written, cache off | Written, 8 GiB cache | Time, cache off | Time, 8 GiB cache |
+|---|---|---|---|---|
+| fastgate itself | 92.8 GB | **22.4 GB** | 418 s | 413 s |
+| [ruff](https://github.com/astral-sh/ruff) | 61.0 GB | **25.2 GB** | 869 s | 848 s |
+| 3 private crates | 13.9 GB | **0.25 GB** | 106 s | 106 s |
+
+The cache is off by default. You turn it on in `~/.fastgate/fastgate.yaml`:
+
+```yaml
+ram:
+  budget: 8GiB
+```
+
+- **How much you save depends on what fits.** The three private crates fit into the cache completely. With only 3 GiB, the cache was full and they wrote 4.0 GB, 71% less. When one checkout of fastgate alone needed about twice what the cache holds, 15 small edits wrote 7.0 GB instead of 14.7 GB.
+- **The first edit after you return to an older worktree can take longer** when its files had to leave the cache. In our test it took 20 s instead of 9 s, and the edit after it was as fast as usual.
+- **Measured** on 29 December 2026 on EC2 i4i.8xlarge servers, with 16 cores and 64 GB for each run and a local NVMe disk. Thirty edits changed one crate and ten changed code that most others use. The gigabytes are everything the disk received. Each number is one run, so read a time difference of a few percent as no difference. ruff and fastgate were measured with the last builds before 0.10.3, the private crates with 0.10.3 itself.
+
 ### How it was measured
 
-Five EC2 m7a.2xlarge servers (8 cores, 32 GB) side by side on 26 December 2026, all with fastgate 0.9.3. Only the chart of the commits is from 0.9.1; its first eight commits, run again with 0.9.3, took the same within 2%. Two of its settings are not the defaults: it may use all 8 cores, as the other commands do, where it normally keeps a quarter of them free, and its look for known vulnerabilities is off. Each fastgate number is the average of two runs, or the middle one of three or more where the runs differ with no order in them. The shared edit of prometheus is the average of three, and the small edit of abseil the average of 13. In the ruff charts each pull request and each commit ran once. So read a difference of a few percent as no difference. The other commands were measured earlier on the same kind of server and the same project versions, and their numbers are kept, because they do not change when fastgate does. fastgate builds Rust tests without debug info by default, and that is a large part of its gain on Rust, so the ruff charts above also compare `cargo test` without debug info.
+This is about the seconds above; the disk writes name their own machine. Five EC2 m7a.2xlarge servers (8 cores, 32 GB) side by side on 26 December 2026, all with fastgate 0.9.3. Only the chart of the commits is from 0.9.1; its first eight commits, run again with 0.9.3, took the same within 2%. Two of its settings are not the defaults: it may use all 8 cores, as the other commands do, where it normally keeps a quarter of them free, and its look for known vulnerabilities is off. Each fastgate number is the average of two runs, or the middle one of three or more where the runs differ with no order in them. The shared edit of prometheus is the average of three, and the small edit of abseil the average of 13. In the ruff charts each pull request and each commit ran once. So read a difference of a few percent as no difference. The other commands were measured earlier on the same kind of server and the same project versions, and their numbers are kept, because they do not change when fastgate does. fastgate builds Rust tests without debug info by default, and that is a large part of its gain on Rust, so the ruff charts above also compare `cargo test` without debug info.
 
 - **The first run of its kind can cost more than the next ones.** Where it does so every time, the number is the average of the first two. The first new worktree takes 25.6 s in the private crates and 9.4 s in ruff, and each one after that 8.7 s and 6.7 s. pydantic's first run took 26.4 s and then 22.5 s, and `pytest` alone 88.7 s and then 79.2 s.
 - **prometheus** differs from run to run, because one of its packages writes to the disk and waits for it. The first run took 171 to 182 s, and earlier runs of `go test` 173 to 197 s. The run after a shared edit took 93 to 107 s.
@@ -389,14 +417,14 @@ cd fastgate/fastgate && cargo build --release --locked
 
 ```powershell
 # a certain version, or another folder (Windows PowerShell 5.1 or 7)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.10.0 -To "$HOME\bin"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.10.3 -To "$HOME\bin"
 ```
 
 With [mise](https://mise.jdx.dev), pin a release in `mise.toml` using its `github:` backend (the older `ubi:` backend was removed from mise):
 
 ```toml
 [tools]
-"github:sidhanthapoddar99/fastgate" = "0.10.0"
+"github:sidhanthapoddar99/fastgate" = "0.10.3"
 ```
 
 When mise installed fastgate, update it with `mise upgrade`; `fastgate update` refuses to replace it behind mise's back.

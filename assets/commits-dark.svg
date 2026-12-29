@@ -3,20 +3,20 @@
 <text x="28" y="38" font-size="19" font-weight="600" text-anchor="start" fill="#efefef">Twenty ruff commits, one after another</text>
 <text x="28" y="61" font-size="14" font-weight="400" text-anchor="start" fill="#9c9c9c">Each built and tested after the one before. Average seconds per commit; shorter is better. 8-core server.</text>
 <text x="214" y="104" font-size="15" font-weight="400" text-anchor="end" fill="#efefef">cargo test</text>
-<rect x="230" y="90" width="358.234" height="18" rx="3" fill="#6b6b6b" stroke="none"/>
-<text x="597.234" y="104" font-size="13" font-weight="400" text-anchor="start" fill="#9c9c9c">120.8 s</text>
+<rect x="230" y="90" width="358.244" height="18" rx="3" fill="#6b6b6b" stroke="none"/>
+<text x="597.244" y="104" font-size="13" font-weight="400" text-anchor="start" fill="#9c9c9c">120.8 s</text>
 <text x="852" y="104" font-size="14" font-weight="400" text-anchor="end" fill="#efefef">fastgate 25% faster</text>
 <text x="214" y="136" font-size="15" font-weight="400" text-anchor="end" fill="#efefef">cargo test, no debug info</text>
-<rect x="230" y="122" width="306.634" height="18" rx="3" fill="#6b6b6b" stroke="none"/>
-<text x="545.634" y="136" font-size="13" font-weight="400" text-anchor="start" fill="#9c9c9c">103.4 s</text>
+<rect x="230" y="122" width="306.584" height="18" rx="3" fill="#6b6b6b" stroke="none"/>
+<text x="545.584" y="136" font-size="13" font-weight="400" text-anchor="start" fill="#9c9c9c">103.4 s</text>
 <text x="852" y="136" font-size="14" font-weight="400" text-anchor="end" fill="#efefef">fastgate 13% faster</text>
 <text x="214" y="168" font-size="15" font-weight="400" text-anchor="end" fill="#efefef">cargo nextest</text>
 <rect x="230" y="154" width="430" height="18" rx="3" fill="#6b6b6b" stroke="none"/>
 <text x="669" y="168" font-size="13" font-weight="400" text-anchor="start" fill="#9c9c9c">145.0 s</text>
 <text x="852" y="168" font-size="14" font-weight="400" text-anchor="end" fill="#efefef">fastgate 38% faster</text>
 <text x="214" y="200" font-size="15" font-weight="600" text-anchor="end" fill="#efefef">fastgate</text>
-<rect x="230" y="186" width="267.583" height="18" rx="3" fill="#338ced" stroke="none"/>
-<text x="506.583" y="200" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">90.2 s</text>
+<rect x="230" y="186" width="267.663" height="18" rx="3" fill="#338ced" stroke="none"/>
+<text x="506.663" y="200" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">90.2 s</text>
 <path d="M229 82V212" stroke="#2b2b2b"/>
 <path d="M28 232H852" stroke="#2b2b2b"/>
 <text x="28" y="266" font-size="17" font-weight="600" text-anchor="start" fill="#efefef">Each commit</text>
