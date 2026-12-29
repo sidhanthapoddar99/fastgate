@@ -387,6 +387,17 @@ reading. The counter includes builds and cannot tell which file a test wrote.",
     next: Some("fastgate analyze time --by target"),
 };
 
+pub const REBUILT_PROGRAMS: Code = Code {
+    id: "FG6924",
+    exit: ExitClass::Warning,
+    title: "edits repeatedly rebuilt the same Rust test programs",
+    explain: "At least five edits in one package coincided with rebuilding the same test programs \
+in seven days. Together their executable sizes reached 1 GB. These sizes give an upper bound on \
+the program output that could be avoided. Disk writes are unknown. Cases independent of that \
+package can live in a package that does not depend on it.",
+    next: Some("fastgate improve"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -423,4 +434,5 @@ pub const ALL: &[&Code] = &[
     &OPEN_HANDLES,
     &PROGRAM_REPLACED,
     &RECURRING_WRITES,
+    &REBUILT_PROGRAMS,
 ];

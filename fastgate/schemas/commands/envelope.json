@@ -389,6 +389,28 @@
         }
       }
     },
+    "rebuild_advice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "project", "package", "edits", "programs", "average_bytes", "ceiling_bytes", "message", "next"],
+      "properties": {
+        "code": {"const": "FG6924"},
+        "project": {"type": "string"},
+        "package": {"type": "string"},
+        "edits": {"type": "integer", "minimum": 5},
+        "programs": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["name", "total_bytes"],
+            "properties": {"name": {"type": "string"}, "total_bytes": {"type": "integer", "minimum": 0}}
+          }
+        },
+        "average_bytes": {"type": "integer", "minimum": 0},
+        "ceiling_bytes": {"type": "integer", "minimum": 1000000000, "description": "Sum of executable sizes over the edits. Disk writes and actual savings are unknown."},
+        "message": {"type": "string"},
+        "next": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "write_advice": {
       "type": "object",
       "additionalProperties": false,

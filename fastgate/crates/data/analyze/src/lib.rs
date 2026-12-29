@@ -18,6 +18,7 @@ mod followed;
 mod hours;
 mod machine;
 mod numbers;
+mod rebuilds;
 mod reuse;
 mod story;
 mod summary;
@@ -42,6 +43,7 @@ pub use followed::NoTime;
 pub use hours::{By, Clock, Hours, Row, What, hours, rest};
 pub use machine::{AtOnce, Beside, MANY, Machine, Memory, MemoryOf, Waited, machine};
 pub use numbers::{Bytes, Cost, ENOUGH, Part, Stage, Sum, Time, middle, share, stages};
+pub use rebuilds::{ProgramSize, RebuildAdvice, recurring_builds};
 pub use reuse::{Chosen, Named, Reason, Repeats, Reuse, ReusedOf, Runs, reuse};
 pub use story::{
     About, Before, Behind, Difference, End, Failure, Grant, Holder, Later, Pass, Ran, Step, Story,

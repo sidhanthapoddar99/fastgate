@@ -7,6 +7,7 @@ mod filters;
 mod findings;
 mod hours;
 mod machine;
+mod rebuilds;
 mod reuse;
 mod stories;
 mod sums;
@@ -96,6 +97,7 @@ fn target(name: &str, start: u64, end: u64) -> TargetCost {
         },
         held: Held::default(),
         why_ran: None,
+        rebuilt: Vec::new(),
         rerun_cause: None,
         average_bytes: None,
         log: None,

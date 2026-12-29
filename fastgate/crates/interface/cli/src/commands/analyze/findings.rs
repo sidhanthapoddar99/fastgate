@@ -23,6 +23,8 @@ pub(super) enum View {
 pub(super) struct Told {
     #[serde(skip)]
     pub(super) writes: Vec<fastgate_analyze::WriteAdvice>,
+    #[serde(skip)]
+    pub(super) rebuilds: Vec<fastgate_analyze::RebuildAdvice>,
     pub(super) first: Vec<Row>,
     pub(super) more: usize,
     /// `None` when the answer is about one project, or its source does not say where projects lie.
@@ -64,9 +66,9 @@ impl Told {
             !left_out
         };
         let (runs, left_out): (Vec<&Command>, Vec<&Command>) = asked.runs.iter().partition(is_kept);
-        let (most, writes) = match view {
-            View::Summary => (fastgate_analyze::MOST, Vec::new()),
-            View::Improve => (usize::MAX, fastgate_analyze::recurring_writes(&runs)),
+        let (most, writes, rebuilds) = match view {
+            View::Summary => (fastgate_analyze::MOST, Vec::new(), Vec::new()),
+            View::Improve => (usize::MAX, fastgate_analyze::recurring_writes(&runs), fastgate_analyze::recurring_builds(&runs)),
         };
         let found = fastgate_analyze::findings(&runs, &days(read)?, most);
         let next = Shown {
@@ -80,6 +82,7 @@ impl Told {
         };
         Ok(Self {
             writes,
+            rebuilds,
             first: found.first.into_iter().map(row).collect(),
             more: found.more,
             temporary: temporary.map(|_| Temporary::of(&left_out)),

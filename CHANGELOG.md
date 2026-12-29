@@ -2,6 +2,8 @@
 
 ## Next
 
+- FG6924 shows Rust test programs rebuilt on at least five edits in one package over seven days when their combined sizes reached 1 GB. `fastgate improve --json` reports these in `rebuilds`. The sizes are a ceiling on program output. Actual disk writes can differ.
+
 - `fastgate improve` and the Improve page now compare repeated test writes over seven days, separately for passes and failures. FG6923 estimates how many bytes matching a lighter run could save. The JSON field `writes` keeps this estimate separate from time savings.
 - Existing reuse and mixed-result findings now suggest how to isolate live dependencies and check setup differences.
 

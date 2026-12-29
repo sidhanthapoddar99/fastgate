@@ -48,3 +48,38 @@ pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice) -> Suggestion {
         },
     }
 }
+
+pub(super) fn programs(cx: &Cx<'_>, row: &fastgate_analyze::RebuildAdvice) -> Suggestion {
+    let package = &row.package;
+    let project = &row.project;
+    let programs: Vec<_> = row.programs.iter()
+        .map(|p| Fact::new(&p.name, fmt::disk(p.total_bytes)))
+        .collect();
+    let name = format!("{package}: {} edits rebuilt the same test programs", row.edits);
+    Suggestion {
+        key: format!("improve:builds:{project}:{package}:{:?}", row.programs.iter().map(|p| &p.name).collect::<Vec<_>>()),
+        title: name,
+        name: row.message.clone(),
+        project: Some(project.clone()),
+        about: package.clone(),
+        wins: Wins::Writes(row.ceiling_bytes),
+        sure: Some(fastgate_analyze::Sure::AtMost),
+        open: true,
+        state: None,
+        aside: false,
+        followed: None,
+        ways: Default::default(),
+        parts: Vec::new(),
+        facts: vec![
+            vec![
+                Fact::new("Code", row.code),
+                Fact::new("Package", package),
+                Fact::new("Average per edit", fmt::disk(row.average_bytes)),
+                Fact::new("Program sizes", fmt::disk(row.ceiling_bytes)),
+            ],
+            programs,
+        ],
+        more: More::command(&row.next, folder_of(cx, project)),
+        goes: Goes::Nowhere,
+    }
+}

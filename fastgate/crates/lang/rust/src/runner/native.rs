@@ -57,6 +57,7 @@ impl RustRunner<'_> {
             .then(|| docs::beside::Doctests::new(self, ctx, planned, filter))
             .flatten();
         let edited = pool::edited::folders(ctx.root, ctx.changed, metadata);
+        cargo::measure_programs(&mut built, &binaries, metadata, ctx.changed, &edited);
         let pool = pool::Pool {
             ctx,
             deadline,

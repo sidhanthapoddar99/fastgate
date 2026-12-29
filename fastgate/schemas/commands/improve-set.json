@@ -28,6 +28,11 @@
           "items": {"$ref": "envelope.json#/$defs/write_advice"},
           "description": "Seven-day comparisons of recurring test writes by outcome, largest potential reduction first."
         },
+        "rebuilds": {
+          "type": "array",
+          "items": {"$ref": "envelope.json#/$defs/rebuild_advice"},
+          "description": "Repeated rebuilds of the same Rust test programs over seven days, largest total executable sizes first."
+        },
         "tracked": {
           "type": "array",
           "items": {

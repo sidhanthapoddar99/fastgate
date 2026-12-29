@@ -104,7 +104,7 @@ fn command() -> Command {
              another version of fastgate than the one that last found it stopped finding it. Each \
              names its first and its last run, by its version of fastgate and the ID that \
              `fastgate analyze run` takes. \
-             Repeated writes appear separately by test outcome, with a comparison in bytes. \
+             Repeated writes appear separately by test outcome, with a comparison in bytes. Rust test program sizes are shown separately from disk writes. \
              The live view's Improve page shows the same list, with the unused build folders.",
         )
         .arg(config_file_arg())
@@ -158,6 +158,7 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("period", list.period)
         .field("changes", &list.changes)
         .field("writes", &list.writes)
+        .field("rebuilds", &list.rebuilds)
         .field("tracked", &list.rows)
         .field("set", set)
         .diagnostics(loaded.warnings.clone()))

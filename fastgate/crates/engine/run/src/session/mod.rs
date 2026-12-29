@@ -143,6 +143,8 @@ pub struct TargetReport {
     pub shared_build: Option<crate::contract::SharedBuild>,
     /// The names of the test programs that ran.
     pub binaries: Vec<String>,
+    /// Measurements from the build owner only. Empty for reused or unmeasured builds.
+    pub rebuilt: Vec<fastgate_base::rebuilt::Rebuilt>,
     /// Files that say that the build folder still holds the build of the tests, each with the digest
     /// of its content then.
     pub held_by: Vec<(PathBuf, [u8; 32])>,
@@ -239,6 +241,7 @@ impl TargetReport {
             first_red_ms: None,
             shared_build: None,
             binaries: Vec::new(),
+            rebuilt: Vec::new(),
             stale_guard: None,
             compiled_inputs: None,
             held_by: Vec::new(),

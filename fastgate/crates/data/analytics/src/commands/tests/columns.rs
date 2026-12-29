@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::store::{
-    ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, RERUN_CAUSE_SCHEMA, SAVED_SCHEMA,
+    ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, REBUILT_SCHEMA, RERUN_CAUSE_SCHEMA, SAVED_SCHEMA,
     SHORT_ID_SCHEMA, STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
 };
 use fastgate_base::rerun_cause::{RecipeCause, RerunCause};
@@ -49,6 +49,10 @@ pub(super) fn told() -> Command {
     c.widths = Some(widths());
     let mut t = cost("t", Ok(5));
     t.average_bytes = Some(7);
+    t.rebuilt.push(fastgate_base::rebuilt::Rebuilt {
+        edited_package: Some("core".into()),
+        programs: [("api::orders".into(), 123)].into(),
+    });
     t.cases = Some(Cases {
         passed: 4,
         overlap: Some(1),
@@ -125,6 +129,9 @@ pub(super) fn known_at(step: u32) -> Command {
     }
     if lacks(BUILDS_SCHEMA) {
         t.held = Held::default();
+    }
+    if lacks(REBUILT_SCHEMA) {
+        t.rebuilt.clear();
     }
     if lacks(RERUN_CAUSE_SCHEMA) {
         t.rerun_cause = None;

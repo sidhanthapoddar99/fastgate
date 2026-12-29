@@ -10,13 +10,14 @@ use std::fmt::Write as _;
 /// Each entry with its time and its suggestions under it, and what is left out. `all`: list that
 /// too. `mine` is the version that is installed.
 pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
-    if list.changes.is_empty() && list.writes.is_empty() {
+    let comparisons = !list.writes.is_empty() || !list.rebuilds.is_empty();
+    if list.changes.is_empty() && !comparisons {
         return "no suggestions yet: they come from what the runs and gates here measure\n".into();
     }
     let (listed, aside): (Vec<&Change>, _) =
         (list.changes.iter()).partition(|change| change.left_out.is_none());
     let mut body = match listed.is_empty() {
-        true if !list.writes.is_empty() => String::new(),
+        true if comparisons => String::new(),
         true => "nothing to change was found\n".to_owned(),
         false => format!("{:>TIME$}  what to change\n", "time"),
     };
@@ -24,9 +25,11 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
     for change in &listed {
         write(&mut body, list, change, all);
     }
-    for row in &list.writes {
-        let _ = writeln!(body, "{}  {}", row.code, row.message);
-        let _ = writeln!(body, "{:UNDER$}see more: {}", "", row.next.join(" "));
+    let writes = list.writes.iter().map(|r| (r.code, &r.message, &r.next));
+    let builds = list.rebuilds.iter().map(|r| (r.code, &r.message, &r.next));
+    for (code, message, next) in writes.chain(builds) {
+        let _ = writeln!(body, "{code}  {message}");
+        let _ = writeln!(body, "{:UNDER$}see more: {}", "", next.join(" "));
     }
     if let Some((_, words)) = &list.left_out {
         let how = match all {

@@ -70,6 +70,7 @@ fn test_target(name: &str, start: u64, end: u64) -> TargetCost {
         },
         held: Held::default(),
         why_ran: None,
+        rebuilt: Vec::new(),
         rerun_cause: None,
         placement: None,
         peak_bytes: None,

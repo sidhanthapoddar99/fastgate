@@ -114,6 +114,8 @@ pub(super) fn build(
         }
         held_by = held.signs();
     }
+    // The owner sees the complete list before selection drops the other members' programs.
+    let rebuilt = parsed.group_programs(metadata, &shared_out);
     let build = match judge(
         &call,
         metadata,
@@ -155,6 +157,7 @@ pub(super) fn build(
                 _ => cargo::GROUP,
             }),
             shared: shared_out.shared_build,
+            rebuilt,
             stale_guard: shared_out.made.stale_guard,
             compiled_inputs,
             held_by,
