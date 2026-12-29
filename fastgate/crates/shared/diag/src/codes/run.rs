@@ -379,12 +379,39 @@ code. Run again to test the current code together.",
 pub const RECURRING_WRITES: Code = Code {
     id: "FG6923",
     exit: ExitClass::Warning,
-    title: "a test group repeatedly wrote more than its lightest run",
+    title: "a test group repeatedly wrote a large amount of data",
     explain: "Improve compares whole runs of the same test group over seven days. It separates \
 passes from failures and compares readings from the same counter. Check fixture copies, traces \
-and repeated failure dumps. The saving assumes larger writes could match the smallest positive \
-reading. The counter includes builds and cannot tell which file a test wrote.",
+and repeated failure dumps. Passes compare with the smallest positive pass. Failures compare \
+only with the median of three or more whole passes. Without a comparison, only the cost is shown. The counter includes builds and cannot tell which file a test wrote.",
     next: Some("fastgate analyze time --by target"),
+};
+
+pub const REBUILT_PROGRAMS: Code = Code {
+    id: "FG6924",
+    exit: ExitClass::Warning,
+    title: "edits repeatedly rebuilt the same Rust test programs",
+    explain: "At least five edits in one package coincided with rebuilding the same test programs \
+in seven days. Together their executable sizes reached 1 GB. These sizes give an upper bound on \
+the program output that could be avoided. Disk writes are unknown. Cases independent of that \
+package can live in a package that does not depend on it.",
+    next: Some("fastgate improve"),
+};
+
+pub const INPUT_CHANGES: Code = Code {
+    id: "FG6925",
+    exit: ExitClass::Warning,
+    title: "a check ran again after the same kind of input changed",
+    explain: "The only change the check named on repeated misses was its environment, tools, toolchain or settings. Compare how the check starts in each checkout. Keep inputs that can affect its result. Check time can overlap other work, so it is only a ceiling on the time at stake.",
+    next: Some("fastgate analyze reuse"),
+};
+
+pub const UNOPENED_INPUTS: Code = Code {
+    id: "FG6926",
+    exit: ExitClass::Warning,
+    title: "a recipe repeatedly changed files the tests never opened",
+    explain: "The recipe alone caused repeated reruns on outputs the check did not open. Check the proposed reads against every input the test needs. If the test lists the entire folder, have the recipe copy less. Change a needed file and verify the test still runs.",
+    next: Some("fastgate analyze reuse"),
 };
 
 pub const ALL: &[&Code] = &[
@@ -423,4 +450,7 @@ pub const ALL: &[&Code] = &[
     &OPEN_HANDLES,
     &PROGRAM_REPLACED,
     &RECURRING_WRITES,
+    &REBUILT_PROGRAMS,
+    &INPUT_CHANGES,
+    &UNOPENED_INPUTS,
 ];

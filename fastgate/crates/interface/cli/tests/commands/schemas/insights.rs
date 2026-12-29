@@ -196,31 +196,6 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
 }
 
 #[test]
-fn improve_shows_write_comparisons_separately_from_time() {
-    let (sample, project) = tracked_sample();
-    let mut runs = Vec::new();
-    let samples = [("aaa000000001", 100), ("aaa000000002", 400), ("aaa000000003", 500)];
-    for (id, mb) in samples {
-        let mut run = crate::commands::analyze::run(&project, "/code/shop", id, 9);
-        run.targets[0].writes = Ok((mb * 1_000_000, "blocks".into()));
-        runs.push(run);
-    }
-    sample.keep(&runs);
-    let (doc, out) = sample.json(&["improve"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    check(&validator(&bundled("improve.json")), &doc, "writes");
-    let row = &doc["writes"][0];
-    assert_eq!(row["code"], "FG6923");
-    assert_eq!(row["potential_bytes"], 700_000_000);
-    assert!(row.get("time_ms").is_none());
-    let text = crate::common::stdout(&sample.run(&["improve"]));
-    assert!(text.contains(row["message"].as_str().unwrap()), "{text}");
-    let words = row["next"].as_array().unwrap();
-    let args: Vec<_> = words.iter().skip(1).map(|s| s.as_str().unwrap()).collect();
-    assert_eq!(code(&sample.run(&args)), 0);
-}
-
-#[test]
 fn a_suggestion_says_what_it_can_win_and_the_most_comes_first() {
     let (sample, project) = tracked_sample();
     let mut run = crate::commands::analyze::run(&project, "/code/shop", "aaaa00000001", 9);

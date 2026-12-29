@@ -403,6 +403,7 @@ pub(super) fn run(
         first_red_ms: None,
         shared_build: pass.built.shared,
         binaries: pass.built.binaries,
+        rebuilt: pass.built.rebuilt,
         stale_guard: pass.built.stale_guard,
         in_run_queue_ms: None,
         waits: waits.so_far(),

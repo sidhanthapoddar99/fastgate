@@ -243,7 +243,10 @@ Every error code, its exit code and its title:
   FG6049  1  what a recipe did could not be written down
   FG6050  0  Jest stayed open after its last test
   FG6051  0  a test program changed after the build
-  FG6923  0  a test group repeatedly wrote more than its lightest run
+  FG6923  0  a test group repeatedly wrote a large amount of data
+  FG6924  0  edits repeatedly rebuilt the same Rust test programs
+  FG6925  0  a check ran again after the same kind of input changed
+  FG6926  0  a recipe repeatedly changed files the tests never opened
   FG8001  3  the machine's free memory or CPU could not be read
   FG8002  3  the queue's files could not be read or written
   FG8003  3  a live lease or ticket cannot be read

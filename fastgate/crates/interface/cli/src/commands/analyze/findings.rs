@@ -23,6 +23,10 @@ pub(super) enum View {
 pub(super) struct Told {
     #[serde(skip)]
     pub(super) writes: Vec<fastgate_analyze::WriteAdvice>,
+    #[serde(skip)]
+    pub(super) rebuilds: Vec<fastgate_analyze::RebuildAdvice>,
+    #[serde(skip)]
+    pub(super) misses: Vec<fastgate_analyze::MissAdvice>,
     pub(super) first: Vec<Row>,
     pub(super) more: usize,
     /// `None` when the answer is about one project, or its source does not say where projects lie.
@@ -64,11 +68,21 @@ impl Told {
             !left_out
         };
         let (runs, left_out): (Vec<&Command>, Vec<&Command>) = asked.runs.iter().partition(is_kept);
-        let (most, writes) = match view {
-            View::Summary => (fastgate_analyze::MOST, Vec::new()),
-            View::Improve => (usize::MAX, fastgate_analyze::recurring_writes(&runs)),
+        let days = days(read)?;
+        let (found, writes, rebuilds, misses) = match view {
+            View::Summary => (
+                fastgate_analyze::findings(&runs, &days, fastgate_analyze::MOST),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ),
+            View::Improve => (
+                fastgate_analyze::for_improve(&runs, &days),
+                fastgate_analyze::recurring_writes(&runs),
+                fastgate_analyze::recurring_builds(&runs),
+                fastgate_analyze::recurring_misses(&runs),
+            ),
         };
-        let found = fastgate_analyze::findings(&runs, &days(read)?, most);
         let next = Shown {
             export: matches!(source.told.kind, Kind::Export).then_some(&source.told.path),
             named: several || text(m, "project").is_some(),
@@ -80,6 +94,8 @@ impl Told {
         };
         Ok(Self {
             writes,
+            rebuilds,
+            misses,
             first: found.first.into_iter().map(row).collect(),
             more: found.more,
             temporary: temporary.map(|_| Temporary::of(&left_out)),
@@ -163,7 +179,10 @@ impl Shown<'_> {
                 self.many(vec!["trend".into(), target.clone()], named)
             }
             Next::Run(run) => one_run(run),
-            // It reads the report of the run, which is with this machine's project alone.
+            Next::Why { .. } if finding.rule == fastgate_analyze::Rule::UnopenedRecipe => {
+                self.many(vec!["reuse".into()], self.named.then_some(&finding.project))
+            }
+            // A run report is available only with this machine's own project.
             Next::Why { target, run } if self.export.is_none() && !self.named => {
                 let words = ["fastgate", "why", target, "--run", run];
                 return words.map(str::to_owned).to_vec();

@@ -81,7 +81,9 @@ fn assert_finding_and_improve(project: &Sample) {
     let improve = run_json(project, &["improve"]);
     let changes = improve["changes"].as_array().expect("changes");
     assert!(
-        changes.iter().any(|c| c["cause"] == "unopened_recipe"),
+        changes
+            .iter()
+            .any(|c| c["cause"] == "unopened_recipe" && c["code"] == "FG6926"),
         "expected unopened_recipe in improve: {improve:#}"
     );
 }

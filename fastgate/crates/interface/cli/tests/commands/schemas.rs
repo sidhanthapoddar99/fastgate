@@ -5,6 +5,7 @@
 //! run. The frame's own documents (a parser error, a bare `fastgate`, a crash, `--version`) are
 //! checked against the envelope and the version schema.
 
+mod cache_advice;
 mod insights;
 
 use crate::common;

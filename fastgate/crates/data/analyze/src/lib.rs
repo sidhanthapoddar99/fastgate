@@ -17,7 +17,9 @@ mod findings;
 mod followed;
 mod hours;
 mod machine;
+mod misses;
 mod numbers;
+mod rebuilds;
 mod reuse;
 mod story;
 mod summary;
@@ -35,13 +37,15 @@ pub use compare::{
 pub use failures::{BothWays, Failures, Met, failures};
 pub use filter::Filter;
 pub use findings::{
-    Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings,
+    Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings, for_improve,
     unopened::{TargetAdvice, UnopenedCause, UnopenedTarget, causes as unopened_causes},
 };
 pub use followed::NoTime;
 pub use hours::{By, Clock, Hours, Row, What, hours, rest};
 pub use machine::{AtOnce, Beside, MANY, Machine, Memory, MemoryOf, Waited, machine};
+pub use misses::{MissAdvice, recurring_misses};
 pub use numbers::{Bytes, Cost, ENOUGH, Part, Stage, Sum, Time, middle, share, stages};
+pub use rebuilds::{ProgramSize, RebuildAdvice, recurring_builds};
 pub use reuse::{Chosen, Named, Reason, Repeats, Reuse, ReusedOf, Runs, reuse};
 pub use story::{
     About, Before, Behind, Difference, End, Failure, Grant, Holder, Later, Pass, Ran, Step, Story,

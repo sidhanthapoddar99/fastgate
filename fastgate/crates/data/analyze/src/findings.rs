@@ -176,6 +176,15 @@ impl Found<'_> {
 /// What the rules find in these runs, oldest first, with at most `most` findings told. `days` are
 /// the local days of the runs.
 pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
+    ranked(runs, days, most, false)
+}
+
+/// Improve keeps recurring recipe actions even below the summary's time threshold.
+pub fn for_improve(runs: &[&Command], days: &[Day]) -> Findings {
+    ranked(runs, days, usize::MAX, true)
+}
+
+fn ranked(runs: &[&Command], days: &[Day], most: usize, improve: bool) -> Findings {
     let mut all: Vec<(String, Found<'_>)> = Vec::new();
     for (project, runs) in groups(runs, |run| run.project.clone()) {
         let found = [
@@ -184,7 +193,7 @@ pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
             again::found(&runs),
             cause::found(&runs),
             slower::found(&runs, days),
-            unopened::found(&runs),
+            unopened::found(&runs, improve),
         ];
         let found = found.into_iter().flatten();
         all.extend(found.map(|found| (project.clone(), found)));
@@ -192,6 +201,9 @@ pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
     let whole: Duration = runs.iter().map(|run| run.whole).sum();
     all.retain(|(_, found)| {
         let time = found.time();
+        if improve && found.rule == Rule::UnopenedRecipe {
+            return millis(time) > 0;
+        }
         found.rule == Rule::RedAndGreen || !time.is_zero() && time >= whole / WORTH
     });
     all.sort_by_cached_key(|(project, found)| {

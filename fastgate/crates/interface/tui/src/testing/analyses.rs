@@ -166,6 +166,8 @@ impl Runs {
         });
         Improved {
             writes: Vec::new(),
+            rebuilds: Vec::new(),
+            misses: Vec::new(),
             read: runs.read(),
             cost: runs.summary().cost,
             worth: worth(&runs, usize::MAX),
