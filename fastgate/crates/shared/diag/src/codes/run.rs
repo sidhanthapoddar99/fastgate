@@ -406,6 +406,14 @@ pub const INPUT_CHANGES: Code = Code {
     next: Some("fastgate analyze reuse"),
 };
 
+pub const UNOPENED_INPUTS: Code = Code {
+    id: "FG6926",
+    exit: ExitClass::Warning,
+    title: "a recipe repeatedly changed files the tests never opened",
+    explain: "The recipe alone caused repeated reruns on outputs the check did not open. Check the proposed reads against every input the test needs. If the test lists the entire folder, have the recipe copy less. Change a needed file and verify the test still runs.",
+    next: Some("fastgate analyze reuse"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -444,4 +452,5 @@ pub const ALL: &[&Code] = &[
     &RECURRING_WRITES,
     &REBUILT_PROGRAMS,
     &INPUT_CHANGES,
+    &UNOPENED_INPUTS,
 ];

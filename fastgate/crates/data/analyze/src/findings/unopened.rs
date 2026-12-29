@@ -111,14 +111,14 @@ pub fn causes(runs: &[&Command]) -> Vec<UnopenedCause> {
 
 /// Findings for `fastgate analyze` and `fastgate improve`: one per recipe cause in `runs`
 /// (which all belong to one project).
-pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
+pub(super) fn found<'a>(runs: &[&'a Command], improve: bool) -> Vec<Found<'a>> {
     let Some(project) = runs.first().map(|run| run.project.as_str()) else {
         return Vec::new();
     };
     collect(runs)
         .into_iter()
-        .filter(|(_, acc)| acc.proven_runs > 0)
-        .map(|(recipe, acc)| finding::build(project, recipe, acc, runs))
+        .filter(|(_, acc)| acc.proven_runs >= if improve { 2 } else { 1 })
+        .map(|(recipe, acc)| finding::build(project, recipe, acc, runs, improve))
         .collect()
 }
 
@@ -156,7 +156,7 @@ fn record_run<'a>(
         let entry = acc.targets.entry(target.target.as_str()).or_default();
         entry.total += 1;
         entry.obs.push(Obs { run, cause: rc });
-        if rc.unopened_proven {
+        if measured(run, target, rc) {
             entry.proven += 1;
             let own = own_time(target);
             entry.time = entry.time.saturating_add(own);
@@ -184,6 +184,20 @@ fn record_run<'a>(
             time: saved,
         });
     }
+}
+
+fn measured(run: &Command, target: &TargetCost, rc: &RecipeCause) -> bool {
+    rc.unopened_proven
+        && rc.watch_complete
+        && rc.only_recipe_changed
+        && !rc.service_reads_made
+        && !rc.has_reads
+        && rc.added_or_removed == 0
+        && rc.changed_count > 0
+        && target.status == fastgate_analytics::outcome::PASSED
+        && !target.wall.is_zero()
+        && !run.asked_for_new_runs()
+        && run.edited.is_none()
 }
 
 /// How much earlier `run` would have ended without the targets in `proven_targets`.

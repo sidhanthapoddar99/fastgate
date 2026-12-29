@@ -41,6 +41,7 @@ fn change(title: &str, time: Result<u64, NoTime>, suggestions: &[&str]) -> Chang
         target: Some("cli-tests".into()),
         kind: Some("test".into()),
         cause: None,
+        code: None,
         time_ms: time.ok(),
         no_time: time.err(),
         sure: None,

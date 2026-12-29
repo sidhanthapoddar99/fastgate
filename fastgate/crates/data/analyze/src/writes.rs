@@ -55,8 +55,16 @@ impl<'a> Samples<'a> {
         Some(self.values[(n - 1) / 2].midpoint(self.values[n / 2]))
     }
 
-    fn advice(&self, (project, target, outcome): (&str, &str, &str), median: u64, green: Option<u64>) -> Option<WriteAdvice> {
-        let written = self.values.iter().try_fold(0u64, |a, b| a.checked_add(*b))?;
+    fn advice(
+        &self,
+        (project, target, outcome): (&str, &str, &str),
+        median: u64,
+        green: Option<u64>,
+    ) -> Option<WriteAdvice> {
+        let written = self
+            .values
+            .iter()
+            .try_fold(0u64, |a, b| a.checked_add(*b))?;
         if written < 1_000_000_000 {
             return None;
         }
@@ -95,15 +103,32 @@ impl<'a> Samples<'a> {
 }
 
 // A failure can end before a fixture is written. Only whole passes can price a comparison.
-fn comparison(values: &[u64], median: u64, outcome: &str, green: Option<u64>) -> Option<(u64, u64)> {
+fn comparison(
+    values: &[u64],
+    median: u64,
+    outcome: &str,
+    green: Option<u64>,
+) -> Option<(u64, u64)> {
     let lightest = values.iter().copied().find(|v| *v > 0)?;
-    let repeated = |base| values.iter().filter(|v| v.saturating_sub(base) >= 100_000_000).count() >= 2;
-    let baseline = if outcome == FAILED { green } else { Some(lightest) };
+    let repeated = |base| {
+        values
+            .iter()
+            .filter(|v| v.saturating_sub(base) >= 100_000_000)
+            .count()
+            >= 2
+    };
+    let baseline = if outcome == FAILED {
+        green
+    } else {
+        Some(lightest)
+    };
     let steady = median >= 250_000_000;
     if !steady && !repeated(lightest) {
         return None;
     }
-    if let Some(base) = baseline && (outcome == FAILED || repeated(base)) {
+    if let Some(base) = baseline
+        && (outcome == FAILED || repeated(base))
+    {
         return Some((base, values.iter().map(|v| v.saturating_sub(base)).sum()));
     }
     Some((values[0], 0))
@@ -127,9 +152,15 @@ impl WriteAdvice {
             bytes(self.median_bytes),
         );
         if let Some(base) = self.pass_median_bytes {
-            message.push_str(&format!(" Its green runs wrote {} each (median).", bytes(base)));
+            message.push_str(&format!(
+                " Its green runs wrote {} each (median).",
+                bytes(base)
+            ));
             if self.potential_bytes > 0 {
-                message.push_str(&format!(" Matching that median on heavier failures could avoid at most {}.", bytes(self.potential_bytes)));
+                message.push_str(&format!(
+                    " Matching that median on heavier failures could avoid at most {}.",
+                    bytes(self.potential_bytes)
+                ));
             }
         } else if self.potential_bytes > 0 {
             message.push_str(&format!(
@@ -154,7 +185,9 @@ pub fn recurring_writes(runs: &[&Command]) -> Vec<WriteAdvice> {
                 continue;
             }
             let key = (run.project.as_str(), target.target.as_str());
-            let (passed, failed) = groups.entry(key).or_insert_with(|| (Samples::default(), Samples::default()));
+            let (passed, failed) = groups
+                .entry(key)
+                .or_insert_with(|| (Samples::default(), Samples::default()));
             let samples = if status == PASSED { passed } else { failed };
             samples.add(target.writes.as_ref().ok());
         }

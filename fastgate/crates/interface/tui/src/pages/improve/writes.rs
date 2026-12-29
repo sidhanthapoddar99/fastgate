@@ -21,7 +21,11 @@ pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice) -> Suggestion {
         Wins::Unknown(fastgate_analyze::NoTime::Unknown)
     } else {
         measured.push(Fact::new(
-            if row.pass_median_bytes.is_some() { "Median pass" } else { "Lightest positive" },
+            if row.pass_median_bytes.is_some() {
+                "Median pass"
+            } else {
+                "Lightest positive"
+            },
             fmt::disk(row.baseline_bytes),
         ));
         measured.push(Fact::new("If matched", fmt::disk(row.potential_bytes)));
@@ -107,8 +111,14 @@ pub(super) fn miss(cx: &Cx<'_>, row: &fastgate_analyze::MissAdvice) -> Suggestio
     let target = &row.target;
     let name = row.first_name.as_deref().unwrap_or(&row.input);
     Suggestion {
-        key: format!("improve:misses:{project}:{}:{target}:{}:{name}", row.kind, row.input),
-        title: format!("{target}: check why {name} changed on {} misses", row.misses),
+        key: format!(
+            "improve:misses:{project}:{}:{target}:{}:{name}",
+            row.kind, row.input
+        ),
+        title: format!(
+            "{target}: check why {name} changed on {} misses",
+            row.misses
+        ),
         name: row.message.clone(),
         project: Some(project.clone()),
         about: target.clone(),

@@ -241,3 +241,27 @@ fn unproven_recipe_change_produces_no_finding() {
     let found = findings(&runs, &days, 10);
     assert!(found.first.iter().all(|f| f.rule != Rule::UnopenedRecipe));
 }
+
+#[test]
+fn improve_requires_repeated_proof_and_measured_time_even_for_a_small_recipe() {
+    let one = two_group_run("one", 1000, "copy/other/x.txt");
+    let mut two = two_group_run("two", 2000, "copy/other/y.txt");
+    let seen = |runs: &[&Command]| {
+        crate::for_improve(runs, &[])
+            .first
+            .iter()
+            .any(|f| f.rule == Rule::UnopenedRecipe && f.title.contains("FG6926"))
+    };
+    assert!(!seen(&[&one]));
+    two.whole = secs(10000);
+    assert!(seen(&[&one, &two]));
+    two.args = Some(vec!["--no-cache".into()]);
+    assert!(!seen(&[&one, &two]));
+    two.args = None;
+    for target in &mut two.targets {
+        if let Some(cause) = &mut target.rerun_cause {
+            cause.recipes[0].watch_complete = false;
+        }
+    }
+    assert!(!seen(&[&one, &two]));
+}

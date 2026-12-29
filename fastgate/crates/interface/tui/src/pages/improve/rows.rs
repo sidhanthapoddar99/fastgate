@@ -109,7 +109,10 @@ pub(super) fn rows(cx: &Cx<'_>, improved: Result<&Improved, &Gap>) -> Rows {
     let builds = builds.map(|row| super::writes::programs(cx, row));
     let misses = improved.into_iter().flat_map(|answer| &answer.misses);
     let misses = misses.map(|row| super::writes::miss(cx, row));
-    rows.splice(end..end, writes.chain(builds).chain(misses).chain(unused::all(cx)));
+    rows.splice(
+        end..end,
+        writes.chain(builds).chain(misses).chain(unused::all(cx)),
+    );
     if let Some((many, why)) = &left_out {
         let end = rows.iter().position(|s| s.aside).unwrap_or(rows.len());
         rows.insert(end, line(cx, *many, why));

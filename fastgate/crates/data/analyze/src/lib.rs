@@ -37,7 +37,7 @@ pub use compare::{
 pub use failures::{BothWays, Failures, Met, failures};
 pub use filter::Filter;
 pub use findings::{
-    Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings,
+    Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings, for_improve,
     unopened::{TargetAdvice, UnopenedCause, UnopenedTarget, causes as unopened_causes},
 };
 pub use followed::NoTime;

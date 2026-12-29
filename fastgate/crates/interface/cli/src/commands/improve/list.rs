@@ -31,6 +31,8 @@ pub(super) struct Row {
 /// say what can be done.
 #[derive(Serialize)]
 pub(super) struct Change {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) code: Option<&'static str>,
     pub(super) title: String,
     pub(super) target: Option<String>,
     pub(super) kind: Option<String>,
@@ -113,6 +115,8 @@ impl List {
                 target: advice.target,
                 kind: advice.kind,
                 cause: advice.cause,
+                code: (advice.cause == Some(Rule::UnopenedRecipe))
+                    .then_some(insights::UNOPENED_INPUTS_CODE),
                 time_ms: advice.wins.and_then(Result::ok),
                 no_time: advice.wins.and_then(Result::err),
                 sure: advice.sure,

@@ -2,6 +2,8 @@
 
 ## Next
 
+- FG6926 shows how to narrow a recipe after repeated measured reruns on files the tests never opened. Even small opportunities appear in Improve. Check that editing a needed input still runs its tests.
+
 - FG6925 identifies repeated misses when only the environment, tools, toolchain or settings changed. `fastgate improve --json` lists their check time and where to look in `misses`.
 
 - FG6924 shows Rust test programs rebuilt on at least five edits in one package over seven days when their combined sizes reached 1 GB. `fastgate improve --json` reports these in `rebuilds`. The sizes are a ceiling on program output. Actual disk writes can differ.

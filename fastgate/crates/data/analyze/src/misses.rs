@@ -43,13 +43,28 @@ fn add<'a>(
     time: Duration,
     reason: Option<&'a WhyRan>,
 ) {
-    let Some(reason) = reason.filter(|why| why.is(WhyRan::CHANGED)) else { return };
-    let [input] = reason.changed.as_slice() else { return };
-    if time.is_zero() || !matches!(input.as_str(), "environment" | "tools" | "toolchain" | "settings") {
+    let Some(reason) = reason.filter(|why| why.is(WhyRan::CHANGED)) else {
+        return;
+    };
+    let [input] = reason.changed.as_slice() else {
+        return;
+    };
+    if time.is_zero()
+        || !matches!(
+            input.as_str(),
+            "environment" | "tools" | "toolchain" | "settings"
+        )
+    {
         return;
     }
     let first = reason.name.as_deref().filter(|_| input == "environment");
-    let key = Key { project, kind, target, input, first };
+    let key = Key {
+        project,
+        kind,
+        target,
+        input,
+        first,
+    };
     let (count, total) = groups.entry(key).or_default();
     *count += 1;
     *total = total.saturating_add(time);
@@ -63,12 +78,29 @@ pub fn recurring_misses(runs: &[&Command]) -> Vec<MissAdvice> {
         }
         for t in &run.targets {
             if t.kind == "test" && t.status == PASSED && run.filter.is_none() {
-                add(&mut groups, &run.project, &t.kind, &t.target, own_time(t), t.why_ran.as_ref());
+                add(
+                    &mut groups,
+                    &run.project,
+                    &t.kind,
+                    &t.target,
+                    own_time(t),
+                    t.why_ran.as_ref(),
+                );
             }
         }
         for u in &run.units {
-            if !u.reused && u.status == PASSED && let Some(time) = u.time {
-                add(&mut groups, &run.project, &u.step, &u.unit, time, u.why_ran.as_ref());
+            if !u.reused
+                && u.status == PASSED
+                && let Some(time) = u.time
+            {
+                add(
+                    &mut groups,
+                    &run.project,
+                    &u.step,
+                    &u.unit,
+                    time,
+                    u.why_ran.as_ref(),
+                );
             }
         }
     }
@@ -91,14 +123,26 @@ impl Key<'_> {
             "toolchain" => "Check the version manager and the toolchain selected in each checkout.",
             _ => "Check the project settings and any overrides supplied by the launcher.",
         };
-        let first = self.first.map_or(String::new(), |name| format!(" (first variable named was {name})"));
+        let first = self.first.map_or(String::new(), |name| {
+            format!(" (first variable named was {name})")
+        });
         let message = format!(
             "{} missed its pass {misses} times with only {} changes reported{first}. \
              The check took {} in total and may have overlapped other work. {action} \
              Keep every input that can change the result.",
-            self.target, self.input, duration(check_ms),
+            self.target,
+            self.input,
+            duration(check_ms),
         );
-        let next = ["fastgate", "analyze", "reuse", "--project", self.project, "--target", self.target];
+        let next = [
+            "fastgate",
+            "analyze",
+            "reuse",
+            "--project",
+            self.project,
+            "--target",
+            self.target,
+        ];
         MissAdvice {
             code: INPUT_CHANGES_CODE,
             project: self.project.into(),
@@ -106,7 +150,9 @@ impl Key<'_> {
             target: self.target.into(),
             input: self.input.into(),
             first_name: self.first.map(str::to_owned),
-            misses, check_ms, message,
+            misses,
+            check_ms,
+            message,
             next: next.map(str::to_owned).to_vec(),
         }
     }

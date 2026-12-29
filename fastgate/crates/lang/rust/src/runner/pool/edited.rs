@@ -42,7 +42,10 @@ pub(in crate::runner) fn folders<'m>(
         package = found;
     }
     let name = package.filter(|_| certain).and_then(|folder| {
-        let member = metadata.packages.iter().find(|p| p.manifest_path.parent() == Some(folder))?;
+        let member = metadata
+            .packages
+            .iter()
+            .find(|p| p.manifest_path.parent() == Some(folder))?;
         Some(member.name.as_str())
     });
     (folders, name)
@@ -107,10 +110,16 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         let metadata = workspace(&root);
         let member = |paths: &[&str]| {
-            let paths = paths.iter().map(|path| path.to_string()).collect::<Vec<_>>();
+            let paths = paths
+                .iter()
+                .map(|path| path.to_string())
+                .collect::<Vec<_>>();
             folders(&root, &paths, &metadata).1
         };
-        assert_eq!(member(&["a/src/lib.rs", "a/tests/cart.rs", "README.md"]), Some("a"));
+        assert_eq!(
+            member(&["a/src/lib.rs", "a/tests/cart.rs", "README.md"]),
+            Some("a")
+        );
         assert_eq!(member(&["a/src/lib.rs", "a/inner/src/lib.rs"]), None);
         assert_eq!(member(&["a/src/lib.rs", "Cargo.lock"]), None);
         assert_eq!(member(&["a/README.md"]), None);

@@ -68,16 +68,21 @@ impl Told {
             !left_out
         };
         let (runs, left_out): (Vec<&Command>, Vec<&Command>) = asked.runs.iter().partition(is_kept);
-        let (most, writes, rebuilds, misses) = match view {
-            View::Summary => (fastgate_analyze::MOST, Vec::new(), Vec::new(), Vec::new()),
+        let days = days(read)?;
+        let (found, writes, rebuilds, misses) = match view {
+            View::Summary => (
+                fastgate_analyze::findings(&runs, &days, fastgate_analyze::MOST),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ),
             View::Improve => (
-                usize::MAX,
+                fastgate_analyze::for_improve(&runs, &days),
                 fastgate_analyze::recurring_writes(&runs),
                 fastgate_analyze::recurring_builds(&runs),
                 fastgate_analyze::recurring_misses(&runs),
             ),
         };
-        let found = fastgate_analyze::findings(&runs, &days(read)?, most);
         let next = Shown {
             export: matches!(source.told.kind, Kind::Export).then_some(&source.told.path),
             named: several || text(m, "project").is_some(),

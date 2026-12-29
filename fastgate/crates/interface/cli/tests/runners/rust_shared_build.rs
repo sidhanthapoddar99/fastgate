@@ -144,7 +144,11 @@ fn a_run_keeps_the_build_that_its_checks_share_and_an_unchanged_one_keeps_nothin
 
     let doc = checkout.run();
     assert_eq!(doc["end_set_by"], Value::Null, "nothing ran: {doc}");
-    assert!(CHECKS.iter().all(|name| target(&doc, name)["rebuilt"].is_null()));
+    assert!(
+        CHECKS
+            .iter()
+            .all(|name| target(&doc, name)["rebuilt"].is_null())
+    );
     let kept = checkout.kept();
     assert_eq!(kept["targets"], json!([]), "each reused its pass: {kept}");
     assert_eq!(kept["graph"]["builds"], Value::Null, "{kept}");

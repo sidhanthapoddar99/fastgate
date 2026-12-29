@@ -458,6 +458,7 @@
         "title": {"type": "string", "description": "What was found, or what to do, in a few words with the target first."},
         "target": {"type": ["string", "null"], "description": "Null for a finding that is not about one target."},
         "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a unit of a gate whose kind is not known. Null without a target, and for a red cause."},
+        "code": {"const": "FG6926", "description": "Present on repeated measured unopened recipe advice."},
         "cause": {
           "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", null],
           "description": "What costs the time, as the rule of a finding of fastgate analyze. Null for a suggestion whose cause no rule has, such as one about output or memory."

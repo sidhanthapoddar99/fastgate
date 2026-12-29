@@ -23,14 +23,19 @@ fn requires_the_same_sole_reason_in_measured_whole_passes() {
         second.filter = Some("one".into());
         assert!(recurring_misses(&[&first, &second]).is_empty());
         second.filter = None;
-        second.targets[0].why_ran.as_mut().unwrap().changed.push("files".into());
+        second.targets[0]
+            .why_ran
+            .as_mut()
+            .unwrap()
+            .changed
+            .push("files".into());
         assert!(recurring_misses(&[&first, &second]).is_empty());
     }
 }
 
 #[test]
 fn gate_units_have_their_own_time_and_reuse_is_excluded() {
-    let mut runs = [changed(1,"toolchain"), changed(2,"toolchain")];
+    let mut runs = [changed(1, "toolchain"), changed(2, "toolchain")];
     for c in &mut runs {
         let mut lint = unit("api", Some(3), None);
         lint.why_ran = c.targets.remove(0).why_ran;

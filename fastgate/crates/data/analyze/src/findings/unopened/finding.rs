@@ -12,12 +12,21 @@ pub(super) fn build<'a>(
     recipe: &'a str,
     acc: Acc<'a>,
     runs: &[&'a Command],
+    improve: bool,
 ) -> Found<'a> {
     let summary = to_cause(project, recipe, &acc, runs);
     let group_names = format_groups(&summary.targets);
     let groups_label = count(summary.targets.len(), "group");
     let title =
         format!("recipe {recipe}: {groups_label} ({group_names}) ran again on unopened files");
+    let title = if improve {
+        format!(
+            "{}  {title}",
+            fastgate_analytics::insights::UNOPENED_INPUTS_CODE
+        )
+    } else {
+        title
+    };
     let recipe_owned = recipe.to_owned();
     let proven = summary.proven_runs;
     let total = summary.total_runs;
@@ -25,11 +34,11 @@ pub(super) fn build<'a>(
     let rec_for_msg = summary.recommendation.clone();
     let message = Box::new(move |time: &str| {
         let base = format!(
-            "recipe `{recipe_owned}` made {names_for_msg} run again for {time}; in {proven} of {} none of the changed files was one that they opened",
+            "In {proven} of {}, recipe `{recipe_owned}` changed files that {names_for_msg} never opened. Reuse could have saved at most {time}",
             count(total, "run")
         );
         if rec_for_msg.is_empty() {
-            base
+            format!("{base}. Check which outputs these groups need before changing the recipe.")
         } else {
             format!("{base}. {rec_for_msg}")
         }
@@ -150,7 +159,7 @@ pub(super) fn recommendation(
     }
     if !no_build_targets.is_empty() {
         parts.push(format!(
-            "No `reads:` line shown for {} because build inputs are not recorded for that runner.",
+            "No `reads:` line shown for {} because build inputs are not recorded for that runner. Verify those inputs before narrowing the recipe.",
             no_build_targets.join(", ")
         ));
     }
