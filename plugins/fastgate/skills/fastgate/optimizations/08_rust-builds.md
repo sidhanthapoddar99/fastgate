@@ -73,6 +73,8 @@ crates/orders/tests/integration/create.rs
 crates/orders/tests/integration/refund.rs
 ```
 
+An edit in a package also links the test programs of every package that depends on it. Tests that don't use the edited code can live beside theirs: `12_tests-that-keep-their-pass.md` § Rust: tests where their code is.
+
 `references/15_test-speed.md` § Rust builds that write less has the settings for `Cargo.toml` that make each program smaller.
 
 ## Prove it

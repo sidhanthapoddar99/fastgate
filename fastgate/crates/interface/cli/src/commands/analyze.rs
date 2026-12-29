@@ -27,7 +27,7 @@ use super::named_run;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_analytics::commands;
-use fastgate_analyze::{MOST, Summary};
+use fastgate_analyze::Summary;
 use kept::Kept;
 use many::Many;
 use source::Source;
@@ -178,17 +178,20 @@ fn answered(m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 fn many(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (many, findings) = summed(m, MOST)?;
+    let (many, findings) = summed(m, findings::View::Summary)?;
     let text = summary::text(&many, &findings);
     Ok(many.outcome("summary", text).field("findings", &findings))
 }
 
-/// The sums over many runs, and at most `most` things that are worth doing about their time.
-fn summed(m: &ArgMatches, most: usize) -> Result<(Many<Summary>, findings::Told), Failure> {
+/// The summary and findings for the requested view.
+fn summed(
+    m: &ArgMatches,
+    view: findings::View,
+) -> Result<(Many<Summary>, findings::Told), Failure> {
     let many = Many::of(m, |runs, asked| {
         fastgate_analyze::summary(runs, &asked.filter, asked.top)
     })?;
-    let findings = findings::Told::of(&many.source, &many.asked, &many.read, (m, most))?;
+    let findings = findings::Told::of(&many.source, &many.asked, &many.read, (m, view))?;
     Ok((many, findings))
 }
 

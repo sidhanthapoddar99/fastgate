@@ -20,6 +20,8 @@ pub(super) enum Wins {
     Time(u64),
     /// So much room on the disk, once.
     Bytes(u64),
+    /// A comparison over seven days, separate from removable folders.
+    Comparison(fastgate_analyze::CacheAmount),
     /// Nothing says how much.
     Unknown(NoTime),
     /// The runs that say it are being read.
@@ -101,7 +103,16 @@ pub(super) fn rows(cx: &Cx<'_>, improved: Result<&Improved, &Gap>) -> Rows {
     // The room of a folder comes after every time, and before what has none.
     let timed = |s: &Suggestion| s.open && !s.aside && matches!(s.wins, Wins::Time(1..));
     let end = rows.iter().position(|s| !timed(s)).unwrap_or(rows.len());
-    rows.splice(end..end, unused::all(cx));
+    let writes = improved.into_iter().flat_map(|answer| &answer.writes);
+    let writes = writes.map(|row| super::writes::one(cx, row));
+    let builds = improved.into_iter().flat_map(|answer| &answer.rebuilds);
+    let builds = builds.map(|row| super::writes::programs(cx, row));
+    let misses = improved.into_iter().flat_map(|answer| &answer.misses);
+    let misses = misses.map(|row| super::writes::miss(cx, row));
+    rows.splice(
+        end..end,
+        writes.chain(builds).chain(misses).chain(unused::all(cx)),
+    );
     if let Some((many, why)) = &left_out {
         let end = rows.iter().position(|s| s.aside).unwrap_or(rows.len());
         rows.insert(end, line(cx, *many, why));
@@ -174,7 +185,7 @@ impl Stored<'_> {
             wins: match self.wins {
                 Wins::Time(ms) => Some(Ok(ms)),
                 Wins::Unknown(why) => Some(Err(why)),
-                Wins::Bytes(_) | Wins::Reading | Wins::Unread => None,
+                Wins::Bytes(_) | Wins::Comparison(_) | Wins::Reading | Wins::Unread => None,
             },
         }
     }

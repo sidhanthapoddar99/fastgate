@@ -3,7 +3,9 @@
 pub(super) mod compile_error;
 mod loader;
 mod program;
+mod rebuilt;
 pub(super) use program::Replacements;
+pub(super) use rebuilt::measure_programs;
 mod runner;
 
 use super::ids::rust_binary_id;
@@ -29,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(super) struct Binary {
+    rebuilt: bool,
     original: Option<fastgate_base::fs::inspect::Identity>,
     replacements: Replacements,
     pub id: String,
@@ -662,6 +665,7 @@ pub(super) struct Target {
 
 #[derive(Deserialize)]
 pub(super) struct Artifact {
+    fresh: Option<bool>,
     pub package_id: String,
     manifest_path: PathBuf,
     pub target: Target,
@@ -848,7 +852,15 @@ impl BuildMessages {
                 ));
             }
             if tests
-                .insert(id.clone(), (executable, package, kind.to_owned()))
+                .insert(
+                    id.clone(),
+                    (
+                        executable,
+                        package,
+                        kind.to_owned(),
+                        artifact.fresh == Some(false),
+                    ),
+                )
                 .is_some()
             {
                 return Err(incomplete(
@@ -860,7 +872,7 @@ impl BuildMessages {
         let loader = self.libraries.env(ctx, &profiles, libdir)?;
         tests
             .into_iter()
-            .map(|(id, (executable, package, kind))| {
+            .map(|(id, (executable, package, kind, rebuilt))| {
                 let cwd = package.cwd(ctx)?.to_owned();
                 let mut env = loader.clone();
                 env.extend([
@@ -880,6 +892,7 @@ impl BuildMessages {
                     .and_then(|stamp| serde_json::from_value(stamp).ok())
                     .or_else(|| fastgate_base::fs::inspect::Identity::of_plain_file(&executable));
                 Ok(Binary {
+                    rebuilt,
                     original,
                     replacements: planned.replacements.clone(),
                     id,

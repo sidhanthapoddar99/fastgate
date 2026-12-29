@@ -376,6 +376,53 @@ code. Run again to test the current code together.",
     next: Some("fastgate run"),
 };
 
+pub const RECURRING_WRITES: Code = Code {
+    id: "FG6923",
+    exit: ExitClass::Warning,
+    title: "a test group repeatedly wrote a large amount of data",
+    explain: "Over seven days, at least three whole runs of one test group with the same outcome \
+and counter wrote at least 1 GB in total. Either the median reached 250 MB or two readings exceeded \
+the lightest positive reading by at least 100 MB. Passes compare with the lightest positive pass. \
+Failures compare only with the median of at least three whole passes using that counter. The most \
+that matching the baseline could save is the sum above it. Without a comparison the amount is \
+the measured total. The counter includes builds and cannot identify files. Check fixture copies \
+and failure dumps. Record traces only in a run that looks for a failure.",
+    next: Some("fastgate analyze time --by target"),
+};
+
+pub const REBUILT_PROGRAMS: Code = Code {
+    id: "FG6924",
+    exit: ExitClass::Warning,
+    title: "edits repeatedly rebuilt the same Rust test programs",
+    explain: "At least five edits in one package coincided with rebuilding the same test programs \
+in seven days. Together their executable sizes reached 1 GB. These sizes give an upper bound on \
+the program output that could be avoided. Disk writes are unknown. Only real Cargo rebuilds \
+with known sizes count, once per edit. Fresh artifacts and shared replays do not count. \
+Selection must identify one edited workspace package, apart from Markdown. Cases independent of that \
+package can live in a package that does not depend on it.",
+    next: Some("fastgate improve"),
+};
+
+pub const INPUT_CHANGES: Code = Code {
+    id: "FG6925",
+    exit: ExitClass::Warning,
+    title: "a check ran again after the same kind of input changed",
+    explain: "In seven days, at least two measured passes of a whole test group or gate unit \
+named the same single category of change. This can be the environment, tools, toolchain or \
+settings. Only the first changed variable is recorded. Forced runs and changes during execution \
+do not count. Compare launchers and tool versions across checkouts. Keep inputs that can affect \
+the result. Check time may overlap other work, so the amount is an upper bound.",
+    next: Some("fastgate analyze reuse"),
+};
+
+pub const UNOPENED_INPUTS: Code = Code {
+    id: "FG6926",
+    exit: ExitClass::Warning,
+    title: "a recipe repeatedly changed files the tests never opened",
+    explain: "The recipe alone caused repeated reruns on outputs the check did not open. Check the proposed reads against every input the test needs. If the test lists the entire folder, have the recipe copy less. Change a needed file and verify the test still runs.",
+    next: Some("fastgate analyze reuse"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -411,4 +458,8 @@ pub const ALL: &[&Code] = &[
     &RECIPE_UNKEPT,
     &OPEN_HANDLES,
     &PROGRAM_REPLACED,
+    &RECURRING_WRITES,
+    &REBUILT_PROGRAMS,
+    &INPUT_CHANGES,
+    &UNOPENED_INPUTS,
 ];

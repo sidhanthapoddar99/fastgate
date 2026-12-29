@@ -877,6 +877,7 @@ version = "0.0.0"
 dependencies = [
  "fastgate-analytics",
  "fastgate-base",
+ "fastgate-diag",
  "fastgate-store",
  "serde",
  "serde_json",

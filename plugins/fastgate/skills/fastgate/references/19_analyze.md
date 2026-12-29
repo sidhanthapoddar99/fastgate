@@ -132,6 +132,33 @@ Start with the first one and run its last line. The hours are time from a comman
 
 A failing run can say `api.unit: login passed before on the same recorded inputs` (`previous_pass` in JSON). It checks recent commands in the project, looking back up to 100. The work and its supporting input records must match, and the earlier execution must have passed that case on its first try. A skipped or reused case cannot supply that evidence. The failure still counts.
 
+## What the tests themselves cost
+
+`fastgate improve` and the Improve page also read seven days of whole runs for four habits that spoil reuse or write to the disk. Each shows only when it was measured and came back. They have no id and no status, because they are worked out anew each time and go away by themselves. `../optimizations/12_tests-that-keep-their-pass.md` has the repairs, and `../optimizations/02_recipes-that-copy-everything.md` the one for FG6926.
+
+| Code | JSON | It says | It stays silent when |
+|---|---|---|---|
+| FG6923 | `writes[]` | at least 3 whole runs of a group wrote 1 GB or more together, green and red ones apart | a run had a filter, or its writes were not measured or came from another kind of counter |
+| FG6924 | `rebuilds[]` | at least 5 edits of one Rust package built the same test programs again, 1 GB or more together | the edits lie in several packages, or the run doesn't know what changed, as in a run by name |
+| FG6925 | `misses[]` | a green check missed its pass at least twice, and only the variables, the tools, the toolchain or the settings differed | a file changed too, or nobody recorded the reason |
+| FG6926 | `changes[]` with this `code` | at least 2 commands ran tests again only because a recipe changed files that none of these tests opened. It proposes the `reads` line, when the records allow one | anything else changed too, or the watch on opened files had a gap. Only Linux has that watch |
+
+```text
+ 953.7 MiB  FG6924  render: 5 edits rebuilt the same 2 test programs
+            Move independent cases to a package that does not depend on render. At most 190.7 MiB per edit on average.
+       48s  FG6925  web.unit: 2 misses after PATH changed
+            Check which shell or task launcher sets it each run. At most 48s of check time.
+```
+
+The first column is a time or a size, and at most what one change wins. `message` in `--json` holds the evidence and the limits of each.
+
+- **Bytes are no minutes.** FG6923 and FG6924 name no time, because fewer writes need not end a run sooner.
+- `potential_bytes` in `writes[]` is a comparison: green runs with the lightest green one, red runs with the median of the green ones (`pass_median_bytes`). It holds only when the runs did the same work. `0` means that there is nothing lighter to compare with, and not that nothing can be saved.
+- A write counter includes what the build wrote, and it names no file. The sizes in `rebuilds[]` are those of the programs, and not measured writes.
+- After you took over a `reads` line of FG6926, change a file that the tests need and see them run.
+- FG6925 is no advice to hide the variable or the tool. Find what sets it anew: a shell start file, a task launcher, a version manager.
+- FG6924 needs some days of runs after an update, because older records hold no program sizes.
+
 ## The same in the live view
 
 The live view (`fastgate tui`) shows a person these answers, made by the same code as the commands, so its numbers are the ones you read:

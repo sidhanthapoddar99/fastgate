@@ -165,6 +165,9 @@ impl Runs {
             ((HARBOR.to_owned(), key.to_owned()), wins)
         });
         Improved {
+            writes: Vec::new(),
+            rebuilds: Vec::new(),
+            misses: Vec::new(),
             read: runs.read(),
             cost: runs.summary().cost,
             worth: worth(&runs, usize::MAX),

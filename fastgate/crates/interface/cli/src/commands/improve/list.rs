@@ -5,7 +5,7 @@ use super::live;
 use crate::frame::spec::Failure;
 use fastgate_analytics::insights::{self, track};
 use fastgate_analyze::{Advice, Aside, Finding, NoTime, Rule, Suggested, Sure};
-use fastgate_diag::{Diagnostic, codes::home::HOME_IO};
+use fastgate_diag::{Diagnostic, codes::home::HOME_IO, codes::run::UNOPENED_INPUTS};
 use fastgate_status::Tracked;
 use fastgate_store::ProjectId;
 use serde::Serialize;
@@ -31,6 +31,8 @@ pub(super) struct Row {
 /// say what can be done.
 #[derive(Serialize)]
 pub(super) struct Change {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) code: Option<&'static str>,
     pub(super) title: String,
     pub(super) target: Option<String>,
     pub(super) kind: Option<String>,
@@ -56,6 +58,9 @@ pub(super) struct Period {
 }
 
 pub(super) struct List {
+    pub(super) writes: Vec<fastgate_analyze::WriteAdvice>,
+    pub(super) rebuilds: Vec<fastgate_analyze::RebuildAdvice>,
+    pub(super) misses: Vec<fastgate_analyze::MissAdvice>,
     pub(super) period: Period,
     pub(super) changes: Vec<Change>,
     /// How many of them are left out, and why.
@@ -110,6 +115,7 @@ impl List {
                 target: advice.target,
                 kind: advice.kind,
                 cause: advice.cause,
+                code: (advice.cause == Some(Rule::UnopenedRecipe)).then_some(UNOPENED_INPUTS.id),
                 time_ms: advice.wins.and_then(Result::ok),
                 no_time: advice.wins.and_then(Result::err),
                 sure: advice.sure,
@@ -122,6 +128,9 @@ impl List {
             }
         };
         Ok(Self {
+            writes: improved.writes,
+            rebuilds: improved.rebuilds,
+            misses: improved.misses,
             period: Period { since_ms, until_ms },
             changes: advice.into_iter().map(change).collect(),
             left_out,

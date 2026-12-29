@@ -134,11 +134,21 @@ fn a_run_keeps_the_build_that_its_checks_share_and_an_unchanged_one_keeps_nothin
     let doc = checkout.run();
     let both = maker_and_user(&doc);
     assert_told(&doc, both);
+    let programs = &target(&doc, both[0])["rebuilt"][0]["programs"];
+    for name in CRATES {
+        assert!(programs[name].as_u64().is_some_and(|n| n > 0), "{programs}");
+    }
+    assert!(target(&doc, both[1])["rebuilt"].is_null());
     assert_end(&doc, both[0]);
     assert_kept(&checkout.kept(), &doc, both);
 
     let doc = checkout.run();
     assert_eq!(doc["end_set_by"], Value::Null, "nothing ran: {doc}");
+    assert!(
+        CHECKS
+            .iter()
+            .all(|name| target(&doc, name)["rebuilt"].is_null())
+    );
     let kept = checkout.kept();
     assert_eq!(kept["targets"], json!([]), "each reused its pass: {kept}");
     assert_eq!(kept["graph"]["builds"], Value::Null, "{kept}");

@@ -2,7 +2,7 @@
 //! person would type, so what it shows and what the command prints are one answer.
 
 use super::change::compare::{self, Told as OneSide};
-use super::findings::Told as Findings;
+use super::findings::{Told as Findings, View};
 use super::many::Many;
 use super::source::{Kind, Source};
 use super::{failures, machine, reuse, summed};
@@ -19,7 +19,7 @@ pub(in crate::commands) fn answer(words: &[String]) -> Result<Analyzed, Failure>
     let m = parsed(words)?;
     let (source, says) = match m.subcommand() {
         None => {
-            let (many, findings) = summed(&m, fastgate_analyze::MOST)?;
+            let (many, findings) = summed(&m, View::Summary)?;
             let says = Says::Summary {
                 period: period(&many),
                 read: many.read,
@@ -100,11 +100,14 @@ pub(in crate::commands) fn answer(words: &[String]) -> Result<Analyzed, Failure>
 pub(in crate::commands) fn every_finding(
     words: &[String],
 ) -> Result<(Improved, Vec<Command>, Period), Failure> {
-    let (many, findings) = summed(&parsed(words)?, usize::MAX)?;
+    let (many, mut findings) = summed(&parsed(words)?, View::Improve)?;
     let period = period(&many);
     let improved = Improved {
         read: many.read,
         cost: many.found.cost,
+        writes: std::mem::take(&mut findings.writes),
+        rebuilds: std::mem::take(&mut findings.rebuilds),
+        misses: std::mem::take(&mut findings.misses),
         worth: worth(findings),
         wins: BTreeMap::new(),
     };

@@ -49,6 +49,10 @@ fastgate improve                      # suggestions, the most time first
 
 A reason that names the same file again and again, such as one in a copied folder, is a line in the config. A reason that names new files each time is work.
 
+## When the tests are the cause
+
+`fastgate improve` also names tests that write a lot, that are built again after each edit, or that miss their pass because of a variable or a tool. No line of config repairs those. `12_tests-that-keep-their-pass.md` has the way for each.
+
 ## Compare fairly
 
 - The same edit, twice before and twice after. The first run after a change of the config builds more than the next ones.

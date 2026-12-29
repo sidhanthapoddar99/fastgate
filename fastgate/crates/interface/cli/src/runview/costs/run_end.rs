@@ -212,6 +212,7 @@ mod tests {
             },
             held: Held::default(),
             why_ran: None,
+            rebuilt: Vec::new(),
             rerun_cause: Some(RerunCause { recipes: vec![rc] }),
             placement: None,
             peak_bytes: None,

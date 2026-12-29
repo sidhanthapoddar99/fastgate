@@ -389,6 +389,66 @@
         }
       }
     },
+    "rebuild_advice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "project", "package", "edits", "programs", "average_bytes", "ceiling_bytes", "message", "next"],
+      "properties": {
+        "code": {"const": "FG6924"},
+        "project": {"type": "string"},
+        "package": {"type": "string"},
+        "edits": {"type": "integer", "minimum": 5},
+        "programs": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["name", "total_bytes"],
+            "properties": {"name": {"type": "string"}, "total_bytes": {"type": "integer", "minimum": 0}}
+          }
+        },
+        "average_bytes": {"type": "integer", "minimum": 0},
+        "ceiling_bytes": {"type": "integer", "minimum": 1000000000, "description": "Sum of executable sizes over the edits. Disk writes and actual savings are unknown."},
+        "message": {"type": "string"},
+        "next": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "miss_advice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "project", "kind", "target", "input", "first_name", "misses", "check_ms", "message", "next"],
+      "properties": {
+        "code": {"const": "FG6925"},
+        "project": {"type": "string"},
+        "kind": {"type": "string"},
+        "target": {"type": "string"},
+        "input": {"enum": ["environment", "tools", "toolchain", "settings"]},
+        "first_name": {"type": ["string", "null"], "description": "The first environment variable named, when recorded."},
+        "misses": {"type": "integer", "minimum": 2},
+        "check_ms": {"type": "integer", "minimum": 1, "description": "Check time, which may overlap other work."},
+        "message": {"type": "string"},
+        "next": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "write_advice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "project", "target", "outcome", "counter", "measured", "unknown", "written_bytes", "baseline_bytes", "median_bytes", "pass_median_bytes", "potential_bytes", "message", "next"],
+      "properties": {
+        "code": {"const": "FG6923"},
+        "project": {"type": "string"},
+        "target": {"type": "string"},
+        "outcome": {"enum": ["passed", "failed"], "description": "The test group's result, independent of the command result."},
+        "counter": {"type": "string"},
+        "measured": {"type": "integer", "minimum": 3},
+        "unknown": {"type": "integer", "minimum": 0},
+        "written_bytes": {"type": "integer", "minimum": 1000000000},
+        "median_bytes": {"type": "integer", "minimum": 0},
+        "baseline_bytes": {"type": "integer", "minimum": 0, "description": "Lightest positive pass or the median of passes for failure comparisons. Without a comparison, the lightest reading."},
+        "pass_median_bytes": {"type": ["integer", "null"], "minimum": 0, "description": "For failed runs, the median of at least three whole passes with the same counter, when available."},
+        "potential_bytes": {"type": "integer", "minimum": 0, "description": "The difference if every larger reading matched the baseline. Zero when only the measured cost is shown."},
+        "message": {"type": "string"},
+        "next": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "change": {
       "type": "object",
       "additionalProperties": false,
@@ -398,6 +458,7 @@
         "title": {"type": "string", "description": "What was found, or what to do, in a few words with the target first."},
         "target": {"type": ["string", "null"], "description": "Null for a finding that is not about one target."},
         "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a unit of a gate whose kind is not known. Null without a target, and for a red cause."},
+        "code": {"const": "FG6926", "description": "Present on repeated measured unopened recipe advice."},
         "cause": {
           "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", null],
           "description": "What costs the time, as the rule of a finding of fastgate analyze. Null for a suggestion whose cause no rule has, such as one about output or memory."

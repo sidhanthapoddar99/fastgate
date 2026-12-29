@@ -41,6 +41,7 @@ fn change(title: &str, time: Result<u64, NoTime>, suggestions: &[&str]) -> Chang
         target: Some("cli-tests".into()),
         kind: Some("test".into()),
         cause: None,
+        code: None,
         time_ms: time.ok(),
         no_time: time.err(),
         sure: None,
@@ -55,6 +56,9 @@ fn change(title: &str, time: Result<u64, NoTime>, suggestions: &[&str]) -> Chang
 fn list(changes: Vec<Change>, rows: Vec<Row>) -> List {
     let aside = changes.iter().filter(|c| c.left_out.is_some()).count();
     List {
+        writes: Vec::new(),
+        rebuilds: Vec::new(),
+        misses: Vec::new(),
         period: Period {
             since_ms: 0,
             until_ms: 1,

@@ -223,7 +223,8 @@ fn replay_critical_path(
                 continue;
             };
             saw_recipe = true;
-            if let Some(cand) = candidates.get(target.target.as_str())
+            if super::measured(run, target, rc)
+                && let Some(cand) = candidates.get(target.target.as_str())
                 && cand.would_reuse(rc)
             {
                 reused.insert(target.target.as_str());

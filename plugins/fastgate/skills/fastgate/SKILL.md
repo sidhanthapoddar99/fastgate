@@ -46,12 +46,13 @@ Find your task in the table. Open its file before your first command or edit, be
 | Choose a project's checks: linters and their complexity limits, layer rules, dead-code, security, secret or copy-paste scans, git hooks | `references/13_static-checks.md` |
 | Write, place or fix a test; choose its kind; add an integration, database, browser, property or benchmark suite | `references/14_tests-and-suites.md` |
 | Make tests or the gate faster, or slim a Rust test build | `references/15_test-speed.md`, after `references/07_flaky-and-slow.md` for a slow test |
+| Write tests that keep their pass, write less to disk or build less after an edit; act on a suggestion of `fastgate improve` | `optimizations/12_tests-that-keep-their-pass.md` |
 | A stage closes, a brief changed, or the user asks for a review | `references/16_review.md` |
 | Code keeps state between calls; a stuck-state or lost-work bug keeps coming back; find or convert state machines | `references/17_state-machines.md` |
 
 ## Optimizations
 
-A config can be right, green and slow. `optimizations/` holds the traps that make it so, one page for each: how to see it, the slow config, the fast one, and the proof. `optimizations/00_index.md` lists the pages with their purpose, and has a check of five steps. **Go through that check after each change of `.fastgate/`**, because no message points at such a trap.
+A config or a test can be right, green and slow. `optimizations/` holds the traps that make it so, one page for each: how to see it, the slow form, the fast one, and the proof. `optimizations/00_index.md` lists the pages with their purpose, and has a check of six steps. **Go through that check after each change of `.fastgate/`**, because no message points at such a trap.
 
 ## Templates
 

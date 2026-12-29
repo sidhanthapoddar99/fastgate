@@ -9,7 +9,7 @@ mod line;
 pub use line::TargetAdvice;
 
 use super::{Claim, Found, Part};
-use crate::numbers::{millis, own_time, past_wait};
+use crate::numbers::{millis, own_time};
 use crate::story::alone_at_the_end;
 use fastgate_analytics::commands::{Command, TargetCost};
 use fastgate_base::rerun_cause::RecipeCause;
@@ -94,7 +94,7 @@ struct TargetAcc<'a> {
 pub fn causes(runs: &[&Command]) -> Vec<UnopenedCause> {
     let mut out = Vec::new();
     for (project, proj_runs) in crate::summary::groups(runs, |run| run.project.clone()) {
-        for (recipe, acc) in collect(&proj_runs) {
+        for (recipe, acc) in collect(&proj_runs, false) {
             if acc.proven_runs > 0 {
                 out.push(to_cause(&project, recipe, &acc, &proj_runs));
             }
@@ -111,18 +111,18 @@ pub fn causes(runs: &[&Command]) -> Vec<UnopenedCause> {
 
 /// Findings for `fastgate analyze` and `fastgate improve`: one per recipe cause in `runs`
 /// (which all belong to one project).
-pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
+pub(super) fn found<'a>(runs: &[&'a Command], improve: bool) -> Vec<Found<'a>> {
     let Some(project) = runs.first().map(|run| run.project.as_str()) else {
         return Vec::new();
     };
-    collect(runs)
+    collect(runs, improve)
         .into_iter()
-        .filter(|(_, acc)| acc.proven_runs > 0)
-        .map(|(recipe, acc)| finding::build(project, recipe, acc, runs))
+        .filter(|(_, acc)| acc.proven_runs >= if improve { 2 } else { 1 })
+        .map(|(recipe, acc)| finding::build(project, recipe, acc, runs, improve))
         .collect()
 }
 
-fn collect<'a>(runs: &[&'a Command]) -> BTreeMap<&'a str, Acc<'a>> {
+fn collect<'a>(runs: &[&'a Command], improve: bool) -> BTreeMap<&'a str, Acc<'a>> {
     let mut by_recipe: BTreeMap<&'a str, Acc<'a>> = BTreeMap::new();
     for &run in runs {
         let mut in_run: BTreeMap<&'a str, Vec<(&'a TargetCost, &'a RecipeCause)>> = BTreeMap::new();
@@ -138,7 +138,7 @@ fn collect<'a>(runs: &[&'a Command]) -> BTreeMap<&'a str, Acc<'a>> {
             }
         }
         for (recipe, entries) in in_run {
-            record_run(by_recipe.entry(recipe).or_default(), run, &entries);
+            record_run(by_recipe.entry(recipe).or_default(), run, &entries, improve);
         }
     }
     by_recipe
@@ -148,6 +148,7 @@ fn record_run<'a>(
     acc: &mut Acc<'a>,
     run: &'a Command,
     entries: &[(&'a TargetCost, &'a RecipeCause)],
+    improve: bool,
 ) {
     acc.total_runs += 1;
     let mut proven_targets: BTreeSet<&'a str> = BTreeSet::new();
@@ -156,7 +157,8 @@ fn record_run<'a>(
         let entry = acc.targets.entry(target.target.as_str()).or_default();
         entry.total += 1;
         entry.obs.push(Obs { run, cause: rc });
-        if rc.unopened_proven {
+        // A run can report its own proof. Improve also needs a comparable pass.
+        if rc.unopened_proven && (!improve || measured(run, target, rc)) {
             entry.proven += 1;
             let own = own_time(target);
             entry.time = entry.time.saturating_add(own);
@@ -186,39 +188,37 @@ fn record_run<'a>(
     }
 }
 
+fn measured(run: &Command, target: &TargetCost, rc: &RecipeCause) -> bool {
+    rc.watch_complete
+        && rc.only_recipe_changed
+        && !rc.service_reads_made
+        && !rc.has_reads
+        && rc.added_or_removed == 0
+        && rc.changed_count > 0
+        && target.status == fastgate_analytics::outcome::PASSED
+        && !target.wall.is_zero()
+        && !run.asked_for_new_runs()
+        && run.edited.is_none()
+}
+
 /// How much earlier `run` would have ended without the targets in `proven_targets`.
 /// Uses target spans when present so parallel groups are never double-counted.
 pub(crate) fn critical_path_saved(run: &Command, proven_targets: &BTreeSet<&str>) -> Duration {
-    let spanned = run.targets.iter().filter_map(|t| Some((t, t.span?.1)));
+    let mut first = Duration::MAX;
     let mut all_end = Duration::ZERO;
     let mut needed_end = Duration::ZERO;
-    let mut any_span = false;
-    for (target, end) in spanned {
-        any_span = true;
+    for target in run.targets.iter().filter(|t| !t.wall.is_zero()) {
+        let Some((start, end)) = target.span else {
+            return Duration::ZERO;
+        };
         all_end = all_end.max(end);
-        if !proven_targets.contains(target.target.as_str()) {
+        if proven_targets.contains(target.target.as_str()) {
+            first = first.min(start);
+        } else {
             needed_end = needed_end.max(end);
         }
     }
-    if any_span {
-        return all_end.saturating_sub(needed_end);
-    }
-    let proven_max = run
-        .targets
-        .iter()
-        .filter(|t| proven_targets.contains(t.target.as_str()))
-        .map(own_time)
-        .max()
-        .unwrap_or(Duration::ZERO);
-    let needed_max = run
-        .targets
-        .iter()
-        .filter(|t| !proven_targets.contains(t.target.as_str()))
-        .map(own_time)
-        .max()
-        .unwrap_or(Duration::ZERO);
-    let saved = proven_max.saturating_sub(needed_max);
-    past_wait(run).map_or(saved, |past| saved.min(past))
+    all_end.saturating_sub(needed_end.max(first))
 }
 
 fn to_cause(project: &str, recipe: &str, acc: &Acc<'_>, runs: &[&Command]) -> UnopenedCause {

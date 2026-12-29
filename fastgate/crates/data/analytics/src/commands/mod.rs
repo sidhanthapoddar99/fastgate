@@ -192,6 +192,8 @@ pub struct TargetCost {
     pub why_ran: Option<WhyRan>,
     /// Compact record of recipe output changes vs opened files when a recipe made this target run.
     pub rerun_cause: Option<RerunCause>,
+    /// Measurements from the build owner only. Empty for reused or unmeasured builds.
+    pub rebuilt: Vec<fastgate_base::rebuilt::Rebuilt>,
     /// Where its build outputs went and why, when it keeps any.
     pub placement: Option<(String, Option<String>)>,
     pub peak_bytes: Option<u64>,

@@ -689,6 +689,19 @@
           "description": "Where the target kept its native build outputs."
         },
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },
+        "rebuilt": {
+          "type": "array",
+          "description": "One entry per measured Cargo build owned by this test group. Reused programs and replays are absent.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["edited_package", "programs"],
+            "properties": {
+              "edited_package": {"type": ["string", "null"], "description": "The workspace package containing all selected changes apart from Markdown, when known."},
+              "programs": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "Test program IDs and logical sizes in bytes."}
+            }
+          }
+        },
         "rust_build": {
           "enum": ["group", "whole", "alone"],
           "description": "The features a Rust target's test binaries were built with: `group`, every package of its build group in one Cargo call, `whole`, the target's whole declared build, which a run of only the packages an edit reached takes its tests from when the build folder already held it, or `alone`, the packages it runs, also when its group's build failed before it reached the target. Absent when the target stopped before its build, or reused an earlier pass."

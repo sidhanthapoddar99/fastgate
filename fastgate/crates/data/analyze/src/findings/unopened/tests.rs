@@ -70,6 +70,7 @@ fn test_target(name: &str, start: u64, end: u64) -> TargetCost {
         },
         held: Held::default(),
         why_ran: None,
+        rebuilt: Vec::new(),
         rerun_cause: None,
         placement: None,
         peak_bytes: None,
@@ -239,4 +240,40 @@ fn unproven_recipe_change_produces_no_finding() {
     let days: [Day; 0] = [];
     let found = findings(&runs, &days, 10);
     assert!(found.first.iter().all(|f| f.rule != Rule::UnopenedRecipe));
+}
+
+#[test]
+fn improve_requires_repeated_proof_and_measured_time_even_for_a_small_recipe() {
+    let one = two_group_run("one", 1000, "copy/other/x.txt");
+    let mut two = two_group_run("two", 2000, "copy/other/y.txt");
+    let seen = |runs: &[&Command]| {
+        crate::for_improve(runs, &[])
+            .first
+            .iter()
+            .any(|f| f.rule == Rule::UnopenedRecipe && f.title.contains("FG6926"))
+    };
+    assert!(!seen(&[&one]));
+    two.whole = secs(10000);
+    assert!(seen(&[&one, &two]));
+    two.args = Some(vec!["--no-cache".into()]);
+    assert!(!seen(&[&one, &two]));
+    two.args = None;
+    for target in &mut two.targets {
+        if let Some(cause) = &mut target.rerun_cause {
+            cause.recipes[0].watch_complete = false;
+        }
+    }
+    assert!(!seen(&[&one, &two]));
+}
+
+#[test]
+fn setup_and_incomplete_spans_never_count_as_savings() {
+    let mut run = test_cmd("one", 1000, secs(100));
+    let proven = BTreeSet::from(["app"]);
+    run.targets = vec![test_target("app", 80, 100)];
+    assert_eq!(critical_path_saved(&run, &proven), secs(20));
+    let mut unknown = test_target("other", 50, 99);
+    unknown.span = None;
+    run.targets.push(unknown);
+    assert_eq!(critical_path_saved(&run, &proven), Duration::ZERO);
 }

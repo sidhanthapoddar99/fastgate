@@ -40,6 +40,7 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        rebuilt: Vec::new(),
         rerun_cause: None,
         placement: None,
         peak_bytes: None,
@@ -106,6 +107,7 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
             false => builds::held(target),
         },
         why_ran: started.then(|| why_ran::of(target)).flatten(),
+        rebuilt: facts.rebuilt,
         rerun_cause: started.then(|| rerun_cause_of(target)).flatten(),
         placement: target["build_placement"].as_str().map(|name| {
             let reason = target["build_placement_reason"].as_str();

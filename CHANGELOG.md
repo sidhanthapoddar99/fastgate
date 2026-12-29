@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.4
+
+- `fastgate improve` and its page in the live view now also name what the tests themselves cost, over the last seven days. Each suggestion shows only when it was measured and came back:
+  - FG6923: a group of tests that writes a lot in its runs, such as a fixture copied for each case or a dump on each failure. Green and red runs count apart.
+  - FG6924: edits in one Rust package that build the same test programs again. The sizes are an upper limit, and not measured disk writes.
+  - FG6925: a check that ran again only because a variable, a tool, the toolchain or a setting changed. It says where to look, and never to hide one that can change the result.
+  - FG6926: tests that ran again only because a recipe changed files that they never opened, with the `reads` line to try.
+- `fastgate improve --json` has them in `writes`, `rebuilds`, `misses` and `changes`. `fastgate run --json` has the test programs that a Rust run built, with their sizes, in `targets[].rebuilt`.
+- A check that never reuses its pass, and one that is red and green at the same commit, now come with what to do.
+- The skill has a new page on writing tests that can keep their pass, write little and build little.
+
 ## 0.10.3
 
 Changed

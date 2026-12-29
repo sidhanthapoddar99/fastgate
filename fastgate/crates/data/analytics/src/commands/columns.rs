@@ -5,8 +5,9 @@
 use super::read::{duration, unsigned};
 use super::{Command, Held, TargetCost, Waits, short_id, why_ran};
 use crate::store::{
-    ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, RERUN_CAUSE_SCHEMA, SAVED_SCHEMA,
-    SHORT_ID_SCHEMA, STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
+    ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, REBUILT_SCHEMA, RERUN_CAUSE_SCHEMA,
+    SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
+    WIDTHS_SCHEMA,
 };
 use crate::timings::{clamp, nanos};
 use fastgate_base::starter::Starter;
@@ -206,6 +207,20 @@ pub(super) const OF_TARGET: &[Newer<TargetCost>] = &[
         read: |t, cells| {
             let text: Option<String> = cells.get("rerun_cause")?;
             t.rerun_cause = text.and_then(|s| serde_json::from_str(&s).ok());
+            Ok(())
+        },
+    },
+    Newer {
+        schema: REBUILT_SCHEMA,
+        names: &["rebuilt"],
+        cells: |t| {
+            let text = (!t.rebuilt.is_empty()).then(|| serde_json::to_string(&t.rebuilt).ok());
+            vec![text.flatten().into()]
+        },
+        read: |t, cells| {
+            if let Some(text) = cells.get::<Option<String>>("rebuilt")? {
+                t.rebuilt = serde_json::from_str(&text).unwrap_or_default();
+            }
             Ok(())
         },
     },

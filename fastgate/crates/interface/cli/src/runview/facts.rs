@@ -22,6 +22,7 @@ pub(crate) struct Facts {
     /// The builds of other targets that it used, each with what is known of it and how long this one
     /// waited for it.
     shared_builds: Vec<Value>,
+    pub rebuilt: Vec<fastgate_base::rebuilt::Rebuilt>,
     pub cpu_ms: Option<u64>,
     /// The time none of its processes used a CPU.
     pub waiting_ms: Option<u64>,
@@ -51,6 +52,7 @@ impl Facts {
                 None,
             ],
             shared_builds: shared_build(t).into_iter().collect(),
+            rebuilt: t.rebuilt.clone(),
             cpu_ms: t.busy.map(|busy| millis(busy.cpu)),
             waiting_ms: t.busy.map(|busy| millis(busy.waiting)),
             phases: Some(Phases::of(t)),
@@ -67,6 +69,10 @@ impl Facts {
             others_wait_ms: ms("others_wait_ms"),
             told: TOLD_WAITS.map(|key| Some(&target[key]).filter(|w| w.is_object()).cloned()),
             shared_builds: super::rows(target, "shared_builds").cloned().collect(),
+            rebuilt: target
+                .get("rebuilt")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default(),
             cpu_ms: ms("cpu_ms"),
             waiting_ms: ms("waiting_ms"),
             phases: Phases::read(&target["phases"]),
@@ -87,6 +93,9 @@ impl Facts {
             if let Some(wait) = wait {
                 target[*key] = wait.clone();
             }
+        }
+        if !self.rebuilt.is_empty() {
+            target["rebuilt"] = json!(self.rebuilt);
         }
         if !self.shared_builds.is_empty() {
             target["shared_builds"] = json!(self.shared_builds);
@@ -138,6 +147,10 @@ impl Facts {
                 }
             }),
             shared_builds: each_once(told.iter().flat_map(|part| &part.shared_builds)),
+            rebuilt: told
+                .iter()
+                .flat_map(|part| part.rebuilt.iter().cloned())
+                .collect(),
             cpu_ms: cpu.map(|times| times.into_iter().fold(0, u64::saturating_add)),
             waiting_ms: None,
             phases: all.then(phases).flatten(),

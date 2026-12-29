@@ -10,19 +10,24 @@ use std::fmt::Write as _;
 /// Each entry with its time and its suggestions under it, and what is left out. `all`: list that
 /// too. `mine` is the version that is installed.
 pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
-    if list.changes.is_empty() {
+    let comparisons =
+        !list.writes.is_empty() || !list.rebuilds.is_empty() || !list.misses.is_empty();
+    if list.changes.is_empty() && !comparisons {
         return "no suggestions yet: they come from what the runs and gates here measure\n".into();
     }
     let (listed, aside): (Vec<&Change>, _) =
         (list.changes.iter()).partition(|change| change.left_out.is_none());
+    let width = if comparisons { 10 } else { 8 };
     let mut body = match listed.is_empty() {
+        _ if comparisons => format!("{:>width$}  what to change\n", "amount"),
         true => "nothing to change was found\n".to_owned(),
-        false => format!("{:>TIME$}  what to change\n", "time"),
+        false => format!("{:>width$}  what to change\n", "time"),
     };
     let mut shown = listed.clone();
     for change in &listed {
-        write(&mut body, list, change, all);
+        write(&mut body, list, change, all, width);
     }
+    comparisons_text(&mut body, list, width);
     if let Some((_, words)) = &list.left_out {
         let how = match all {
             true => ":",
@@ -32,7 +37,7 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
     }
     if all {
         for change in &aside {
-            write(&mut body, list, change, all);
+            write(&mut body, list, change, all, width);
         }
         shown.extend(aside);
     }
@@ -46,32 +51,42 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
     body
 }
 
-/// The cells of the column with the times.
-const TIME: usize = 8;
-/// What stands under an entry starts here, and what stands under one of its suggestions there.
-const UNDER: usize = TIME + 2;
-const DEEPER: usize = UNDER + 10;
+fn comparisons_text(body: &mut String, list: &List, width: usize) {
+    let under = width + 2;
+    let writes = list.writes.iter().map(|r| (r.brief(), &r.next));
+    let builds = list.rebuilds.iter().map(|r| (r.brief(), &r.next));
+    let misses = list.misses.iter().map(|r| (r.brief(), &r.next));
+    for (brief, next) in writes.chain(builds).chain(misses) {
+        let amount = brief.amount.label();
+        let _ = writeln!(body, "{amount:>width$}  {}", brief.title);
+        let _ = writeln!(body, "{:under$}{}", "", brief.action);
+        let _ = writeln!(body, "{:under$}see more: {}", "", next.join(" "));
+    }
+}
 
 const TIMES: &str = "time: what the runs of the last 7 days could win by one change of the entry at most, so do not add up those of one target. `fastgate analyze` shows how it is worked out\n";
 
 const OLDER: &str = "older: its target got slower before the last 7 days. `fastgate analyze trend <target> --since 30d` shows when\n";
 
-fn write(body: &mut String, list: &List, change: &Change, all: bool) {
+fn write(body: &mut String, list: &List, change: &Change, all: bool, width: usize) {
+    let under = width + 2;
     let time = time(change.time_ms, change.no_time);
-    let _ = writeln!(body, "{time:>TIME$}  {}", change.title);
-    if matches!(change.cause, Some(Rule::UnopenedRecipe | Rule::RedAndGreen))
-        && let Some(msg) = &change.message
+    let _ = writeln!(body, "{time:>width$}  {}", change.title);
+    if matches!(
+        change.cause,
+        Some(Rule::UnopenedRecipe | Rule::RedAndGreen | Rule::NeverReused)
+    ) && let Some(msg) = &change.message
     {
-        let _ = writeln!(body, "{:UNDER$}{msg}", "");
+        let _ = writeln!(body, "{:under$}{msg}", "");
     }
     if let Some(next) = &change.next {
-        let _ = writeln!(body, "{:UNDER$}see more: {}", "", next.join(" "));
+        let _ = writeln!(body, "{:under$}see more: {}", "", next.join(" "));
     }
     // What is left out of an entry that is in the list is left out here too.
     let others = change.others.iter().filter(|_| all);
     let rows = change.suggestions.iter().chain(others);
     for row in rows.filter_map(|id| list.row(id)) {
-        suggestion(body, row);
+        suggestion(body, row, under);
     }
 }
 
@@ -85,11 +100,12 @@ fn time(time_ms: Option<u64>, no_time: Option<NoTime>) -> String {
 }
 
 /// What it asks for behind its id and its status, its history, and the command that shows more.
-fn suggestion(body: &mut String, row: &Row) {
+fn suggestion(body: &mut String, row: &Row, under: usize) {
+    let deeper = under + 10;
     let tracked = &row.tracked;
     let _ = writeln!(
         body,
-        "{:UNDER$}{:<8}  {:<13}  {}{}",
+        "{:under$}{:<8}  {:<13}  {}{}",
         "",
         tracked.id,
         tracked.status,
@@ -100,11 +116,11 @@ fn suggestion(body: &mut String, row: &Row) {
     let [first, last] = [&tracked.first, &tracked.last].map(|by| named(by.as_ref()));
     let _ = writeln!(
         body,
-        "{:DEEPER$}seen {} {times}, first by {first}, last by {last}",
+        "{:deeper$}seen {} {times}, first by {first}, last by {last}",
         "", tracked.seen
     );
     if let Some(next) = row.next.as_ref().filter(|next| !next.is_empty()) {
-        let _ = writeln!(body, "{:DEEPER$}see more: {}", "", next.join(" "));
+        let _ = writeln!(body, "{:deeper$}see more: {}", "", next.join(" "));
     }
 }
 

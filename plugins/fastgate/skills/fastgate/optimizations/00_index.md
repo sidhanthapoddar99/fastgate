@@ -1,4 +1,4 @@
-# Optimizations: a config that is right can still be slow
+# Optimizations: a config or a test that is right can still be slow
 
 A config with a trap in it is green, so nobody notices. It only runs far more than an edit needs. On one large project a change of one line took 107 seconds, and 4 of them were its own tests. The rest were two groups that a recipe started again after every edit. Four lines of config brought it to 10 seconds, with the same 3,374 tests green.
 
@@ -13,6 +13,7 @@ Go through it after you wrote or changed a config, and when an edit takes longer
 3. **Compare with the project's own command** for the same change. fastgate may take up to a tenth of a second longer, and never seconds.
 4. **Count the tests and the files.** A config is also fast when it checks less than before. `11_after-a-config-was-rewritten.md` says how to compare.
 5. **Break something** in each part, and see it red. Then undo it.
+6. **Ask for suggestions,** once the project has a few days of runs: `fastgate improve`. When it names the tests and not the config, open `12_tests-that-keep-their-pass.md`.
 
 Name in your reply what you measured: which edit, the seconds before and after, and the number of tests in both.
 
@@ -31,10 +32,11 @@ Name in your reply what you measured: which edit, the seconds before and after, 
 | `09_lint-format-types.md` | lint or type check takes long or runs twice | one call for each folder, and generated code left out |
 | `10_long-suites.md` | one check sets the end of every run | cut it, give it threads, or take it off the daily path |
 | `11_after-a-config-was-rewritten.md` | a config was rewritten, or its groups were cut anew | prove that it checks the same, and reruns no more |
+| `12_tests-that-keep-their-pass.md` | you write tests, or a check runs again although its config is right | tests that depend on files only, write little and build little |
 
 ## Rules behind all of them
 
 - **A check should run only when the edit could change its answer.** Every trap here breaks this rule in some way.
-- **Fix the config where the cause is,** not where the time shows. Tests that run again because of a recipe are not slow tests.
+- **Fix the cause where it is,** not where the time shows. Tests that run again because of a recipe are not slow tests, and no line of config rests a test that asks a live service.
 - **Never buy speed with a missing file.** An edit that no check sees gives a green that is wrong. When you make `reads` narrower, prove it with an edit that must turn the check red.
 - **Write no number of threads or memory.** fastgate measures both (`references/15_test-speed.md`).

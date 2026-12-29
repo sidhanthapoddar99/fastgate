@@ -23,6 +23,21 @@
           },
           "description": "What to change, as the list for a person shows it: the most time first, then the closed ones, then what that list leaves out at first."
         },
+        "writes": {
+          "type": "array",
+          "items": {"$ref": "envelope.json#/$defs/write_advice"},
+          "description": "Seven-day comparisons of recurring test writes by outcome, largest potential reduction first."
+        },
+        "rebuilds": {
+          "type": "array",
+          "items": {"$ref": "envelope.json#/$defs/rebuild_advice"},
+          "description": "Repeated rebuilds of the same Rust test programs over seven days, largest total executable sizes first."
+        },
+        "misses": {
+          "type": "array",
+          "items": {"$ref": "envelope.json#/$defs/miss_advice"},
+          "description": "Repeated misses with a single non-file reason, ordered by measured check time."
+        },
         "tracked": {
           "type": "array",
           "items": {

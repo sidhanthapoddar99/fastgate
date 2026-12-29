@@ -35,11 +35,14 @@ Keep no root `tests/` folder for several apps. Each app owns its suite, so its b
 
 ## Rules every suite keeps
 
+A test that follows them can also answer from its last pass. `../optimizations/12_tests-that-keep-their-pass.md` shows how to write tests so that an edit reruns, rebuilds and writes as little as possible.
+
 - Run a backend suite against real engines, not mocks of them, because a mock agrees with the code that wrote it. Use SQLite in tests only when the app ships on SQLite.
 - A test that cannot reach its engine fails and names the engine. It never skips itself green, because a skipped suite in a green run reads as a tested one.
 - A test sets the settings its path needs, such as sign-in turned on, through the app's settings object. It never inherits them from a checkout's `.env`, because each worktree holds its own values and the same test then passes in one and fails in another.
 - A run owns every disposable thing it makes: a schema, a container, a port, a folder. Give each a unique name, because two runs that share mutable data fail each other at random. Remove each one when the run ends, pass or fail, because leftovers pile up until a disk or an engine fills.
 - Pay a setup once per run or once per suite, not once per test, such as one migration per run and one database copy per suite, because a setup per test multiplies by the size of the suite.
+- Keep a test that needs something live, such as Docker or a remote, in a group of its own, because one such test makes every test beside it run each time.
 - Wait for the exact state a test needs, such as a health check or a row, never for a fixed time, because a sleep that passes on an idle machine fails on a shared one.
 - Give each wait one deadline, a constant the whole suite shares, of about a minute. The deadline only turns a hang into a failure, so a passing test never waits for it. A 15 s deadline fails tests that pass alone once the suite runs beside builds on a busy machine.
 - Put a heavy test behind a switch that is off by default, because every default run would otherwise pay for it. In Cargo the switch is a feature with `required-features`, so the default build skips its compile too (`15_test-speed.md` § Rust builds that write less shows the `Cargo.toml` form). In pytest it is a marker, such as `heavy`, that `addopts = "-m 'not heavy'"` leaves out. Then give the heavy test a group with `when: asked` that turns the switch on, such as `features: [heavy-tests]` for Rust or `flags: [-m, heavy]` for pytest, because a test behind a switch that nothing turns on never runs.

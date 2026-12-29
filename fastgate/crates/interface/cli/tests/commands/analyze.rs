@@ -52,6 +52,7 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         },
         held: Held::default(),
         why_ran: None,
+        rebuilt: Vec::new(),
         rerun_cause: None,
         average_bytes: None,
         log: None,

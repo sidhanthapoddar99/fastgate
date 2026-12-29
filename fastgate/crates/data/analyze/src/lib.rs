@@ -8,6 +8,7 @@
 //! are unknown.
 
 mod advice;
+mod brief;
 mod compare;
 #[cfg(any(test, feature = "test-example"))]
 pub mod example;
@@ -17,15 +18,19 @@ mod findings;
 mod followed;
 mod hours;
 mod machine;
+mod misses;
 mod numbers;
+mod rebuilds;
 mod reuse;
 mod story;
 mod summary;
 #[cfg(test)]
 mod tests;
 mod trend;
+mod writes;
 
 pub use advice::{Advice, Aside, Suggested, advice, left_out, to_do};
+pub use brief::{CacheAmount, CacheBrief};
 pub use compare::{
     Alone, Change, Changes, Comparison, Counts, Did, FEW, Group, Judged, Numbers, One, OnlyIn,
     Pair, RunKey, Side, Sides, StagePair, Table, Taken, TargetKey, TargetPair, TwoRuns, Unlike,
@@ -34,13 +39,15 @@ pub use compare::{
 pub use failures::{BothWays, Failures, Met, failures};
 pub use filter::Filter;
 pub use findings::{
-    Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings,
+    Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings, for_improve,
     unopened::{TargetAdvice, UnopenedCause, UnopenedTarget, causes as unopened_causes},
 };
 pub use followed::NoTime;
 pub use hours::{By, Clock, Hours, Row, What, hours, rest};
 pub use machine::{AtOnce, Beside, MANY, Machine, Memory, MemoryOf, Waited, machine};
+pub use misses::{MissAdvice, recurring_misses};
 pub use numbers::{Bytes, Cost, ENOUGH, Part, Stage, Sum, Time, middle, share, stages};
+pub use rebuilds::{ProgramSize, RebuildAdvice, recurring_builds};
 pub use reuse::{Chosen, Named, Reason, Repeats, Reuse, ReusedOf, Runs, reuse};
 pub use story::{
     About, Before, Behind, Difference, End, Failure, Grant, Holder, Later, Pass, Ran, Step, Story,
@@ -50,3 +57,4 @@ pub use summary::{
     Lacking, OfProject, OfResult, OfTarget, Read, RunRow, Summary, Wait, Whole, summary,
 };
 pub use trend::{OfDay, OfVersion, Trend, Turn, trend};
+pub use writes::{WriteAdvice, recurring_writes};

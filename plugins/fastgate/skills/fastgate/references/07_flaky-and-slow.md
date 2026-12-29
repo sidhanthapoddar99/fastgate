@@ -63,4 +63,6 @@ Do not wait for the time limit. Run that test alone with `--case`, and look for 
 | FG6921 | a `limit` or `case-limit` in the config is ten times what the tests need | write the value that it names |
 | FG6922 | a group was never red in 100 runs or more | no reason to delete it. Read what it guards, tell the user, and propose `when: asked` only when that seldom changes |
 
+FG6923 to FG6926 name tests that write a lot, build a lot or miss their pass (`19_analyze.md` § What the tests themselves cost). A check that is red and green at the same commit is listed too: compare setup and inputs of both runs before you call the test unsteady.
+
 `fastgate improve set <id> <status>` says where you stand (`03_commands.md` § Reading results afterwards).
