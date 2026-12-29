@@ -55,7 +55,7 @@ impl WriteAdvice {
             let base = bytes(self.baseline_bytes);
             (
                 CacheAmount::Output(self.potential_bytes),
-                format!("{action} At most {limit} if writes match the {base} {basis}."),
+                format!("{action} Matching the {base} {basis} could save at most {limit}."),
             )
         };
         CacheBrief {
