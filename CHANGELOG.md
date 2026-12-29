@@ -4,6 +4,15 @@
 
 - `fastgate improve` and the live view group repeated misses by project, input category and first variable. FG6925 names the three costliest checks. Groups below 30 seconds of check time appear only in JSON. Each `misses` row keeps its check and adds `group_checks`, `group_misses` and `group_check_ms`.
 - FG6923 shows green and red writes for the same test group together. JSON keeps the two outcomes separate.
+- **The live view starts with your projects.** Runs, Errors, Speed, Disk, Activity, Analytics, Improve and Vulnerable each open with one row per project, the one with the most to look at first. The numbers are those of the last 7 days, and on Vulnerable what the lists say now. Enter or a click opens a project, which then has the whole width. Esc, Backspace, `‹ Projects` or the page's own key goes back.
+  - Activity and Analytics have `All projects` as their first row, for the numbers of all of them together.
+  - With only one project, a page opens in it. A finding, a cause or a run that you open from another page goes straight into its project.
+  - `/` finds a project in the list and a row inside a project. The key `p` for choosing a project is gone. It is still there for the projects of an export.
+- **A new page Recent (key 2)** has the runs that go on and the newest that ended, of every project. The pages after it move up by one: Runs 3, Errors 4, Speed 5, Disk 6, Activity 7, Improve 8 and In force 9. Global has no key any more.
+- **Now has no filters.** It shows the runs, the line and their details.
+- **The live view says `Full runs` or `All runs`**, with how many are left out, where it said "narrowed".
+- Disk shows inside a project what each worktree and each check wrote. Both lists add up to the project.
+- In a window of 80 by 24 the lists have more rows, and no title of a key number is cut.
 
 ## 0.10.4
 

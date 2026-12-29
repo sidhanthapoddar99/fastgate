@@ -14,7 +14,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Command to verdict",
         "How long the runs took from the command to the answer, their wait in line too, added up. \
-         Two runs at once count twice.",
+         Two runs at once count twice. A narrow window calls it Run time.",
     ),
     (
         "Core time",

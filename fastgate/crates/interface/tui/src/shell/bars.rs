@@ -7,13 +7,13 @@ use crate::cx::Cx;
 use crate::fmt;
 use crate::model::scope::Depth;
 use crate::model::totals::Range;
-use crate::pages::{Page, Tile};
+use crate::pages::Page;
 use crate::shell::{lines_at, put};
 use crate::theme::Role;
-use crate::widgets::panel::{self, Head, SIDES};
 use crate::widgets::{APART, ends};
 
 pub(crate) mod filter;
+pub(crate) mod tiles;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -276,92 +276,4 @@ fn stale(cx: &Cx<'_>) -> Option<u64> {
     let queue = cx.queue().ok()?;
     let old = cx.now_ms.saturating_sub(queue.clock.read_at_ms) / 1000 * 1000;
     (old > 2_000 && old > 2 * queue.clock.every_ms).then_some(old)
-}
-
-/// The key numbers, each in a small box of the same width: the label on its edge, the value,
-/// and what to hold it against.
-pub(super) fn tiles(cx: &Cx<'_>, tiles: Vec<Tile>, buf: &mut Buffer, area: Rect) {
-    let t = cx.theme;
-    let widths = tile_widths(&tiles, area.width);
-    let mut x = area.x;
-    for (tile, width) in tiles.into_iter().zip(widths) {
-        let rect = Rect::new(x, area.y, width, area.height);
-        let inner = panel::draw(t, buf, rect, &Head::new(tile.label.clone()));
-        let mut value = tile.value;
-        value.style = t.bold().patch(value.style);
-        let mut context = tile.context;
-        context.style = t.style(Role::Dim).patch(context.style);
-        panel::fill(buf, inner, [value, context]);
-        x = x.saturating_add(width + 1);
-    }
-}
-
-/// The width of each box of key numbers, a gap between two. Each gets what its words need and
-/// the rest is shared out evenly; without room for that, every box is as wide as the others,
-/// which is the room the page fitted its words to.
-pub(crate) fn tile_widths(tiles: &[Tile], width: u16) -> Vec<u16> {
-    let count = u16::try_from(tiles.len()).unwrap_or(1).max(1);
-    let room = width.saturating_sub(count - 1);
-    let need: Vec<u16> = tiles
-        .iter()
-        .map(|tile| {
-            // The title stands two cells in with a space after it, as the words inside do.
-            let words = [
-                fmt::cells(&tile.label) + 1,
-                tile.value.width(),
-                tile.context.width(),
-            ];
-            let most = words.into_iter().max().unwrap_or(0);
-            u16::try_from(most)
-                .unwrap_or(u16::MAX)
-                .saturating_add(SIDES)
-        })
-        .collect();
-    let needed: u16 = need.iter().fold(0, |a, n| a.saturating_add(*n));
-    let mut widths: Vec<u16> = match needed <= room {
-        true => {
-            let spare = (room - needed) / count;
-            need.iter().map(|n| n + spare).collect()
-        }
-        false => short(&need, tiles, room),
-    };
-    // What rounding leaves goes to the last, so the row ends at the page's edge.
-    let used: u16 = widths.iter().sum();
-    if let Some(last) = widths.last_mut() {
-        *last += room.saturating_sub(used);
-    }
-    widths
-}
-
-/// Tiles that do not all fit: each first gets the words inside it whole, because a cut number
-/// says something wrong, then the rest of the row goes to the titles that are cut most. Where even
-/// the words do not fit, an even share, which is the room each page fits its words to.
-fn short(need: &[u16], tiles: &[Tile], room: u16) -> Vec<u16> {
-    let count = u16::try_from(tiles.len()).unwrap_or(1).max(1);
-    let words: Vec<u16> = tiles
-        .iter()
-        .map(|tile| {
-            let most = tile.value.width().max(tile.context.width());
-            u16::try_from(most)
-                .unwrap_or(u16::MAX)
-                .saturating_add(SIDES)
-        })
-        .collect();
-    let least: u16 = words.iter().fold(0, |a, n| a.saturating_add(*n));
-    if least > room {
-        return vec![room / count; tiles.len()];
-    }
-    let mut widths = words;
-    let mut left = room - least;
-    // A cell at a time to the tile that is shortest of what it needs, so none is cut more than
-    // it must be.
-    while left > 0 {
-        let wanting = (0..widths.len())
-            .filter(|i| widths[*i] < need[*i])
-            .max_by_key(|i| need[*i] - widths[*i]);
-        let Some(at) = wanting else { break };
-        widths[at] += 1;
-        left -= 1;
-    }
-    widths
 }

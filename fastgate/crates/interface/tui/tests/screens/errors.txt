@@ -250,10 +250,10 @@
  ╭───────╮  Errors › fastgate   What fails?              counting since 29 Nov
  │ 1 ●3  │
  │ 2     │   ‹ Projects     t  Today   7 days  [30 days]
- │ 3     │ ╭ Failing n… ╮ ╭ New tod… ╮ ╭ Failed runs ───────╮ ╭ Could not run ╮
- │▌4 ✗2  │ │ none       │ │ none     │ │ 21, 9%             │ │ 1 run         │
- │       │ │            │ │          │ │ not counted before │ │ none today    │
- │ 5     │ ╰────────────╯ ╰──────────╯ ╰────────────────────╯ ╰───────────────╯
+ │ 3     │ ╭ Failing now ──╮ ╭ New ──╮ ╭ Failed runs ────────╮ ╭ Not run ─────╮
+ │▌4 ✗2  │ │ none          │ │ none  │ │ 21, 9%              │ │ 1 run        │
+ │       │ │               │ │       │ │ not counted before  │ │ none today   │
+ │ 5     │ ╰───────────────╯ ╰───────╯ ╰─────────────────────╯ ╰──────────────╯
  │ 6     │ ╭ Causes ──────────────────────────────────────────────────────────╮
  │ 7     │ │    SINCE      KIND       TEST                  WHERE        LAST │
  │ ·     │ │▌✓  3 Dec      assertion  an_interrupted_audi…  cli-tests   3 Dec │

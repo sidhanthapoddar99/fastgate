@@ -36,8 +36,8 @@ pub(super) struct Sums {
 const RUNS: &str = "Runs";
 const TESTS: &str = "Tests run";
 const TIME: &str = "Time";
-const OF_RUNS: &str = "Share of the runs";
-const OF_TIME: &str = "Share of the time";
+const OF_RUNS: &str = "Share of runs";
+const OF_TIME: &str = "Share of time";
 /// Its head explains the bars where it has room for that.
 const WENT: &str = "Split";
 

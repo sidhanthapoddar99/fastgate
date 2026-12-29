@@ -241,7 +241,12 @@ pub(crate) const TABLE: &[Key] = &[
         "the next failure in the log, and F the one before",
         &[(Char('f'), Act::Failure(1)), (Char('F'), Act::Failure(-1))],
     ),
-    key(PAGE, "/", "find in the table", &[(Char('/'), Act::Find)]),
+    key(
+        PAGE,
+        "/",
+        "find a project or a row by its words",
+        &[(Char('/'), Act::Find)],
+    ),
     key(OPENED, "/", "search the log", &[(Char('/'), Act::Find)]),
     key(
         OPENED,

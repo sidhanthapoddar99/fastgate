@@ -227,7 +227,7 @@ pub(super) fn draw(
     );
     let plan = Plan::of(cx, opened, (frame.keys.width, frame.keys.y + 1));
     if plan.tiles.height > 0 {
-        bars::tiles(cx, opened::tiles(cx, opened), buf, plan.tiles);
+        bars::tiles::tiles(cx, opened::tiles(cx, opened), buf, plan.tiles);
     }
     for (area, detail) in plan.told.iter().filter(|(area, _)| area.height > 0) {
         let head = head_of(detail);

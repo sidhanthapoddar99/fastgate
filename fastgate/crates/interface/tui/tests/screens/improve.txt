@@ -3,10 +3,10 @@
  ╭───────╮  Improve › fastgate   What should I change first?
  │ 1 ●3  │
  │ 2     │   ‹ Projects     The last 7 days, always
- │ 3     │ ╭ Best single c… ╮ ╭ Suggestio… ╮ ╭ Command to ver… ╮ ╭ Unused bu… ╮
- │ 4 ✗2  │ │ 1h 03m         │ │ 4 open     │ │ 1h 31m          │ │ none       │
- │       │ │ fastgate       │ │ 4 win time │ │ over 21 runs    │ │            │
- │ 5     │ ╰────────────────╯ ╰────────────╯ ╰─────────────────╯ ╰────────────╯
+ │ 3     │ ╭ Best change ───╮ ╭ Suggestions ───╮ ╭ Run time ────╮ ╭ Unused ───╮
+ │ 4 ✗2  │ │ at most 1h 03m │ │ 4 open         │ │ 1h 31m       │ │ none      │
+ │       │ │ fastgate       │ │ 4 can win time │ │ over 21 runs │ │           │
+ │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
  │ 6     │ ╭ What to change first ────────────────────────────────────────────╮
  │ 7     │ │    SUGGESTION                                               WINS │
  │ ·     │ │▌▸  fastgate: set the end of 21 of 21 runs                 1h 03m │
@@ -170,10 +170,10 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Improve   What should I change first?                  last 7 days
  │ 1 ?   │
- │ 2     │ ╭ Best single c… ╮ ╭ Suggestio… ╮ ╭ Command to ver… ╮ ╭ Unused bu… ╮
- │ 3     │ │ 1h 03m         │ │ 9 open     │ │ 2h 27m          │ │ unknown    │
- │ 4 ?   │ │ fastgate       │ │ 9 win time │ │ over 56 runs    │ │            │
- │       │ ╰────────────────╯ ╰────────────╯ ╰─────────────────╯ ╰────────────╯
+ │ 2     │ ╭ Best change ───╮ ╭ Suggestions ───╮ ╭ Run time ────╮ ╭ Unused ───╮
+ │ 3     │ │ at most 1h 03m │ │ 9 open         │ │ 2h 27m       │ │ unknown   │
+ │ 4 ?   │ │ fastgate       │ │ 9 can win time │ │ over 56 runs │ │           │
+ │       │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
  │ 5     │ ╭ Projects ────────────────────────────────────────────────────────╮
  │ 6     │ │ The kept runs are unknown: the store is locked.                  │
  │ 7     │ │                                                                  │
@@ -195,10 +195,10 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?                  last 7 days
  │ 1     │
- │ 2     │ ╭ Best single c… ╮ ╭ Suggestio… ╮ ╭ Command to ver… ╮ ╭ Unused bu… ╮
- │ 3     │ │ 1h 03m         │ │ 9 open     │ │ 2h 27m          │ │ none       │
- │ 4     │ │ fastgate       │ │ 9 win time │ │ over 56 runs    │ │            │
- │       │ ╰────────────────╯ ╰────────────╯ ╰─────────────────╯ ╰────────────╯
+ │ 2     │ ╭ Best change ───╮ ╭ Suggestions ───╮ ╭ Run time ────╮ ╭ Unused ───╮
+ │ 3     │ │ at most 1h 03m │ │ 9 open         │ │ 2h 27m       │ │ none      │
+ │ 4     │ │ fastgate       │ │ 9 can win time │ │ over 56 runs │ │           │
+ │       │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
  │ 5     │ ╭ Projects ────────────────────────────────────────────────────────╮
  │ 6     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
  │ 7     │ │                                                                  │

@@ -254,9 +254,9 @@ fn a_saving_that_misses_some_is_told_in_minutes_below_one_hour() {
 
 #[test]
 fn the_time_of_reused_passes_is_not_called_a_shorter_run() {
-    for size in [SMALL, FULL] {
+    for (size, title) in [(SMALL, "╭ Not repeated"), (FULL, "╭ Tests not repeated")] {
         let screen = page(story(), size, "");
-        line(&screen, "Tests not re");
+        line(&screen, title);
         line(&screen, "44 passes");
         assert!(!screen.to_lowercase().contains("by reuse"), "{screen}");
     }

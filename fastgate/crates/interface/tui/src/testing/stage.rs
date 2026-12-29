@@ -350,8 +350,8 @@ impl Stage {
     }
 
     /// Words name keys: `down`, `enter`, `esc`, `ctrl+w`. Any other word is typed letter by
-    /// letter, so `/ api enter` finds `api`. `@Global` is a click on that page in the menu, and
-    /// `>harbor` finds that project in the page's list and opens it.
+    /// letter, so `/ api enter` finds `api`. `@Global` is a click on that page in the menu, with
+    /// `_` for a space in its name, and `>harbor` finds that project in the page's list and opens it.
     pub(crate) fn press(&mut self, keys: &str) {
         for word in keys.split_whitespace() {
             if let Some(name) = word.strip_prefix('@') {
@@ -378,7 +378,7 @@ impl Stage {
         let menu = shell::layout::Frame::of(size).menu;
         let is = |y: &u16| {
             let entry = shell::menu::entry_at(menu, *y);
-            entry.is_some_and(|e| matches!(e, shell::menu::Entry::Page(p) if p.menu_name() == name))
+            entry.is_some_and(|e| matches!(e, shell::menu::Entry::Page(p) if p.menu_name() == name.replace('_', " ")))
         };
         let y = (menu.y..menu.bottom())
             .find(is)

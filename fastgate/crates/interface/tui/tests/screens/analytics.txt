@@ -3,10 +3,10 @@
  ╭───────╮  All projects  [Summary]  Compare   Waits   Reuse   Failures
  │ 1 ●3  │
  │ 2     │   ‹   t  Today  [7 days]  30 days   All days   e  this machine ▾
- │ 3     │ ╭ Command to verd… ╮ ╭ Core time ──╮ ╭ Threads u… ╮ ╭ Waited in l… ╮
- │ 4 ✗2  │ │ 2h 27m           │ │ 21h 53m     │ │ 87%        │ │ 21m 35s      │
- │       │ │ over 56 runs     │ │ all threads │ │ of granted │ │ 15%          │
- │ 5     │ ╰──────────────────╯ ╰─────────────╯ ╰────────────╯ ╰──────────────╯
+ │ 3     │ ╭ Run time ────╮ ╭ Core time ──╮ ╭ Threads ───╮ ╭ Waited ──────────╮
+ │ 4 ✗2  │ │ 2h 27m       │ │ 21h 53m     │ │ 87%        │ │ 21m 35s          │
+ │       │ │ over 56 runs │ │ all threads │ │ of granted │ │ 15% of the time  │
+ │ 5     │ ╰──────────────╯ ╰─────────────╯ ╰────────────╯ ╰──────────────────╯
  │ 6     │ ╭ Where the time went ─────────────────────────────────────────────╮
  │ 7     │ │ waited in line  ━━━━━─────────────────────────────  21m 35s  15% │
  │▌·     │ │ got ready       ╸─────────────────────────────────      56s  <1% │
@@ -15,11 +15,11 @@
  │ 9     │ │ FINDING                                                     TIME │
  │ · !1  │ │▌fastgate: set the end of 21 of 21 runs                    1h 03m │
  │ ·     │ │ api: set the end of 21 of 21 runs                        33m 55s │
+ │ ·     │ │ 7 commands ran though already green                      24m 09s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
- │       │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing    │
- │ ?     │ │ else still ran                                                   │
- │ ·     │ │                                                                  │
+ │       │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ?     │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing    │
+ │ ·     │ │ else still ran                                                   │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  c copy  Tab tab  Esc projects     ? explain  q quit
@@ -233,10 +233,10 @@
  │ Now           ●3 1 │
  │ Recent           2 │   ‹ Projects     t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ Runs             3 │
- │ Errors        ✗2 4 │ ╭ Waited in line ╮ ╭ Runs that waited ╮ ╭ Command to verdict ╮ ╭ Core time ──╮ ╭ Threads used ╮
- │                    │ │ 21m 35s        │ │ 42 runs          │ │ 2h 27m             │ │ 21h 53m     │ │ 87%          │
- │ Resources          │ │ 15%            │ │ 75%, 1m 15s      │ │ over 56 runs       │ │ all threads │ │ of granted   │
- │ Speed            5 │ ╰────────────────╯ ╰──────────────────╯ ╰────────────────────╯ ╰─────────────╯ ╰──────────────╯
+ │ Errors        ✗2 4 │ ╭ Waited in line ─╮ ╭ Runs that waited ─╮ ╭ Run time ────╮ ╭ Core time ──╮ ╭ Threads used ────╮
+ │                    │ │ 21m 35s         │ │ 42 runs           │ │ 2h 27m       │ │ 21h 53m     │ │ 87%              │
+ │ Resources          │ │ 15% of the time │ │ 75%, 1m 15s       │ │ over 56 runs │ │ all threads │ │ of those granted │
+ │ Speed            5 │ ╰─────────────────╯ ╰───────────────────╯ ╰──────────────╯ ╰─────────────╯ ╰──────────────────╯
  │ Disk             6 │ ╭ Runs at work at once ───────────────────────────────────────────────────────────────────────╮
  │ Activity         7 │ │ none     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸  147h 10m  99%                       │
  │ Remote CI        · │ │ one run  ╸────────────────────────────────────────────    2h 03m   1%  12.0 threads granted │

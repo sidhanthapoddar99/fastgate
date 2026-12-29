@@ -90,7 +90,7 @@ fn each_key_number_says_what_is_missing() {
         let (runs, disk, folders) = gap(why, none);
         let tiles = [
             (&runs, "Today, fastgate"),
-            (&disk, "Today, whole disk"),
+            (&disk, "Whole disk"),
             (&folders, "Build folders"),
         ];
         for (doc, tile) in tiles {

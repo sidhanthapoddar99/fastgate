@@ -156,6 +156,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) page: Width,
     /// The cells inside a box that spans the page.
     pub(crate) wide: u16,
+    /// The window is short: a box over the list says its first thing alone, so the list keeps rows.
+    pub(crate) short: bool,
     /// The window of the list of runs the view last asked for, if any.
     pub(crate) runs_asked: Option<&'a fastgate_status::RunsAsk>,
 }

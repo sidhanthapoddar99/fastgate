@@ -251,14 +251,30 @@ pub(in crate::pages::activity) fn insight(data: &Data, s: &Starter) -> Option<St
     })
 }
 
+/// Without a finding the box has nothing to say that is worth the rows of a short window.
 pub(in crate::pages::activity) fn graph_rows(cx: &Cx<'_>, data: &Data) -> u16 {
-    let lines = told(cx, data, cx.wide).len();
+    let mut found = found(cx, data, cx.wide);
+    match (cx.short, found.is_empty()) {
+        (true, true) => return 0,
+        (true, false) => found.truncate(1),
+        (false, _) => found.push(aside(cx, data, cx.wide)),
+    }
+    let lines: usize = found.iter().map(Vec::len).sum();
     2 + u16::try_from(lines).unwrap_or(u16::MAX)
 }
 
-/// The box of what stands out, over the list.
+/// The box of what stands out, over the list: the findings that fit whole, then since when there
+/// are numbers.
 pub(in crate::pages::activity) fn graph(cx: &Cx<'_>, data: &Data, room: Room) -> Option<Detail> {
-    let mut lines = told(cx, data, room.width);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut parts = found(cx, data, room.width);
+    parts.push(aside(cx, data, room.width));
+    for part in parts {
+        if !lines.is_empty() && lines.len() + part.len() > usize::from(room.rows) {
+            break;
+        }
+        lines.extend(part);
+    }
     lines.truncate(usize::from(room.rows));
     // What a starter does is counted over every project, also where one is open.
     let title = match cx.scope.project() {
@@ -268,34 +284,35 @@ pub(in crate::pages::activity) fn graph(cx: &Cx<'_>, data: &Data, room: Room) ->
     Some(Detail::titled(cx, title, "", lines))
 }
 
-/// Since when there are numbers, then a sentence for each starter that carries one, each wrapped
-/// at words in `width`.
-fn told(cx: &Cx<'_>, data: &Data, width: u16) -> Vec<Line<'static>> {
+/// A sentence for each starter that carries one, wrapped at words in `width`.
+fn found(cx: &Cx<'_>, data: &Data, width: u16) -> Vec<Vec<Line<'static>>> {
     let t = cx.theme;
-    let mut lines = wrapped(t, Role::Dim, &since(cx, data), width);
-    let sentences: Vec<(String, String)> = data
-        .starters
-        .iter()
-        .filter_map(|s| Some((s.name.clone(), insight(data, s)?)))
-        .take(MOST)
-        .collect();
-    if sentences.is_empty() {
-        let few = "Too few runs yet to say more than the numbers do.";
-        lines.extend(wrapped(t, Role::Dim, few, width));
-    }
-    for (name, sentence) in sentences {
-        for (at, mut line) in wrapped(t, Role::Text, &sentence, width.saturating_sub(2))
-            .into_iter()
-            .enumerate()
-        {
+    let say = |(s, sentence): (&Starter, String)| {
+        let lines = wrapped(t, Role::Text, &sentence, width.saturating_sub(2));
+        let led = |(at, mut line): (usize, Line<'static>)| {
             let lead = match at {
-                0 => Span::styled("● ", say::colour(t, &name)),
+                0 => Span::styled("● ", say::colour(t, &s.name)),
                 _ => Span::raw("  "),
             };
             line.spans.insert(0, lead);
-            lines.push(line);
-        }
+            line
+        };
+        lines.into_iter().enumerate().map(led).collect()
+    };
+    let carry = data.starters.iter();
+    let carry = carry.filter_map(|s| Some((s, insight(data, s)?)));
+    carry.take(MOST).map(say).collect()
+}
+
+/// Since when there are numbers, and that they are too few when no starter carries a sentence.
+fn aside(cx: &Cx<'_>, data: &Data, width: u16) -> Vec<Line<'static>> {
+    let few = "Too few runs yet to say more than the numbers do.";
+    let none = !data.starters.iter().any(|s| insight(data, s).is_some());
+    let mut lines = Vec::new();
+    if none {
+        lines.extend(wrapped(cx.theme, Role::Dim, few, width));
     }
+    lines.extend(wrapped(cx.theme, Role::Dim, &since(cx, data), width));
     lines
 }
 

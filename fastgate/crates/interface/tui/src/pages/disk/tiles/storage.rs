@@ -59,6 +59,12 @@ pub(in crate::pages::disk) fn summary(cx: &Cx<'_>, room: Room, at: Option<usize>
     Detail::titled(cx, &title, "", lines)
 }
 
+/// Whether the disk has room, so nothing is to be done about it.
+pub(in crate::pages::disk) fn fine(cx: &Cx<'_>) -> bool {
+    let home = cx.disks().ok().and_then(fastgate_status::Disks::home);
+    home.and_then(|f| f.level) == Some(SpaceLevel::Fine)
+}
+
 pub(in crate::pages::disk) const FINE: &str = "Nothing to do. Daily cleanup runs automatically.";
 
 pub(in crate::pages::disk) fn command<'a>(

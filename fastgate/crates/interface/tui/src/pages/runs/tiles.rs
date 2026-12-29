@@ -8,6 +8,7 @@ use crate::model::speed::{ENOUGH, spread_middle};
 use crate::model::totals::{Outcomes, Totals, days, outcomes, total, wholes};
 use crate::pages::{self, Tell, Tile, Told};
 use crate::say::{self, fitting};
+use crate::shell::bars::tiles::short_title;
 use fastgate_status::Commands;
 use ratatui::text::{Line, Span};
 
@@ -16,6 +17,8 @@ struct Sums<'a> {
     c: &'a Commands,
     days: Totals,
 }
+
+const REUSED: &str = "Tests not repeated";
 
 pub(in crate::pages) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
     let of = |c| days(c, cx.scope.project(), cx.range().window());
@@ -32,7 +35,7 @@ pub(in crate::pages) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
         ("Runs", width(17, 24), runs),
         ("Usual whole time", width(18, 23), usual),
         ("Written to disk", width(22, 23), written),
-        ("Tests not repeated", 20, saved),
+        (REUSED, 20, saved),
     ];
     // The list of projects says of each how it ran last.
     let (from, to) = match (cx.lists_projects(), small) {
@@ -46,12 +49,8 @@ pub(in crate::pages) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
     let widths: Vec<u16> = parts.iter().map(|part| part.1).collect();
     if !cx.tiles_hold(&widths) {
         // Short titles leave the numbers room; the one that says what reuse gives stays whole.
-        for part in &mut parts {
-            part.0 = match part.0 {
-                "Usual whole time" => "Usual time",
-                "Written to disk" => "Written",
-                other => other,
-            };
+        for part in parts.iter_mut().filter(|part| part.0 != REUSED) {
+            part.0 = short_title(part.0);
         }
         let titles: Vec<&str> = parts.iter().map(|part| part.0).collect();
         let rooms = cx.tile_rooms(&titles);
