@@ -75,7 +75,9 @@ fn disk_storage_gives_one_preview_and_never_promises_an_unknown_size() {
     let screen = at(&story(), "6", WIDE);
     assert!(screen.contains("Project storage"), "{screen}");
     let small = at(&story(), "6", (80, 24));
-    assert!(small.contains("Nothing to do"), "{small}");
+    // A short window has one line for the box, so the list keeps a row for most projects.
+    assert!(small.contains("Space fine · 429 GB free"), "{small}");
+    assert!(small.contains("lumen"), "{small}");
     assert!(screen.contains("Nothing to do"), "{screen}");
     assert!(!screen.contains("fastgate projects remove "));
     assert!(!screen.contains("--apply"));

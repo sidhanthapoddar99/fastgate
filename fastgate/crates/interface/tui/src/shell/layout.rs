@@ -41,6 +41,8 @@ const LIST: u16 = 55;
 /// The lines a detail under its list keeps in the smallest window, such as a run's ID, its time
 /// and its command.
 const STACKED_DETAIL: u16 = 3;
+/// Its lines where a box stands over the list too, so the list keeps rows to choose from.
+const CROWDED_DETAIL: u16 = 2;
 /// The list over a detail keeps at least its edges, its head and two rows to select.
 const STACKED_LIST: u16 = EDGES + 1 + 2;
 /// What a graph over them leaves to both, in percent, where they need it.
@@ -49,6 +51,11 @@ const GRAPHED: u16 = 60;
 const ROOMY: u16 = 30;
 /// Under the boxes that span the page, the list and the detail keep at least this many rows.
 const LOWER: u16 = 10;
+
+/// Whether the rows of the window go to the page's list first.
+pub(crate) fn short((_, height): (u16, u16)) -> bool {
+    height < ROOMY
+}
 
 pub(crate) fn fits((width, height): (u16, u16)) -> bool {
     width >= LEAST.0 && height >= LEAST.1
@@ -78,7 +85,7 @@ impl Frame {
         let menu_w = if width >= NAMES { MENU } else { KEYS };
         let x = 1 + menu_w + 1;
         let page_w = width.saturating_sub(x + 1);
-        let page = TITLE + 3 + u16::from(height >= ROOMY);
+        let page = TITLE + 3 + u16::from(!short((width, height)));
         Self {
             head: Rect::new(0, 0, width, 1),
             late: Rect::new(x, TITLE + 1, page_w, 1),
@@ -230,20 +237,20 @@ impl Body {
             true => LOWER,
             false => LOWER.max(rest.height * GRAPHED / 100),
         };
-        let height = shown
-            .model
-            .graph_rows(&cx)
+        let wanted = shown.model.graph_rows(&cx);
+        let height = wanted
             .min(rest.height / 2)
             .min(rest.height.saturating_sub(under));
-        // A box holds at least two lines, or it is left out.
-        let graph = if height < EDGES + 2 && app.page == Page::Disk {
+        // A box holds at least two lines, or the one that it wants, or it is left out.
+        let least = wanted.clamp(EDGES + 1, EDGES + 2);
+        let graph = if height < least && app.page == Page::Disk {
             // In the smallest terminal keep the space warning and the preview command.
             let area = tiles;
             tiles.height = 0;
             area
         } else {
             Rect {
-                height: if height < EDGES + 2 { 0 } else { height },
+                height: if height < least { 0 } else { height },
                 ..rest
             }
         };
@@ -259,8 +266,12 @@ impl Body {
         let at = app.position();
         if !beside {
             // On a short page the detail gives way, so the list keeps rows to select.
+            let least = match body.graph.height {
+                0 => STACKED_DETAIL,
+                _ => CROWDED_DETAIL,
+            };
             let deep = (rest.height - (rest.height * LIST).div_ceil(100))
-                .max(EDGES + STACKED_DETAIL)
+                .max(EDGES + least)
                 .min(rest.height.saturating_sub(STACKED_LIST));
             let kept = if groups.is_empty() { 0 } else { deep };
             let list = Rect {

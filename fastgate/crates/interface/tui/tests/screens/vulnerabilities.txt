@@ -416,7 +416,7 @@
  │ Settings           │ │                   a manifest has none. It never means that nothing is  │ │ Esc        undo the last thing, else back to the         │
  │ In force         9 │ │                   there.                                               │ │            projects, then to the menu. It never quits    │
  │ Global        !1 · │ │ Gate              warns: no finding makes it red. A project sets a     │ │ Backspace  back, as Esc                                  │
- │ Project          · │ │                   severity with fail-on, and then a finding from it on │ │ /          find in the table                             │
+ │ Project          · │ │                   severity with fail-on, and then a finding from it on │ │ /          find a project or a row by its words          │
  │ Project local    · │ │                   makes the gate red, and anything unknown stops it.   │ │ s          sort by the next column, S the other way      │
  │ Export           · │ │ accepted          The project accepts the finding until a day, with a  │ │ p          Analytics: one project of the export in view, │
  │                    │ │                   reason. Then it counts again.                        │ │            or all                                        │

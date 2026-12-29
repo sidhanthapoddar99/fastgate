@@ -398,6 +398,7 @@ impl App {
             list,
             page,
             wide,
+            short: layout::short(self.size),
             runs_asked: self.runs_asked.as_ref(),
         })
     }

@@ -156,6 +156,10 @@ impl PageModel for Disk {
     }
 
     fn graph_rows(&self, cx: &Cx<'_>) -> u16 {
+        // In a short window one line says the size and the space, and one what to do about it.
+        if cx.short && cx.storage().is_some() {
+            return 3 + u16::from(!storage::fine(cx));
+        }
         // Its longest line wraps where the page is not wide.
         match (cx.storage(), cx.wide) {
             (None, _) => 4,

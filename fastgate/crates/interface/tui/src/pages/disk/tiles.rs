@@ -32,14 +32,17 @@ pub(super) fn tiles(cx: &Cx<'_>, rows: &[Row]) -> Vec<Tile> {
     };
     // A title starts with a capital, and a name keeps its own letters, so the day comes first.
     let disk = match cx.disks().ok().and_then(life::among_more) {
-        Some(disk) => format!("Today, {}", fmt::fit(&disk.name, 10)),
-        None => "Today, whole disk".to_owned(),
+        Some(disk) => fmt::fit(&disk.name, 10),
+        None => "whole disk".to_owned(),
     };
     let widths = widths(cx);
     let room = widths.map(|width: u16| usize::from(width.saturating_sub(4)));
     let parts = [
         (label(cx, "Today", room[0]), ours_today(cx, room[0])),
-        (disk, whole_today(cx, room[1])),
+        (
+            titled("Today", &disk, "Whole disk", room[1]),
+            whole_today(cx, room[1]),
+        ),
         (label(cx, &before, room[2]), ours_in(cx, range, room[2])),
         match cx.scope.opened() {
             true => ("Unused builds".into(), unused(cx, rows)),
@@ -117,13 +120,20 @@ fn written(cx: &Cx<'_>, w: Window, room: usize, context: impl FnOnce(u64) -> Str
     say::sum(cx.theme, &all.written, fmt::disk, room, || context(known))
 }
 
-/// Whose numbers these are, and of which days: `fastgate today`, or the chosen project's.
-/// `Today, fastgate`, or the chosen project's name in place of fastgate.
+/// Whose numbers these are, and of which days: `Today, fastgate`, or the open project's name.
 fn label(cx: &Cx<'_>, when: &str, room: usize) -> String {
     let project = cx.scope.project();
     let name = project.map_or_else(|| "fastgate".into(), |id| cx.facts.names.project(id));
-    let when = format!("{when}, ");
-    when.clone() + &fmt::fit(&name, room.saturating_sub(fmt::cells(&when)))
+    titled(when, &name, when, room)
+}
+
+/// `when, whose`, or `short` where the tile has no room for both.
+fn titled(when: &str, whose: &str, short: &str, room: usize) -> String {
+    let long = format!("{when}, {whose}");
+    match fmt::cells(&long) <= room {
+        true => long,
+        false => short.to_owned(),
+    }
 }
 
 fn ours_today(cx: &Cx<'_>, room: usize) -> Told {

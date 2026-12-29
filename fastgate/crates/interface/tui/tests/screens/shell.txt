@@ -76,17 +76,17 @@
  │ Project local    · │ │                   than usual for the same        │ │            back to the projects, then  │
  │ Export           · │ │                   command. The wait in line is   │ │            to the menu. It never quits │
  │                    │ │                   in the number and not in the   │ │ Backspace  back, as Esc                │
- │▌Help             ? │ │                   mark, because it says how busy │ │ /          find in the table           │
- │ Integrations     · │ │                   the computer was.              │ │ s          sort by the next column, S  │
- │                    │ │ Built, tested     Checks run side by side. Each  │ │            the other way               │
- │                    │ │                   moment counts once: as         │ │ p          Analytics: one project of   │
- │ Machine            │ │                   building while anything        │ │            the export in view, or all  │
- │ Processor      72% │ │                   builds, as testing when only   │ │ t          in a project: today, 7      │
- │ Memory         65% │ │                   tests or checks run.           │ │            days, 30 days, and on       │
- │ Writes    212 MB/s │ │ Usual time        The middle one: half of the    │ │            Activity and Analytics all  │
- │                    │ │                   runs are faster. A row takes   │ │            days                        │
- │ fastgate slot-3    │ │                   passed runs of the same        │ │ n          count full runs, or all     │
- ╰────────────────────╯ │                   checks, without their wait in  │ │            runs, also those given      │
+ │▌Help             ? │ │                   mark, because it says how busy │ │ /          find a project or a row by  │
+ │ Integrations     · │ │                   the computer was.              │ │            its words                   │
+ │                    │ │ Built, tested     Checks run side by side. Each  │ │ s          sort by the next column, S  │
+ │                    │ │                   moment counts once: as         │ │            the other way               │
+ │ Machine            │ │                   building while anything        │ │ p          Analytics: one project of   │
+ │ Processor      72% │ │                   builds, as testing when only   │ │            the export in view, or all  │
+ │ Memory         65% │ │                   tests or checks run.           │ │ t          in a project: today, 7      │
+ │ Writes    212 MB/s │ │ Usual time        The middle one: half of the    │ │            days, 30 days, and on       │
+ │                    │ │                   runs are faster. A row takes   │ │            Activity and Analytics all  │
+ │ fastgate slot-3    │ │                   passed runs of the same        │ │            days                        │
+ ╰────────────────────╯ │                   checks, without their wait in  │ │ n          count full runs, or all     │
 
  Esc close  ↑↓ scroll                                                                                            q quit
 === a find, 80 by 24 ===

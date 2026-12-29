@@ -8,18 +8,18 @@
  │       │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
  │ 5     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
  │ 6     │ ╭ What stands out ─────────────────────────────────────────────────╮
- │▌7     │ │ Numbers since Sun 29 Nov; the store keeps the newest 90 days     │
- │ ·     │ │ that have runs.                                                  │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ Who runs tests ───────────────────────────────────────── 2 of 5 ─╮
- │ 9     │ │ WHO               RUNS  SHARE               RED                  │
- │ · !1  │ │▌● Claude Code    1,013  ━━━━━──────  49%    ✗50                  │
- │ ·     │ │ ● Codex            591  ━━━────────  28%    ✗94                  │
+ │▌7     │ │ ● Claude Code runs fastgate about every 4m 00s in a session.     │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────── last 7 days ─╮
- │       │ │ Claude Code                                                      │
- │ ?     │ │ Runs          1,013, 49% of all                                  │
- │ ·     │ │ Red runs      50 of 1013                                         │
+ │ 8     │ ╭ Who runs tests ───────────────────────────────────────── 4 of 5 ─╮
+ │ · !2  │ │ WHO               RUNS  SHARE               RED                  │
+ │ 9     │ │▌● Claude Code    1,013  ━━━━━──────  49%    ✗50                  │
+ │ · !1  │ │ ● Codex            591  ━━━────────  28%    ✗94                  │
+ │ ·     │ │ ● Antigravity      251  ━──────────  12%      0                  │
+ │ ·     │ │ ● you              122  ━──────────   5%      0                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │       │ ╭ Details ─────────────────────────────────────────── last 7 days ─╮
+ │ ?     │ │ Claude Code                                                      │
+ │ ·     │ │ Runs          1,013, 49% of all                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy  t days  Tab tab  Esc projects     ? explain  q quit
@@ -34,10 +34,10 @@
  │ Resources          │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
  │ Speed            5 │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
  │ Disk             6 │ ╭ What stands out ────────────────────────────────────────────────────────────────────────────╮
- │▌Activity         7 │ │ Numbers since Sun 29 Nov; the store keeps the newest 90 days that have runs.                │
- │ Remote CI        · │ │ ● Claude Code runs fastgate about every 4m 00s in a session.                                │
- │                    │ │ ● Codex runs everything in 197 of 591 runs, not only what changed.                          │
- │ Analytics          │ │ ● Antigravity ran 62 times again with nothing changed.                                      │
+ │▌Activity         7 │ │ ● Claude Code runs fastgate about every 4m 00s in a session.                                │
+ │ Remote CI        · │ │ ● Codex runs everything in 197 of 591 runs, not only what changed.                          │
+ │                    │ │ ● Antigravity ran 62 times again with nothing changed.                                      │
+ │ Analytics          │ │ Numbers since Sun 29 Nov; the store keeps the newest 90 days that have runs.                │
  │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Improve          8 │ ╭ Who runs tests ──────────────────────────────────╮ ╭ Details ───────────────── last 7 days ─╮
  │ Vulnerable    !2 · │ │ WHO              RUNS SHARE              RED     │ │ Claude Code                            │
@@ -75,10 +75,10 @@
  │ Resources          │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
  │ Speed            5 │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
  │ Disk             6 │ ╭ What stands out ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │▌Activity         7 │ │ Numbers since Sun 29 Nov; the store keeps the newest 90 days that have runs.                                                        │
- │ Remote CI        · │ │ ● Claude Code runs fastgate about every 4m 00s in a session.                                                                        │
- │                    │ │ ● Codex runs everything in 197 of 591 runs, not only what changed.                                                                  │
- │ Analytics          │ │ ● Antigravity ran 62 times again with nothing changed.                                                                              │
+ │▌Activity         7 │ │ ● Claude Code runs fastgate about every 4m 00s in a session.                                                                        │
+ │ Remote CI        · │ │ ● Codex runs everything in 197 of 591 runs, not only what changed.                                                                  │
+ │                    │ │ ● Antigravity ran 62 times again with nothing changed.                                                                              │
+ │ Analytics          │ │ Numbers since Sun 29 Nov; the store keeps the newest 90 days that have runs.                                                        │
  │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Improve          8 │ ╭ Who runs tests ────────────────────────────────────────────────────────╮ ╭ Details ─────────────────────────────────── last 7 days ─╮
  │ Vulnerable    !2 · │ │ WHO               RUNS  SHARE               RED                        │ │ Claude Code                                              │
@@ -126,15 +126,15 @@
  │▌7     │ │ ┈┈┈┈┈┈┈██████┈██████┈██████┈██████┈▄▄▄▄▄▄┈┈┈┈┈┈┈┈┈┈┈ 384         │
  │ ·     │ │ ██████ ██████ ██████ ██████ ██████ ██████ ▄▄▄▄▄▄       0         │
  │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ Each one ─────────────────────────────────────────────── 2 of 7 ─╮
+ │ · !2  │ ╭ Each one ─────────────────────────────────────────────── 3 of 7 ─╮
  │ 9     │ │ WHEN                                       RUNS    RED      TIME │
  │ · !1  │ │▌Sat 12 Dec                                   82     ✗4    2h 34m │
  │ ·     │ │ Fri 11 Dec                                  323    ✗24   10h 40m │
+ │ ·     │ │ Thu 10 Dec                                  364    ✗26   12h 00m │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────────── 82 runs ─╮
- │       │ │ Sat 12 Dec                                                       │
- │ ?     │ │ Runs        82: ✓ 78 ✗ 4                                         │
- │ ·     │ │ Tests run   57,023                                               │
+ │       │ ╭ Details ─────────────────────────────────────────────── 82 runs ─╮
+ │ ?     │ │ Sat 12 Dec                                                       │
+ │ ·     │ │ Runs        82: ✓ 78 ✗ 4                                         │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  c copy  t days  Tab tab  m count  Esc projects    ? explain  q quit
@@ -241,15 +241,15 @@
  │▌7     │
  │ ·     │
  │ 8     │
- │ · !2  │ ╭ Each one ─────────────────────────────────────────────── 2 of 7 ─╮
+ │ · !2  │ ╭ Each one ─────────────────────────────────────────────── 3 of 7 ─╮
  │ 9     │ │ WHEN                             THREADS   USED AT MOST   WAITED │
  │ · !1  │ │▌Sat 12 Dec                           0.4        7.0 GiB      ! 4 │
  │ ·     │ │ Fri 11 Dec                           1.9        7.0 GiB     ! 14 │
+ │ ·     │ │ Thu 10 Dec                           2.2        7.0 GiB     ! 12 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────────── 82 runs ─╮
- │       │ │ Sat 12 Dec                                                       │
- │ ?     │ │ Threads busy  0.4 of 32 on average                               │
- │ ·     │ │ While running 4.1                                                │
+ │       │ ╭ Details ─────────────────────────────────────────────── 82 runs ─╮
+ │ ?     │ │ Sat 12 Dec                                                       │
+ │ ·     │ │ Threads busy  0.4 of 32 on average                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy  t days  Tab tab  Esc projects     ? explain  q quit
@@ -356,15 +356,15 @@
  │▌7     │ │ ● Claude Code ▃▃▃▃ ▇▇▇▇ ▇▇▇▇ ▇▇▇▇ ▆▆▆▆ ▆▆▆▆ ▂▂▂▂        most 202 │
  │ ·     │ │               Sun 6 Dec                          now             │
  │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ Each one ─────────────────────────────────────────────── 2 of 5 ─╮
+ │ · !2  │ ╭ Each one ─────────────────────────────────────────────── 3 of 5 ─╮
  │ 9     │ │ WHO               RUNS    RED   TO GREEN                         │
  │ · !1  │ │▌● Claude Code    1,013     4%        1.4                         │
  │ ·     │ │ ● Codex            591    15%        2.6                         │
+ │ ·     │ │ ● Antigravity      251     0%          —                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────── last 7 days ─╮
- │       │ │ Claude Code                                                      │
- │ ?     │ │ Runs          ━━━━━━━━━━━━━━━━━━━━━━━━  1,013                    │
- │ ·     │ │ A session     ━━━━━━━━━━━━━━━━━━━━━━━━  8.9 runs                 │
+ │       │ ╭ Details ─────────────────────────────────────────── last 7 days ─╮
+ │ ?     │ │ Claude Code                                                      │
+ │ ·     │ │ Runs          ━━━━━━━━━━━━━━━━━━━━━━━━  1,013                    │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  c copy  t days  Tab tab  m count  Esc projects    ? explain  q quit
@@ -550,18 +550,18 @@
  │       │ │ none before │ │ none before │ │ none before │ │ 10.6 h           │
  │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰─────────────╯ ╰──────────────────╯
  │ 6     │ ╭ What stands out ─────────────────────────────────────────────────╮
- │▌7     │ │ Numbers since Sat 12 Dec; the store keeps the newest 90 days     │
- │ ·     │ │ that have runs.                                                  │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ Who runs tests ───────────────────────────────────────── 2 of 4 ─╮
- │ 9     │ │ WHO               RUNS  SHARE               RED                  │
- │ · !1  │ │▌● Claude Code       38  ━━━━━──────  46%     ✗1                  │
- │ ·     │ │ ● Codex             19  ━━━────────  23%     ✗3                  │
+ │▌7     │ │ ● Claude Code runs fastgate about every 4m 00s in a session.     │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────── last 7 days ─╮
- │       │ │ Claude Code                                                      │
- │ ?     │ │ Runs          38, 46% of all                                     │
- │ ·     │ │ Red runs      1 of 38                                            │
+ │ 8     │ ╭ Who runs tests ──────────────────────────────────────────────────╮
+ │ · !2  │ │ WHO               RUNS  SHARE               RED                  │
+ │ 9     │ │▌● Claude Code       38  ━━━━━──────  46%     ✗1                  │
+ │ · !1  │ │ ● Codex             19  ━━━────────  23%     ✗3                  │
+ │ ·     │ │ ● Antigravity       14  ━━─────────  17%      0                  │
+ │ ·     │ │ ● CI                11  ━──────────  13%      0                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │       │ ╭ Details ─────────────────────────────────────────── last 7 days ─╮
+ │ ?     │ │ Claude Code                                                      │
+ │ ·     │ │ Runs          38, 46% of all                                     │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy  t days  Tab tab  Esc projects     ? explain  q quit

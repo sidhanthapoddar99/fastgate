@@ -167,7 +167,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor gate in slot-3, 13:31, by Antigrav…  ✓ passed in 14s
  │ 1 ●3  │
- │ 2     │ ╭ Whole time ──╮ ╭ Tests ───────╮ ╭ Written ─────╮ ╭ Most memory ──╮
+ │ 2     │ ╭ Whole time ──╮ ╭ Tests ───────╮ ╭ Written ─────╮ ╭ Memory ───────╮
  │▌3     │ │ 14s          │ │ —            │ │ —            │ │ —             │
  │ 4 ✗2  │ │ no usual yet │ │ every check… │ │ no check ran │ │ no check ran  │
  │       │ ╰──────────────╯ ╰──────────────╯ ╰──────────────╯ ╰───────────────╯

@@ -173,7 +173,7 @@ The live view (`fastgate tui`) shows a person these answers, made by the same co
 | Analytics, Failures | `fastgate analyze failures` |
 | Improve | `fastgate improve`, always for the last 7 days, and the build folders that no run used for a week |
 
-`t` changes the days, `p` the project, `e` reads a zip that `fastgate export` wrote, and `c` copies the command with the same choices. When a person tells you a number from there, run that command.
+Both pages start with a list of the projects over the last 7 days. Enter opens one, and `All projects`, the first row of Analytics, opens the answers for all of them. There `t` changes the days, `e` reads a zip that `fastgate export` wrote, with `p` for one project of it, and `c` copies the command with the same choices. When a person tells you a number from there, run that command.
 
 ## The time by one thing
 

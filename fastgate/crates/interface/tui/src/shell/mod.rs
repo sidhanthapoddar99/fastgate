@@ -113,7 +113,7 @@ fn body(app: &App, cx: &Cx<'_>, buf: &mut Buffer) {
 
 fn parts(app: &App, cx: &Cx<'_>, shown: &Shown, body: &Body, buf: &mut Buffer) {
     if body.tiles.height > 0 && body.in_view(body.tiles) {
-        bars::tiles(cx, shown.model.tiles(cx), buf, body.tiles);
+        bars::tiles::tiles(cx, shown.model.tiles(cx), buf, body.tiles);
     }
     if body.graph.height > 0
         && let Some(graph) = shown
