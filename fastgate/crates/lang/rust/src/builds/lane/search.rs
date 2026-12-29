@@ -161,6 +161,9 @@ pub(super) fn of_one_checkout(
 /// Removes a unit, and first Cargo's record of it, so that a removal that stops leaves no unit that
 /// looks whole. An incremental folder has no record.
 pub(super) fn remove_unit(unit: &Path) -> Result<(), String> {
+    if unit.is_symlink() {
+        return remove(unit);
+    }
     remove(&unit.join("fingerprint"))?;
     remove(unit)
 }

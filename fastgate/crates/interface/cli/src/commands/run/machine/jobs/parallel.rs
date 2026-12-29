@@ -345,7 +345,8 @@ impl Driver<'_, '_> {
         {
             batch.warnings.extend(builds::settle(cache, passed));
         }
-        report::render_selection(self, &dir, &mut batch)
+        let outcome = report::render_selection(self, &dir, &mut batch)?;
+        Ok(builds::account(outcome, claimed.as_ref()))
     }
 
     /// Ends the older pass of each started leaf that used a shared service, in a run that could not

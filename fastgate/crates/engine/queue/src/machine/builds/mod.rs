@@ -7,6 +7,7 @@ mod eviction_tests;
 mod journal;
 #[cfg(test)]
 mod lru_tests;
+pub mod packages;
 mod reclaim;
 mod tree;
 
@@ -30,9 +31,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// Older binaries may evict without checking Cargo's locks. Give them a different catalogue,
+// Older binaries may drop an entire cache without saving its changed packages. Give them a different catalogue,
 // and never import their ownership records or credit their evictions to this cache.
-const NAME: &str = "ram-builds-v2";
+const NAME: &str = "ram-builds-v3";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 struct Identity {
@@ -66,6 +67,8 @@ struct Entry {
     /// writes to an idle folder, so the size stands until the next claim forgets it.
     #[serde(default)]
     idle: Option<u64>,
+    #[serde(default)]
+    packages: Option<packages::Pool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -83,6 +86,17 @@ const EDIT: u64 = 256 << 20;
 /// How long the end of a run may take to measure its folder and to make the budget hold again.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(30);
 
+pub fn disarm() {
+    if !Store::uses_private_fixture() {
+        packages::arm(false);
+    }
+}
+
+pub fn shutdown_unit() -> Option<&'static str> {
+    use fastgate_exec::isolation::systemd::cache_save;
+    (!Store::uses_private_fixture() && cache_save::armed() == Ok(true)).then_some(cache_save::NAME)
+}
+
 pub struct Cache {
     store: Store,
     dir: PathBuf,
@@ -92,6 +106,7 @@ pub struct Cache {
     grant: u64,
     retained: u64,
     _pin: disk::CachePin,
+    saver: Option<packages::Saver>,
 }
 
 impl Cache {
@@ -102,21 +117,6 @@ impl Cache {
     /// What the builds may add to the folder before they pass what was reserved for them.
     pub fn growth(&self) -> u64 {
         self.growth
-    }
-
-    /// A small edit says little about the other units a later one may need. Reserve unused
-    /// space for their sessions and a new generation, within the original grant.
-    /// Only whole crates fitting our own spare bytes may load. Idle checkouts can make room.
-    pub fn reserve_for_load(&mut self, bytes: u64) -> io::Result<()> {
-        let left = bytes.saturating_sub(self.retained);
-        let wanted = left
-            .saturating_mul(2)
-            .min(self.grant)
-            .min(self.budget.saturating_sub(self.retained));
-        if wanted > self.growth {
-            bounded_io::within_cutoff(Some(cache_cutoff()), || self.extend(wanted))?;
-        }
-        Ok(())
     }
 
     fn pinned_claim(&self) -> io::Result<(&Path, Entry)> {
@@ -143,28 +143,16 @@ impl Cache {
         disk::save(bucket, &entry)
     }
 
-    fn extend(&mut self, wanted: u64) -> io::Result<()> {
-        let (bucket, mut entry) = self.pinned_claim()?;
-        let root = bucket
-            .parent()
-            .ok_or_else(|| io::Error::other("missing catalogue"))?;
-        let _lock = disk::lock_catalogue(root)?;
-        // Both totals already include our live reservation.
-        let mut scan = scan_caches(&self.store, root, &self.boot, None)?;
-        let removals = scan.room(disk::free(root)?, wanted - self.growth, self.budget)?;
-        entry.growth = wanted;
-        publish(bucket, &entry, removals)?;
-        self.growth = wanted;
-        Ok(())
-    }
-
     /// The cache's writers have ended. Keep the owner proof until the enclosing lease retires, and
     /// record the folder's size and the combined build-and-test high-water mark of a run that
-    /// `passed`. A folder that outgrew the budget is emptied, and its recorded size sends the
-    /// checkout's next builds to disk. Then idle folders make way until the budget holds again.
+    /// `passed`. A cached output stays in RAM until its disk copy is ready.
     pub fn complete(&self, passed: bool) -> io::Result<()> {
         let deadline = MonotonicDeadline::after(SETTLE);
-        bounded_io::within_cutoff(deadline, || self.measure(passed))
+        let result = bounded_io::within_cutoff(deadline, || self.measure(passed));
+        if self.store.is_account_queue() {
+            packages::arm(true);
+        }
+        result
     }
 
     fn measure(&self, passed: bool) -> io::Result<()> {
@@ -172,13 +160,19 @@ impl Cache {
             .dir
             .parent()
             .ok_or_else(|| io::Error::other("missing cache parent"))?;
+        let _lock = packages::lock(bucket)?;
         let mut entry = disk::entry(bucket, &self.boot)?;
+        packages::reap(bucket, &mut entry)?;
         let scope = entry
             .slice
             .as_ref()
             .ok_or_else(|| io::Error::other("missing cache writer slice"))?;
         let peak = crate::machine::cgroup::peak(scope)?;
-        let retained = disk::allocated(&self.dir, entry.payload)?;
+        let retained = if entry.packages.is_some() {
+            entry.retained.max(packages::CONTROL)
+        } else {
+            disk::allocated(&self.dir, entry.payload)?
+        };
         if peak == 0 || retained == 0 {
             return Err(io::Error::other(
                 "the cache's retained and peak measurement was incomplete",
@@ -204,7 +198,9 @@ impl Cache {
                 peak,
             });
         }
-        if retained > self.budget || (entry.owner.is_some() && retained > reserved) {
+        if entry.packages.is_none()
+            && (retained > self.budget || (entry.owner.is_some() && retained > reserved))
+        {
             empty_outgrown(bucket, entry, retained)?;
         } else {
             disk::save(bucket, entry)?;
@@ -384,24 +380,29 @@ fn claim_catalogue(
     let mine = (key.as_str(), checkout.as_path(), checkout_identity);
     let mut scan = scan_caches(store, &root, boot, Some(mine))?;
     if let Some((entry, size)) = &mut scan.ours
+        && entry.packages.is_none()
         && *size > budget
     {
         // The run that filled it was killed before it could settle.
         let _pin = disk::pin(&bucket)?;
         empty_outgrown(&bucket, entry, *size)?;
     }
-    let growth = expected_growth(scan.ours.as_ref(), budget)?.min(grant);
-    let removals = if owner.is_some() {
-        scan.room(disk::free(&root)?, growth, budget)?
+    // A live producer reserves the small control files now. Each compiler
+    // claims its own growth when Cargo actually starts it.
+    let growth = if owner.is_some() {
+        packages::CONTROL
     } else {
-        let enough = |used| fits(&root, used, scan.pending, growth, budget);
-        if !make_room(scan.used, scan.evict, enough)? {
-            return Err(io::Error::other(
-                "`ram.budget` or the memory disk has no room",
-            ));
-        }
-        Vec::new()
+        expected_growth(scan.ours.as_ref(), budget)?.min(grant)
     };
+    let enough = |used| fits(&root, used, scan.pending, growth, budget);
+    if owner.is_some() && growth > grant {
+        return Err(io::Error::other("insufficient memory for the cache index"));
+    }
+    if !make_room(scan.used, scan.evict, enough)? {
+        return Err(io::Error::other(
+            "`ram.budget` or the memory disk has no room",
+        ));
+    }
     let (mut entry, retained, pin) = match scan.ours {
         Some((entry, retained)) => (entry, retained, disk::pin(&bucket)?),
         None => disk::create(&bucket, checkout, checkout_identity, boot)?,
@@ -412,7 +413,7 @@ fn claim_catalogue(
     entry.used_at = now_ms();
     entry.idle = None;
     check_deadline()?;
-    publish(&bucket, &entry, removals)?;
+    disk::save(&bucket, &entry)?;
     Ok(Cache {
         store: store.clone(),
         dir: bucket.join(disk::PAYLOAD),
@@ -422,6 +423,7 @@ fn claim_catalogue(
         grant,
         retained,
         _pin: pin,
+        saver: None,
     })
 }
 
@@ -487,72 +489,6 @@ struct CacheScan {
     ours: Option<(Entry, u64)>,
 }
 
-impl CacheScan {
-    /// A rename releases a cache slot, never physical memory. The lease already covers
-    /// the writer. Require real free blocks for every outstanding reservation before
-    /// choosing idle targets to bring retained files and growth within the budget.
-    fn room(&mut self, free: u64, growth: u64, budget: u64) -> io::Result<Vec<disk::Removal>> {
-        let no_room = || io::Error::other("`ram.budget` or the memory disk has no room");
-        if sum(self.pending, growth)? > free {
-            return Err(no_room());
-        }
-        let mut need = sum(self.used, growth)?.saturating_sub(budget);
-        let mut jobs = Vec::new();
-        if need > 0 {
-            self.evict.sort_by_key(|e| e.0);
-            for (_, path, entry, size) in &self.evict {
-                if *size == 0 {
-                    continue;
-                }
-                let pin = disk::pin(path).and_then(|p| disk::prepare(path, entry, p));
-                match pin {
-                    Ok(job) => jobs.push(job),
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
-                    Err(e) => return Err(e),
-                }
-                need = need.saturating_sub(*size);
-                if need == 0 {
-                    break;
-                }
-            }
-        }
-        (need == 0).then_some(jobs).ok_or_else(no_room)
-    }
-}
-
-fn publish(path: &Path, entry: &Entry, mut jobs: Vec<disk::Removal>) -> io::Result<()> {
-    if jobs.is_empty() {
-        return disk::save(path, entry);
-    }
-    let mut moved = 0;
-    let mut install = || {
-        for job in &mut jobs {
-            job.detach()?;
-            moved += 1;
-        }
-        disk::save(path, entry)
-    };
-    if let Err(e) = install() {
-        for job in &mut jobs[..moved] {
-            job.restore()?;
-        }
-        return Err(e);
-    }
-    // The retirement journal owns anything a failed or interrupted worker leaves.
-    #[cfg(test)]
-    let stall = disk::take_eviction_stall();
-    let _ = std::thread::Builder::new()
-        .name("retire-builds".into())
-        .spawn(move || {
-            #[cfg(test)]
-            lru_tests::stall(stall);
-            for job in jobs {
-                let _ = job.finish();
-            }
-        });
-    Ok(())
-}
-
 /// Every folder of the catalogue, with the one of `mine`, a checkout's key, path and identity,
 /// apart from the others.
 fn scan_caches(
@@ -606,7 +542,9 @@ fn scan_caches(
             }
             (None, State::Idle(size)) => {
                 used = sum(used, size)?;
-                evict.push((entry.used_at, path, entry, size));
+                if entry.packages.is_none() {
+                    evict.push((entry.used_at, path, entry, size));
+                }
             }
             (None, State::Active(size)) => {
                 used = sum(used, size)?;
@@ -845,48 +783,6 @@ mod tests {
         fs::create_dir(&other).expect("second checkout");
         let beside = claim(&store, budget, 512 * MIB, &other, None);
         assert!(beside.is_ok(), "the rest of the budget serves another run");
-    }
-
-    #[test]
-    fn a_leaf_edit_does_not_limit_the_next_load_to_one_edits_growth() {
-        const MIB: u64 = 1 << 20;
-        let temp = fixture_tmpfs();
-        let store = Store::at(&temp.path().join("queue")).unwrap();
-        let first = claim(&store, 1024 * MIB, 512 * MIB, temp.path(), None).unwrap();
-        end_with(&store, first, 4 << 20);
-        let other = temp.path().join("other");
-        fs::create_dir(&other).unwrap();
-        let held = claim(&store, 1024 * MIB, 600 * MIB, &other, None).unwrap();
-        let mut active = claim(&store, 1024 * MIB, 512 * MIB, temp.path(), None).unwrap();
-        assert!(active.reserve_for_load(260 * MIB).is_err());
-        assert_eq!(active.growth(), EDIT, "a partial reservation is not useful");
-        drop(held);
-        let busy = disk::lock_catalogue(&disk::root(&store).unwrap()).unwrap();
-        assert!(active.reserve_for_load(260 * MIB).is_err());
-        drop(busy);
-        active.reserve_for_load(800 * MIB).unwrap();
-        assert_eq!(active.growth(), 512 * MIB, "never exceed this grant");
-        let entry = disk::entry(active.directory().parent().unwrap(), &active.boot).unwrap();
-        assert_eq!(entry.growth, active.growth());
-    }
-
-    #[test]
-    fn an_optional_load_can_retire_an_idle_checkout() {
-        let temp = fixture_tmpfs();
-        let store = Store::at(&temp.path().join("queue")).unwrap();
-        let first = claim(&store, 8192, 8192, temp.path(), None).unwrap();
-        let dir = end_with(&store, first, 4096);
-        let peer = temp.path().join("other");
-        fs::create_dir(&peer).unwrap();
-        let job = Registration {
-            run: fastgate_base::RunId::new("optional-load").unwrap(),
-            seq: 1,
-            ledger_root: None,
-        };
-        let owner = Some((job, peer.clone()));
-        let cache = claim(&store, 8192, 8192, &peer, owner).unwrap();
-        assert!(!dir.exists());
-        cache.decline().unwrap();
     }
 
     #[test]

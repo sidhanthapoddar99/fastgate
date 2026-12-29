@@ -156,6 +156,14 @@ fn verified_build_path(
         cur.push(name);
         let meta = std::fs::symlink_metadata(&cur).map_err(failed("inspect", &cur, ""))?;
         if meta.is_symlink() {
+            #[cfg(target_os = "linux")]
+            if let Ok(ram) = std::fs::read_link(&cur)
+                && crate::builds::incremental::outputs::owned(&cur, &ram)
+            {
+                cur = ram;
+                found = Some(std::fs::symlink_metadata(&cur).map_err(failed("inspect", &cur, ""))?);
+                continue;
+            }
             return Err(format!(
                 "refusing to follow symlink component at {}",
                 cur.display()
