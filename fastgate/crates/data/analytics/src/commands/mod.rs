@@ -29,7 +29,7 @@ pub(crate) use read::duration;
 pub use read::{
     Activity, Anchor, Bucket, By, CommandDayRow, DayRow, DiskDay, Find, Listing, MOST_BUCKETS,
     Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity,
-    first_of_version, newest_end, project_of, projects, read, started_in, versions, window,
+    first_of_version, newest, newest_end, newest_of_checkouts, project_of, projects, read, started_in, versions, window,
 };
 pub use records::{
     BuildUse, Changed, Graph, Kept, Listed, Needs, Proof, Question, Records, SharedBuild, StepCost,

@@ -351,8 +351,8 @@ impl fastgate_tui::Source for Live {
     fn want_activity(&mut self, wanted: bool) {
         self.0.want_activity(wanted);
     }
-    fn want_runs_of(&mut self, project: Option<String>, without: Vec<String>) {
-        self.0.want_runs_of(project, without);
+    fn want_runs(&mut self, wanted: fastgate_status::RunsWanted) {
+        self.0.want_runs(wanted);
     }
     fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>) {
         self.0.want_runs_window(ask);

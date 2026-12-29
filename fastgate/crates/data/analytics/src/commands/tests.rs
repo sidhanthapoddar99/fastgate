@@ -2,6 +2,7 @@ mod causes;
 mod columns;
 mod dispatch;
 mod held;
+mod latest;
 mod newest;
 mod periods;
 mod records;

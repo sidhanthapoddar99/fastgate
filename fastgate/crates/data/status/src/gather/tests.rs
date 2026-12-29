@@ -1,4 +1,5 @@
 use super::*;
+use crate::RunList;
 
 mod reads;
 
@@ -212,7 +213,7 @@ fn store_with(home: &std::path::Path, ids: &[(&str, &str)]) {
 }
 
 #[test]
-fn the_runs_listed_are_the_projects_a_view_asks_for_read_at_once() {
+fn the_lists_a_view_asks_for_are_read_at_once_and_stay_for_its_way_back() {
     let home = tempfile::tempdir().expect("temp");
     store_with(home.path(), &[("q1", "q"), ("p1", "p"), ("p2", "p")]);
     let mut g = Gatherer::new(Setup {
@@ -220,25 +221,48 @@ fn the_runs_listed_are_the_projects_a_view_asks_for_read_at_once() {
         ..setup()
     });
     g.capabilities = Some(Vec::new());
-    let listed = |status: &Status| {
-        let c = status.commands.read().expect("read");
-        let ids: Vec<String> = c.runs.iter().map(|r| r.id.clone()).collect();
-        (c.listed.clone(), ids)
+    let ids = |runs: &[crate::CommandRun]| -> Vec<String> {
+        runs.iter().map(|r| r.id.clone()).collect()
     };
-    let (all, ids) = listed(&g.first());
-    assert_eq!((all.project, all.limit), (None, 1_000));
-    assert_eq!(ids, ["p2", "p1", "q1"]);
-    g.want_runs_of(Some("q".into()), Vec::new());
-    let (of_q, ids) = listed(&g.first());
-    assert_eq!(of_q.project.as_deref(), Some("q"), "read again at once");
-    assert_eq!(ids, ["q1"]);
-    g.want_runs_of(None, vec!["p".into()]);
-    let (without_p, ids) = listed(&g.first());
-    assert_eq!(
-        (without_p.project, without_p.without),
-        (None, vec!["p".into()])
-    );
-    assert_eq!(ids, ["q1"], "the runs of a hidden project take no place");
+    let every = |status: &Status| {
+        let c = status.commands.read().expect("read");
+        (c.listed.limit, c.listed.without.clone(), ids(&c.runs))
+    };
+    let of = |list: &Option<Part<Shared<RunList>>>| {
+        let list = list.as_ref().and_then(Part::read).expect("read");
+        (list.from.clone(), ids(&list.runs))
+    };
+    let first = g.first();
+    let all = ["p2", "p1", "q1"].map(String::from).to_vec();
+    assert_eq!(every(&first), (1_000, Vec::new(), all.clone()));
+    assert_eq!((first.project_runs, first.checkout_runs), (None, None));
+    g.want_runs(RunsWanted {
+        project: Some("q".into()),
+        ..RunsWanted::default()
+    });
+    let inside = g.first();
+    assert_eq!(every(&inside).2, all, "the list of every project stays");
+    let project = "q".to_owned();
+    let from = RunsFrom::Project {
+        project,
+        limit: 1_000,
+    };
+    let own = (from, vec!["q1".to_owned()]);
+    assert_eq!(of(&inside.project_runs), own);
+    g.want_runs(RunsWanted {
+        without: vec!["p".into()],
+        checkouts: true,
+        project: None,
+    });
+    let outside = g.first();
+    let without = vec!["p".to_owned()];
+    // The runs of a hidden project take no place.
+    let rest = (1_000, without.clone(), vec!["q1".to_owned()]);
+    assert_eq!(every(&outside), rest);
+    // All three ran in one checkout, whose last run was one of the hidden project.
+    let last = (RunsFrom::Checkouts { without }, Vec::new());
+    assert_eq!(of(&outside.checkout_runs), last);
+    assert_eq!(of(&outside.project_runs), own, "as last read");
 }
 
 #[test]

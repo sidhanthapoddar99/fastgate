@@ -3,6 +3,7 @@
 mod activity;
 pub(in crate::commands) mod causes;
 mod days;
+mod latest;
 mod period;
 mod recent;
 mod targets;
@@ -12,6 +13,7 @@ mod window;
 pub(in crate::commands) use recent::{columns, command, whole};
 
 pub use activity::{Activity, Bucket, MOST_BUCKETS, StarterSums, Sums, activity};
+pub use latest::{newest, newest_of_checkouts};
 pub use period::{first_of_version, newest_end, project_of, projects, started_in};
 pub use versions::versions;
 pub use window::{Anchor, By, Find, Window, WindowAsk, window};
