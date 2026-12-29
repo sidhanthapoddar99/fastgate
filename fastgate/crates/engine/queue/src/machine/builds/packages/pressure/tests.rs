@@ -1,4 +1,5 @@
 use super::*;
+use crate::builds::packages::tests::finish_compiler;
 use crate::builds::packages::{self, Cache, Kind, Pool, disk, parent};
 use std::fs;
 
@@ -66,7 +67,7 @@ fn edit(source: &Path, dir: &Path, mut first_refusal: impl FnMut()) -> usize {
     ];
     held.push(claim("test-out", 31_793_152).unwrap());
     held.push(claim("test", 189_493_248).unwrap());
-    drop(lib);
+    lib.into_iter().for_each(finish_compiler);
     for (i, (out, notes)) in [
         (112_996_352, 475_537_408),
         (55_246_848, 389_484_544),
@@ -90,6 +91,7 @@ fn edit(source: &Path, dir: &Path, mut first_refusal: impl FnMut()) -> usize {
             }
         }
     }
+    held.into_iter().for_each(finish_compiler);
     count + 2
 }
 
@@ -112,11 +114,13 @@ fn hold_save(source: &Path) -> UnixDatagram {
     started
 }
 
-fn finish_save(cache: &Cache, source: &Path, started: &UnixDatagram) {
+// Hold off queued pressure notifications while the test inspects the
+// first pass and resets demand for the next edit.
+fn finish_save(cache: &Cache, source: &Path, started: &UnixDatagram) -> FileLock {
     let serial = fs::File::open(cache.store.root().join("save-ram.lock")).unwrap();
     assert!(serial.try_lock().is_err());
     started.send_to(b"1", source.join("resume")).unwrap();
-    let _finished = FileLock::exclusive(serial).unwrap();
+    FileLock::exclusive(serial).unwrap()
 }
 
 #[test]
@@ -130,9 +134,11 @@ fn one_pass_takes_the_second_edit_from_two_units_in_ram_to_all_five() {
     let count = edit(source, &dir, || {
         started.recv(&mut [0]).unwrap();
     });
-    finish_save(&cache, source, &started);
+    let _finished = finish_save(&cache, source, &started);
     assert_eq!(count, 2);
-    let (usage, _) = packages::usage(bucket, &cache.boot).unwrap();
+    let (usage, active) = packages::usage(bucket, &cache.boot).unwrap();
+    assert_eq!(active.retained, ACTIVE);
+    assert_eq!(usage.pending, 0);
     assert_eq!(usage.used, ACTIVE + IDLE - saved);
     start(&cache);
     assert_eq!(edit(source, &dir, || panic!("second refusal")), 5);
@@ -179,7 +185,7 @@ fn one_tree_with_room_for_half_its_packages_admits_the_second_edit() {
     assert_eq!(edit().unwrap_err().to_string(), "ram.budget is full");
     started.recv(&mut [0]).unwrap();
     assert!(dir.join("p0").exists());
-    finish_save(&cache, source, &started);
+    let _finished = finish_save(&cache, source, &started);
     assert!(!dir.join("p0").exists());
     assert!(!dir.join("p1").exists());
     assert!(dir.join("p2").exists());
@@ -204,7 +210,7 @@ fn a_new_request_for_a_sibling_protects_the_package_during_a_slow_save() {
     assert!(request("p5", "p5").is_err());
     started.recv(&mut [0]).unwrap();
     assert!(request("p0-test", "p0").is_err());
-    finish_save(&cache, source, &started);
+    let _finished = finish_save(&cache, source, &started);
     assert!(dir.join("p0/work").is_file());
     assert!(!dir.join("p1").exists());
     assert!(!dir.join("p2").exists());

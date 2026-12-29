@@ -292,7 +292,11 @@ pub(super) fn dirty(root: &Path, boot: &str) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builds::packages::{Publish, policy, reserve, tests::fixture, usage};
+    use crate::builds::packages::{
+        Publish, policy, reserve,
+        tests::{finish_compiler, fixture},
+        usage,
+    };
     use std::fs;
 
     #[test]
@@ -306,9 +310,7 @@ mod tests {
             fs::write(path.join("work"), b"old").unwrap();
             let work = std::time::Duration::from_micros(policy::SAVE_AFTER_US);
             policy::compiled(&path, Some(work)).unwrap();
-            // A child started by a parallel test can inherit this compiler
-            // descriptor. End the simulated compiler's lock explicitly.
-            pin.unlock().unwrap();
+            finish_compiler(pin);
         }
         usage(bucket, &cache.boot).unwrap();
         let boot = cache.boot.clone();

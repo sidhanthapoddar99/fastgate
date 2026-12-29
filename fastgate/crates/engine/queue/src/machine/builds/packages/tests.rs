@@ -6,6 +6,13 @@ fn unchanged(_: &Path, _: &Path, _: &AtomicU64) -> io::Result<Publish> {
     Ok(Box::new(|| Ok(())))
 }
 
+// The real wrapper gives rustc an inheritable descriptor. In a parallel
+// test another child may inherit it, so dropping our copy alone does not
+// reliably mark the end of a simulated compiler.
+pub(super) fn finish_compiler(pin: File) {
+    pin.unlock().unwrap();
+}
+
 pub(super) fn fixture() -> (tempfile::TempDir, Cache, PathBuf) {
     with_stage(unchanged)
 }
@@ -44,7 +51,7 @@ fn unmeasured_and_overlapping_compilers_cannot_spend_the_same_room() {
     let bucket = parent(&cache.dir).unwrap();
     let entry = disk::entry(bucket, &cache.boot).unwrap();
     assert_eq!(entry.growth, CONTROL + bytes * 3 / 2);
-    drop(compiler);
+    finish_compiler(compiler);
     assert!(reserve(&b, temp.path(), bytes).is_ok());
 }
 
@@ -55,7 +62,7 @@ fn finished_growth_is_measured_before_the_next_claim_and_a_hot_hit_reserves_agai
     let compiler = reserve(&a, temp.path(), 4096).unwrap();
     fs::create_dir(&a).unwrap();
     fs::write(a.join("new"), [1; 8192]).unwrap();
-    drop(compiler);
+    finish_compiler(compiler);
     let _reader = reserve(&a, temp.path(), 0).unwrap();
     let entry = disk::entry(parent(&cache.dir).unwrap(), &cache.boot).unwrap();
     assert_eq!(entry.growth, CONTROL + 12288);
@@ -124,7 +131,7 @@ fn shutdown_discards_cheap_notes_and_leaves_nothing_to_arm() {
     fs::create_dir(&unit).unwrap();
     fs::write(unit.join("part"), b"new").unwrap();
     policy::compiled(&unit, Some(std::time::Duration::from_secs(1))).unwrap();
-    pin.unlock().unwrap();
+    finish_compiler(pin);
     usage(bucket, &cache.boot).unwrap();
     assert!(save::dirty(root, &cache.boot).unwrap());
     let root = root.to_owned();
@@ -153,13 +160,13 @@ fn notes_first_protects_unclaimed_notes_and_counts_a_promotion_only_once() {
     disk::save(bucket, &entry).unwrap();
     let output = dir.join("unit-0");
     assert!(reserve_output(&output, temp.path(), 10_000, false).is_err());
-    assert!(reserve(&dir.join("lib"), temp.path(), 120_000).is_ok());
+    finish_compiler(reserve(&dir.join("lib"), temp.path(), 120_000).unwrap());
     let first = reserve_output(&output, temp.path(), 4096, false).unwrap();
     fs::create_dir(&output).unwrap();
     fs::write(output.join("lib"), [0; 4096]).unwrap();
-    drop(first);
+    finish_compiler(first);
     let again = reserve_output(&output, temp.path(), 0, false).unwrap();
-    drop(again);
+    finish_compiler(again);
     usage(bucket, &cache.boot).unwrap();
     assert_eq!(cache.placement_report().1, 4096);
     released(&output, 1234).unwrap();
