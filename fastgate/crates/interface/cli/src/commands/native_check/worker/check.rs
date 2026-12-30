@@ -58,8 +58,7 @@ pub(in crate::commands::native_check) struct Checked {
 /// What a check came to.
 pub(in crate::commands::native_check) enum Looked {
     Done(Box<Checked>),
-    /// Something is left to run, and there is no grant to run it under. Holds the units that were
-    /// drawn for a verification sample, which must run although a pass matches.
+    /// A grant is needed or its first attempt was inconclusive. These units must run fresh.
     Left(BTreeSet<String>),
 }
 
@@ -215,8 +214,8 @@ pub(in crate::commands::native_check) fn check(
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone())
         .map(|left_out| left_out.building_in(build_folders.values().map(|it| it.path.clone())))
         .map(|left_out| match reads(&jobs, observed) {
-            Some(reads) => left_out.standing(&pick.tracked, threads, reads),
-            None => left_out,
+            Some(reads) if !observed.repeated => left_out.standing(&pick.tracked, threads, reads),
+            _ => left_out,
         })
         .and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
@@ -282,10 +281,9 @@ pub(in crate::commands::native_check) fn check(
     // This comes before the files are known to have held still, because a failure counts all the same.
     let failed = fresh
         .iter()
-        .filter(|unit| retained.checked(unit).status != TargetStatus::Passed);
+        .filter(|u| retained.checked(u).status != TargetStatus::Passed);
+    let red: BTreeSet<_> = failed.clone().map(UnitResult::name).collect();
     ends::keep((loaded, pick), scope, failed.map(|unit| (unit, false)));
-    let red = |unit: &&UnitResult| retained.checked(unit).status != TargetStatus::Passed;
-    let red: BTreeSet<_> = fresh.iter().filter(red).map(UnitResult::name).collect();
     let unknown = match &mut answers {
         Some(answers) => answers.ended(&red),
         None => red.clone(),
@@ -298,9 +296,31 @@ pub(in crate::commands::native_check) fn check(
     }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
-    let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);
-    let held = observed.receipts.check(verify);
-    held.map_err(|why| super::super::scan_failed(&why, loaded))??;
+    let repeat = observed.can_repeat
+        && red.is_empty()
+        && blocked.is_empty()
+        && skipped.is_empty()
+        && fresh.len() == pick.units.len()
+        && made.steps.is_empty()
+        && jobs.iter().all(|job| {
+            let unit = job.unit;
+            !unit.incremental
+                && fastgate_lint::tools::takes(unit.tool).job.is_none()
+                && loaded.config.recipes.of(&unit.name).is_empty()
+                && loaded
+                    .project
+                    .target
+                    .get(&unit.name)
+                    .is_some_and(|t| t.value.rewrites.is_empty() && t.value.recipes.is_empty())
+        });
+    let held = observed
+        .receipts
+        .check(|r| super::super::verify_receipt(r, loaded, repeat));
+    if !held.map_err(|why| super::super::scan_failed(&why, loaded))?? {
+        // Close the starts with no verdict, or a later lookup can reap them as lost.
+        settle(answers, Vec::new());
+        return Ok(Looked::Left(names(&fresh)));
+    }
     let proved = fresh.iter().map(|unit| {
         let mut proved = retained.checked(unit);
         if let Some(over) = &mut proved.coverage {

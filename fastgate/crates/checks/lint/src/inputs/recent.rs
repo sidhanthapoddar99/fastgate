@@ -125,7 +125,7 @@ impl Window {
             .try_for_each(|walked| walked.unwrap_or_else(|| Err(invalid())))?;
         scanner.named(inputs)?;
         scanner.settle()?;
-        Ok(scanner.fifo.into_inner())
+        scanner.passed.finish(scanner.fifo.into_inner())
     }
 }
 
@@ -259,20 +259,16 @@ impl Scanner<'_> {
             }
         }
         let last = at(path, fstat(&fd))?;
+        let accounted = || self.window.left_out.accounted(path, &names, &self.passed);
         match moved {
             None => at(path, self.window.check(&last)),
-            Some(_) if times(&first) == times(&last) && self.only_grew(path, &names) => {
+            Some(_) if times(&first) == times(&last) && accounted() => {
                 let mut moved = self.moved.lock().map_err(|_| invalid())?;
                 moved.insert(path.to_owned());
                 Ok(())
             }
             Some(why) => at(path, Err(why)),
         }
-    }
-
-    fn only_grew(&self, folder: &Path, names: &HashSet<PathBuf>) -> bool {
-        let left_out = &self.window.left_out;
-        left_out.only_grew(folder, names, &self.passed)
     }
 
     fn link(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -436,7 +432,9 @@ pub(super) fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io:
             return why;
         }
         let path = path.to_owned();
-        io::Error::new(why.kind(), At { path, why })
+        let kind = why.kind();
+        let retry = false;
+        io::Error::new(kind, At { path, why, retry })
     })
 }
 
@@ -446,10 +444,18 @@ pub fn failed_at(why: &io::Error) -> Option<&Path> {
     Some(&at.path)
 }
 
+/// Only a change of folder times with no other evidence allows a fresh check.
+pub fn uncertain_folder(why: &io::Error) -> bool {
+    why.get_ref()
+        .and_then(|err| err.downcast_ref::<At>())
+        .is_some_and(|at| at.retry)
+}
+
 #[derive(Debug)]
 struct At {
     path: PathBuf,
     why: io::Error,
+    retry: bool,
 }
 
 impl std::fmt::Display for At {

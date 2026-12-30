@@ -7,7 +7,7 @@ use crate::selection::unseen::{Seen, Sight};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
 use fastgate_workspace::boundary::Tracking;
-use fastgate_workspace::check::Tool;
+use fastgate_workspace::check::{Discovery, Tool};
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{Loaded, is_config_file};
 use fastgate_workspace::git::{Changed, Hidden, Inventory, Repo};
@@ -454,13 +454,38 @@ impl Pick {
         baseline: &fastgate_lint::run::CommandBaseline,
         reference: &str,
     ) -> Result<String, Failure> {
+        // A lister may discard an ignored candidate. Bind its name here, and let
+        // the admitted worker bind the bytes before its own cache lookup and listing.
+        let lists = |name: &String| {
+            matches!(
+                loaded.config.checks[name].unit.tool.discovery(),
+                Discovery::Lists(_)
+            )
+        };
+        let stamps = baseline.units.keys().any(lists).then(|| {
+            baseline.identities.only(|p| {
+                let named = |v: &[String]| v.binary_search_by(|x| x.as_str().cmp(p)).is_ok();
+                named(&self.files)
+                    || named(&self.tracked)
+                    || self.configuration.contains(p)
+                    || loaded.compiled.readers(p).next().is_some()
+                    || !baseline.units.values().any(|set| set.contains(p))
+                    || baseline
+                        .units
+                        .iter()
+                        .any(|(n, set)| set.contains(p) && !lists(n))
+                    || baseline.configs.values().any(|set| set.contains(p))
+            })
+        });
         let content = serde_json::to_vec(&(
             &loaded.root,
             &loaded.project,
             loaded.project.fastignore.digest(),
             reference,
             self,
-            baseline,
+            stamps.as_ref().unwrap_or(&baseline.identities),
+            &baseline.units,
+            &baseline.configs,
         ))
         .map_err(|error| {
             failure(format!(

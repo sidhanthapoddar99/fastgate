@@ -44,7 +44,7 @@ pub(super) fn run(
     loaded: &Loaded,
     repo: &Repo,
     pick: &Pick,
-    observed: &Observation,
+    observed: &mut Observation,
     binding: &str,
 ) -> Result<Outcome, Failure> {
     let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
@@ -74,16 +74,32 @@ pub(super) fn run(
             if nested {
                 scope.open_ends().end_at_stop();
             }
-            let looked = check(
-                output,
-                reference,
-                loaded,
-                repo,
-                pick,
-                observed,
-                scope,
-                &check::Borrowed::default(),
-            )?;
+            observed.can_repeat = !nested;
+            let borrowed = Borrowed::default();
+            let attempt = |seen: &Observation, scope: Scoped<'_>| {
+                check(
+                    output, reference, loaded, repo, pick, seen, scope, &borrowed,
+                )
+            };
+            let mut looked = attempt(observed, scope)?;
+            if let Looked::Left(ref fresh) = looked {
+                let mut next = Observation::take(loaded, repo, pick, true)?;
+                if next.binding(loaded, pick, reference)? != binding {
+                    return Err(super::probe::drift(
+                        "native inputs changed before the retry",
+                    ));
+                }
+                next.seen = observed.seen.take();
+                next.repeated = true;
+                *observed = next;
+                looked = attempt(
+                    observed,
+                    Scoped {
+                        drawn: fresh,
+                        ..scope
+                    },
+                )?;
+            }
             let Looked::Done(checked) = looked else {
                 return Err(fault("a check under a grant left units to run"));
             };

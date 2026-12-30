@@ -10,6 +10,7 @@
 - `fastgate secrets` checks your change for leaked keys with Betterleaks 2, including commit messages and keys removed in a later commit. By default, the check finds keys with a shape of their own, not passwords. It shows where a key appeared and what to do, without printing the key. Set `secrets: { level: hint }` for a line in the gate or `level: fail` to stop the gate on a finding or an incomplete check.
 - A gate reserves again when the memory of a shared service changed while it waited. Its worker used to stop with "unfunded prepared service".
 - `fastgate why` names the container image or Git state that changed. FG6925 no longer counts a new commit as a toolchain change.
+- Standalone `fastgate lint` and `fastgate typecheck` can now finish while tests write beside them. A queued linter checks the latest contents of ignored files it selects. If a folder changed but its entries look the same, an eligible read-only check tries once more before reporting FG9013.
 
 ## 0.10.7
 
