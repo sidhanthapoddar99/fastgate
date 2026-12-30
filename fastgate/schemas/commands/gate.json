@@ -140,7 +140,13 @@
         "status": { "enum": ["passed", "failed", "could-not-run", "interrupted", "no-work", "not-run"] },
         "exit_code": { "enum": [0, 1, 3, 130, null] },
         "elapsed_ms": { "type": ["integer", "null"], "minimum": 0 },
-        "details": { "type": ["object", "null"] }
+        "details": {
+          "type": ["object", "null"],
+          "properties": {
+            "waived": { "$ref": "envelope.json#/$defs/native-check/properties/waived" },
+            "waived_count": { "$ref": "envelope.json#/$defs/native-check/properties/waived_count" }
+          }
+        }
       },
       "required": ["name", "status", "exit_code", "elapsed_ms", "details"],
       "additionalProperties": false

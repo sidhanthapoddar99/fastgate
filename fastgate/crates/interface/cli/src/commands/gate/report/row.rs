@@ -8,7 +8,7 @@ use crate::frame::{
     spec::{Failure, Outcome},
 };
 use crate::runview::{rows, verdict};
-use fastgate_diag::findings::report::from_cache;
+use fastgate_diag::findings::report::{from_cache, unknown_text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
@@ -164,41 +164,8 @@ impl Row {
         };
         if matches!(status, Status::Passed | Status::NoWork) {
             text.clear();
-            use std::fmt::Write as _;
-            for unit in rows(&details, "units") {
-                if let (Some(name), Some(cached)) = (unit["name"].as_str(), unit["cached"].as_u64())
-                {
-                    let name = verdict::single_line(name);
-                    let _ = writeln!(text, "  {name}: {}", from_cache(cached));
-                }
-            }
-            for target in rows(&details, "targets").chain(rows(&details, "units")) {
-                if let (Some(name), Some(origin)) =
-                    (target["name"].as_str(), target["reused"]["origin"].as_str())
-                {
-                    let _ = writeln!(
-                        text,
-                        "  {} reused from {}",
-                        verdict::single_line(name),
-                        verdict::single_line(origin)
-                    );
-                }
-            }
-            text.push_str(&ran_text(&details));
-            let untested = crate::runview::untested::lines(&details);
-            text.extend(untested.iter().map(|line| format!("  {line}\n")));
-            let credited = details.get("lint_credit").cloned();
-            if let Some(credited) = credited.and_then(|said| serde_json::from_value(said).ok()) {
-                let said = crate::commands::native_check::coverage::credit_text(name, &credited);
-                text.push_str(&said);
-            }
-            let waived = details.get("waived").cloned();
-            if let Some(waived) =
-                waived.and_then(|said| serde_json::from_value::<Vec<_>>(said).ok())
-            {
-                let said = crate::commands::native_check::coverage::waived_text(name, &waived);
-                text.push_str(&said);
-            }
+            unit_text(&mut text, &details);
+            passing_text(&mut text, name, &details);
         }
         let stopped = matches!(status, Status::Failed | Status::CouldNotRun);
         if name == "run" && stopped && details["targets"].is_array() {
@@ -251,6 +218,58 @@ impl Row {
             details: None,
             text: String::new(),
             write_bytes: None,
+        }
+    }
+}
+
+fn passing_text(text: &mut String, name: &str, details: &Value) {
+    use std::fmt::Write as _;
+    for target in rows(details, "targets").chain(rows(details, "units")) {
+        if let (Some(name), Some(origin)) =
+            (target["name"].as_str(), target["reused"]["origin"].as_str())
+        {
+            let _ = writeln!(
+                text,
+                "  {} reused from {}",
+                verdict::single_line(name),
+                verdict::single_line(origin)
+            );
+        }
+    }
+    text.push_str(&ran_text(details));
+    let untested = crate::runview::untested::lines(details);
+    text.extend(untested.iter().map(|line| format!("  {line}\n")));
+    let credited = details.get("lint_credit").cloned();
+    if let Some(credited) = credited.and_then(|said| serde_json::from_value(said).ok()) {
+        let said = crate::commands::native_check::coverage::credit_text(name, &credited);
+        text.push_str(&said);
+    }
+    let waived = details.get("waived").cloned();
+    if let Some(waived) = waived.and_then(|said| serde_json::from_value::<Vec<_>>(said).ok()) {
+        let count = details["waived_count"]
+            .as_u64()
+            .map_or(waived.len(), |n| n as usize);
+        let said = crate::commands::native_check::coverage::waived_text(name, &waived, count);
+        text.push_str(&said);
+    }
+}
+
+fn unit_text(text: &mut String, details: &Value) {
+    use std::fmt::Write as _;
+    for unit in rows(details, "units") {
+        if let (Some(name), Some(tool), Some(checked), Some(unknown)) = (
+            unit["name"].as_str(),
+            unit["tool"].as_str(),
+            unit["checked"].as_u64(),
+            unit["unknown"].as_u64(),
+        ) {
+            let name = verdict::single_line(name);
+            let files = unknown_text(tool, checked as usize, unknown as usize);
+            let _ = writeln!(text, "  {name}{files}");
+        }
+        if let (Some(name), Some(cached)) = (unit["name"].as_str(), unit["cached"].as_u64()) {
+            let name = verdict::single_line(name);
+            let _ = writeln!(text, "  {name}: {}", from_cache(cached));
         }
     }
 }

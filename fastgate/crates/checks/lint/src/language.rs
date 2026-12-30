@@ -46,6 +46,7 @@ pub trait Language: Sync {
         tool: Tool,
         out: &Output,
         place: Place<'_>,
+        supplied: &[String],
     ) -> Result<Result<Report, String>, String>;
 
     /// The config files the unit reads for `files`, as project-root paths.

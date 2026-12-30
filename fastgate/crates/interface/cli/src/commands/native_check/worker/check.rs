@@ -281,7 +281,7 @@ pub(in crate::commands::native_check) fn check(
     // This comes before the files are known to have held still, because a failure counts all the same.
     let failed = fresh
         .iter()
-        .filter(|u| retained.checked(u).status != TargetStatus::Passed);
+        .filter(|u| retained.status(u) != TargetStatus::Passed);
     let red: BTreeSet<_> = failed.clone().map(UnitResult::name).collect();
     ends::keep((loaded, pick), scope, failed.map(|unit| (unit, false)));
     let unknown = match &mut answers {

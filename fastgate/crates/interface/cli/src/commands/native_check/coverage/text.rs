@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 /// One line for what a rung left unchecked on purpose, or nothing when it left nothing out.
 /// Names and paths print on one line.
-pub(in crate::commands) fn waived_text(kind: &str, waived: &[Waived]) -> String {
+pub(in crate::commands) fn waived_text(kind: &str, waived: &[Waived], count: usize) -> String {
     const SHOWN: usize = 3;
     if waived.is_empty() {
         return String::new();
@@ -16,13 +16,10 @@ pub(in crate::commands) fn waived_text(kind: &str, waived: &[Waived]) -> String 
         .map(|w| format!("{} via {}", single_line(&w.path), single_line(&w.rule)))
         .collect();
     let mut what = shown.join(", ");
-    if waived.len() > SHOWN {
-        what.push_str(&format!(" and {} more", waived.len() - SHOWN));
+    if count > SHOWN {
+        what.push_str(&format!(" and {} more", count - SHOWN));
     }
-    format!(
-        "  {kind} · intentionally unchecked {} ({what})\n",
-        waived.len()
-    )
+    format!("  {kind} · intentionally unchecked {count} ({what})\n")
 }
 
 /// One line per unit of another rung that a lone command ran, because it does this rung's work too.

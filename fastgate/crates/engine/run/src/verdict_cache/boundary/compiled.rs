@@ -149,7 +149,11 @@ impl Run<'_> {
         let Some(over) = self.coverage.get(name).filter(|_| types) else {
             return Vec::new();
         };
-        let covered = over.covered.iter().map(|path| self.loaded.root.join(path));
+        let covered = over
+            .files
+            .covered
+            .iter()
+            .map(|path| self.loaded.root.join(path));
         let read = covered.chain(over.read.iter().map(PathBuf::from));
         let read = read.filter_map(|path| below(&path));
         read.filter(|path| before.files.lists(Path::new(path)))

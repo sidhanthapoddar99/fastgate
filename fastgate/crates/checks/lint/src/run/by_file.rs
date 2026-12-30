@@ -5,8 +5,9 @@ use crate::inputs::Paths;
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
 use fastgate_diag::findings::finding::Finding;
-use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
-use fastgate_workspace::check::Unit;
+use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, Reported, UnitResult};
+use fastgate_workspace::check::{Language, Tool, Unit};
+use std::collections::BTreeSet;
 
 /// The most bytes of paths in one call. Windows holds a whole command line in 32 KiB.
 const ARGV_BYTES: usize = if cfg!(windows) { 24 << 10 } else { 96 << 10 };
@@ -45,7 +46,10 @@ pub fn run(
     }
     observed.files.sort();
     observed.findings.sort();
-    if scope.partial() && observed.files.is_empty() {
+    if scope.partial()
+        && observed.files.is_empty()
+        && !files.iter().any(|path| Language::of_path(path).is_some())
+    {
         return Ok(None);
     }
     if !scope.partial() {
@@ -63,26 +67,29 @@ pub fn run(
             consistent(unit, native.report, &observed)?;
         }
     }
-    let checked: std::collections::BTreeSet<_> = observed.files.iter().collect();
-    let excluded: Vec<_> = files
-        .iter()
-        .filter(|path| !checked.contains(path))
-        .cloned()
-        .collect();
-    hint.keep(&hinted, &paths.tree, &files, &excluded);
-    let mut evidence = Evidence::files(result.clone(), &files);
+    let evidence = record(unit, result, &files, observed)?;
+    hint.keep(&hinted, &paths.tree, &files, evidence.left_out());
+    Ok(Some(evidence))
+}
+
+fn record(
+    unit: &Unit,
+    result: &UnitResult,
+    files: &[String],
+    observed: Observation,
+) -> invoke::Result<Evidence> {
+    let mut evidence = Evidence::files(result.clone(), files);
     evidence
         .record_invocation(Invocation {
             unit: (&unit.name, unit.tool.name()),
             exit: observed.exit,
-            supplied: &files,
-            checked: &observed.files,
-            excluded: &excluded,
+            supplied: files,
+            reported: Reported::Files(&observed.files),
             dependencies: &[],
             findings: observed.findings,
         })
         .map_err(|why| invoke::bad_batch(unit, why))?;
-    Ok(Some(evidence))
+    Ok(evidence)
 }
 
 /// These options can include files which Git's standard ignore rules keep out of its inventory.
@@ -199,14 +206,32 @@ fn observe(
 fn by_kind(chunk: &[String]) -> std::collections::BTreeMap<&str, Vec<String>> {
     let mut kinds = std::collections::BTreeMap::<_, Vec<_>>::new();
     for path in chunk {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        let kind = match name.rsplit_once('.') {
-            Some((stem, extension)) if !stem.is_empty() => extension,
-            _ => name,
-        };
-        kinds.entry(kind).or_default().push(path.clone());
+        kinds.entry(kind(path)).or_default().push(path.clone());
     }
     kinds
+}
+
+fn kind(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => extension,
+        _ => name,
+    }
+}
+
+/// A formatter given every file also sees pictures and other kinds it cannot read.
+pub fn omissions(tool: Tool, unit: &UnitResult) -> impl Iterator<Item = &String> {
+    let kinds = (tool == Tool::Oxfmt && !unit.left_out().is_empty()).then(|| {
+        unit.covered_paths()
+            .iter()
+            .map(|path| kind(path))
+            .collect::<BTreeSet<_>>()
+    });
+    unit.left_out().iter().filter(move |path| {
+        kinds
+            .as_ref()
+            .is_none_or(|kinds| Language::of_path(path).is_some() || kinds.contains(kind(path)))
+    })
 }
 
 fn consistent(

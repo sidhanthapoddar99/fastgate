@@ -39,6 +39,11 @@ impl ReportBudget {
         self.bytes.clone()
     }
 
+    /// Room for the extra lines requested for these operands.
+    pub fn allow_extra(&self, bytes: usize) {
+        self.bytes.allow_extra(bytes);
+    }
+
     /// Counts the unit's findings against its limit; `Err` once it is spent.
     pub fn charge(&self, unit: &Unit, findings: usize) -> invoke::Result<()> {
         let exhausted = || {

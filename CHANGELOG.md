@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Lint, format and type checks now name files a tool skipped, even when a saved pass answers. If the tool didn't say which files it read, fastgate says so and keeps the pass.
 - When fastgate can't save that a Rust group has to run without extra tests, the run keeps its result and the warning says so.
 - **Extra Rust tests no longer stop a run for memory again and again.** With 4 threads and 8 GiB, one extra test of 1.9 GiB was enough to stop a suite that fits without it. fastgate then halved the threads and still started extra tests. Now the next run leaves out the extra tests of these groups and keeps its threads. The threads are halved only when that is stopped too. A gate repeats without extra tests by itself.
 - When many Rust tests end at the same moment, fastgate now fills their places again at once. Before, a look at the cores in that moment could forget how many tests had run well, and the number grew back by one every 250 ms.
