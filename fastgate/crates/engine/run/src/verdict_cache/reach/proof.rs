@@ -289,7 +289,7 @@ impl super::Reach {
                         files.push(file);
                     }
                 }
-                Ok(None) => facts.push(("absent data file".into(), name)),
+                Ok(None) => facts.push((fastgate_cache::ordinary::facts::ABSENT.into(), name)),
                 _ => return Err(invalid()),
             }
         }

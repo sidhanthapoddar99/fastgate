@@ -2,6 +2,7 @@
 mod inputs;
 use super::Run;
 use fastgate_cache::Unkeyable;
+use fastgate_cache::ordinary::facts;
 use fastgate_workspace::config::keys::resource::Bindings;
 use fastgate_workspace::config::keys::resource::ResourceDef;
 use fastgate_workspace::select::Pattern;
@@ -55,7 +56,7 @@ impl Run<'_> {
         let proof = self.resources.facts.get(name);
         let proof = proof.and_then(|known| known.as_ref().ok());
         let digest = &proof.ok_or("resource evidence expired")?.digest;
-        let fact = format!("resource {name}");
+        let fact = facts::resource(name);
         let mut facts = pending.before.facts().iter();
         match facts.any(|(key, counted)| *key == fact && counted == digest) {
             true => Ok(()),
@@ -228,7 +229,7 @@ impl Batch {
             if self.private.is_none() {
                 beside.reads.extend(value.reads.iter().cloned());
             }
-            facts.push((format!("resource {name}"), value.digest.clone()));
+            facts.push((facts::resource(name), value.digest.clone()));
         }
         Ok(())
     }
@@ -259,7 +260,7 @@ impl<'a> Run<'a> {
             let Some(parts) = self.store.previous_parts(&self.loaded.root, name) else {
                 return false;
             };
-            if !parts.keys().any(|key| key.starts_with("resource ")) {
+            if !parts.keys().any(|key| facts::resource_name(key).is_some()) {
                 return false;
             }
             previous.insert(name.clone(), parts);
@@ -297,7 +298,7 @@ pub(super) struct KnownResource {
 impl Run<'_> {
     /// What the fact `name` tells of a resource, when it is one.
     pub(super) fn resource_of(&self, name: &str) -> Option<KnownResource> {
-        let name = name.strip_prefix("resource ")?;
+        let name = facts::resource_name(name)?;
         self.resources.facts.get(name)?.as_ref().ok()?;
         let spec = &self.loaded.project.resource.get(name)?.value;
         let settings = serde_json::to_string(spec);

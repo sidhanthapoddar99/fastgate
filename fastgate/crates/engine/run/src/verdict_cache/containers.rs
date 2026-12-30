@@ -5,6 +5,7 @@
 use super::self_selecting::base;
 use crate::language::ToolQuery;
 use fastgate_cache::Unkeyable;
+use fastgate_cache::ordinary::facts;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
@@ -84,9 +85,6 @@ const VARIABLES: [&str; 5] = [
     "DOCKER_HOST",
 ];
 
-/// What the fact of an image begins with.
-const IMAGE: &str = "image of ";
-
 /// The program that names the images behind `word`, when `word` starts containers.
 pub(super) fn engine(word: &str) -> Option<&'static str> {
     let word = base(word);
@@ -162,27 +160,12 @@ pub(super) fn images(
         if ids.len() != names.len() {
             return Err(refused(&format!("`{engine}` gave no ID for each of them")));
         }
-        let fact = |(name, id): (&&str, &str)| (format!("{IMAGE}{engine}: {name}"), id.to_owned());
+        let fact = |(name, id): (&&str, &str)| (facts::image(engine, name), id.to_owned());
         facts.extend(names.iter().zip(ids).map(fact));
     }
     // Earlier runners could stamp a new image with the previous image's test results.
     facts.push(("fresh runner results".into(), "1".into()));
     Ok(facts)
-}
-
-/// The image that `before` and `after` name differently.
-pub(super) fn changed<'a>(
-    before: &'a [(String, String)],
-    after: &[(String, String)],
-) -> Option<&'a str> {
-    let mut images = before.iter().filter(|(key, _)| is_image(key));
-    let (key, _) = images.find(|fact| !after.contains(fact))?;
-    key.split_once(": ").map(|(_, name)| name)
-}
-
-/// Whether the fact `key` is the ID of an image.
-pub(super) fn is_image(key: &str) -> bool {
-    key.starts_with(IMAGE)
 }
 
 #[cfg(test)]

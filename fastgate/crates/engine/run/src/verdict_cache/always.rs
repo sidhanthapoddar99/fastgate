@@ -8,7 +8,7 @@
 //! A new attempt replaces its earlier result before the first process starts. A failure
 //! invalidates every checkout's result for this target.
 
-use super::snapshot::{Snapshot, until};
+use super::snapshot::until;
 use super::{Run, VerdictKey};
 use fastgate_cache::{Unkeyable, declared::Listing, ordinary::KeyedRun};
 use fastgate_workspace::config::{Loaded, keys::target::CacheInputs};
@@ -88,19 +88,3 @@ impl Run<'_> {
         self.store.verdict_key(self.scope(), target, keyed)
     }
 }
-
-impl Snapshot {
-    /// The fact of a target that always runs that moved between two looks.
-    pub(super) fn moved_fact(&self, after: &Self) -> Option<&str> {
-        let moved = |fact: &&(String, String)| {
-            EVERYTHING.contains(&fact.0.as_str()) && !after.facts().contains(fact)
-        };
-        self.facts()
-            .iter()
-            .find(moved)
-            .map(|(name, _)| name.as_str())
-    }
-}
-
-/// The facts of [`fastgate_cache::declared::Listing::everything`] that a command can move.
-const EVERYTHING: [&str; 3] = ["every listed file", "every ignored file", "Git's own state"];

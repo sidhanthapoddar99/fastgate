@@ -13,6 +13,7 @@ use super::evidence::Stamps;
 use super::moment::{Moment, Names};
 use super::record::{Record, texts};
 use crate::verdict_cache::Behind;
+use fastgate_cache::ordinary::facts::GIT;
 use fastgate_workspace::config::{Block, CodeLanguage, Filled};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,9 +45,8 @@ pub(super) struct Code {
     included: included::Included,
 }
 
-/// What the facts call a link to a folder, and what Git says beside the files.
+/// What the facts call a link to a folder.
 const LINK: &str = "link ";
-const GIT: &str = "git";
 
 fn led(link: &Path) -> String {
     let to = std::fs::read_link(link).unwrap_or_default();

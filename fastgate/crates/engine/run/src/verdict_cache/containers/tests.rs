@@ -1,4 +1,5 @@
-use super::{changed, images};
+use super::images;
+use fastgate_cache::ordinary::facts::changed;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -52,9 +53,5 @@ fn an_engine_that_does_not_name_every_image_proves_no_pass() {
 fn an_image_that_changed_is_named() {
     let of = |id| asked(&["db:1", "api"], &[], Ok(id)).expect("facts");
     let before = of("1\n2\n");
-    assert_eq!(changed(&before, &of("1\n2\n")), None);
-    assert_eq!(changed(&before, &of("1\n3\n")), Some("api"));
-    let mut other = before.clone();
-    other.push(("rustc".into(), "x".into()));
-    assert_eq!(changed(&other, &before), None);
+    assert_eq!(changed(&before, &of("1\n3\n")), "the image `api`");
 }

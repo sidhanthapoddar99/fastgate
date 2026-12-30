@@ -15,16 +15,12 @@ use super::tools::Answers;
 use super::wrappers::Wrappers;
 use fastgate_base::path::AskedPaths;
 use fastgate_cache::declared::{MiseConfig, RunInputs, Unasked, Which, lists_folders};
-use fastgate_cache::ordinary::text_digest;
+use fastgate_cache::ordinary::{facts, text_digest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// The name of the fact that a key holds of what mise sets.
-pub(super) const FACT: &str = "the variables that mise sets";
-/// The name of the fact that holds the version of each tool that mise uses.
-pub(super) const TOOLS: &str = "the tools that mise uses";
 /// Every version of these has its programs in one folder, and a variable says which one starts.
 const IN_ONE_FOLDER: [&str; 2] = ["rust", "core:rust"];
 
@@ -184,8 +180,8 @@ impl Reader<'_> {
         // Each place stands at its own position, also one where mise sets what is set already.
         let any = sets.iter().any(Option::is_some);
         let sets: Vec<_> = sets.into_iter().map(Option::unwrap_or_default).collect();
-        let sets = any.then(|| (FACT.to_owned(), sets.join(" ")));
-        let tools = (!tools.is_empty()).then(|| (TOOLS.to_owned(), tools.join(" ")));
+        let sets = any.then(|| (facts::MISE.to_owned(), sets.join(" ")));
+        let tools = (!tools.is_empty()).then(|| (facts::MISE_TOOLS.to_owned(), tools.join(" ")));
         Ok(ByMise {
             facts: sets.into_iter().chain(tools).collect(),
             wrapped: wrappers.told(),

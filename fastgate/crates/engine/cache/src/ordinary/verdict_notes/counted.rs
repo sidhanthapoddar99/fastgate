@@ -13,7 +13,7 @@
 use super::ignored::Baseline;
 use super::{Retained, VerdictNote};
 use crate::files::ignored::Counted;
-use crate::ordinary::{MAX_ENTRY, Results, Stored, VerdictKey, checkout_id, read};
+use crate::ordinary::{MAX_ENTRY, Results, Stored, VerdictKey, checkout_id, facts, read};
 use fastgate_base::fs::flock;
 use fastgate_base::hex;
 use serde::{Deserialize, Serialize};
@@ -78,7 +78,7 @@ fn recipe_facts(key: &VerdictKey) -> BTreeMap<String, String> {
     let mut facts: BTreeMap<_, _> = key
         .facts
         .iter()
-        .filter(|(name, _)| name.starts_with("recipe "))
+        .filter(|(name, _)| facts::recipe_name(name).is_some())
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     if !facts.is_empty() {
