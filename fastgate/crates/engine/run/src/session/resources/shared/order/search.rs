@@ -1,18 +1,15 @@
 //! The ordinary order fits most grants. On a conflict, search only
-//! distinct sets of services. Jobs with identical sets can run together
-//! in sequence wherever their largest private allocation fits.
+//! distinct sets of services. Jobs with identical sets need the same space.
 use super::{JobId, Requests, Sizes, sum};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn fitting(jobs: &Requests, limit: u64) -> Result<Option<Vec<JobId>>, String> {
-    if jobs.is_empty() || jobs.iter().any(|(_, c)| c.bytes() > limit) {
+    if jobs.is_empty() || jobs.iter().any(|(_, c)| sum(&c.shared) > limit) {
         return Ok(None);
     }
-    let mut groups = BTreeMap::new();
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (id, claim) in jobs {
-        let (private, members) = groups.entry(&claim.shared).or_insert((0, Vec::new()));
-        *private = (*private).max(claim.private);
-        members.push(id);
+        groups.entry(&claim.shared).or_default().push(id);
     }
     let groups: Vec<_> = groups.into_iter().collect();
     let mut result = Vec::new();
@@ -66,7 +63,7 @@ fn solve(groups: &[Group<'_>], limit: u64) -> Result<Option<Vec<JobId>>, String>
         if path.len() == groups.len() {
             let mut jobs = Vec::new();
             for index in path {
-                let (_, (_, members)) = &groups[index];
+                let (_, members) = &groups[index];
                 jobs.extend(members.iter().copied().cloned());
             }
             return Ok(Some(jobs));
@@ -74,11 +71,9 @@ fn solve(groups: &[Group<'_>], limit: u64) -> Result<Option<Vec<JobId>>, String>
         let live = live_services(groups, &used);
         let held = sum(&live);
         let next = (*first..groups.len()).find(|&i| {
-            let (shared, (private, _)) = &groups[i];
+            let (shared, _) = &groups[i];
             let new = shared.iter().filter(|(name, _)| !live.contains_key(*name));
-            let needed = new.fold(held.saturating_add(*private), |sum, (_, bytes)| {
-                sum.saturating_add(*bytes)
-            });
+            let needed = new.fold(held, |sum, (_, bytes)| sum.saturating_add(*bytes));
             !used[i] && needed <= limit
         });
         if let Some(index) = next {
@@ -109,7 +104,7 @@ fn solve(groups: &[Group<'_>], limit: u64) -> Result<Option<Vec<JobId>>, String>
     Ok(None)
 }
 
-type Group<'a> = (&'a Sizes, (u64, Vec<&'a JobId>));
+type Group<'a> = (&'a Sizes, Vec<&'a JobId>);
 
 fn live_services(groups: &[Group<'_>], used: &[bool]) -> Sizes {
     let mut opened = Sizes::new();

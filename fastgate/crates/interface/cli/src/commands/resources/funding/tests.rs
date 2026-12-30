@@ -4,15 +4,14 @@ use fastgate_workspace::config::JobId;
 fn job(name: &str) -> JobId {
     JobId::Target(name.to_owned())
 }
-/// A claim where each service and each private copy takes one byte.
-fn claim(names: &[&str], private: u64) -> Claim {
-    sized(names, private, 1)
+
+fn claim(names: &[&str]) -> Claim {
+    sized(names, 1)
 }
 
-fn sized(names: &[&str], private: u64, each: u64) -> Claim {
+fn sized(names: &[&str], each: u64) -> Claim {
     Claim {
         shared: names.iter().map(|s| (s.to_string(), each)).collect(),
-        private: private * each,
         ..Default::default()
     }
 }
@@ -23,9 +22,9 @@ fn fixture() -> Vec<(JobId, Claim)> {
 
 fn of_size(each: u64) -> Vec<(JobId, Claim)> {
     vec![
-        (job("a"), sized(&["x"], 0, each)),
-        (job("b"), sized(&["y"], 0, each)),
-        (job("c"), sized(&["x"], 0, each)),
+        (job("a"), sized(&["x"], each)),
+        (job("b"), sized(&["y"], each)),
+        (job("c"), sized(&["x"], each)),
     ]
 }
 
@@ -48,11 +47,33 @@ fn fixed_prerequisite_order_holds_x_through_y() {
 }
 
 #[test]
-fn private_claims_are_per_worker_but_x_is_charged_once() {
-    let jobs = vec![(job("a"), claim(&["x"], 1)), (job("b"), claim(&["x"], 1))];
+fn two_consumers_pay_for_x_only_once() {
+    let jobs = vec![
+        (job("a"), claim(&["x", "a"])),
+        (job("b"), claim(&["x", "b"])),
+    ];
     let order = Order::plan(jobs, false).unwrap();
     assert_eq!(order.needed, 2);
     assert_eq!(order.parallel, 3);
+}
+
+#[test]
+fn container_reservation_funds_each_independent_consumer_and_respects_the_grant() {
+    let jobs = vec![
+        (job("a"), sized(&["x"], 2 << 30)),
+        (job("b"), sized(&["y"], 1 << 30)),
+    ];
+    let order = Order::plan(jobs, false).unwrap();
+    let budget = Budget {
+        bytes: order.parallel,
+        order: Some((order, 1 << 30)),
+        ..Default::default()
+    };
+    assert_eq!(budget.bytes, 3 << 30);
+    assert!(budget.runner(2 << 30).is_err());
+    assert_eq!(budget.runner(5 << 30).unwrap(), 2 << 30);
+    assert!(Order::plan(of_size(u64::MAX), false).is_err());
+    assert_eq!(Order::plan(vec![], false).unwrap().parallel, 0);
 }
 
 #[test]
@@ -95,14 +116,16 @@ fn a_short_grant_always_leaves_memory_for_the_runner() {
 }
 
 #[test]
-fn start_on_one_side_of_a_bridge_to_fit_two_slots() {
+fn next_prefers_the_client_that_opens_no_new_service() {
     let jobs = vec![
-        (job("a"), claim(&["x", "y"], 0)),
-        (job("b"), claim(&["x"], 1)),
-        (job("c"), claim(&["y"], 1)),
+        (job("a"), claim(&["x", "y"])),
+        (job("b"), claim(&["x", "b"])),
+        (job("c"), claim(&["y"])),
     ];
     assert_eq!(Order::plan(jobs.clone(), true).unwrap().needed, 3);
-    assert_eq!(Order::plan(jobs, false).unwrap().needed, 2);
+    let order = Order::plan(jobs, false).unwrap();
+    assert_eq!(order.needed, 2);
+    assert_eq!(order.jobs, [job("a"), job("c"), job("b")]);
 }
 
 #[test]
@@ -122,9 +145,9 @@ fn fund_a_useful_runner_before_another_service() {
 #[test]
 fn a_chain_with_equal_width_consumers_can_begin_at_an_end() {
     let jobs = vec![
-        (job("a"), claim(&["x", "y"], 0)),
-        (job("b"), claim(&["x", "w"], 0)),
-        (job("c"), claim(&["y", "z"], 0)),
+        (job("a"), claim(&["x", "y"])),
+        (job("b"), claim(&["x", "w"])),
+        (job("c"), claim(&["y", "z"])),
     ];
     assert_eq!(Order::plan(jobs, false).unwrap().needed, 2);
 }
@@ -132,11 +155,11 @@ fn a_chain_with_equal_width_consumers_can_begin_at_an_end() {
 #[test]
 fn start_at_a_feasible_end_even_when_both_greedy_orders_pin_three() {
     let jobs = vec![
-        (job("a"), claim(&["x"], 1)),
-        (job("b"), claim(&["x", "y"], 0)),
-        (job("c"), claim(&["x", "z"], 0)),
-        (job("d"), claim(&["y"], 1)),
-        (job("e"), claim(&["z"], 1)),
+        (job("a"), claim(&["x", "a"])),
+        (job("b"), claim(&["x", "y"])),
+        (job("c"), claim(&["x", "z"])),
+        (job("d"), claim(&["y", "d"])),
+        (job("e"), claim(&["z", "e"])),
     ];
     let mut run = Claims::new(jobs, 2, false).unwrap();
     for _ in 0..5 {
@@ -149,17 +172,17 @@ fn start_at_a_feasible_end_even_when_both_greedy_orders_pin_three() {
 #[test]
 fn backtrack_after_a_required_first_consumer() {
     let mut jobs = vec![
-        (job("t"), claim(&["h"], 2)),
-        (job("a"), claim(&["h", "x"], 1)),
-        (job("b"), claim(&["h", "x", "y"], 0)),
-        (job("c"), claim(&["h", "x", "z"], 0)),
-        (job("d"), claim(&["h", "y"], 1)),
-        (job("e"), claim(&["h", "z"], 1)),
+        (job("t"), claim(&["h", "t1", "t2"])),
+        (job("a"), claim(&["h", "x", "a"])),
+        (job("b"), claim(&["h", "x", "y"])),
+        (job("c"), claim(&["h", "x", "z"])),
+        (job("d"), claim(&["h", "y", "d"])),
+        (job("e"), claim(&["h", "z", "e"])),
     ];
     assert!(Claims::new(jobs.clone(), 3, true).is_err());
     for i in 1..=16 {
         let name = format!("w{i:02}");
-        jobs.push((job(&name), claim(&[&name], 0)));
+        jobs.push((job(&name), claim(&[&name])));
     }
     let mut run = Claims::new(jobs, 3, false).unwrap();
     for _ in 0..22 {
@@ -182,7 +205,7 @@ mod warm;
 fn case_and_batch_claims_count_places_instead_of_targets() {
     let mut claims = vec![];
     for (name, n) in [("command", 1), ("cases", 2), ("files", 2)] {
-        let mut c = claim(&[], 0);
+        let mut c = Claim::default();
         c.limited.insert("x".into(), (n, 3));
         claims.push((job(name), c));
     }
@@ -200,7 +223,7 @@ fn the_least_memory_of_the_services_comes_from_their_shared_order() {
     let jobs = [["x", "y"], ["x", "z"], ["x", "z"], ["y", "w"], ["y", "w"]]
         .iter()
         .enumerate()
-        .map(|(i, set)| (job(&i.to_string()), sized(set, 0, each)))
+        .map(|(i, set)| (job(&i.to_string()), sized(set, each)))
         .collect();
     let order = Order::plan(jobs, false).unwrap();
     order.check(2 * each).unwrap();
@@ -217,9 +240,9 @@ fn the_least_memory_of_the_services_comes_from_their_shared_order() {
 fn services_of_different_sizes_run_together_only_where_their_bytes_fit() {
     const MIB: u64 = 1 << 20;
     let jobs = vec![
-        (job("large"), sized(&["l"], 0, 2048 * MIB)),
-        (job("other"), sized(&[], 1, 2048 * MIB)),
-        (job("small"), sized(&["s"], 0, 512 * MIB)),
+        (job("large"), sized(&["l"], 2048 * MIB)),
+        (job("other"), sized(&["o"], 2048 * MIB)),
+        (job("small"), sized(&["s"], 512 * MIB)),
     ];
     let order = Order::plan(jobs.clone(), false).unwrap();
     assert_eq!(order.parallel, 4608 * MIB);
@@ -249,9 +272,9 @@ fn the_order_of_the_services_keeps_the_order_of_the_checks() {
         claim
     };
     let jobs = vec![
-        (job("a"), claim(&["x"], 0)),
-        (job("b"), behind(claim(&["y"], 0), "a")),
-        (job("c"), behind(claim(&["x"], 0), "b")),
+        (job("a"), claim(&["x"])),
+        (job("b"), behind(claim(&["y"]), "a")),
+        (job("c"), behind(claim(&["x"]), "b")),
     ];
     let order = Order::plan(jobs.clone(), false).unwrap();
     assert_eq!(

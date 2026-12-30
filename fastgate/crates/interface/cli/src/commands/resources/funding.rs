@@ -1,5 +1,4 @@
-//! The selection is already reduced to misses. Count private allocations,
-//! including repeat uses of one definition in independent commands.
+//! Reserve memory for the services of checks that still need to run.
 use super::fault;
 use crate::frame::spec::Failure;
 use fastgate_diag::Result;
@@ -33,16 +32,15 @@ pub(super) fn service_id(
 }
 
 /// The largest size that every charge of the run's own `claims` is a multiple of. A grant is
-/// rounded down to it, because what is left over holds no further copy.
+/// rounded down to it, because what is left over holds no further service.
 fn step(claims: &[(JobId, Claim)]) -> u64 {
     fn common(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { common(b, a % b) }
     }
-    let sizes = claims.iter().flat_map(|(_, claim)| {
-        let services = claim.shared.values().chain(claim.warm.values());
-        services.copied().chain([claim.private])
-    });
-    sizes.fold(0, common).max(1)
+    let sizes = claims
+        .iter()
+        .flat_map(|(_, claim)| claim.shared.values().chain(claim.warm.values()));
+    sizes.copied().fold(0, common).max(1)
 }
 
 /// What a run waits a while for when earlier runs show that its runner needs `runner`, beside
@@ -132,36 +130,26 @@ impl Budget {
         let useful = useful(loaded, &jobs);
         let claims = requests(loaded, jobs.into_iter(), filter);
         super::portable::check(loaded, claims.iter().map(|(id, _)| id))?;
-        let kept = claims.iter().flat_map(|(_, claim)| claim.warm.clone());
-        let kept = kept.collect();
-        let mut budget = if claims
+        if claims
             .iter()
-            .any(|(_, claim)| !claim.shared.is_empty() || !claim.warm.is_empty())
+            .all(|(_, claim)| claim.shared.is_empty() && claim.warm.is_empty())
         {
-            let step = step(&claims);
-            let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
-            Self {
-                bytes: order.parallel,
-                order: Some((order, step)),
-                ..Default::default()
-            }
-        } else {
-            Self::for_copies(claims.into_iter().map(|(_, claim)| claim.private))?
-        };
-        budget.useful = useful;
-        budget.kept = kept;
-        Ok(budget)
-    }
-
-    /// The budget of jobs that share no service: the bytes of each one's private copies.
-    pub(super) fn for_copies(copies: impl IntoIterator<Item = u64>) -> Result<Self> {
-        let bytes = copies
-            .into_iter()
-            .try_fold(0u64, |sum, n| sum.checked_add(n))
-            .ok_or_else(|| fault("container memory exceeds the supported range").boxed())?;
+            return Ok(Self {
+                useful,
+                ..Self::default()
+            });
+        }
+        let kept = claims
+            .iter()
+            .flat_map(|(_, claim)| claim.warm.clone())
+            .collect();
+        let step = step(&claims);
+        let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
         Ok(Self {
-            bytes,
-            ..Default::default()
+            bytes: order.parallel,
+            order: Some((order, step)),
+            useful,
+            kept,
         })
     }
 
