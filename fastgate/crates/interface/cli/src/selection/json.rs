@@ -2,8 +2,7 @@
 
 use super::Times;
 use fastgate_workspace::select::{
-    Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Rung,
-    SelectionKind, Unseen, Why,
+    Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -14,24 +13,6 @@ pub(crate) fn outcome(o: Outcome) -> &'static str {
         Outcome::Selected => "selected",
         Outcome::AllIgnored => "all-ignored",
         Outcome::NothingChanged => "nothing-changed",
-    }
-}
-
-fn rung(r: Rung) -> &'static str {
-    match r {
-        Rung::Lint => "lint",
-        Rung::Format => "format",
-        Rung::Typecheck => "typecheck",
-        Rung::Test => "test",
-        Rung::Check => "check",
-    }
-}
-
-fn selection(s: SelectionKind) -> &'static str {
-    match s {
-        SelectionKind::Default => "default",
-        SelectionKind::Affected => "affected",
-        SelectionKind::OptIn => "opt-in",
     }
 }
 
@@ -108,8 +89,8 @@ fn target(compiled: &Compiled, times: &Times, p: &Planned) -> Value {
     let paths: BTreeSet<&str> = p.reasons.iter().filter_map(|r| r.path.as_deref()).collect();
     json!({
         "name": p.name,
-        "rung": rung(t.rung),
-        "selection": selection(t.selection),
+        "rung": t.rung.name(),
+        "selection": t.selection,
         "last_time": times.get(&p.name),
         "paths": paths,
         "reasons": p.reasons.iter().map(reason).collect::<Vec<_>>(),
