@@ -4,6 +4,7 @@
 
 - Native checks read coloured tool output in CI without treating colour codes as part of a filename.
 - A standalone `fastgate typecheck` reports the missing project file even when `init` left that check out of the gate.
+- The Rust doctest scan no longer warns about indented data in ordinary strings without file macros. It still tracks reads in examples that start with three minus signs.
 - FG9004 names the unexpected file or shows a short, escaped excerpt of the line a tool reported.
 - A finding on another file in the project fails the check and names the file, even when the tool looked beyond its batch. It earns no pass. An unverified path still gives FG9004.
 - `fastgate init` puts one space before a YAML comment and wraps long lists so the default formatters leave them alone.
