@@ -354,6 +354,7 @@ The commands you and your agents use most:
 | `fastgate why <check>` | Says why something ran or was skipped |
 | `fastgate queue why` | Says what a waiting run waits for |
 | `fastgate analyze` | Says where the time of the last seven days went, and what is worth doing about it. `analyze compare --fastgate 0.7.0 0.7.1` sets two versions side by side, and `analyze run <id>` explains one run |
+| `fastgate analyze code` | Ranks large files that change often, shows the usual wait after an edit, tracks growth of code and tests over 30 days and lists files in different packages that tend to change together |
 | `fastgate projects` | Lists every project with its runs and disk use. `projects remove` cleans up old and temporary ones; it shows what would go and deletes only with `--apply` |
 | `fastgate tui` | Opens the live view |
 | `fastgate report draft` | Writes a redacted report about a problem in fastgate itself, for you to read. `fastgate report send <file>` then posts exactly that file as an issue on fastgate's GitHub, after your yes |

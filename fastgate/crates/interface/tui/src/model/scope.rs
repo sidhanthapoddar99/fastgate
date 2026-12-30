@@ -25,6 +25,9 @@ pub(crate) struct Scope {
     pub(crate) look: super::look::Look,
     /// How Analytics is.
     pub(crate) study: super::study::Study,
+    /// A month of Git history is useful even where the run pages count just a week.
+    pub(crate) code_days: super::look::Days,
+    pub(crate) code_tab: crate::pages::quality::Tab,
     /// What Improve shows beside its list.
     pub(crate) worth: super::worth::Worth,
     /// Which picture of a run is drawn, and which of its folds are open.
@@ -44,6 +47,8 @@ impl Default for Scope {
             range: Range::Week,
             look: Default::default(),
             study: Default::default(),
+            code_days: super::look::Days::Month,
+            code_tab: Default::default(),
             worth: Default::default(),
             shape: Default::default(),
             narrowed: false,

@@ -88,6 +88,7 @@ fn tab(here: &Here<'_>, says: &Says) -> Tab {
         | Says::Reuse { read, .. }
         | Says::Failures { read, .. } => read.runs,
         Says::Compare { before, after, .. } => before.read.runs + after.read.runs,
+        Says::Code { .. } => return Tab::default(),
     };
     if runs == 0 {
         return Tab {
@@ -112,6 +113,7 @@ fn tab(here: &Here<'_>, says: &Says) -> Tab {
         Says::Machine { read, machine } => waits::tab(here, read, machine),
         Says::Reuse { read, reuse } => reuse::tab(here, read, reuse),
         Says::Failures { read, failures } => failures::tab(here, read, failures),
+        Says::Code { .. } => Tab::default(),
     }
 }
 

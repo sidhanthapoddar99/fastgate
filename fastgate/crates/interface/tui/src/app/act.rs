@@ -23,6 +23,7 @@ use super::{App, Ask, Effect, Need, Notice, Work};
 use crate::copy;
 use crate::model::look::{Days, Tab, turned};
 use crate::model::study::View;
+use crate::pages::quality::Tab as CodeTab;
 use crate::pages::{Copied, Page};
 use crate::shell::bars::filter;
 
@@ -309,14 +310,23 @@ impl App {
             return self.turn_way(by);
         }
         if self.page.has_tabs() && !self.scope.opened() {
-            return self.say("The tabs are in a project, or in all of them. Enter opens a row.");
+            return self.say(match self.page {
+                Page::CodeQuality => "Press Enter on a project to see its tabs.",
+                _ => "The tabs are in a project, or in all of them. Enter opens a row.",
+            });
         }
         let (look, study) = (&mut self.scope.look, &mut self.scope.study);
         match self.page {
             Page::Activity => look.tab = turned(&Tab::ALL, look.tab, by),
             Page::Analytics => study.view = turned(&View::ALL, study.view, by),
+            Page::CodeQuality => {
+                self.scope.code_tab = turned(&CodeTab::ALL, self.scope.code_tab, by);
+            }
             Page::Now | Page::Recent | Page::Runs => return self.turn_shape(),
-            _ => return self.say("Only Activity and Analytics have tabs, and Improve has ways."),
+            _ => {
+                return self
+                    .say("Activity, Analytics and Code quality have tabs. Improve has ways.");
+            }
         }
         self.lead();
     }
@@ -372,6 +382,7 @@ impl App {
                 Page::Vulnerabilities => {
                     "Vulnerabilities shows what the lists say now, so it has no time range."
                 }
+                Page::CodeQuality => "Choose a project with Enter before changing the days.",
                 page if page.has_projects() && !self.scope.opened() => {
                     "The list of projects always counts 7 days. A project has its own days."
                 }
@@ -448,14 +459,17 @@ impl App {
         vec![Effect::Work(Work::ReadLists)]
     }
 
-    /// The days every page counts. Only Activity and Analytics have all days; the other pages keep
-    /// the days they had, so each shows what it can of the same choice.
+    /// The run pages share a range. Git history has its own.
     pub(super) fn set_days(&mut self, days: Days) {
+        self.need = Need::Person;
+        if self.page == Page::CodeQuality {
+            self.scope.code_days = days;
+            return;
+        }
         self.scope.look.days = days;
         if let Some(range) = days.range() {
             self.scope.range = range;
         }
-        self.need = Need::Person;
     }
 
     fn copy(&mut self) -> Vec<Effect> {
@@ -467,6 +481,10 @@ impl App {
             (Some(path), ..) => Copied::whole(path),
             (None, Some(opened), ..) => opened.rerun(),
             (None, None, Some(at), Some(shown)) => shown.model.copy(&cx, at),
+            (None, None, None, Some(shown)) => match shown.model.page_command() {
+                Some(text) => Copied::whole(text.to_owned()),
+                None => return Vec::new(),
+            },
             _ => return Vec::new(),
         };
         self.send(copied)

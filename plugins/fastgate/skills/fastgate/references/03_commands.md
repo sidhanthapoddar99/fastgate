@@ -169,6 +169,7 @@ When a recipe made a check run again, `fastgate why api.unit` shows the modified
 | `fastgate analyze time` | where the time went by day, or with `--by` by project, check, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
 | `fastgate analyze machine` | what the runs waited for, how many were at work at once, and how much of their memory their checks held |
 | `fastgate analyze failures` | what went red, each cause once, and the checks that were red and green in one state |
+| `fastgate analyze code` | large files that change often, growth of code and tests, and pairs of files in different packages that change together. Reads this checkout over 30 days by default (`19_analyze.md` § Where code is hard to change) |
 | `fastgate times` | the slowest cases and how their time changed |
 | `fastgate improve` | what to change in the project, worked out from its newest runs and followed over time: each suggestion's id, its status and the time it can win at most. `--all` also lists what the newest runs no longer show |
 | `fastgate improve set <id> <status>` | saves where one suggestion stands: `not-started`, `in-progress`, `fixed` or `dropped` |
@@ -178,6 +179,7 @@ When a recipe made a check run again, `fastgate why api.unit` shows the modified
 - `fastgate last` exits 0 also when the run that it shows had failed, so read its verdict line. It exits 3 when a newer run still runs or was killed.
 - Bare `fastgate`, or `fastgate tui`, opens the live view. Never open it yourself, because it waits for keys. Read `fastgate status --machine --json` instead. Without a terminal, bare `fastgate` prints the help and exits 2 (FG1006), and `fastgate tui` exits 3 (FG1015). `FASTGATE_NO_TUI=1` keeps bare `fastgate` out of it.
 - What a person finds there: Now, the runs and the line as they happen; Recent, the newest runs of every project; and Runs, Errors, Speed, Disk, Activity, Analytics, Improve and Vulnerable, which each start with a list of the projects. Its numbers are those of the last 7 days, and on Vulnerable what the lists say now. Enter opens a project, and Esc goes back to the list. So name the page and the project when you point a person there, such as "Errors, then shop". Analytics and Improve say the same as `fastgate analyze` and `improve`. In a project, `Full runs` leaves out the runs with `--filter` or `--case` and says how many, and `n` counts all runs. `v` draws which script of a run led to which check. `c` copies a command and `i` the run ID. `R` restarts it into a newly installed version, and `fastgate tui --last-page` opens it where it was left. `fastgate tui theme` lists and saves its colours.
+- On Code quality, open one project with Enter. Hard places ranks the ten large files that change most often. Press Enter on a file for its growth by week and the files that change with it. Press `v` for Together, `t` for another period and `c` for the matching command, such as `fastgate analyze code --since 30d --json`. The page needs a Git checkout. An export has no files to read.
 
 ## `fastgate projects`
 

@@ -5,13 +5,13 @@
  │ 2     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 3     │ │ 5              │ │ 2              │ │ 2           │ │ 1 not read │
  │ 4 ✗2  │ │ in 2,510       │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │       │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 5     │ ╭ Projects ─────────────────────────────────────────── 5 projects ─╮
- │ 6     │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE          GATE     │
- │ 7     │ │ ● harbor     critical      4        1  tinyxml-reader…  ✗ red    │
- │ ·     │ │ ● notebook   medium        1        —  smallserve 5.1…  warns    │
- │ 8     │ │ ● lumen      unknown       0        1  —                ! stops  │
- │▌· !2  │ │ ● docs-site  none          0        —  —                warns    │
+ │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 6     │ ╭ Projects ─────────────────────────────────────────── 5 projects ─╮
+ │ 7     │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE          GATE     │
+ │ ·     │ │ ● harbor     critical      4        1  tinyxml-reader…  ✗ red    │
+ │ 8     │ │ ● notebook   medium        1        —  smallserve 5.1…  warns    │
+ │▌· !2  │ │ ● lumen      unknown       0        1  —                ! stops  │
+ │ ·     │ │ ● docs-site  none          0        —  —                warns    │
  │ 9     │ │▌● fastgate   none          0        —  —                ✓ passes │
  │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ────────────────────────────────────────────── ✓ passes ─╮
@@ -120,13 +120,13 @@
  │ 2     │   ‹ Projects     By the lists as they are now
  │ 3     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 4 ✗2  │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
- │       │ │ in 1,214       │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 6     │ ╭ Findings ─────────────────────────────────────────────── 5 of 7 ─╮
- │ 7     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
- │ ·     │ │▌critical  tinyxml-reader              2.4.1         2.4.3        │
- │ 8     │ │ high      pathmatch                   6.2.0         6.3.0        │
- │▌· !2  │ │ medium    datewords                   1.9.0         no fix       │
+ │ 5     │ │ in 1,214       │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 7     │ ╭ Findings ─────────────────────────────────────────────── 5 of 7 ─╮
+ │ ·     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
+ │ 8     │ │▌critical  tinyxml-reader              2.4.1         2.4.3        │
+ │▌· !2  │ │ high      pathmatch                   6.2.0         6.3.0        │
+ │ ·     │ │ medium    datewords                   1.9.0         no fix       │
  │ 9     │ │ unknown   inkblot                     0.7.2         0.8.0        │
  │ · !1  │ │ unknown   tools/report/package.json…  —             —            │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯

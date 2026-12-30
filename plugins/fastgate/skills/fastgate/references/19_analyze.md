@@ -1,4 +1,4 @@
-# What the kept runs say: `fastgate analyze`
+# What runs and Git history show with `fastgate analyze`
 
 Core time excludes containers outside the run's process tree. The note appears only when a recorded service used a container engine that fastgate recognized in its commands or scripts. Older records lack that information. For example, a database started by a separate container daemon may use CPU beyond the total you see here. Build sizes in `fastgate status` and `fastgate doctor` include `target` beside tracked Cargo manifests in nested folders.
 
@@ -11,6 +11,7 @@ The tables and live view call a job a check, or a test group when it only runs t
 | Question | Command |
 |---|---|
 | Where did the time of this project's runs go this week? | `fastgate analyze` |
+| Which large files change often, and which change together? | `fastgate analyze code` |
 | What is worth doing about it? | the last part of `fastgate analyze` |
 | On which day, in which worktree, at which hour, or by which agent did the time go? | `fastgate analyze time --by day`, or `worktree`, `hour`, `starter`, `session`, `project`, `command` |
 | What does one run of each check take, and how often does it fail? | `fastgate analyze time --by target` |
@@ -29,7 +30,25 @@ The tables and live view call a job a check, or a test group when it only runs t
 | Which test cases are slow? | `fastgate times`, because `analyze` stops at the check |
 | Why would this check run again now? | `fastgate why <check>` |
 
-Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare`, `trend`, `reuse`, `time`, `machine` or `failures` after it, describes it.
+Use `--json` to compute with the unrounded numbers. `fastgate schema analyze` describes the result. Add `code`, `run`, `compare`, `trend`, `reuse`, `time`, `machine` or `failures` to see that view's schema.
+
+## Where code is hard to change
+
+```sh
+fastgate analyze code
+fastgate analyze code --since 90d --top 5
+fastgate analyze code --since 2026-12-01 --until 2026-12-14 --json
+```
+
+Start here when choosing a file to split. Each file ranks by its current lines multiplied by the number of commits that changed it. The two percentages show how much of the code the listed files hold and how many of the changes they received. A commit touching two code files counts once per file. The ranking never fails a check.
+
+- The command reads the current project's Git checkout. Use `--dir` to choose another checkout. Exports, project selectors and run filters do not apply. Give a length or a local day for each end of the period. A day named by `--until` counts in full. Release numbers do not apply.
+- The default is 30 days and 10 rows per list. With fewer than 10 commits, try a longer period. A shallow clone reports how far back it goes. Check the names of unread files before drawing conclusions.
+- Sizes are today's tracked files, even with an earlier `--until`. Growth counts lines added less lines removed in commits, excluding merges. Tests in separate files count apart. Blank lines, comments and inline tests count with their file. Generated and vendored files are left out.
+- The `last 7 days` column ends at the end of the period. For a shorter period it covers just those days. In JSON, `weeks` starts with the week of the oldest commit read. Weeks run back from the end of the period and appear oldest first. The first can be short. Each gives `start_ms`, `added` and `removed`.
+- The text names up to three files whose contents or changes could not be read. See `unread` in JSON for the full list. Growth totals leave out changes Git could not count. A file that can be read today can still rank with unknown growth, shown as `grew: null` and `weeks: []` in JSON.
+- `an edit waits` is the median time to a pass or failure after editing only that part of the project, without queue time. A part is the nearest package folder, or the project root. This uses kept commands of this project in the same period. fastgate has recorded changed files since 0.7.3. Commands with a filter, `--no-cache`, missing times or arguments, or an incomplete list of changed files do not count. With fewer than five measurements it says `unknown`.
+- For a pair, “21 of 25 times” means the file that changed less often changed 25 times, 21 of them with the other file. The two files belong to different parts. A pair needs at least eight common commits and at least half the changes of the less frequently changed file. Commits touching more than 30 code files do not count toward pairs.
 
 ## Many runs
 
@@ -172,8 +191,11 @@ The live view (`fastgate tui`) shows a person these answers, made by the same co
 | Analytics, Reuse | `fastgate analyze reuse` |
 | Analytics, Failures | `fastgate analyze failures` |
 | Improve | `fastgate improve`, always for the last 7 days, and the build folders that no run used for a week |
+| Code quality, Hard places and Together | `fastgate analyze code --since 30d --json` for one project's folder. Press `v` to switch tabs and Enter to open a file or pair |
 
-Both pages start with a list of the projects over the last 7 days. Enter opens one, and `All projects`, the first row of Analytics, opens the answers for all of them. There `t` changes the days, `e` reads a zip that `fastgate export` wrote, with `p` for one project of it, and `c` copies the command with the same choices. When a person tells you a number from there, run that command.
+Analytics and Improve start with a list of projects over the last 7 days. Enter opens one. The first row of Analytics, `All projects`, opens the answers for all of them. There `t` changes the days and `e` reads a zip that `fastgate export` wrote, with `p` for one project of it.
+
+Code quality starts at 30 days. Choose one project on this machine. The page reads its checkout and Git history, so an export or a sum over projects cannot answer. Press `t` to change the days and `r` to read again after an edit. On each page, `c` copies the command with the same choices. Keep any `--dir` in that command so you read the same checkout. When a person tells you a number from there, run that command.
 
 ## The time by one thing
 

@@ -48,10 +48,17 @@ pub(super) fn filters() -> Vec<Arg> {
         text("fastgate", "VERSION", "Only the runs of this version of fastgate".into()),
         flag("full", "Only the runs that chose no cases").conflicts_with("filtered"),
         flag("filtered", "Only the runs that chose some of the cases, as `--filter` does"),
-        text("top", "N", "How many rows a list shows at most".into())
-            .value_parser(value_parser!(u16).range(1..))
-            .default_value("10"),
+        top_arg(),
     ]
+}
+
+pub(super) fn top_arg() -> Arg {
+    Arg::new("top")
+        .long("top")
+        .value_name("N")
+        .help("How many rows a list shows at most")
+        .value_parser(value_parser!(u16).range(1..))
+        .default_value("10")
 }
 
 /// The runs that the filters of the command line keep, and the filters themselves.

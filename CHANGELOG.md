@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `fastgate analyze code` uses Git history to rank large files that change often. It shows weekly growth for code and tests and pairs of files in different packages that often change together. With at least five recorded runs after edits confined to a package, it also shows the usual wait for a verdict. Try `fastgate analyze code --since 90d --top 5` for a quieter project.
+- The page Code quality in the live view shows the same for one project: Hard places, and with `v` the files that change together. Enter opens a file with its growth by week.
+
 ## 0.10.6
 
 - `fastgate run --filter player/pack` selects just the matching test files with Bun, Jest, Vitest and pytest. A name miss can suggest a file command and still fails with FG6030.
