@@ -40,7 +40,7 @@ It says that a version is affected, never that the project calls the vulnerable 
 
 ## Leaked keys
 
-Use `fastgate secrets` to check a change before it leaves the computer. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
+Use `fastgate secrets` to check a change before it leaves the computer. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` also lists less certain findings, including some passwords. A match that looks like a placeholder, a certificate or part of a checksum counts against the gate only with `sure: low` and `level: fail`. Every answer still names its place.
 
 Nothing leaves the machine during the check. With Betterleaks 2 installed on every machine that runs the gate, set `secrets: { level: fail }` in the shared `.fastgate/fastgate.yaml` to require it. See `02_config.md` § Leaked keys for a trial with hints.
 

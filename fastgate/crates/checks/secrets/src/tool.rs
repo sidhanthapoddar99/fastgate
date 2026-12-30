@@ -22,6 +22,7 @@ const ARGS: &[&str] = &[
     "--no-banner",
     "--no-color",
     "--log-level=error",
+    "--match-context=-150C,+8000C",
 ];
 
 pub(super) fn program(root: &Path, path: &OsStr) -> Result<Command, Unknown> {

@@ -7,6 +7,7 @@ pub mod kept;
 mod place;
 mod scan;
 mod tool;
+mod whole;
 
 use fastgate_workspace::config::{Level, Secrets, Sure};
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,9 @@ pub struct Finding {
     pub fingerprint: Option<String>,
     pub place: Place,
 }
+
+/// Ends `what` when the tool was sure of a match that holds no whole key.
+pub const NO_KEY: &str = " (no whole key in it)";
 
 /// Where others could read the key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

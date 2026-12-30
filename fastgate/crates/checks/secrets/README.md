@@ -2,7 +2,11 @@
 
 Checks the lines and commit messages a change adds for leaked keys. Betterleaks reads a patch
 through a pipe with validation and analysis off. The report keeps the place and the rule, and a
-fingerprint when the tool supplies one. It never keeps the matched text.
+fingerprint when the tool supplies one. It never keeps the matched text or the lines around it.
+
+When a match looks like a placeholder, a certificate or part of a checksum, fastgate counts
+it as less certain and still names its place. It uses only the nearby changes Betterleaks
+supplies to check for another entry that holds a key.
 
 ## Public API
 
