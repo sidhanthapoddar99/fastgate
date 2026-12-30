@@ -118,7 +118,9 @@ impl Runs {
         std::fs::write(self.root.path().join("done"), "").unwrap();
         self.started.take().unwrap().wait().unwrap();
         self.lease.release().unwrap();
-        self.peer.take().unwrap().release().unwrap();
+        if let Some(peer) = self.peer {
+            peer.release().unwrap();
+        }
     }
 }
 
@@ -453,4 +455,56 @@ fn a_run_that_dies_leaves_no_loan() {
     assert_eq!(scan.leases.len(), 1, "the peer alone");
     assert!(!slice.exists());
     run.peer.take().unwrap().release().unwrap();
+}
+
+/// The peer releases the last thread as the limit goes up. The first table write
+/// fails. Nothing else is granted, so the next look has to repeat the full grant.
+#[test]
+fn a_late_increase_reaches_the_cases_after_the_table_recovers() {
+    use crate::run_table::tests::{denied::without_writes, turns};
+    use fastgate_schedule::run_table::{Allowance, Next, Takes};
+
+    let name = "a_late_increase_reaches_the_cases_after_the_table_recovers";
+    let Some(root) = private_queue(&format!("lease::growth::tests::loan::{name}")) else {
+        return;
+    };
+    let mut run = Runs::new(root);
+    let events = run.grows();
+    assert_eq!(run.lend(&run.events(), 4, 4), 4);
+    lock(&run.lease.raises).awaited = Some(8 * GIB);
+    run.peer.take().unwrap().release().unwrap();
+
+    let mut width = 1;
+    let mut allowance = Allowance {
+        memory: 4 * GIB,
+        most: None,
+    };
+    let (dir, _folder, table) = turns(allowance.memory);
+    table.width(Some(width)).unwrap();
+    let look = |width: &mut u32, allowance: &mut Allowance| {
+        events.adjust_table(&run.lease, 2, &|| true, &table, width, allowance)
+    };
+    let first = without_writes(&dir, &table, || look(&mut width, &mut allowance));
+    let Some(first) = first else {
+        run.end();
+        return;
+    };
+    let confirmed = (width, run.lease.runner_memory());
+    let next = Next::Case {
+        failed: false,
+        takes: Takes::Unknown,
+    };
+    let ask = || table.launch(("a", 0), next, (8 * GIB, None));
+    let refused = ask().is_err();
+    let second = look(&mut width, &mut allowance);
+    let after = run.lease.runner_memory();
+    run.end();
+
+    assert!(first.is_err(), "the first write must fail");
+    assert_eq!(confirmed, (events.ceiling(), 8 * GIB));
+    assert!(refused, "the table still holds only 4 GiB");
+    second.expect("the same confirmed grant is published again");
+    assert_eq!((width, allowance.memory), (2, 8 * GIB));
+    assert_eq!(after, confirmed.1, "no new memory on the second look");
+    ask().unwrap().expect("the case fits now").end().unwrap();
 }

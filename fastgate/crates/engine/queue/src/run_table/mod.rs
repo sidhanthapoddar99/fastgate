@@ -29,7 +29,7 @@ pub use store::Place;
 use change::{read, write};
 use fastgate_base::sync::lock;
 use fastgate_base::time::{boot_ms, millis};
-use fastgate_schedule::run_table::{Allowance, Answer, Ask, Busy, Lack, Long, Next, Room, Table};
+use fastgate_schedule::run_table::{Allowance, Answer, Ask, Busy, Lack, Long, Next, Table};
 use grant::Held;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -86,13 +86,6 @@ impl Turns {
             write(&turns.store.lock()?, &Table::new(allowance, slots))?;
         }
         Ok(turns)
-    }
-
-    /// The run got more memory, and its work shares `allowance` from now on. Every wait for memory
-    /// looks at the table again, so none has to be told.
-    pub fn raise(&self, allowance: Allowance) -> Result<(), String> {
-        self.change(|table| Ok((table.raised(allowance), Answer::Granted(Room::default()))))
-            .map(drop)
     }
 
     /// Every wait for something that another part of the run may hold asks here first, and again
@@ -250,6 +243,17 @@ impl Turns {
         Ok(changed.in_use)
     }
 
+    /// Publish the width and allowance together. If memory comes first, a build in a
+    /// narrowing run may have to wait until the next ask to use the extra memory.
+    pub fn fund(&self, width: u32, allowance: Allowance) -> Result<u32, String> {
+        let slots = Some(width);
+        let changed = self.change(|table| {
+            let (next, answer) = table.next("", Ask::Width { slots })?;
+            Ok((next.raised(allowance), answer))
+        })?;
+        Ok(changed.in_use)
+    }
+
     /// Tells the run how many cores were `busy` just now and returns the memory it could borrow.
     /// With `extra`, an idle core can also let one more case start for that long. Without a
     /// measurement or without `extra`, an earlier permission to start another case expires.
@@ -305,4 +309,4 @@ impl Turns {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

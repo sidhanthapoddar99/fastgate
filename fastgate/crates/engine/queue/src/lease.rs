@@ -4,7 +4,7 @@ mod external;
 mod growth;
 pub use growth::{CapacityEvents, LOOKS_AGAIN, Use};
 
-use crate::store::{LeaseFile, Liveness, Store};
+use crate::store::{LaunchRecord, LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
 use fastgate_base::process::Identity;
 use fastgate_base::widths::Widths;
@@ -111,18 +111,22 @@ impl Lease {
     /// and returns the current funded thread width.
     pub fn sync_growth(&self) -> fastgate_diag::Result<u32> {
         let record = self.store.registered_launch(&self.registration())?;
-        let runner = if record.expanded_memory.is_some() {
-            let runner = record
-                .total_memory(&self.record)?
-                .saturating_sub(self.external_memory);
-            self.runner_memory
-                .store(runner, std::sync::atomic::Ordering::Release);
-            runner
-        } else {
-            self.runner_memory()
-        };
+        let runner = self.sync_runner_memory(&record)?;
         let funded = self.record.width_limit(runner);
         Ok(record.charged_width(self.granted_threads).min(funded))
+    }
+
+    /// Only a confirmed increase changes what the runner can spend. Promises stay out.
+    fn sync_runner_memory(&self, record: &LaunchRecord) -> fastgate_diag::Result<u64> {
+        if record.expanded_memory.is_none() {
+            return Ok(self.runner_memory());
+        }
+        let runner = record
+            .total_memory(&self.record)?
+            .saturating_sub(self.external_memory);
+        self.runner_memory
+            .store(runner, std::sync::atomic::Ordering::Release);
+        Ok(runner)
     }
 
     /// The threads of the grant, or `None` when the run went below them for another run or its
@@ -484,10 +488,7 @@ impl Lease {
     }
 }
 
-fn verify_capture_scope(
-    record: crate::store::LaunchRecord,
-    lease: &model::Lease,
-) -> fastgate_diag::Result<()> {
+fn verify_capture_scope(record: LaunchRecord, lease: &model::Lease) -> fastgate_diag::Result<()> {
     let Some(dir) = &record.slice_dir else {
         return Ok(()); // The capture performs the no-swap check for a fallback lease.
     };

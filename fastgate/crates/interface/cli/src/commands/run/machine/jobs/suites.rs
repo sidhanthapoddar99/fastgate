@@ -42,19 +42,18 @@ impl Suites {
         Ok(())
     }
 
-    /// The run got more memory: its work shares `allowance` from now on.
-    pub(super) fn raise(&self, allowance: Allowance) -> Result<(), String> {
+    /// The table used for launches and changes to a running grant.
+    pub(super) fn opened(&self) -> Result<&Turns, String> {
         self.turns
             .as_ref()
-            .map_or(Ok(()), |turns| turns.raise(allowance))
+            .ok_or_else(|| "a target cannot start before the run's memory is known".to_owned())
     }
 
     /// Takes the room of the suite whose worker's run is `run`, and gives its slots. The inner
     /// error says what lacks while the room is not free.
     pub(super) fn begin(&mut self, run: &str, suite: Suite) -> Result<Result<u32, Lack>, String> {
         let closed = self.closed()?;
-        let unknown = "a target cannot start before the run's memory is known";
-        let turns = self.turns.as_ref().ok_or(unknown)?;
+        let turns = self.opened()?;
         // The run ends once its last worker did, and this suite then counts as not run.
         if closed {
             return Ok(Err(Lack::Memory));

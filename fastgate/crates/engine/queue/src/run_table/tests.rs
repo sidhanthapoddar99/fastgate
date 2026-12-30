@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 #[cfg(all(test, unix))]
-mod denied;
+pub(crate) mod denied;
 
 const GIB: u64 = 1 << 30;
 const ANY: Next = Next::Case {
@@ -46,7 +46,7 @@ fn in_line<'t>(turns: &'t Turns, member: &'t str, place: u32) -> Line<'t> {
 }
 
 /// A run with `memory`, whose table lies in memory: the test's folder stands for that.
-fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
+pub(crate) fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
     let dir = tempfile::tempdir().expect("a folder");
     let run = Folder::claim(&dir.path().join("run")).expect("claimed");
     let place = Place {
@@ -400,4 +400,39 @@ fn a_silent_target_holds_up_a_build_for_a_moment_only() {
     late.since = Instant::now().checked_sub(GIVES_WAY).expect("a time");
     let build = late.ready(1, 0).unwrap();
     build.expect("it waited").end().unwrap();
+}
+
+/// The run gains four GiB of its own while it has six on loan. The table missed
+/// the change. A new loan may arrive before the next look repeats the grant.
+#[test]
+fn repeating_growth_never_counts_the_loan_twice() {
+    let allowance = Allowance {
+        memory: 8 * GIB,
+        most: None,
+    };
+    for changed in [false, true] {
+        let (_dir, _run, turns) = turns(4 * GIB);
+        turns.lend(6 * GIB).unwrap();
+        if changed {
+            turns.lend(3 * GIB).unwrap();
+        }
+        let budget = || {
+            let bytes = turns.store.lock().unwrap().read().unwrap().unwrap();
+            let table: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let own = table["allowance"]["memory"].as_u64().unwrap();
+            let lent = table["lent"].as_u64().unwrap();
+            (own, lent)
+        };
+        turns.fund(8, allowance).unwrap();
+        if changed {
+            assert_eq!(budget(), (8 * GIB, 0), "never above the 11 GiB charged");
+            turns.lend(3 * GIB).unwrap();
+            assert_eq!(budget(), (8 * GIB, 3 * GIB));
+        } else {
+            assert_eq!(budget(), (8 * GIB, 2 * GIB));
+        }
+        let before = budget();
+        turns.fund(8, allowance).unwrap();
+        assert_eq!(budget(), before, "a repeated grant keeps the loan");
+    }
 }

@@ -66,6 +66,23 @@ fn the_tokens_of_a_build_follow_the_threads_of_its_run() {
     assert_eq!(build.end_build(), Ok(8));
 }
 
+/// As the run narrows from eight threads to two, the new memory lets a second job
+/// start at once. Applying memory first leaves the build at one job until the next ask.
+#[test]
+fn a_build_in_a_narrower_run_still_gets_the_new_memory() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let build = in_line(&turns, "a", 0).ready(8, 0).unwrap().expect("free");
+    assert_eq!(build.jobs(), Some(1));
+    let allowance = Allowance {
+        memory: 12 * GIB,
+        most: None,
+    };
+    let held = turns.fund(2, allowance).unwrap();
+    let tokens = compilers(&build).take(8).unwrap();
+    let most = build.end_build().unwrap();
+    assert_eq!((held, tokens, most), (2, 1, 2));
+}
+
 /// Tokens that cannot be added are no jobs: the memory and the threads are free for others at once.
 #[test]
 fn a_build_that_gets_no_tokens_is_not_charged_for_them() {

@@ -6,11 +6,13 @@
 
 use super::super::Lease;
 use super::CapacityEvents;
+use crate::run_table::Turns;
 use crate::store::{Admission, LaunchRecord, Scan, Stage};
 use fastgate_base::sync::lock;
 use fastgate_base::widths::Saw;
-use fastgate_diag::{Diagnostic, Result};
+use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{Machine, Ticket};
+use fastgate_schedule::run_table::Allowance;
 use fastgate_schedule::schedule::{self, Live};
 use std::cmp::Ordering as Than;
 use std::sync::atomic::Ordering;
@@ -71,6 +73,42 @@ impl CapacityEvents {
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
     ) -> std::result::Result<u32, E> {
         self.adjust_while(lease, now, &|| true, settle)
+    }
+
+    /// Publish the whole grant so the next look repairs a failed table write.
+    /// Returns the threads still in use.
+    pub fn adjust_table(
+        &self,
+        lease: &Lease,
+        wanted: u32,
+        runs: &dyn Fn() -> bool,
+        turns: &Turns,
+        width: &mut u32,
+        allowance: &mut Allowance,
+    ) -> Result<u32> {
+        let fault = |why: String| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why));
+        let settle = |slots| turns.width(Some(slots)).map_err(fault);
+        let before = lease.runner_memory();
+        let adjusted = self.adjust_while(
+            lease,
+            Use {
+                width: *width,
+                wanted,
+            },
+            runs,
+            settle,
+        );
+        if let Ok(next) = &adjusted {
+            *width = *next;
+        }
+        // A late limit may be confirmed even if settlement then fails.
+        let more = lease.runner_memory().saturating_sub(before);
+        if more > 0 {
+            *allowance = allowance.raised(more, *width);
+        }
+        // A failed sync can leave a smaller charge in place, so never restore the old width.
+        adjusted?;
+        turns.fund(*width, *allowance).map_err(fault)
     }
 
     /// As [`CapacityEvents::adjust`], but each wait for the lock ends as soon as `runs` says that the

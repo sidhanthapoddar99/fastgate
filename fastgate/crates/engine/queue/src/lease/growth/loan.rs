@@ -48,15 +48,7 @@ impl Lease {
             record.set_width((None, record.remaining_threads), held, None);
             return self.store.write_launch(&admission, self.run(), &record);
         }
-        let runner = if record.expanded_memory.is_some() {
-            let runner = record
-                .total_memory(&self.record)?
-                .saturating_sub(self.external_memory);
-            self.runner_memory.store(runner, Ordering::Release);
-            runner
-        } else {
-            self.runner_memory()
-        };
+        let runner = self.sync_runner_memory(&record)?;
         let usual = queue.machine().map_or(self.granted_threads, |machine| {
             self.record.ticket.policy.budget(&machine).threads
         });
