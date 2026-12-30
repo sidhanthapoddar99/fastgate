@@ -39,7 +39,14 @@ pub(super) fn execute(
             .diagnostics(loaded.warnings.iter().cloned())
     } else {
         worker::run(
-            ctx, output, reference, &loaded, &repo, &pick, &observed, &binding,
+            ctx,
+            output,
+            reference,
+            &loaded,
+            &repo,
+            &pick,
+            &mut observed,
+            &binding,
         )?
     };
     if report.exit_code(ctx.json) == Exit::Interrupted.code() {
@@ -59,7 +66,7 @@ pub(super) fn execute(
     if ctx.run_worker.is_some() {
         return Ok((report, receipt));
     }
-    verify_receipt(&mut receipt.live, &loaded)?;
+    verify_receipt(&mut receipt.live, &loaded, false)?;
     if report.exit_code(ctx.json) == 0 {
         warnings.extend(measured.and_then(super::history::Pending::record));
     }

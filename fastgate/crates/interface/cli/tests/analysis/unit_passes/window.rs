@@ -53,7 +53,10 @@ fn a_folder_change_alone_gets_one_fresh_check_under_the_same_grant() {
     edited.write(".git/during", &format!("{touch}\n{restore}\n"));
     refused(&edited, "changed");
     assert_eq!(edited.checks("py"), 1);
-    assert_eq!(fs::read(edited.root().join(".git/read-it")).unwrap(), b"a = 3\n");
+    assert_eq!(
+        fs::read(edited.root().join(".git/read-it")).unwrap(),
+        b"a = 3\n"
+    );
     edited.write(".git/during", "true\n");
     edited.settled("py", "a restored input left no pass");
 }

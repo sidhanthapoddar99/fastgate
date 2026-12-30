@@ -150,21 +150,23 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, 
 
 /// Fails unless the checked files held still while the command checked them. The worker calls it
 /// once its tools have ended, before it keeps a pass, and the window answers from that check at
-/// the command's end.
+/// the command's end. False asks for one fresh check before any pass is kept.
 fn verify_receipt(
     receipt: &mut fastgate_lint::inputs::receipt::FileReceipt,
     loaded: &Loaded,
-) -> Result<(), Failure> {
+    can_repeat: bool,
+) -> Result<bool, Failure> {
     let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
     receipt.verify().map_err(|why| {
         probe::drift(redactor.apply(&format!(
             "could not verify a native input after the check: {why}"
         )))
     })?;
-    receipt
-        .verify_window()
-        .map_err(|why| scan_failed(&why, loaded))?;
-    Ok(())
+    match receipt.verify_window() {
+        Ok(_) => Ok(true),
+        Err(e) if can_repeat && fastgate_lint::inputs::receipt::uncertain_folder(&e) => Ok(false),
+        Err(e) => Err(scan_failed(&e, loaded)),
+    }
 }
 
 /// A scan window that could not start, or could not be read, gives no pass, because it cannot
@@ -172,14 +174,18 @@ fn verify_receipt(
 fn scan_failed(why: &std::io::Error, loaded: &Loaded) -> Failure {
     let unsure = "could not confirm that no file changed during the check: scan refused";
     let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+    let failed = fastgate_lint::inputs::receipt::failed_at(why);
     let hint = || {
-        let path = fastgate_lint::inputs::receipt::failed_at(why)?;
+        let path = failed?;
         let root = fastgate_base::path::canonical(&loaded.root).ok()?;
         let relative = path.strip_prefix(root).ok()?;
         redactor.visible_ignored(relative)?;
         loaded.project.fastignore.hint(relative)
     };
     let text = match why.kind() {
+        std::io::ErrorKind::InvalidData if failed.is_some_and(|path| path.is_dir()) => {
+            format!("scan refused: {why}. Something is writing there")
+        }
         std::io::ErrorKind::InvalidData => format!("scan refused: {why}"),
         std::io::ErrorKind::PermissionDenied => {
             let mut text = format!(

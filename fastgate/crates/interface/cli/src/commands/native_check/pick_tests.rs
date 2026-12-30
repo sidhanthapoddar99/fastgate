@@ -89,6 +89,49 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
 
 const LINT: &str = "fixture.lint";
 
+/// The worker and its retry bind the same selection. The file stamps it checks
+/// during either attempt still include the ignored candidates of a native list.
+#[test]
+fn an_ignored_candidate_can_change_between_attempts_only_for_listing_owners() {
+    use fastgate_lint::inputs::snapshot::Snapshot;
+    use fastgate_lint::run::CommandBaseline;
+
+    let (_dir, mut loaded, _) = fallback_fixture();
+    let mut pick = super::full(Kind::Lint, &loaded, &[], &[]);
+    let mut other = loaded.config.checks[LINT].clone();
+    other.unit.tool = Tool::Oxfmt;
+    other.unit.name = "other.format".into();
+    pick.units
+        .push(super::UnitPick::new(other.unit.name.clone(), true));
+    loaded.config.checks.insert(other.unit.name.clone(), other);
+    let name = "app/ignored.item".to_owned();
+    let file = loaded.root.join(&name);
+    let observe = |text| {
+        fs::write(&file, text).unwrap();
+        CommandBaseline {
+            identities: Snapshot::take(&loaded.root, [&name]).unwrap(),
+            units: [
+                (LINT.to_owned(), BTreeSet::from([name.clone()])),
+                ("other.format".to_owned(), BTreeSet::new()),
+            ]
+            .into(),
+            configs: Default::default(),
+        }
+    };
+    let bind = |seen: &CommandBaseline| pick.binding(&loaded, seen, "HEAD").unwrap();
+    let mut first = observe("one");
+    let mut next = observe("longer");
+    assert_ne!(first.identities, next.identities);
+    assert_eq!(bind(&first), bind(&next));
+    for seen in [&mut first, &mut next] {
+        seen.units
+            .get_mut("other.format")
+            .unwrap()
+            .insert(name.clone());
+    }
+    assert_ne!(bind(&first), bind(&next));
+}
+
 /// A project below the checkout's top, with a lint of two files and a test that reads a third.
 fn fallback_fixture() -> (tempfile::TempDir, Loaded, Repo) {
     let dir = tempfile::tempdir().unwrap();

@@ -16,6 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const LOOK_THREADS: usize = 8;
 
 pub(super) struct Observation {
+    pub(super) can_repeat: bool,
+    pub(super) repeated: bool,
     before: CommandBaseline,
     /// The same after the recipes behind the units ran, and the files that these made for each.
     again: OnceCell<(CommandBaseline, BTreeMap<String, BTreeSet<String>>)>,
@@ -36,6 +38,8 @@ impl Observation {
         has_jobs: bool,
     ) -> Result<Self, Failure> {
         Ok(Self {
+            can_repeat: false,
+            repeated: false,
             before: look((loaded, repo, pick), has_jobs, &BTreeSet::new())?,
             again: OnceCell::new(),
             receipts: Default::default(),

@@ -2,7 +2,7 @@
 
 use super::follow::Follow;
 use super::recent::{Ancestors, Roots, Window, at, changed};
-pub use super::recent::{LeftOut, Reads, failed_at};
+pub use super::recent::{LeftOut, Reads, failed_at, uncertain_folder};
 use fastgate_base::fs::file;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

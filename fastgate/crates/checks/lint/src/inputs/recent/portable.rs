@@ -72,7 +72,7 @@ impl Window {
         while let Some(path) = trees.pop() {
             scan.tree(&path, &mut trees)?;
         }
-        Ok(scan.fifo)
+        scan.passed.finish(scan.fifo)
     }
 }
 
@@ -125,7 +125,7 @@ impl Scan<'_> {
         let still =
             first.modified()? == last.modified()? && file::changed(&first) == file::changed(&last);
         let left_out = &self.window.left_out;
-        match still && left_out.only_grew(&path, &names, &self.passed) {
+        match still && left_out.accounted(&path, &names, &self.passed) {
             true => Ok(()),
             false => Err(why),
         }

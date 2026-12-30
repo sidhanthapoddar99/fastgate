@@ -73,7 +73,7 @@ pub(in crate::commands) fn borrowed_rung(
         (outcome, credited, Some((fresh, answered, stored)))
     };
     let (rests_on, mut evidence) = observed.finish()?;
-    verify_receipt(&mut evidence.live, loaded)?;
+    verify_receipt(&mut evidence.live, loaded, false)?;
     if let Some(clippy) = clippy {
         if let Some(proved) = proved.filter(|_| pick.kind == Kind::Lint) {
             clippy.remember((&rests_on, Mark::now()), evidence.live, proved);
