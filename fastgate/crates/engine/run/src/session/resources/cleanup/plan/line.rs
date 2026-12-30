@@ -232,9 +232,7 @@ fn check_service(
     told: &mut BTreeSet<(String, String)>,
     warnings: &mut Vec<Diagnostic>,
 ) {
-    let Some(service) = &spec.service else {
-        return;
-    };
+    let service = &spec.service;
     let root_text = loaded.root.to_string_lossy();
     let own = service
         .env

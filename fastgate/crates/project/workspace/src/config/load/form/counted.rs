@@ -143,10 +143,9 @@ impl Loaded {
         {
             found.push(&at.source);
             found.extend(at.value.inputs.iter().map(|at| &at.source));
-            if let Some(service) = &at.value.service {
-                let texts = service.writes.iter().chain(&service.depends_on);
-                found.extend(texts.map(|at| &at.source));
-            }
+            let service = &at.value.service;
+            let texts = service.writes.iter().chain(&service.depends_on);
+            found.extend(texts.map(|at| &at.source));
         }
         let boundaries = used.boundaries.iter();
         for at in boundaries.filter_map(|name| project.boundary.get(name)) {
@@ -190,9 +189,8 @@ impl Loaded {
     fn services_of(&self, def: &TargetDef) -> BTreeSet<String> {
         let named = def.resources.iter().flatten();
         reached(named.map(|at| at.value.as_str()), |name| {
-            let service = self.project.resource.get(name);
-            let service = service.and_then(|at| at.value.service.as_ref());
-            let needs = service.into_iter().flat_map(|service| &service.depends_on);
+            let service = self.service(name);
+            let needs = service.into_iter().flat_map(|s| &s.depends_on);
             needs.map(|at| at.value.as_str()).collect()
         })
     }

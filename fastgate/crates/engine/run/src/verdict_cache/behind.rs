@@ -16,7 +16,7 @@ use fastgate_base::threads::own_or_one;
 use fastgate_cache::files::Files;
 use fastgate_cache::ordinary::Results;
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
+use fastgate_workspace::config::keys::resource::ResourceDef;
 use fastgate_workspace::config::{Loaded, Run, RunKind};
 use fastgate_workspace::git::Repo;
 pub(super) use forgotten::forgotten;
@@ -219,9 +219,7 @@ fn named(words: &BTreeSet<String>, path: &Path) -> bool {
 /// The commands of a service.
 pub(super) fn of_resource(loaded: &Loaded, name: &str) -> Vec<Command> {
     let spec = &loaded.project.resource[name].value;
-    let service = spec.service.as_ref();
-    let lines = service.map(|service| of_service(&loaded.root, spec, service));
-    placed(&loaded.root, lines.unwrap_or_default())
+    placed(&loaded.root, of_service(&loaded.root, spec))
 }
 
 fn placed(root: &Path, lines: Vec<Vec<String>>) -> Vec<Command> {
@@ -231,7 +229,8 @@ fn placed(root: &Path, lines: Vec<Vec<String>>) -> Vec<Command> {
 
 /// Each line of a service, also the one that ends it. A script that another word names, such as one
 /// that a container gets, stands as a line of its own.
-fn of_service(root: &Path, spec: &ResourceDef, service: &ServiceDef) -> Vec<Vec<String>> {
+fn of_service(root: &Path, spec: &ResourceDef) -> Vec<Vec<String>> {
+    let service = &spec.service;
     let project = root.to_string_lossy();
     let ends = spec.release.iter().flat_map(|lines| &lines.value);
     let lines = spec.commands().chain(ends).map(|cmd| {
@@ -339,9 +338,8 @@ pub(crate) fn service_files(loaded: &Loaded, name: &str) -> Result<(Vec<PathBuf>
 /// The scripts behind the commands of `spec`, a part of a service, from the project's main folder.
 pub(super) fn scripts(loaded: &Loaded, spec: &ResourceDef) -> Result<Vec<PathBuf>, String> {
     let root = &loaded.root;
-    let service = spec.service.as_ref().ok_or("no service")?;
     let look = Look::new(loaded, Box::new(super::looked::files(loaded)?));
-    let lines = placed(root, of_service(root, spec, service));
+    let lines = placed(root, of_service(root, spec));
     let scripts = Behind::look(&look, lines, &environment(), true).scripts;
     let own = |path: PathBuf| Some(path.strip_prefix(root).ok()?.to_owned());
     Ok(scripts.into_iter().filter_map(own).collect())

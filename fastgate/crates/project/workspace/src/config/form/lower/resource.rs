@@ -97,12 +97,9 @@ fn wanted(
     let services = behind(files, name)?;
     let plain = ResourceOptions::default();
     let options = options.map_or(&plain, |options| &options.value);
-    let has = |service: &String, arg: &String| {
-        let service = defs[service].value.service.as_ref();
-        service.is_some_and(|service| service.args.contains_key(arg))
-    };
     for (arg, value) in &options.args {
-        if !services.iter().any(|service| has(service, arg)) {
+        let has = |name: &String| defs[name].value.service.args.contains_key(arg);
+        if !services.iter().any(has) {
             let why = format!("`{name}` has no `args` called `{arg}`");
             faults.push(value.diagnostic(&BAD_VALUE, why));
         }
@@ -141,9 +138,7 @@ pub(super) fn behind(files: &Files, name: &str) -> Result<Vec<String>, String> {
 
 /// Makes `def` what `options` ask for, and tells how its name ends then.
 fn ask(def: &mut ResourceDef, options: &ResourceOptions) -> String {
-    let Some(service) = &mut def.service else {
-        return String::new();
-    };
+    let service = &mut def.service;
     let mut args = Vec::new();
     for (name, value) in &options.args {
         if let Some(own) = service.args.get_mut(name) {
@@ -229,11 +224,11 @@ fn def(file: &str, own: &str, service: Service, around: Around<'_>) -> ResourceD
             .unwrap_or_default(),
         stop: lines.all(end),
         inputs: service.reads.clone().unwrap_or_default(),
-        service: Some(special(file, own, service, around)),
+        service: special(file, own, service, around),
     }
 }
 
-/// What only a service has.
+/// The service's settings before a group asks for its own values or copies.
 fn special(file: &str, own: &str, service: Service, around: Around<'_>) -> ServiceDef {
     // The reader of the file refused a limit that is no duration.
     let limit = service.limit.as_ref().and_then(|limit| {

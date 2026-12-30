@@ -60,7 +60,7 @@ fn a_service_gets_the_words_of_its_file_and_of_the_project() {
     let (made, faults) = lowered("[]");
     assert!(faults.is_empty(), "{faults:#?}");
     let server = &made.defs["database.server"].value;
-    let own = server.service.as_ref().unwrap();
+    let own = &server.service;
     assert_eq!(words(&server.prepare[0]), "mise -- sh db.sh start {seed}");
     assert_eq!(words(&server.start.value[1]), "mise -- sh db.sh more");
     assert_eq!(words(&server.stop[0]), "mise -- sh db.sh drop");
@@ -76,8 +76,27 @@ fn a_service_gets_the_words_of_its_file_and_of_the_project() {
     // What fastgate watches ends with the run, so nothing of it is kept.
     let watcher = &made.defs["database.watcher"].value;
     assert!(watcher.release.is_none() && watcher.prepare[0].background.is_some());
-    let own = watcher.service.as_ref().unwrap();
+    let own = &watcher.service;
     assert_eq!(own.depends_on[0].value, "database.server");
+}
+
+/// A pass counts the whole definition. A running service counts it without
+/// the way a group shares it. Even field order matters in these two keys.
+#[test]
+fn a_pass_and_a_running_service_keep_their_definition_bytes() {
+    let (made, faults) = lowered("[]");
+    assert!(faults.is_empty(), "{faults:#?}");
+    let watcher = &made.defs["database.watcher"].value;
+    let counted = concat!(
+        r#"{"inputs":[],"share":"run","prepare":[{"run":["mise","--","watch"],"#,
+        r#""env":{},"background":true}],"start":[],"ready":[],"stop":[],"#,
+        r#""service":{"name":"database.watcher","refresh":"run","request":{},"#,
+        r#""env":{"MODE":"test"},"args":{"seed":"small"},"export":[],"several":false,"#,
+        r#""depends_on":["database.server"],"keep":["HOME"]}}"#,
+    );
+    assert_eq!(serde_json::to_string(watcher).unwrap(), counted);
+    let shared = counted.replace(r#""share":"run""#, r#""share":"per-worker""#);
+    assert_eq!(watcher.made().unwrap(), shared);
 }
 
 #[test]
@@ -102,7 +121,7 @@ fn each_way_to_use_a_service_is_a_definition_of_the_same_service() {
         ]
     );
     let def = |at: usize| &made.defs[names[at]].value;
-    let refresh = |at: usize| def(at).service.as_ref().unwrap().refresh;
+    let refresh = |at: usize| def(at).service.refresh;
     assert_eq!((def(0).share, refresh(0)), (Share::Run, Refresh::Run));
     assert_eq!(
         (def(2).share, refresh(2)),

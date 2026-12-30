@@ -77,8 +77,7 @@ impl Scripts {
 pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
     let mut warnings = Vec::new();
     for (name, resource) in &loaded.project.resource {
-        let service = resource.value.service.as_ref();
-        if service.is_none_or(|service| service.has_reads) {
+        if resource.value.says_reads() {
             continue;
         }
         let mut scripts = Scripts::default();

@@ -39,9 +39,7 @@ impl Claim {
     /// a run use one running service, whatever way each of them asks for it.
     fn of_service(&mut self, loaded: &Loaded, name: &str) {
         let spec = &loaded.project.resource[name].value;
-        let Some(service) = &spec.service else {
-            return;
-        };
+        let service = &spec.service;
         for other in &service.depends_on {
             self.of_service(loaded, &other.value);
         }

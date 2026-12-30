@@ -12,13 +12,10 @@ use fastgate_base::env::resource_output_name;
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::collections::BTreeMap;
 
-pub(super) fn check(
-    file: &ProjectFile,
-    at: &Sourced<ResourceDef>,
-    service: &ServiceDef,
-    faults: &mut Vec<Diagnostic>,
-) {
-    let (name, def) = (&service.name, &at.value);
+pub(super) fn check(file: &ProjectFile, at: &Sourced<ResourceDef>, faults: &mut Vec<Diagnostic>) {
+    let def = &at.value;
+    let service = &def.service;
+    let name = &service.name;
     if def.prepare.is_empty() && def.start.value.is_empty() {
         let why = format!("`{name}` has nothing to do: give it `run` or `refresh`");
         faults.push(at.diagnostic(&code::BAD_VALUE, why));
@@ -136,9 +133,9 @@ fn variables(service: &ServiceDef, faults: &mut Vec<Diagnostic>) {
 /// A circle is told once, at the first of its services.
 fn circle(file: &ProjectFile, service: &ServiceDef, faults: &mut Vec<Diagnostic>) {
     let waits = |name: &str| {
-        let def = file.resource.get(name);
-        let service = def.and_then(|def| def.value.service.as_ref());
-        service.map_or(&[][..], |service| &service.depends_on)
+        file.resource
+            .get(name)
+            .map_or(&[][..], |def| &def.value.service.depends_on)
     };
     let Some((circle, at)) = super::circle::circle([service.name.as_str()], waits) else {
         return;
@@ -158,10 +155,11 @@ pub(super) fn group(
 ) {
     let mut exported = BTreeMap::<&str, &str>::new();
     for asked in target.resources.as_deref().unwrap_or_default() {
-        let def = file.resource.get(&asked.value).map(|def| &def.value);
-        let Some((def, service)) = def.and_then(|def| Some((def, def.service.as_ref()?))) else {
+        let Some(at) = file.resource.get(&asked.value) else {
             continue;
         };
+        let def = &at.value;
+        let service = &def.service;
         for name in &service.export {
             let first = exported.insert(&name.value, &service.name);
             if let Some(first) = first {
@@ -232,12 +230,10 @@ fn tool(kind: &RunKind) -> &'static str {
 
 /// What a service says of itself that will surprise its author, once for each service. `copied`
 /// says whether a group asks for a copy for each test.
-pub(super) fn surprises(
-    def: &Sourced<ResourceDef>,
-    service: &ServiceDef,
-    copied: bool,
-) -> Vec<Diagnostic> {
-    let (name, spec) = (&service.name, &def.value);
+pub(super) fn surprises(def: &Sourced<ResourceDef>, copied: bool) -> Vec<Diagnostic> {
+    let spec = &def.value;
+    let service = &spec.service;
+    let name = &service.name;
     let mut told = Vec::new();
     let mut say = |why: String| {
         told.push(
