@@ -14,6 +14,51 @@ fn reader(dir: &Path) -> Reader {
     Reader::open(&dir.join("store.sqlite"), MIGRATIONS).expect("reader")
 }
 
+#[test]
+fn edits_are_only_timed_verdicts_of_whole_cacheable_commands_in_the_project_and_period() {
+    use crate::commands::{Changed, Ended, Parts, Records, edits_in, record_ended};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let files = Changed {
+        count: 2,
+        names: vec!["src/a.rs".into(), "src/b.rs".into()],
+    };
+    let records = Records {
+        changed: Some(files.clone()),
+        ..Records::default()
+    };
+    for id in [
+        "ok", "other", "late", "filter", "fresh", "unknown", "stopped",
+    ] {
+        let mut run = command(id, NOON);
+        run.args = Some(vec!["api".into()]);
+        run.parts = Ok(Parts {
+            waited: Duration::from_secs(1),
+            tested: Duration::from_secs(3),
+            ..Parts::default()
+        });
+        match id {
+            "other" => run.project = "other".into(),
+            "late" => run.started_ms += 1,
+            "filter" => run.filter = Some("one".into()),
+            "fresh" => run.args = Some(vec!["--no-cache".into()]),
+            "unknown" => run.parts = Err("not recorded".into()),
+            "stopped" => run.exit = 130,
+            _ => {}
+        }
+        let ended = Ended {
+            command: Some(&run),
+            records: Some(&records),
+            ..Ended::default()
+        };
+        record_ended(&mut store, ended).unwrap();
+    }
+    let edits = edits_in(&reader(dir.path()), "p", (NOON, NOON + 1)).unwrap();
+    assert_eq!(edits, [(files, Duration::from_secs(3))]);
+}
+
 /// A command with a row in every table.
 fn whole(id: &str, at: i64) -> Command {
     Command {
