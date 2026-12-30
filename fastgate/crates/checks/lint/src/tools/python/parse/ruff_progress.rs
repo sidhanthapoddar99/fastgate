@@ -28,8 +28,9 @@ pub(super) fn read(stderr: &str) -> Result<Vec<String>, String> {
     let mut sources = Vec::new();
     let mut phase = Phase::Checking;
     for line in stderr.lines().filter(|line| !line.is_empty()) {
-        let row = record(line)?;
-        phase = phase.advance(row)?;
+        let invalid = |why| crate::parse::bad_line(why, line);
+        let row = record(line).map_err(invalid)?;
+        phase = phase.advance(row).map_err(invalid)?;
         if let Record::File(path) = row {
             sources.push(path.to_owned());
         }

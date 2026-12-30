@@ -5,13 +5,13 @@
  │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │ 3     │ ╭ Failing now ─╮ ╭ New today ──╮ ╭ Failed runs ─╮ ╭ Could not run ─╮
  │▌4 ✗2  │ │ ✗ 2 causes   │ │ 2 causes    │ │ 24, 17%      │ │ 2 runs         │
- │       │ │ in 2 checks  │ │ in 2 checks │ │ was 10% ▲    │ │ none today     │
- │ 5     │ ╰──────────────╯ ╰─────────────╯ ╰──────────────╯ ╰────────────────╯
- │ 6     │ ╭ Causes ──────────────────────────────── 5 of 7, all passing now ─╮
- │ 7     │ │    SINCE      KIND       TEST                  WHERE        LAST │
- │ ·     │ │▌✗  new 14:24  failed     sidebar: keeps its …  web         14:24 │
- │ 8     │ │ ✗  new 13:12  assertion  create_returns_201    api         14:02 │
- │ · !2  │ │ ✓  11 Dec     assertion  rename_returns_200    api           Fri │
+ │ 5     │ │ in 2 checks  │ │ in 2 checks │ │ was 10% ▲    │ │ none today     │
+ │ 6     │ ╰──────────────╯ ╰─────────────╯ ╰──────────────╯ ╰────────────────╯
+ │ 7     │ ╭ Causes ──────────────────────────────── 5 of 7, all passing now ─╮
+ │ ·     │ │    SINCE      KIND       TEST                  WHERE        LAST │
+ │ 8     │ │▌✗  new 14:24  failed     sidebar: keeps its …  web         14:24 │
+ │ · !2  │ │ ✗  new 13:12  assertion  create_returns_201    api         14:02 │
+ │ ·     │ │ ✓  11 Dec     assertion  rename_returns_200    api           Fri │
  │ 9     │ │ ✓  7 Dec      failed     reindex_while_readi…  api           Fri │
  │ · !1  │ │ ✓  10 Dec     failed     case                  types         Thu │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -202,13 +202,13 @@
  │ 2     │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
  │ 3     │ │ unknown      │ │ unknown    │ │ unknown      │ │ unknown         │
  │▌4 ?   │ │              │ │            │ │              │ │                 │
- │       │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Projects ────────────────────────────────────────────────────────╮
- │ 6     │ │ The kept runs are unknown: the store is locked.                  │
- │ 7     │ │                                                                  │
+ │ 5     │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Projects ────────────────────────────────────────────────────────╮
+ │ 7     │ │ The kept runs are unknown: the store is locked.                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ · ?   │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
@@ -227,12 +227,12 @@
  │ 2     │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
  │ 3     │ │ —            │ │ —          │ │ —            │ │ —               │
  │▌4     │ │              │ │            │ │              │ │                 │
- │       │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Projects ────────────────────────────────────────────────────────╮
- │ 6     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
- │ 7     │ │                                                                  │
+ │ 5     │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Projects ────────────────────────────────────────────────────────╮
+ │ 7     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 9     │ │                                                                  │
  │ · !1  │ │                                                                  │
@@ -252,13 +252,13 @@
  │ 2     │   ‹ Projects     t  Today   7 days  [30 days]
  │ 3     │ ╭ Failing now ──╮ ╭ New ──╮ ╭ Failed runs ────────╮ ╭ Not run ─────╮
  │▌4 ✗2  │ │ none          │ │ none  │ │ 21, 9%              │ │ 1 run        │
- │       │ │               │ │       │ │ not counted before  │ │ none today   │
- │ 5     │ ╰───────────────╯ ╰───────╯ ╰─────────────────────╯ ╰──────────────╯
- │ 6     │ ╭ Causes ──────────────────────────────────────────────────────────╮
- │ 7     │ │    SINCE      KIND       TEST                  WHERE        LAST │
- │ ·     │ │▌✓  3 Dec      assertion  an_interrupted_audi…  cli-tests   3 Dec │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ Details ────────────────────────────────────────── ✓ passes now ─╮
+ │ 5     │ │               │ │       │ │ not counted before  │ │ none today   │
+ │ 6     │ ╰───────────────╯ ╰───────╯ ╰─────────────────────╯ ╰──────────────╯
+ │ 7     │ ╭ Causes ──────────────────────────────────────────────────────────╮
+ │ ·     │ │    SINCE      KIND       TEST                  WHERE        LAST │
+ │ 8     │ │▌✓  3 Dec      assertion  an_interrupted_audi…  cli-tests   3 Dec │
+ │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ────────────────────────────────────────── ✓ passes now ─╮
  │ 9     │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leave │
  │ · !1  │ │           s_no_result                                            │
  │ ·     │ │ Kind      assertion                                              │

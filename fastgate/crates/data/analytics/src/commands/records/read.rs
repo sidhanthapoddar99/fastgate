@@ -2,11 +2,13 @@
 
 use super::cases::unpacked;
 use super::{Changed, Listed, Proof, Question, Records, StepCost};
+use crate::commands::NO_CACHE_FLAG;
 use crate::commands::read::{duration, lines};
 use crate::store::RECORDS_SCHEMA;
 use crate::timings::read_error;
 use crate::{Reader, Store};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::time::Duration;
 
 /// The record of one command and the cases of its targets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +26,46 @@ pub fn records(reader: &Reader, id: &str) -> fastgate_diag::Result<Option<Kept>>
     }
     let written = reader.schema().written;
     reader.in_one_snapshot(|reader| read(reader.connection(), written, id).map_err(read_error))
+}
+
+/// Tracked edits and time to a verdict past the wait in line. Only whole commands that
+/// allowed reuse count. Their targets, proofs and cases can stay on disk.
+pub fn edits_in(
+    reader: &Reader,
+    project: &str,
+    (from_ms, until_ms): (i64, i64),
+) -> fastgate_diag::Result<Vec<(Changed, Duration)>> {
+    if reader.schema().written < RECORDS_SCHEMA {
+        return Ok(Vec::new());
+    }
+    let mut query = reader
+        .connection()
+        .prepare(
+            "SELECT changed_files, changed_count, whole_ns - waited_ns
+             FROM command_run
+             WHERE project = ?1 AND started_ms >= ?2 AND started_ms < ?3
+               AND changed_count > 0 AND changed_files IS NOT NULL
+               AND exit IN (0, 1) AND waited_ns BETWEEN 0 AND whole_ns
+               AND filter IS NULL AND json_type(args) = 'array'
+               AND NOT EXISTS (SELECT 1 FROM json_each(command_run.args) WHERE value = ?4)",
+        )
+        .map_err(read_error)?;
+    let args = params![project, from_ms, until_ms, NO_CACHE_FLAG];
+    let rows = query
+        .query_map(args, |row| {
+            let names = row.get_ref(0)?.as_str()?;
+            let files = changed(names, row.get(1)?);
+            Ok((files, Duration::from_nanos(row.get(2)?)))
+        })
+        .map_err(read_error)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(read_error)
+}
+
+fn changed(names: &str, count: u32) -> Changed {
+    Changed {
+        count,
+        names: lines(Some(names)),
+    }
 }
 
 /// When the last kept command of a project's checkout started before `before_ms`. `None`: the
@@ -56,10 +98,9 @@ fn read(conn: &Connection, written: u32, id: &str) -> rusqlite::Result<Option<Ke
                 let count: Option<u32> = row.get(2)?;
                 Ok(Records {
                     shared_folder_wait: duration(row, 0)?,
-                    changed: names.zip(count).map(|(names, count)| Changed {
-                        count,
-                        names: lines(Some(&names)),
-                    }),
+                    changed: names
+                        .zip(count)
+                        .map(|(names, count)| changed(&names, count)),
                     ..Records::default()
                 })
             },

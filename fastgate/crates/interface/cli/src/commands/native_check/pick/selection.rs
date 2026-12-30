@@ -43,7 +43,11 @@ pub(super) fn selected<'a>(
     widen: &mut Option<Widen<'a>>,
 ) -> Result<Selected, Failure> {
     if !super::has_units(kind, loaded) {
-        return Err(failure(format!("the config has no {} check", kind.label())));
+        let missing = super::NoTool::unavailable(loaded, kind);
+        let why = missing
+            .line()
+            .unwrap_or_else(|| format!("the config has no {} check", kind.label()));
+        return Err(failure(why));
     }
     let compiled = &loaded.compiled;
     let select =

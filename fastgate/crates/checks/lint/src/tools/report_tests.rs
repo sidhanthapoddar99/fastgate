@@ -100,6 +100,15 @@ fn oxlints_warning_count_and_exit_must_agree_in_both_directions() {
 }
 
 #[test]
+fn a_rejected_text_record_names_the_bad_line() {
+    let line = "[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked unknown";
+    let why = read(Tool::Ruff, &out(0, "[]", line), place()).expect_err("bad count");
+    assert!(why.contains("Checked unknown"), "{why}");
+    let why = read(Tool::Oxfmt, &out(0, "other header\n", ""), place()).expect_err("bad header");
+    assert!(why.contains("other header"), "{why}");
+}
+
+#[test]
 fn malformed_report_errors_keep_secrets_out_of_the_cause() {
     let secret = "this text must stay out of the cause";
     let json = format!(
@@ -107,8 +116,10 @@ fn malformed_report_errors_keep_secrets_out_of_the_cause() {
     );
     let why = read(Tool::Oxlint, &out(1, &json, ""), place()).expect_err("bad severity");
     assert!(!why.contains(secret), "{why}");
-    let why = read(Tool::Tsc, &out(1, secret, ""), place()).expect_err("bad line");
-    assert!(!why.contains(secret), "{why}");
+    let help = format!("help at https://user:password@example.org\n{secret}");
+    let why = read(Tool::Tsc, &out(1, &help, ""), place()).expect_err("bad line");
+    assert!(why.contains("line 1: help at"), "{why}");
+    assert!(!why.contains("password") && !why.contains(secret), "{why}");
 }
 
 #[test]

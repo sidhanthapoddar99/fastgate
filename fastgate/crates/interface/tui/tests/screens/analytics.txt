@@ -5,13 +5,13 @@
  │ 2     │   ‹   t  Today  [7 days]  30 days   All days   e  this machine ▾
  │ 3     │ ╭ Run time ────╮ ╭ Core time ──╮ ╭ Threads ───╮ ╭ Waited ──────────╮
  │ 4 ✗2  │ │ 2h 27m       │ │ 21h 53m     │ │ 87%        │ │ 21m 35s          │
- │       │ │ over 56 runs │ │ all threads │ │ of granted │ │ 15% of the time  │
- │ 5     │ ╰──────────────╯ ╰─────────────╯ ╰────────────╯ ╰──────────────────╯
- │ 6     │ ╭ Where the time went ─────────────────────────────────────────────╮
- │ 7     │ │ waited in line  ━━━━━─────────────────────────────  21m 35s  15% │
- │▌·     │ │ got ready       ╸─────────────────────────────────      56s  <1% │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ What to change first, and 4 more on Improve ─────────────────────╮
+ │ 5     │ │ over 56 runs │ │ all threads │ │ of granted │ │ 15% of the time  │
+ │ 6     │ ╰──────────────╯ ╰─────────────╯ ╰────────────╯ ╰──────────────────╯
+ │ 7     │ ╭ Where the time went ─────────────────────────────────────────────╮
+ │▌·     │ │ waited in line  ━━━━━─────────────────────────────  21m 35s  15% │
+ │ 8     │ │ got ready       ╸─────────────────────────────────      56s  <1% │
+ │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ What to change first, and 4 more on Improve ─────────────────────╮
  │ 9     │ │ FINDING                                                     TIME │
  │ · !1  │ │▌fastgate: set the end of 21 of 21 runs                    1h 03m │
  │ ·     │ │ api: set the end of 21 of 21 runs                        33m 55s │

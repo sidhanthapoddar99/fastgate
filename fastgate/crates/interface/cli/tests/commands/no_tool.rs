@@ -120,6 +120,75 @@ fn check_names_each_check_that_a_boundary_does_not_have() {
 }
 
 #[test]
+fn a_gate_explains_why_typescript_cannot_find_a_project_to_check() {
+    let sample = project(&[
+        ("api/pyproject.toml", "[project]\nname = \"api\"\n"),
+        (
+            "web/package.json",
+            r#"{"devDependencies":{"typescript":"5"}}"#,
+        ),
+        ("web/src/tsconfig.json", "{}"),
+    ]);
+    let why = "no tsconfig.json";
+    let hints = hints(&sample);
+    assert!(hints.iter().any(|hint| hint.contains(why)), "{hints:?}");
+    let text = said(&sample, &["gate", "--all"]);
+    assert!(text.contains("typecheck") && text.contains(why), "{text}");
+    let (doc, exit) = told(&sample, &["gate", "--all"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(doc["without_tool"]["line"].as_str().unwrap().contains(why));
+
+    sample.write("web/src/a.ts", "export const a = 2;\n");
+    let (doc, exit) = told(&sample, &["typecheck"]);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9014", "{doc}");
+    assert!(doc["diagnostics"][0].to_string().contains(why), "{doc}");
+
+    sample.write(WEB, &web("typecheck: true\n"));
+    sample.write(
+        ".fastgate/languages/typescript.yaml",
+        "tools: { typecheck: { name: tsc, run: [sh, ./tsc] } }\n",
+    );
+    sample.write(
+        "web/tsc",
+        "if [ \"$1\" = --version ]; then echo 'Version 7.0.2'; exit 0; fi\n\
+         echo 'compiler help'\nexit 1\n",
+    );
+    let (doc, exit) = told(&sample, &["typecheck", "web.typecheck"]);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(doc.to_string().contains("compiler help"), "{doc}");
+}
+
+#[test]
+fn a_lone_typecheck_explains_a_missing_project_even_when_init_turned_it_off() {
+    let sample = project(&[
+        (MAIN, "gate: { without: [lint, typecheck] }\n"),
+        (
+            API,
+            "paths: [api/**]\nlanguage: python\ntest: false\nlint: false\ntypecheck: false\n",
+        ),
+        (WEB, &web("typecheck: false\n")),
+        (
+            "web/package.json",
+            r#"{"devDependencies":{"typescript":"5"}}"#,
+        ),
+    ]);
+    let (doc, exit) = told(&sample, &["typecheck"]);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9014");
+    assert!(
+        doc["diagnostics"][0]
+            .to_string()
+            .contains("no tsconfig.json here or above"),
+        "{doc}"
+    );
+    sample.write("tsconfig.json", "{}");
+    let (doc, exit) = told(&sample, &["typecheck"]);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(!doc.to_string().contains("no tsconfig.json"), "{doc}");
+}
+
+#[test]
 fn check_is_silent_about_what_a_person_turned_off_or_does_with_a_tool_of_their_own() {
     let off = web("lint: false\nformat: false\ntypecheck: false\n");
     assert_eq!(hints(&project(&[(WEB, &off)])), [""; 0]);

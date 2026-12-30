@@ -186,6 +186,24 @@ impl Loaded {
         &self.sources.absent
     }
 
+    /// Only a request for a type check with no units looks for a missing project behind
+    /// an explicit opt-out. The gate and ordinary runs leave those files alone.
+    pub fn missing_type_projects(&self) -> impl Iterator<Item = (&str, &'static str)> {
+        let facts = crate::config::form::facts::Facts::new(&self.root);
+        self.sources
+            .type_roots
+            .iter()
+            .filter_map(move |(name, runner, roots)| {
+                let mut missing = roots
+                    .iter()
+                    .map(|root| facts.check_project(*runner, root).err());
+                let file = missing.next()??;
+                missing
+                    .all(|other| other == Some(file))
+                    .then_some((name.as_str(), file))
+            })
+    }
+
     /// Whether the boundary has a language. Without one it has no lint and no type check of its own,
     /// and says nothing about them.
     pub fn has_language(&self, boundary: &str) -> bool {

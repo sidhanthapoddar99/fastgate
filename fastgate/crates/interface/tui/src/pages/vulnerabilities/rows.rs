@@ -1,13 +1,16 @@
-//! The rows: each project's sum, or one project's findings and what could not be checked in it.
+//! Each project's sum, or one project's steps, findings and what could not be checked in it.
 
+use super::steps;
 use crate::cx::Cx;
+use crate::pages::{Item, RowKey, Val};
 use fastgate_status::{
     FindingKind, KnownVulnerability, NotKnown, PackageVerdict, ProjectVulnerabilities, Severity,
-    Vulnerabilities,
+    Vulnerabilities, WhatToDo,
 };
 
 pub(super) enum Row {
     Project(Box<Project>),
+    Step(Box<WhatToDo>),
     Finding(Box<KnownVulnerability>),
     Unknown(NotKnown),
 }
@@ -23,6 +26,7 @@ pub(super) struct Project {
     pub(super) open: Counts,
     /// The first of the worst.
     pub(super) worst: Option<KnownVulnerability>,
+    pub(super) first: Option<String>,
     pub(super) unknown: Vec<NotKnown>,
     /// Findings that are accepted or only a notice.
     pub(super) aside: usize,
@@ -88,6 +92,7 @@ impl Project {
             fail_on: seen.fail_on,
             open,
             worst: seen.open().next().cloned(),
+            first: seen.steps.first().map(|s| steps::first(cx, s)),
             unknown: seen.unknown.clone(),
             aside: seen.findings.len() - open.all(),
             lockfiles: seen.lockfiles,
@@ -110,6 +115,21 @@ impl Project {
         let bad = [critical, high, medium, low, unrated, self.unknown.len()];
         (std::cmp::Reverse((red, bad)), self.name.clone())
     }
+
+    pub(super) fn item(&self) -> Item {
+        let first = self.first.as_deref().unwrap_or_default();
+        let find = format!("{} {} {first}", self.name, self.open.words());
+        Item {
+            key: RowKey::opens(&self.id),
+            group: 0,
+            find: find.to_lowercase(),
+            vals: vec![
+                Val::Text(self.name.clone()),
+                Val::Num(self.open.all() as u64),
+                Val::Num(u64::try_from(self.checked_ms).unwrap_or(0)),
+            ],
+        }
+    }
 }
 
 /// The project the page shows alone, or every one.
@@ -125,13 +145,42 @@ pub(super) fn of(cx: &Cx<'_>, all: &Vulnerabilities) -> Vec<Row> {
     let Some(one) = one(cx, all) else {
         return Vec::new();
     };
-    // What is open stands first, then what nobody knows, then what the project set aside.
+    let mut rows = Vec::with_capacity(one.steps.len() + one.findings.len() + one.unknown.len());
+    rows.extend(one.steps.iter().cloned().map(|s| Row::Step(Box::new(s))));
+    // Within Findings, what is open stands first, then what nobody knows, then what is set aside.
     let (open, aside): (Vec<_>, Vec<_>) = one.findings.iter().partition(|f| f.open());
     let finding = |f: &&KnownVulnerability| Row::Finding(Box::new((*f).clone()));
-    let mut rows: Vec<Row> = open.iter().map(finding).collect();
+    rows.extend(open.iter().map(finding));
     rows.extend(one.unknown.iter().cloned().map(Row::Unknown));
     rows.extend(aside.iter().map(finding));
     rows
+}
+
+/// The row's identity, searchable text and sort values.
+pub(super) fn finding(f: &KnownVulnerability) -> (String, String, Vec<Val>) {
+    // One lockfile can hold a package twice, in two versions.
+    let key = format!(
+        "finding:{}\u{1f}{}\u{1f}{}\u{1f}{}",
+        f.lockfile,
+        f.package,
+        f.version,
+        f.ids.first().map_or("", String::as_str)
+    );
+    let find = [
+        &f.package,
+        &f.version,
+        shown(f),
+        &f.title,
+        &f.lockfile,
+        &f.ids.join(" "),
+    ]
+    .join(" ");
+    let vals = vec![
+        Val::Text(f.package.clone()),
+        Val::Num(rank(f)),
+        Val::Text(f.lockfile.clone()),
+    ];
+    (key, find, vals)
 }
 
 /// The project in view, when it was checked.
@@ -159,7 +208,7 @@ pub(super) fn shown(finding: &KnownVulnerability) -> &'static str {
 }
 
 /// The order of the severity column: what counts first, by its severity, then the rest.
-pub(super) fn rank(finding: &KnownVulnerability) -> u64 {
+fn rank(finding: &KnownVulnerability) -> u64 {
     let severity = finding.severity.filter(|_| finding.certain);
     match (finding.open(), severity) {
         (true, Some(severity)) => 2 + severity as u64,

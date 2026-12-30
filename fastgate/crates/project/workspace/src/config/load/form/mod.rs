@@ -39,6 +39,7 @@ pub(crate) struct Sources {
     names: lower::Names,
     /// The checks that a boundary doesn't have although nobody wrote so.
     pub(super) absent: Vec<lower::Absent>,
+    pub(super) type_roots: lower::TypeRoots,
 }
 
 impl Sources {
@@ -146,6 +147,7 @@ pub(super) fn gather(
                 code: facts.into_seen(),
                 names: lowered.names,
                 absent: lowered.absent,
+                type_roots: lowered.type_roots,
             },
         },
     })

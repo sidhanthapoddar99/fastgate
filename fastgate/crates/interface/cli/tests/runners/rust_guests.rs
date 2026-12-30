@@ -2,18 +2,22 @@
 //! at a low priority, and a guest that does not pass runs again on a thread of its own.
 
 use super::rust_pool::{boundary, log, workspace_of};
-use crate::common::{fixture, target};
+use crate::common::{Sample, assert_reused, commit, document, target};
+use serde_json::Value;
 
 /// The boundary of the Rust tests and of four suites, of which those that run sleep until each file in
 /// `waits` is there. They fail without them, so they are red when no Rust test runs beside them.
-fn config(waits: &[&str]) -> String {
-    let there: Vec<String> = waits.iter().map(|file| format!("[ -e {file} ]")).collect();
+fn config(marks: &str, waits: &[&str]) -> String {
+    let there: Vec<String> = waits
+        .iter()
+        .map(|file| format!("[ -e \"{marks}/{file}\" ]"))
+        .collect();
     let until = there.join(" && ");
     let suites = SUITES.map(|name| {
         format!(
             "  {name}:\n    type: test\n    parallel: false\n    run: [sh, -c, \
              'n=0; until {until}; do n=$((n+1)); [ $n -lt 1200 ] || exit 1; sleep 0.05; done; \
-             touch ended']\n"
+             touch \"{marks}/ended\"']\n"
         )
     });
     let cases = boundary("cases: { packages: [cases] }");
@@ -27,7 +31,7 @@ const SUITES: [&str; 4] = ["one", "two", "three", "four"];
 /// can only be guests.
 const HELPERS: &str = r#"
 fn file(name: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(name)
+    std::path::Path::new("MARKS").join(name)
 }
 fn low() -> bool {
     let me = std::process::id().to_string();
@@ -38,7 +42,7 @@ fn beside(name: &str) {
     let guest = low();
     assert!(!guest || !file("ended").exists());
     std::fs::write(file(name), "").unwrap();
-    let all = || ["a", "b", "picky", "y", "z"].iter().all(|name| file(name).exists());
+    let all = || ["a", "b", "c", "d", "picky"].iter().all(|name| file(name).exists());
     for _ in 0..1200 {
         if guest || all() { return; }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -49,50 +53,88 @@ fn beside(name: &str) {
 
 /// The helpers, for a run that starts at the priority of this process: a guest gives way by ten steps
 /// more, and 19 is the lowest there is.
-fn helpers() -> String {
+fn helpers(marks: &str) -> String {
     let own = rustix::process::getpriority_process(None).expect("the own priority");
-    HELPERS.replace("LOW", &(own + 10).min(19).to_string())
+    HELPERS
+        .replace("LOW", &(own + 10).min(19).to_string())
+        .replace("MARKS", marks)
+}
+
+fn run(sample: &Sample) -> Value {
+    let mut command = sample.kept_command();
+    command
+        .envs([crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY])
+        .env("FG_TEST_BUSY_CORES", "0.5 0.5")
+        .arg("run")
+        .args(SUITES.map(|name| format!("rust.{name}")))
+        .args(["rust.cases", "--json", "--no-fail-fast"]);
+    let (doc, exit) = document(&command.output().expect("run"));
+    assert_eq!(exit, 0, "{doc}");
+    doc
 }
 
 /// `picky` fails at a low priority, so it is red as a guest and green on a thread of its own, which it
-/// gets once `a` or a suite has ended. The others go on beside the suites meanwhile.
+/// gets once `a` or a suite has ended. It goes last so nothing waits for another guest during retry.
 #[test]
 fn a_guest_that_does_not_pass_runs_again_on_a_thread_of_its_own() {
+    let marks = tempfile::tempdir().unwrap();
+    let path = marks.path().to_str().unwrap();
     let cases = format!(
         "{}
 #[test] fn a() {{ beside(\"a\"); }}
 #[test] fn b() {{ beside(\"b\"); }}
+#[test] fn c() {{ beside(\"c\"); }}
+#[test] fn d() {{ beside(\"d\"); }}
 #[test] fn picky() {{
     std::fs::write(file(\"picky\"), \"\").unwrap();
     assert!(!low());
 }}
-#[test] fn y() {{ beside(\"y\"); }}
-#[test] fn z() {{ beside(\"z\"); }}
 ",
-        helpers()
+        helpers(path)
     );
-    let config = config(&["a", "b", "picky", "y", "z"]);
+    let config = config(path, &["a", "b", "c", "d", "picky"]);
     let sample = workspace_of(&[("boundaries/rust.yaml", &config)], &[("cases", &cases)]);
+    sample.write(".gitignore", "/target\n");
+    commit(sample.dir.path(), "a workspace");
     sample.machine("cpu=4");
-    let suites = SUITES.map(|name| format!("rust.{name}"));
-    let (doc, exit) = fixture::run_json(
-        sample.dir.path(),
-        &sample.home.path().join("fastgate"),
-        &[
-            &["run"][..],
-            &suites.each_ref().map(String::as_str),
-            &["rust.cases", "--json", "--no-fail-fast"],
-        ]
-        .concat(),
-        &[
-            crate::common::FIXED_QUEUE,
-            crate::common::RUN_MEMORY,
-            ("FG_TEST_BUSY_CORES", "0.5 0.5"),
-        ],
+    let first = run(&sample);
+    assert_eq!(
+        target(&first, "rust.cases")["cases"]["passed"],
+        5,
+        "{first}"
     );
-    let rust = target(&doc, "rust.cases");
-    assert_eq!(exit, 0, "{doc}\n{}", log(rust));
-    assert_eq!(rust["cases"]["passed"], 5, "{doc}");
+    warns_about_picky(&first);
+
+    let rust = target(&first, "rust.cases");
+    assert!(
+        log(rust).contains("runs without extra tests until"),
+        "{first}"
+    );
+    assert_reused(&run(&sample), &["rust.cases"]);
+    check_restriction(&sample, &config);
+}
+
+fn check_restriction(sample: &Sample, config: &str) {
+    let why = || {
+        let output = sample
+            .kept_command()
+            .args(["why", "rust.cases", "--json"])
+            .output()
+            .unwrap();
+        let (doc, status) = document(&output);
+        assert_eq!(status, 0, "{doc}");
+        doc["own_slots"].clone()
+    };
+    let note = why();
+    let text = note.as_str().unwrap();
+    assert!(text.contains("No extra tests"), "{text}");
+    assert!(text.contains("ends on"), "{text}");
+    let changed = config.replace("packages: [cases]", "packages: [cases], parallel: false");
+    sample.config(&[("boundaries/rust.yaml", &changed)]);
+    assert_eq!(why(), Value::Null);
+}
+
+fn warns_about_picky(doc: &Value) {
     let said = doc["diagnostics"].as_array().expect("the diagnostics");
     let causes: Vec<&str> = (said.iter())
         .filter(|one| one["code"] == "FG6016")
@@ -105,9 +147,138 @@ fn a_guest_that_does_not_pass_runs_again_on_a_thread_of_its_own() {
         cause.contains("::picky`") || cause.contains(" picky`"),
         "{cause}"
     );
-    assert_eq!(
-        cause.matches('`').count(),
-        4,
-        "the check and one test: {cause}"
-    );
+    assert!(cause.contains("set `at-once` in its service"), "{cause}");
+    assert_eq!(cause.matches('`').count(), 6, "{cause}");
 }
+
+/// Four ordinary cases wait for the fifth launch. The first fails on its first call and can
+/// fail again on either the probe or the fresh run. Count the calls outside the checkout.
+fn overlap(command: [&str; 2], fail_on: &[u8], exit: i32, attempts: usize, rounds: usize) {
+    let marks = tempfile::tempdir().unwrap();
+    let cases = format!(
+        r#"
+fn run(name: &str) -> u8 {{
+    marks::mark_and_wait(name, 5);
+    let path = std::path::Path::new({:?}).join(name);
+    let count = std::fs::read(&path).map_or(1, |v| v[0] + 1);
+    std::fs::write(path, [count]).unwrap();
+    count
+}}
+#[test] fn a() {{ assert!(!{fail_on:?}.contains(&run("a"))); }}
+#[test] fn b() {{ run("b"); }}
+#[test] fn c() {{ run("c"); }}
+#[test] fn d() {{ run("d"); }}
+#[test] fn e() {{ run("e"); }}
+"#,
+        marks.path()
+    );
+    let sample = super::rust_pool::workspace("cases: { packages: [cases] }", &[("cases", &cases)]);
+    let doc = run_fresh(&sample, command, exit);
+    let calls = |name| std::fs::read(marks.path().join(name)).unwrap()[0] as usize;
+    assert_eq!((calls("a"), calls("e")), (attempts, rounds), "{doc}");
+    if rounds == 2 {
+        assert!(doc["diagnostics"].to_string().contains("FG6016"), "{doc}");
+    }
+}
+
+fn run_fresh(sample: &Sample, command: [&str; 2], exit: i32) -> Value {
+    sample.write(".gitignore", "/target\n/case-marks\n");
+    commit(sample.dir.path(), "a workspace");
+    sample.machine("cpu=4");
+    let output = sample
+        .kept_command()
+        .envs([crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY])
+        .env("FG_TEST_BUSY_CORES", "0.5 0.5")
+        .args(command)
+        .args(["--json", "--no-cache"])
+        .output()
+        .unwrap();
+    let (doc, status) = document(&output);
+    assert_eq!(status, exit, "{doc}");
+    doc
+}
+
+#[test]
+fn an_ordinary_failure_beside_extra_cases_needs_a_fresh_run_after_recovery() {
+    overlap(["run", "rust.cases"], &[1], 0, 3, 2);
+    overlap(["run", "rust.cases"], &[1, 3], 1, 3, 2);
+}
+
+#[test]
+fn a_second_failure_stands_without_another_round() {
+    overlap(["run", "rust.cases"], &[1, 2], 1, 2, 1);
+}
+
+#[test]
+fn a_gate_takes_only_the_fresh_result_and_never_repeats_a_real_failure() {
+    overlap(["gate", "--all"], &[1], 0, 3, 2);
+    overlap(["gate", "--all"], &[1, 3], 1, 3, 2);
+    overlap(["gate", "--all"], &[1, 2], 1, 2, 1);
+}
+
+/// A first read fills a cold key and fails. Each call records the state it found.
+/// A kept service can only start the new run cold if its owner supplied a refresh.
+#[test]
+fn only_a_fresh_service_exposes_the_first_read_bug_on_repeat() {
+    for service in [Service::Background, Service::Refresh, Service::Kept] {
+        let fresh = !matches!(service, Service::Kept);
+        let marks = tempfile::tempdir().unwrap();
+        let root = marks.path();
+        let cfg = boundary("cases: { packages: [cases], resources: [local.reader] }");
+        let service = reader(root, service);
+        let sample = workspace_of(
+            &[
+                ("boundaries/rust.yaml", &cfg),
+                ("resources/local.yaml", &service),
+            ],
+            &[("cases", READER)],
+        );
+        let doc = run_fresh(&sample, ["run", "rust.cases"], i32::from(fresh));
+        let trace = std::fs::read_to_string(root.join("trace")).unwrap();
+        assert_eq!(trace, if fresh { "010" } else { "011" }, "{doc}");
+        let warning = doc["diagnostics"].to_string();
+        assert!(
+            warning.contains("FG6016") && warning.contains("first_read"),
+            "{doc}"
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Service {
+    Background,
+    Refresh,
+    Kept,
+}
+
+fn reader(root: &std::path::Path, service: Service) -> String {
+    let reset = r#"[sh, -c, 'printf 0 > "$PLACE/key"']"#;
+    let setup = match service {
+        Service::Background => {
+            format!("run:\n      - {reset}\n      - {{ run: [sleep, '600'], background: true }}")
+        }
+        Service::Refresh => format!("run: {reset}\n    refresh: {reset}"),
+        Service::Kept => format!("run: {reset}"),
+    };
+    format!(
+        "services:\n  reader:\n    env: {{ PLACE: '{}' }}\n    export: [PLACE]\n    reads: []\n    {setup}\n    ready: ['true']\n",
+        root.display()
+    )
+}
+
+const READER: &str = r#"
+#[test] fn first_read() {
+    use std::io::Write;
+    marks::mark_and_wait("a", 5);
+    let root = std::path::PathBuf::from(std::env::var_os("PLACE").unwrap());
+    let old = std::fs::read(root.join("key")).unwrap();
+    std::fs::write(root.join("key"), b"1").unwrap();
+    let mut trace = std::fs::OpenOptions::new().create(true).append(true).open(root.join("trace")).unwrap();
+    trace.write_all(&old).unwrap();
+    assert_eq!(old, b"1");
+}
+#[test] fn b() { marks::mark_and_wait("b", 5); }
+#[test] fn c() { marks::mark_and_wait("c", 5); }
+#[test] fn d() { marks::mark_and_wait("d", 5); }
+#[test] fn e() { marks::mark_and_wait("e", 5); }
+"#;

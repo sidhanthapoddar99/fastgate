@@ -103,6 +103,9 @@ pub(super) struct Report {
     /// that reserves its service's memory.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) needs_service_reservation: bool,
+    /// A supervisor may repeat once after a test passed only on retry.
+    #[serde(skip)]
+    pub(super) confirmation: Option<crate::commands::run::Confirmation>,
     #[serde(skip)]
     measured_insight_work: bool,
 }
@@ -148,8 +151,30 @@ impl Report {
             no_tool: NoTool::default(),
             other_rust: Vec::new(),
             needs_service_reservation: false,
+            confirmation: None,
             measured_insight_work: false,
         }
+    }
+
+    /// Only a settled test rung can ask for another round. Keep every other fault.
+    pub(super) fn confirm(&mut self, config: &fastgate_workspace::config::Config) -> bool {
+        let ready = |step: &Step| *step == Step::Test || self.rungs[*step].status.passes();
+        let test = &self.rungs[Step::Test];
+        if self.confirmation.is_some()
+            || self.failure.is_some()
+            || test.status != Status::CouldNotRun
+            || !self.asked().iter().all(ready)
+            || self.diagnostics.iter().any(|d| d["severity"] == "error")
+        {
+            return false;
+        }
+        let confirm = |doc| crate::commands::run::Confirmation::of(doc, config);
+        let Some(mut check) = test.details.as_ref().and_then(confirm) else {
+            return false;
+        };
+        self.add(std::mem::take(&mut check.warnings));
+        self.confirmation = Some(check);
+        true
     }
 
     /// Drops what a round of the gate told that ended without a verdict, before the next one, and

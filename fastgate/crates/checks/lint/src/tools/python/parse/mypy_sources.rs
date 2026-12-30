@@ -32,7 +32,8 @@ pub(super) fn read(
         .lines()
         .filter_map(|line| line.strip_prefix("LOG:  "))
     {
-        let mut record = Record::read(words)?;
+        let invalid = |why| crate::parse::bad_line(why, words);
+        let mut record = Record::read(words).map_err(invalid)?;
         // With a cache, the summary counts only the modules mypy loaded and the errors it found in
         // this run, and it prints the cached ones beside them. Every module of the graph was then
         // named as it was parsed or found fresh, so the graph's own count is the one to hold.
@@ -43,7 +44,9 @@ pub(super) fn read(
         {
             record = Record::Summary(nodes, errors.max(findings));
         }
-        phase = phase.advance(record, exit == 2 && findings > 0)?;
+        phase = phase
+            .advance(record, exit == 2 && findings > 0)
+            .map_err(invalid)?;
         match record {
             Record::Summary(modules, errors) => {
                 // mypy counts each line of a hint, and a message it then prints once, such as one in
@@ -56,7 +59,7 @@ pub(super) fn read(
                 }
             }
             Record::Source(source_record) => {
-                let (path, module) = source(source_record)?;
+                let (path, module) = source(source_record).map_err(invalid)?;
                 observe_module(&mut modules_seen, module, &path, place.cwd)?;
                 inventory.sources.push(path);
             }
@@ -262,8 +265,8 @@ fn summary_counts(summary: &str) -> Option<(usize, usize)> {
     ))
 }
 
-fn source(record: &str) -> Result<(String, String), String> {
-    source_record(record).ok_or_else(|| "an invalid mypy source record".into())
+fn source(record: &str) -> Result<(String, String), &'static str> {
+    source_record(record).ok_or("an invalid mypy source record")
 }
 
 fn source_record(record: &str) -> Option<(String, String)> {

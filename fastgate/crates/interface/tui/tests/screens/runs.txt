@@ -5,13 +5,13 @@
  │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │▌3     │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
  │ 4 ✗2  │ │ ✓ 2m 41s       │ │ 138, 81% ok  │ │ 2m 12s       │ │ 902 GB+     │
- │       │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
- │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 6     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
- │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
- │ ·     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
- │ 8     │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
- │ · !2  │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
+ │ 5     │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
+ │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 7     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
+ │ ·     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
+ │ 8     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
+ │ · !2  │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
+ │ ·     │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
  │ 9     │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░▒▒ │
  │ · !1  │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -167,13 +167,13 @@
  │ 2     │ ╭ Runs ────╮ ╭ Usual time ──╮ ╭ Written ──╮ ╭ Tests not repeated ──╮
  │▌3     │ │ unknown  │ │ unknown      │ │ unknown   │ │ unknown              │
  │ 4 ?   │ │          │ │              │ │           │ │                      │
- │       │ ╰──────────╯ ╰──────────────╯ ╰───────────╯ ╰──────────────────────╯
- │ 5     │ ╭ Not running ─────────────────────────────────────────────────────╮
- │ 6     │ │ The kept runs are unknown: the store is locked.                  │
- │ 7     │ │                                                                  │
+ │ 5     │ ╰──────────╯ ╰──────────────╯ ╰───────────╯ ╰──────────────────────╯
+ │ 6     │ ╭ Not running ─────────────────────────────────────────────────────╮
+ │ 7     │ │ The kept runs are unknown: the store is locked.                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ · ?   │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
@@ -192,12 +192,12 @@
  │ 2     │ ╭ Runs ──╮ ╭ Usual time ───╮ ╭ Written ──╮ ╭ Tests not repeated ───╮
  │▌3     │ │ none   │ │ —             │ │ none      │ │ none                  │
  │ 4     │ │        │ │ needs 3 runs  │ │ none ran  │ │ nothing reused        │
- │       │ ╰────────╯ ╰───────────────╯ ╰───────────╯ ╰───────────────────────╯
- │ 5     │ ╭ Not running ─────────────────────────────────────────────────────╮
- │ 6     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
- │ 7     │ │                                                                  │
+ │ 5     │ ╰────────╯ ╰───────────────╯ ╰───────────╯ ╰───────────────────────╯
+ │ 6     │ ╭ Not running ─────────────────────────────────────────────────────╮
+ │ 7     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 9     │ │                                                                  │
  │ · !1  │ │                                                                  │

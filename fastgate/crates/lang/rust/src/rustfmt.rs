@@ -82,6 +82,12 @@ pub fn run(
         call(unit, ctx, *edition, batch)
     })?;
     for ((_, batch), checked) in batches.iter().zip(checked) {
+        if checked.outside(unit, ctx, batch, &[])? {
+            return Ok(Some(Evidence::outside_batch(
+                result.clone(),
+                checked.report.findings,
+            )));
+        }
         record(unit, batch, checked, &mut evidence)?;
     }
     Ok(Some(evidence))
@@ -184,7 +190,7 @@ fn record(
             dependencies: &[],
             findings: checked.report.findings,
         })
-        .map_err(|why| invoke::unreadable(unit, why))
+        .map_err(|why| invoke::bad_batch(unit, why))
 }
 
 fn config_scope<'a>(unit: &Unit, root: &Path, scope: Scope<'a>) -> Result<Scope<'a>, String> {

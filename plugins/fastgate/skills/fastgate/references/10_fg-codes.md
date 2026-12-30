@@ -59,6 +59,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6925 | advice | a check misses its pass because something beside the files changes | the same page, § Take nothing from the shell |
 | FG6926 | advice | a recipe changes files that no test opens, and the tests run again | narrow `reads` as it says, then `../optimizations/02_recipes-that-copy-everything.md` |
 | FG6051 | warning | a Rust test program changed between its build and a listing or case. The warning names the first five affected starts and counts the rest | Results can mix builds even if all tests passed. Once the other build ends, rerun the affected group, for example `fastgate run api.unit --no-cache` |
+| FG6052 | 3 | a Rust test failed beside extra tests and passed without them, and the group could not run once more by itself | Run the same command again. It runs without extra tests now. Then repair the cause: `07_flaky-and-slow.md` § Tests that fail only when many run at once |
 | FG8006 | 2 | a `fastgate queue exec` inside a run asks for more threads than the run holds | Ask for a range, such as `--threads 1-4` |
 | FG8011 | 3 | every test needs an explicit request | Keep a default group. A gate with no tests at all can pass, but it cannot silently leave out every configured test |
 | FG8011 | 3 | a worker report could not be relayed | Run the named check alone, for example `fastgate run api.unit`, then read `fastgate last`. A partial or second document cannot prove a pass |
@@ -77,10 +78,11 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG9002 | 3 | a tool is not there, such as `the Rust toolchain … has no clippy` | Install the project's tools. For Rust the message has the command |
 | FG9004 | 3 | `tool output passed its limit` (FG9015: its limit of findings) | One check found too much. Fix a part of it first, or cut the boundary |
 | FG9004 | 3 | `could not read the locked Cargo workspace` | Run `cargo metadata --locked --offline --no-deps --manifest-path <manifest>` to see why. A vendored crate often needs its own `[workspace]` table, or an `exclude` in the workspace |
+| FG9004 | 3 | unverified file or unreadable line | Check the named path or the short, escaped line. Native checks strip ANSI colour codes even when a tool forces colour in CI. A finding on a real project file outside the batch, such as `.fastgate/fastgate.yaml`, fails the check with that file and earns no pass. A missing path, a link or a file outside the project still gives FG9004 |
 | FG9004 | 3 | any other cause | Run the tool by hand to see all that it says |
 | FG9013 | 3 | a file changed while the gate ran, so its parts did not check the same files | Stop the edits and run it again. When a test writes the file: `04_reuse.md` § Files that a run writes |
 | FG9013 | 3 | `permission denied at <path>` | Grant read access, or name the folder in `.fastignore`, such as `/pgdata/` |
-| FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no built-in check | For a `custom` run `fastgate gate`. Else add the tool |
+| FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no built-in check | For a `custom` run `fastgate gate`. If `init` disabled the check because there is no `tsconfig.json` here or above, name the project with `typecheck: { project: web/src/tsconfig.json }` and remove `typecheck` from `gate.without` |
 | FG9016, FG9017 | 3, warning | no tool looked at a changed source file | `03_commands.md` § `fastgate gate`. Add the tool that the message names. For a gap on purpose: `lint.except` or `typecheck.except` |
 | FG9018 | 3 or a warning | bun check can't do what the `tsconfig.json` asks, or tsc ran in its place | Install Bun 1.5 or later, or write `tools: { typecheck: tsc }`. A plugin that changes the code needs ts-patch in the project |
 | FG9019 | 3 | the findings `do not fit in what is left of the run's report` | Fix the findings of the other checks first, or run one boundary |

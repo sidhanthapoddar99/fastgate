@@ -273,7 +273,9 @@ impl Body {
             let deep = (rest.height - (rest.height * LIST).div_ceil(100))
                 .max(EDGES + least)
                 .min(rest.height.saturating_sub(STACKED_LIST));
-            let kept = if groups.is_empty() { 0 } else { deep };
+            // A short window can fit the whole ranking. Enter opens the detail over it.
+            let popup = app.page == Page::CodeQuality && cx.short && cx.scope.opened();
+            let kept = if groups.is_empty() || popup { 0 } else { deep };
             let list = Rect {
                 height: rest.height.saturating_sub(kept),
                 ..rest
@@ -281,7 +283,7 @@ impl Body {
             body.boxes = stack(shown, &groups, list, at, top);
             // The detail has the rows that a short list leaves. While a box has no room the list
             // keeps its share, so nothing moves as the selection goes from one box to another.
-            if body.boxes.len() == groups.len() {
+            if !popup && body.boxes.len() == groups.len() {
                 fit_exactly(&mut body.boxes);
             } else if let Some(last) = body.boxes.last_mut() {
                 last.area.height = list.bottom() - last.area.y;

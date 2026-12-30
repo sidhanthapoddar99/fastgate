@@ -47,7 +47,7 @@ const MARKS: &[Mark] = &[
         "oxfmt",
         &[".oxfmtrc.json", ".oxfmtrc.jsonc", "oxfmt.config.ts"],
     ),
-    web(Runner::Tsc, "typescript", &["tsconfig.json"]),
+    web(Runner::Tsc, "typescript", &[super::TSCONFIG]),
     web(Runner::BunCheck, "@typescript/native", &[]),
     web(
         Runner::Vitest,
@@ -87,6 +87,14 @@ pub(crate) fn package(runner: Runner) -> Option<&'static str> {
     mark.map(|mark| mark.package)
 }
 
+/// Tools that take their inputs from a project file instead of file arguments.
+pub(crate) const fn project_name(runner: Runner) -> Option<&'static str> {
+    match runner {
+        Runner::Tsc | Runner::BunCheck => Some(super::TSCONFIG),
+        _ => None,
+    }
+}
+
 /// How a project shows that it uses a tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Brings {
@@ -96,6 +104,20 @@ pub(crate) enum Brings {
 }
 
 impl Facts<'_> {
+    /// A check that selects its own files needs a project at the root or above.
+    /// No project file is needed for a tool that takes operands.
+    pub(crate) fn check_project(
+        &self,
+        runner: Runner,
+        root: &str,
+    ) -> Result<Option<String>, &'static str> {
+        let Some(name) = project_name(runner) else {
+            return Ok(None);
+        };
+        let mut places = upward(root).map(|folder| join(folder, name));
+        places.find(|file| self.is_file(file)).map(Some).ok_or(name)
+    }
+
     /// Whether the code in `root` uses the tool of `runner`, by what stands there and above it.
     pub(crate) fn brings(&self, root: &str, runner: Runner) -> Brings {
         let Some(mark) = MARKS.iter().find(|mark| mark.runner == runner) else {

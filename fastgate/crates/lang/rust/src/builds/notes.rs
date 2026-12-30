@@ -1,5 +1,6 @@
 //! What fastgate notes of one Cargo build folder, kept in fastgate's home and never in the project:
-//! which whole builds the folder holds, and what a target's doctests took there.
+//! which whole builds the folder holds, and what a target's doctests took there. Beside those
+//! folders a project keeps a file for each group that needs its own slots, across checkouts.
 //!
 //! The notes of a build folder sit in a folder of the home named by the build folder's canonical
 //! path, so a checkout that moved finds none. The build folder holds a generation token, made once
@@ -7,7 +8,8 @@
 //! note whose token is not the build folder's is no note, so `cargo clean`, which removes the
 //! token with the build, ends every note of that build. Each note is a hint for speed alone.
 
-use fastgate_run::language::Folder;
+use fastgate_run::{contract::RunCtx, language::Folder};
+use fastgate_workspace::config::Loaded;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,18 +20,55 @@ const TOKEN: &str = "generation";
 /// The file in a build folder's notes folder that says which build folder they are of, so the
 /// home's pruning can find the notes whose build is gone.
 const OF: &str = "build";
+const OWN_SLOTS: &str = "own-slots";
 
-/// The notes of the build folders one run builds in, each token read once.
-pub struct Builds<'a> {
-    share: Option<Folder<'a>>,
-    /// The notes of each build folder asked about, `None` for one with no token.
-    known: Mutex<BTreeMap<PathBuf, Option<Arc<Notes>>>>,
+/// A note to save on recovery, or no borrowing for this group.
+pub type Slots<'a> = &'a (dyn Fn(&RunCtx<'_>) -> fastgate_diag::Result<Option<SlotNote>> + Sync);
+
+/// A scheduling hint for one whole group, across builds and checkouts.
+pub struct SlotNote {
+    path: PathBuf,
+    settings: [u8; 32],
 }
 
-impl Default for Builds<'_> {
-    fn default() -> Self {
-        Self::none()
+impl SlotNote {
+    pub fn new(share: &Path, loaded: &Loaded, group: &str) -> Self {
+        let key = fastgate_base::hex::encode(Sha256::digest(group.as_bytes()));
+        let mut settings = Sha256::new();
+        settings.update(loaded.counted(group).unwrap_or_default());
+        // The pass key omits limits that affect scheduling.
+        for name in loaded.config.execution_names(group) {
+            if let Some(run) = loaded.config.runs.get(name) {
+                settings.update(run.settings.key_bytes());
+            }
+        }
+        Self {
+            path: share.join(format!("{key}.{OWN_SLOTS}")),
+            settings: settings.finalize().into(),
+        }
     }
+
+    /// The start and end of the restriction, in Unix milliseconds.
+    pub fn active(&self, now: u64) -> Option<(u64, u64)> {
+        let bytes = fastgate_base::fs::regular::read(&self.path, 40).ok()??;
+        let from = u64::from_le_bytes(bytes.strip_prefix(&self.settings)?.try_into().ok()?);
+        let until = from.checked_add(7 * 86_400_000)?;
+        (from <= now && now < until).then_some((from, until))
+    }
+
+    pub(crate) fn save(&self, now: u64) -> Result<(), String> {
+        let bytes = [&self.settings[..], &now.to_le_bytes()].concat();
+        fastgate_base::fs::atomic::write_unflushed(&self.path, &bytes).map_err(|why| why.cause)
+    }
+}
+
+/// The notes of the build folders one run builds in, each token read once.
+#[derive(Default)]
+pub struct Builds<'a> {
+    share: Option<Folder<'a>>,
+    pub(crate) slots: Option<Slots<'a>>,
+    /// The notes of each build folder asked about, `None` for one with no token.
+    known: Mutex<BTreeMap<PathBuf, Option<Arc<Notes>>>>,
 }
 
 impl<'a> Builds<'a> {
@@ -37,6 +76,7 @@ impl<'a> Builds<'a> {
     pub const fn none() -> Self {
         Self {
             share: None,
+            slots: None,
             known: Mutex::new(BTreeMap::new()),
         }
     }
@@ -45,7 +85,7 @@ impl<'a> Builds<'a> {
     pub fn new(share: Folder<'a>) -> Self {
         Self {
             share: Some(share),
-            known: Mutex::default(),
+            ..Self::none()
         }
     }
 
@@ -219,6 +259,9 @@ pub fn prune(share: &Path, apply: bool) -> Vec<PathBuf> {
     let mut stale = Vec::new();
     for entry in entries.flatten() {
         let folder = entry.path();
+        if folder.extension().is_some_and(|ext| ext == OWN_SLOTS) {
+            continue;
+        }
         let of = std::fs::read_to_string(folder.join(OF)).unwrap_or_default();
         let (kept, build) = of.split_once('\n').unwrap_or_default();
         if kept.is_empty() || token(Path::new(build)).as_deref() != Some(kept) {

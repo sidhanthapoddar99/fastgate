@@ -280,6 +280,57 @@ fn text_that_does_not_lex_gives_nothing() {
 }
 
 #[test]
+fn indented_data_in_a_string_is_not_a_broken_example() {
+    let data = r##"r#"
+                cargo-features = ["path-bases"]
+
+                [dependencies]
+                bar = { base = '^^not-valid^^', path = 'bar' }
+            "#"##;
+    for source in [
+        format!("#[test] fn newlines() {{ let source = {data}; }}"),
+        format!("fn ordinary() {{ let doc = {data}; }}"),
+        format!("const DATA: &str = {data};"),
+        format!("mod samples {{ fn f() {{ check!({data}); }} }}"),
+    ] {
+        assert_eq!(read(&source), Named::default(), "{source}");
+    }
+}
+
+#[test]
+fn a_macro_can_document_a_read_after_three_minus_signs() {
+    let source = r##"macro_rules! example {
+    ($text:literal) => { #[doc = $text] pub fn demo() {} };
+}
+example!(r#"```rust
+---1i32;
+assert!(!include_str!("data").is_empty());
+```"#);"##;
+    let found = read(source);
+    assert_eq!(found.files, [(Macro::Text, Base::Source, "data".into())]);
+    assert_eq!(found.unsure, None);
+}
+
+#[test]
+fn a_broken_document_or_a_possible_read_still_warns() {
+    let bad = r##"r#"    path = 'broken'"#"##;
+    for source in [
+        "///     path = 'broken'\npub fn f() {}".to_owned(),
+        format!("#[doc = {bad}] pub fn f() {{}}"),
+        format!("#[cfg_attr(doctest, doc = {bad})] pub fn f() {{}}"),
+        format!("#[r#doc /* guide */ = {bad}] pub fn f() {{}}"),
+        r#"example!("    include_str!(\"open");"#.to_owned(),
+    ] {
+        assert!(read(&source).unsure.is_some(), "{source}");
+    }
+    assert!(
+        read(r#"example!("    include!(unknown)");"#)
+            .unnamed
+            .is_some()
+    );
+}
+
+#[test]
 fn ordinary_include_text_is_not_a_doctest_dependency() {
     for source in [
         "/// The results include\n/// the rows.\npub fn rows() {}",

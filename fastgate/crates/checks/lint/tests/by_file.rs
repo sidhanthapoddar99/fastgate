@@ -35,6 +35,29 @@ fn formatted(p: &Project, skipped: impl Fn(&str) -> bool) -> BTreeSet<String> {
 }
 
 #[test]
+fn coloured_file_names_fail_inside_and_outside_the_batch() {
+    let p = Project::new(
+        Tool::Oxfmt,
+        &[("app/zz-trial.js", ""), ("app/other.js", "")],
+    );
+    p.set("fake.sh", r#"
+if [ "$1" = --version ]; then echo 'Version: 0.80.0'; exit 0; fi
+printf 'Checking formatting...\n\n\033[38;2;244;191;117;1mzz-trial.js\033[0m (0ms)\n\n'
+printf 'Format issues found in above 1 files. Run without `--check` to fix.\nFinished in 0ms on 1 files using 1 threads.\n'
+exit 1
+"#);
+    for file in ["zz-trial.js", "other.js"] {
+        let result = p.run(&p.unit(Tool::Oxfmt, &[file], &[]));
+        assert_eq!(result.status(), Status::Failed, "{:?}", result.problems());
+        assert_eq!(
+            result.findings()[0].file.as_deref(),
+            Some("app/zz-trial.js")
+        );
+        assert_eq!(result.checked(), usize::from(file == "zz-trial.js"));
+    }
+}
+
+#[test]
 fn skipped_kinds_cost_a_start_per_kind_not_per_file() {
     let p = scattered();
     let r = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));

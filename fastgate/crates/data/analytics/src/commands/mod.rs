@@ -34,7 +34,7 @@ pub use read::{
 };
 pub use records::{
     BuildUse, Changed, Graph, Kept, Listed, Needs, Proof, Question, Records, SharedBuild, StepCost,
-    case_mark, passed_before, records, shared_builds, started_before,
+    case_mark, edits_in, passed_before, records, shared_builds, started_before,
 };
 pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};
@@ -58,6 +58,8 @@ const READ_DAYS: u32 = 365;
 /// How many of a project's newest commands are looked through for the last whole pass of a target
 /// or a unit.
 const NEWEST_FOR_A_PASS: i64 = 1_000;
+
+const NO_CACHE_FLAG: &str = "--no-cache";
 
 /// A number, or why it is unknown. An unmeasured number is never stored or shown as zero.
 pub type Measured<T> = Result<T, String>;
@@ -137,7 +139,7 @@ impl Command {
     /// Whether it was asked to answer from no pass.
     pub fn asked_for_new_runs(&self) -> bool {
         let mut words = self.args.iter().flatten();
-        words.any(|word| word == "--no-cache")
+        words.any(|word| word == NO_CACHE_FLAG)
     }
 
     /// Why `target`, one of its own, ran though an earlier pass could have answered for it. The

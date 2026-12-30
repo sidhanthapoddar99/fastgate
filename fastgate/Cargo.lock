@@ -832,6 +832,7 @@ dependencies = [
  "fastgate-lint",
  "fastgate-merge",
  "fastgate-projects",
+ "fastgate-quality",
  "fastgate-queue",
  "fastgate-resources",
  "fastgate-reuse",
@@ -1132,6 +1133,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-quality"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
+ "fastgate-workspace",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "fastgate-queue"
 version = "0.0.0"
 dependencies = [
@@ -1266,6 +1278,7 @@ dependencies = [
  "fastgate-analyze",
  "fastgate-base",
  "fastgate-diag",
+ "fastgate-quality",
  "fastgate-status",
  "jsonschema",
  "ratatui",

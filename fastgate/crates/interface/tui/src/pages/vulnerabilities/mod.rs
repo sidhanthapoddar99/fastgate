@@ -5,6 +5,7 @@ mod cells;
 mod detail;
 mod explain;
 mod rows;
+mod steps;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -24,13 +25,14 @@ use rows::Row;
 struct Shown {
     rows: Vec<Row>,
     tiles: Vec<Tile>,
-    /// The rows are one project's findings, not the projects.
+    /// The rows are one project's steps and findings.
     one: bool,
     empty: Vec<Line<'static>>,
 }
 
 const PROJECT: &str = "Project";
 const WORST: &str = "Worst";
+const FIRST: &str = "Do first";
 const OPEN: &str = "Open";
 const UNKNOWN: &str = "Unknown";
 const GATE: &str = "Gate";
@@ -80,41 +82,10 @@ pub(crate) fn needs_a_look(cx: &Cx<'_>) -> Result<usize, Gap> {
 }
 
 fn item(at: usize, row: &Row) -> Item {
-    let num = |n: usize| Val::Num(n as u64);
     let (key, find, vals) = match row {
-        Row::Project(p) => (
-            RowKey::opens(&p.id).0,
-            format!("{} {}", p.name, p.open.words()),
-            vec![
-                Val::Text(p.name.clone()),
-                num(p.open.all()),
-                Val::Num(u64::try_from(p.checked_ms).unwrap_or(0)),
-            ],
-        ),
-        Row::Finding(f) => (
-            // One lockfile can hold a package twice, in two versions.
-            format!(
-                "finding:{}\u{1f}{}\u{1f}{}\u{1f}{}",
-                f.lockfile,
-                f.package,
-                f.version,
-                f.ids.first().map_or("", String::as_str)
-            ),
-            [
-                &f.package,
-                &f.version,
-                rows::shown(f),
-                &f.title,
-                &f.lockfile,
-                &f.ids.join(" "),
-            ]
-            .join(" "),
-            vec![
-                Val::Text(f.package.clone()),
-                Val::Num(rows::rank(f)),
-                Val::Text(f.lockfile.clone()),
-            ],
-        ),
+        Row::Project(p) => return p.item(),
+        Row::Step(step) => return steps::item(at, step),
+        Row::Finding(f) => rows::finding(f),
         Row::Unknown(u) => (
             format!("unknown:{at}"),
             format!(
@@ -131,7 +102,7 @@ fn item(at: usize, row: &Row) -> Item {
     };
     Item {
         key: RowKey(key),
-        group: 0,
+        group: 1,
         find: find.to_lowercase(),
         vals,
     }
@@ -179,13 +150,6 @@ fn nothing(cx: &Cx<'_>, all: &Vulnerabilities) -> String {
 }
 
 impl Shown {
-    fn columns(&self, cx: &Cx<'_>) -> Vec<Column> {
-        match self.one {
-            true => findings(cx),
-            false => of_projects(cx, &self.rows),
-        }
-    }
-
     /// The projects that the list does not have: those nobody checked, and the temporary ones.
     fn not_listed(&self, cx: &Cx<'_>) -> Option<String> {
         let unchecked = projects::shown(cx).count().saturating_sub(self.rows.len());
@@ -216,7 +180,7 @@ fn of_projects(cx: &Cx<'_>, rows: &[Row]) -> Vec<Column> {
         Column::left(WORST, 8),
         Column::right(OPEN, 5),
         Column::right(UNKNOWN, 7),
-        Column::rest(PACKAGE),
+        Column::rest(FIRST),
         Column::left(GATE, 8),
     ];
     if cx.width != Width::Compact {
@@ -248,10 +212,14 @@ impl PageModel for Shown {
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        let columns = self.columns(cx);
         if self.one {
-            return vec![Section::new(Some("Findings".into()), true, columns)];
+            // Only sections with rows are drawn.
+            return vec![
+                steps::section(cx),
+                Section::new(Some("Findings".into()), true, findings(cx)),
+            ];
         }
+        let columns = of_projects(cx, &self.rows);
         vec![Section {
             note: Some(projects::counted(cx, self.rows.len())),
             left_out: self.not_listed(cx),
@@ -262,6 +230,7 @@ impl PageModel for Shown {
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         drawn.row(|name, width| match &self.rows[at] {
             Row::Project(p) => cells::project(cx, p, name),
+            Row::Step(step) => steps::cell(cx, step, name, width),
             Row::Finding(f) => cells::finding(cx, f, name, width),
             Row::Unknown(u) => cells::unknown(cx, u, name, width),
         })
@@ -274,6 +243,7 @@ impl PageModel for Shown {
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
         match &self.rows[at] {
             Row::Project(p) => detail::project(cx, p, room),
+            Row::Step(step) => steps::detail(cx, step, room),
             Row::Finding(f) => detail::finding(cx, f, room),
             Row::Unknown(u) => detail::unknown(cx, u, room),
         }
@@ -294,6 +264,7 @@ impl PageModel for Shown {
                 folder: Some(p.root.clone().into()),
                 note: None,
             },
+            Row::Step(step) => steps::copy(cx, step),
             Row::Finding(f) => match detail::link(f) {
                 Some(text) => Copied::Text {
                     text,

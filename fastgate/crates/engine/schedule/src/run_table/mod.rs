@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Another version's table is a fault, never an empty one.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 /// What one run's work holds and waits for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -82,6 +82,13 @@ pub struct Table {
     /// could not use what it would keep from others.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     held: BTreeSet<String>,
+    /// Members whose tests did not pass on borrowed cores.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    own_slots: BTreeSet<String>,
+    /// Every ordinary case holds the count it saw before launch, including a case that
+    /// itself takes an extra slot. Returning a slot never decreases the count.
+    extra_starts: u64,
+    retries: u32,
     /// The targets that have a launch waiting, by their place, with what it is and the most bytes
     /// that it takes.
     waiting: BTreeMap<u32, (String, Next, u64)>,
@@ -147,6 +154,9 @@ impl Table {
             line: BTreeMap::new(),
             silent: BTreeMap::new(),
             held: BTreeSet::new(),
+            own_slots: BTreeSet::new(),
+            extra_starts: 0,
+            retries: 0,
             waiting: BTreeMap::new(),
             more: None,
             beyond: 0,
@@ -187,8 +197,8 @@ impl Table {
     /// nothing.
     pub fn next(&self, member: &str, ask: Ask<'_>) -> Result<(Self, Answer), String> {
         let mut next = self.clone();
-        // Whatever it asks, it is silent no more.
-        if !matches!(ask, Ask::Holds(_)) {
+        // A restriction set before the first ask says nothing about a pending build.
+        if !matches!(ask, Ask::Holds(_) | Ask::OwnSlots) {
             next.silent.retain(|_, silent| silent != member);
         }
         let nothing = Answer::Granted(Room::default());
@@ -198,6 +208,10 @@ impl Table {
                 nothing
             }
             Ask::Quiet => nothing,
+            Ask::OwnSlots => {
+                next.own_slots.insert(member.to_owned());
+                nothing
+            }
             Ask::Holds(holds) => {
                 match holds {
                     true => next.held.insert(member.to_owned()),
@@ -206,8 +220,18 @@ impl Table {
                 nothing
             }
             Ask::LongEnded => Answer::Granted(next.long_ended(member)),
-            Ask::CaseEnded { room } => {
+            Ask::CaseEnded { room } | Ask::CaseFailed { room } => {
+                let overlapped = matches!(ask, Ask::CaseFailed { .. })
+                    && room.before.is_some_and(|before| before < self.extra_starts);
                 next.case_ended(member, room)?;
+                next.retries += u32::from(overlapped);
+                Answer::Granted(Room {
+                    overlapped,
+                    ..Room::default()
+                })
+            }
+            Ask::Retried => {
+                next.retries = self.retries.checked_sub(1).ok_or("no pending retry")?;
                 nothing
             }
             Ask::NoCase { place } => {

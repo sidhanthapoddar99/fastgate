@@ -20,7 +20,7 @@ custom:
   test:
     type: test
     run: [npm, run, test]
-    reads: []  # more files that the tests read, outside of paths
+    reads: [] # more files that the tests read, outside of paths
 ";
 
 #[test]

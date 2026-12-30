@@ -8,12 +8,24 @@ The code is FG6016. Find out why the first attempt failed, and do not hide the r
 
 | Tests | What fastgate does |
 |---|---|
-| Rust | one attempt for each test. One that ran on a thread which a sleeping suite left idle, and did not pass, runs again on a thread of its own. When it passes there, the run is green with the warning |
+| Rust | one attempt for each test, except for one that failed beside extra tests. It runs again without them (next section) |
 | pytest | a file that fails beside others may run once more, in the project's own order. When it passes there, the run is green with the warning |
 | CTest | a test that fails beside others runs once more alone. Later runs keep it apart |
 | a `custom` with `report` | a test that its JUnit report shows with a retry is red: `flakyFailure`, `flakyError`, `rerunFailure`, `rerunError`, or a `fastgate.retries` property above zero |
 
 For a `custom` check that copies `reporters/vitest-retries.mjs`, use Vitest 5.1 or newer. Vitest 3 cannot load that reporter. On Vitest 4 a test that passed only on retry can look like a clean pass. This limit applies only to the copied JUnit reporter.
+
+## Tests that fail only when many run at once
+
+Tests can share something that carries only so many of them: the connections of a server, a range of ports, a lock file, a licence, the limit of a web service. While cores are idle, fastgate starts more Rust tests than the run has threads, so such a limit can be reached with fastgate and not with plain `cargo test`. Nothing has to be set for this:
+
+1. A test that fails, or reaches its time limit, beside extra tests runs once more without them. If it fails again, the group is red. A crash is red at once.
+2. If it passes, that alone proves nothing, because the first try can have changed a service. So the same `run` or `gate` runs the whole group once more without extra tests, and only that result counts. The warning FG6016 names the tests. A service that is kept between runs and has no `refresh` still holds what the first try left there. If only the first use of such a service can fail, look at the named test, because the second run can't show it.
+3. The group then runs without extra tests for 7 days, or until its settings change. `fastgate why api.unit` says until when.
+
+Repair the cause, because without extra tests a group whose tests wait a lot can take almost twice as long: raise the limit of what they share, or set `at-once` in the service (`18_resources.md`) to what it can carry. `parallel: false` in the group is the last way out, because its tests then run one after another.
+
+FG6052 with exit 3 means that fastgate could not run the group once more by itself. Run it again.
 
 ## A test that passes only sometimes
 

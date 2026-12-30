@@ -1,0 +1,21 @@
+[package]
+name = "fastgate-quality"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fastgate-base.workspace = true
+fastgate-diag.workspace = true
+fastgate-workspace.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+fastgate-base = { workspace = true, features = ["test-git"] }
+fastgate-workspace = { workspace = true, features = ["test-project"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
