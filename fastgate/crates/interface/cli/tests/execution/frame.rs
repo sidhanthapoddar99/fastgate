@@ -1,5 +1,6 @@
 //! The frame as a user meets it: help, typos, errors as text and as JSON, exit codes and panics.
 
+use crate::common::busy::{piped, until_output};
 use crate::common::{Sample, code, conforms, stderr, stdout, write_script};
 
 #[test]
@@ -264,8 +265,7 @@ fn a_missing_command_lists_the_ones_that_fit() {
 
 #[test]
 fn a_reader_that_stops_after_one_line_ends_fastgate_quietly() {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     let s = Sample::new();
     for json in [false, true] {
         let mut args = vec!["__flood", "1024"];
@@ -278,20 +278,18 @@ fn a_reader_that_stops_after_one_line_ends_fastgate_quietly() {
             "{args:?} printed only {} bytes, which a pipe may hold whole",
             whole.stdout.len()
         );
-        let mut child = Command::new(env!("CARGO_BIN_EXE_fastgate"))
-            .args(&args)
-            .current_dir(s.dir.path())
-            .env_clear()
-            .env("FASTGATE_HOME", s.home.path())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn");
-        let mut first = String::new();
-        BufReader::new(child.stdout.take().expect("stdout"))
-            .read_line(&mut first)
-            .expect("one line");
-        assert!(!first.is_empty());
+        let mut child = piped(
+            Command::new(env!("CARGO_BIN_EXE_fastgate"))
+                .args(&args)
+                .current_dir(s.dir.path())
+                .env_clear()
+                .env("FASTGATE_HOME", s.home.path()),
+        );
+        let mut pipe = child.stdout.take().expect("stdout");
+        until_output(&mut child, &mut pipe, "one line", |bytes| {
+            bytes.contains(&b'\n')
+        });
+        drop(pipe);
         let out = child.wait_with_output().expect("wait");
         assert_eq!(code(&out), 0, "{args:?}: {}", stderr(&out));
         assert!(out.stderr.is_empty(), "{args:?}: {}", stderr(&out));
@@ -300,19 +298,17 @@ fn a_reader_that_stops_after_one_line_ends_fastgate_quietly() {
 
 #[test]
 fn a_closed_pipe_is_not_a_crash() {
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     let s = Sample::new();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fastgate"))
-        .args(["help", "--json"])
-        .current_dir(s.dir.path())
-        .env("HOME", s.home.path())
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME")
-        .env("FASTGATE_HOME", s.home.path())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn");
+    let mut child = piped(
+        Command::new(env!("CARGO_BIN_EXE_fastgate"))
+            .args(["help", "--json"])
+            .current_dir(s.dir.path())
+            .env("HOME", s.home.path())
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env("FASTGATE_HOME", s.home.path()),
+    );
     drop(child.stdout.take());
     let out = child.wait_with_output().expect("wait");
     assert_eq!(code(&out), 0, "{}", stderr(&out));

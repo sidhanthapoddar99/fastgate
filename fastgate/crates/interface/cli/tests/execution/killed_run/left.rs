@@ -2,7 +2,6 @@
 //! holds the lease's unit, or the coordinator, which started the targets and records them.
 
 use super::*;
-use crate::common::busy::until_beside;
 
 /// The target ignores SIGTERM and has a child in a session of its own, which no process group
 /// reaches.
@@ -12,7 +11,7 @@ const DETACHES: &str = "trap '' TERM; setsid sleep 600 & echo $! > detached.pid;
 struct Asleep {
     sample: Sample,
     guard: Cleanup,
-    starter: Child,
+    starter: Running,
     tree: [Identity; 2],
     lease: PathBuf,
 }
@@ -23,14 +22,12 @@ impl Asleep {
         let sample = sample_with(&format!("{DETACHES}{SLEEPS}"));
         let queue_root = sample.runtime().join("fastgate/queue");
         let mut guard = Cleanup::new(queue_root.clone());
-        let mut starter = sample
-            .command()
-            .args(["run", "api.sleeper", "--json"])
-            .stdin(Stdio::null())
-            .stdout(answer_file(&sample))
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn fastgate run");
+        let mut starter = piped(
+            sample
+                .command()
+                .args(["run", "api.sleeper", "--json"])
+                .stdin(Stdio::null()),
+        );
         let sleeper = wait_for_pid(&sample, &mut starter);
         guard.sleeper_pid = Some(sleeper.pid);
         let detached = fs::read_to_string(sample.dir.path().join("detached.pid"))
@@ -224,14 +221,12 @@ custom:
          '{fastgate}' run api.other"
     );
     let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
-    let mut shell = sample
-        .command()
-        .args(["queue", "exec", "--threads", "2", "--", "sh", "-c", &both])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn the shared lease");
+    let mut shell = piped(
+        sample
+            .command()
+            .args(["queue", "exec", "--threads", "2", "--", "sh", "-c", &both])
+            .stdin(Stdio::null()),
+    );
     until_beside(&mut shell, "both targets started", || {
         at("detached.pid").exists() && at("other-started").exists()
     });

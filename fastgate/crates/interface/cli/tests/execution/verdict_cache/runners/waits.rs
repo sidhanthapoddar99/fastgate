@@ -3,10 +3,7 @@
 use super::*;
 use crate::common::interrupt::{STOPS, interrupt_when, output_within};
 use crate::common::{alive, fixture::shim, target, tidy};
-use fastgate_base::test_wait::HUNG;
 use rustix::process::{Pid, Signal, kill_process};
-use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
 
 /// The manager answers no question, and starts every command of a target.
 const HANGS: &str = "test \"$1\" = sh || sleep 300";
@@ -50,33 +47,27 @@ fn a_coordinator_ends_its_question_when_the_starter_says_so() {
     let mut command = project.0.command("one");
     command.env("FG_TEST_ASK_LIMIT_MS", "600000");
     let command = command.args(["run", "--cache", "--json", BOTH[0], BOTH[1]]);
-    let mut run = command.stdout(Stdio::piped()).spawn().unwrap();
+    let mut run = piped(command);
     let pid = manager.dir().join("pid");
-    let waits_for = |run: &mut Child, holds: &dyn Fn() -> bool| {
-        let end = Instant::now() + HUNG;
-        while !holds() {
-            if run.try_wait().unwrap().is_some() || Instant::now() >= end {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        true
-    };
-    let told = || fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'));
-    assert!(waits_for(&mut run, &told), "nobody asked");
+    until_beside(&mut run, "the wrapper was asked", || {
+        fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'))
+    });
     let sleeps = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
     // The question, the coordinator and the launcher.
     let launcher = Pid::from_raw(parent(parent(parent(sleeps)))).unwrap();
+    struct Paused(Pid);
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            let _ = kill_process(self.0, Signal::CONT);
+        }
+    }
     kill_process(launcher, Signal::STOP).unwrap();
+    let paused = Paused(launcher);
     kill_process(Pid::from_child(&run), Signal::INT).unwrap();
-    let ended = waits_for(&mut run, &|| !alive(sleeps));
-    let held = alive(launcher.as_raw_nonzero().get());
-    let _ = kill_process(launcher, Signal::CONT);
+    until_beside(&mut run, "the wrapper stopped", || !alive(sleeps));
+    assert!(alive(launcher.as_raw_nonzero().get()), "launcher exited");
+    drop(paused);
     let out = output_within(run, STOPS, "the run did not end");
-    assert!(
-        ended && held,
-        "ended: {ended}, and the launcher lived: {held}"
-    );
     assert_eq!(code(&out), 130, "{}", stdout(&out));
 }
 

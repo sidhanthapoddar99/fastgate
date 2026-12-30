@@ -3,12 +3,11 @@
 
 use super::command_units::{commands, unit, unit_at};
 use super::{APP, LINTED, PASSES, SCRIPTS, app_with, fifo, fixture, gate, guard_off, statuses};
-use crate::common::busy::until_beside;
+use crate::common::busy::{piped, until_beside};
 use crate::common::{LIGHT_JOBS, Sample, commit};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::process::Stdio;
 
 mod ignored;
 
@@ -92,13 +91,7 @@ pub(super) fn paused(sample: &Sample, args: &[&str], between: impl FnOnce(&Path)
         .unwrap();
     let mut words = vec!["gate", "--json"];
     words.extend_from_slice(args);
-    let mut child = sample
-        .command()
-        .args(&words)
-        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = piped(sample.command().args(&words).envs([LIGHT_JOBS]));
     until_beside(&mut child, "the test rung started", || ready.is_file());
     between(root);
     fs::remove_file(&release).unwrap();

@@ -59,7 +59,7 @@ fn a_gate_with_limits_of_its_own_lets_another_worktree_finish_beside_it() {
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut command,
         &root.join(".git/gate.ready"),
-        || {
+        |_| {
             let store = interrupt::active_store(&sample.runtime().join("fastgate/queue"));
             let scan = store.scan().unwrap();
             let grant = scan

@@ -1,11 +1,11 @@
 //! `fastgate last` after a run that kept no report. An older green report must never read as the
 //! newest result.
 
-use crate::common::busy::until_beside;
+use crate::common::busy::{piped, until_beside};
 use crate::common::interrupt::interrupt_when_ready;
 use crate::common::{LIGHT_JOBS, Sample, code, conforms, guard_off, stderr, stdout};
 use serde_json::Value;
-use std::{fs, process::Stdio};
+use std::fs;
 
 /// The words of the check `api.unit`.
 const GREEN: &str = "['true']";
@@ -57,14 +57,7 @@ fn last_names_a_newer_run_or_gate_that_still_runs_or_was_killed() {
     for args in [&["run", "api.unit", "--headless"][..], &["gate", "--all"]] {
         let (sample, older) = green();
         running(&sample, WAITS);
-        let mut child = sample
-            .command()
-            .args(args)
-            .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut child = piped(sample.command().args(args).envs([LIGHT_JOBS]));
         let ready = sample.dir.path().join(".git/ready");
         until_beside(&mut child, "the test ran", || ready.exists());
         let (text, doc) = newer(&sample, &older);

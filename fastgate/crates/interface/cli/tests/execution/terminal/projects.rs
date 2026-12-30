@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::common::{code, stdout};
-use fastgate_base::test_wait::once;
 
 fn listed(sample: &Sample) -> Vec<String> {
     let out = sample.run(&["projects", "--json"]);
@@ -37,11 +36,7 @@ fn screen(view: &View) -> String {
 }
 
 pub(super) fn shows(view: &View, what: &str) {
-    once(|| {
-        let shown = screen(view);
-        let there = shown.contains(what).then_some(());
-        there.ok_or_else(|| format!("{what}:\n{shown}"))
-    });
+    view.wait_for(what, |view| screen(view).contains(what));
 }
 
 #[test]

@@ -6,9 +6,9 @@ use crate::common::{assert_json_exit, code, conforms, stderr, stdout};
 #[test]
 fn a_full_budget_makes_the_next_run_wait_and_why_says_so() {
     let s = sample();
-    let _full = fill(&s);
+    let mut full = fill(&s);
     let mut next = wait_one(&s, "next");
-    let q = settles(&s, 1, 1);
+    let q = settles(&s, 1, 1, &mut [&mut full.child, &mut next.child]);
     assert_eq!(q["running"][0]["run"], "full");
     assert_eq!(q["waiting"][0]["run"], "next");
     assert_eq!(q["waiting"][0]["reason"]["kind"], "threads", "{q:#}");
@@ -31,7 +31,7 @@ fn a_full_budget_makes_the_next_run_wait_and_why_says_so() {
     );
     assert_eq!(code(&s.run(&["queue", "cancel", "next"])), 0);
     assert_eq!(next.ends(), Some(3), "a cancelled waiter exits 3");
-    settles(&s, 1, 0);
+    settles(&s, 1, 0, &mut [&mut full.child]);
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn cancelling_the_live_holder_frees_budget_for_a_waiter() {
     let s = sample();
     let mut full = fill(&s);
     let mut next = wait_one(&s, "next");
-    let q = settles(&s, 1, 1);
+    let q = settles(&s, 1, 1, &mut [&mut full.child, &mut next.child]);
     let project = q["waiting"][0]["project"].as_str().expect("project ID");
     // A hold an older binary left in the previous queue generation is never read.
     let holds = s.runtime().join("fastgate/queue/v4/holds");
@@ -51,7 +51,7 @@ fn cancelling_the_live_holder_frees_budget_for_a_waiter() {
         !s.runtime().join("fastgate/queue/v5/holds").exists(),
         "this generation has no holds folder"
     );
-    launched(&s, "full");
+    launched(&s, "full", &mut full);
     let (doc, out) = s.json(&["queue", "cancel", "full"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     assert_eq!(doc["cancel"][0]["state"], "running");
@@ -136,9 +136,9 @@ fn listing_the_queue_creates_nothing() {
 #[test]
 fn project_cancel_and_why_report_an_unreadable_published_ticket() {
     let s = sample();
-    let _full = fill(&s);
-    let _waiter = wait_one(&s, "damaged");
-    let q = settles(&s, 1, 1);
+    let mut full = fill(&s);
+    let mut next = wait_one(&s, "damaged");
+    let q = settles(&s, 1, 1, &mut [&mut full.child, &mut next.child]);
     let project = q["running"][0]["project"].as_str().expect("project");
     let ticket = s.runtime().join("fastgate/queue/v5/tickets/damaged.json");
     std::fs::write(ticket, "{partial").expect("damaged ticket");

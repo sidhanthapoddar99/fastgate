@@ -27,7 +27,7 @@ pub(crate) mod tools;
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
 pub(crate) fn product_version() -> String {
@@ -52,12 +52,13 @@ pub(crate) fn write(root: &Path, name: &str, text: &str) {
 #[track_caller]
 pub(crate) fn write_script(path: &Path, text: &str) {
     use std::io::Write;
-    let mut shell = std::process::Command::new("sh")
+    let shell = std::process::Command::new("sh")
         .args(["-c", "umask 077 && cat > \"$1\" && chmod 700 \"$1\"", "sh"])
         .arg(path)
         .stdin(std::process::Stdio::piped())
         .spawn()
         .expect("a shell writes the fixture script");
+    let mut shell = busy::Running::new(shell);
     let mut input = shell.stdin.take().expect("the shell's input");
     input.write_all(text.as_bytes()).expect("fixture script");
     drop(input);
@@ -318,29 +319,15 @@ impl Sample {
     /// Observe the fixture's private lease before starting a producer deadline.
     pub(crate) fn await_admission(&self, child: &mut Child) -> Instant {
         let suffix = format!("-{}.json", child.id());
-        loop {
-            if self
-                .queue_entries("leases")
+        busy::until_beside(child, "admission", || {
+            self.queue_entries("leases")
                 .any(|entry| entry.file_name().to_string_lossy().ends_with(&suffix))
-            {
-                return Instant::now();
-            }
-            if let Some(status) = child.try_wait().expect("fixture status") {
-                panic!("fixture exited with {status} before admission");
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        });
+        Instant::now()
     }
 
     pub(crate) fn timed_run(&self, args: &[&str], env: &[(&str, &str)]) -> (Output, Duration) {
-        let mut child = self
-            .command()
-            .args(args)
-            .envs(env.iter().copied())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("fixture starts");
+        let mut child = busy::piped(self.command().args(args).envs(env.iter().copied()));
         let admitted = self.await_admission(&mut child);
         (
             child.wait_with_output().expect("fixture ends"),

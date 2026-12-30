@@ -114,7 +114,7 @@ fn a_run_of_another_worktree_ends_a_half_made_service_and_makes_it_anew() {
         let other = tmp.path().join("peer");
         p.git(&["worktree", "add", "-q", "--detach", other.to_str().unwrap()]);
         let env = &[env, &[ROOM]].concat();
-        let mut maker = apart(p, env, &["run", "api.a"]).spawn().unwrap();
+        let mut maker = common::busy::piped(&mut apart(p, env, &["run", "api.a"]));
         until_beside(&mut maker, "the service is half made", || {
             !stalled(state, "start").is_empty()
         });

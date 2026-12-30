@@ -4,9 +4,7 @@
 
 use super::whole::{CHECK, CUSTOM, NOTE, Project, why};
 use crate::common::{assert_moved, commit, document, target};
-use fastgate_base::test_wait::until;
 use serde_json::Value;
-use std::fs;
 
 /// The script of a command that writes `data/input.txt` again with the bytes it holds.
 const REWRITES: &str = "kept=$(cat data/input.txt); printf '%s' \"$kept\" > data/input.txt\n";
@@ -246,17 +244,8 @@ fn an_omitted_ignored_file_changed_and_put_back_between_two_reads_stores_no_pass
         project.write("data/notes.md", "A");
         project.write("note", script);
         commit(project.root(), "a test that reads an ignored file twice");
-        let report = project.run_held(|project| {
-            project.write("data/notes.md", "B");
-            project.write(".git/release", "");
-            until("the second read", || project.git.join("read").is_file());
-            project.write("data/notes.md", "A");
-            project.write(".git/restored", "");
-        });
+        let report = project.swap_during_read("data/notes.md");
         assert!(!why(&report).contains("was stored"), "{paths}: {report}");
-        for mark in ["read", "restored"] {
-            fs::remove_file(project.git.join(mark)).expect("removed");
-        }
         let before = project.ran();
         let out = project
             .sample

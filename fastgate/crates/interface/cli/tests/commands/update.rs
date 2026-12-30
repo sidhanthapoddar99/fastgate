@@ -476,7 +476,7 @@ fn printed(s: &Sample, source: &str, way: &Way<'_>) -> String {
     let terminal = std::fs::File::from(terminal);
     let end = || Stdio::from(terminal.try_clone().expect("one more handle"));
     command.stdin(end()).stdout(end()).stderr(end());
-    let mut child = command.spawn().expect("it starts");
+    let mut child = crate::common::busy::Running::new(command.spawn().expect("it starts"));
     // The child now holds the only handles to the terminal, so the reader ends when it exits.
     drop((command, terminal));
     let reader = read_screen(master);

@@ -1,7 +1,7 @@
 //! A run of one Rust check takes the threads, and their memory, that a peer gives back.
 
 use super::*;
-use crate::common::busy::until_beside;
+use crate::common::busy::{piped, until_beside};
 use crate::queue::{Bg, held::hold_script};
 use fastgate_base::test_wait::{HUNG, LOOK};
 use fastgate_fake_systemd::{FakeSystemd, Rule};
@@ -54,16 +54,14 @@ fn a_peer_that_ends_beside(
         &hold_script(),
     ];
     let peer = Bg::held(sample, &args, &[FIXED_QUEUE]);
-    let mut run = sample.kept_command();
-    let mut run = run
-        .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
-        .envs(settings.iter().copied())
-        .args(["run", "rust.big", "--json"])
-        .args(more)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("the run starts");
+    let mut run = piped(
+        sample
+            .kept_command()
+            .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
+            .envs(settings.iter().copied())
+            .args(["run", "rust.big", "--json"])
+            .args(more),
+    );
     until_beside(&mut run, "the first of them", || root.join(begun).exists());
     // Both come first, because the peer's threads are free before its last process has ended.
     let ended = now();

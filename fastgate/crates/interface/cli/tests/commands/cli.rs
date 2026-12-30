@@ -39,7 +39,7 @@ fn a_scripts_empty_command_prints_the_help_on_a_terminal_too() {
     cmd.stdin(terminal.try_clone().expect("a second handle"))
         .stdout(terminal)
         .stderr(std::process::Stdio::piped());
-    let child = cmd.spawn().expect("the binary starts");
+    let child = crate::common::busy::Running::new(cmd.spawn().expect("the binary starts"));
     // The child now holds the only handles to the terminal, so the reader ends when it exits.
     drop(cmd);
     let reader = read_screen(master);

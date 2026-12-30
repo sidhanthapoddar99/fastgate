@@ -7,11 +7,12 @@
 
 use super::checks;
 use crate::common;
+use crate::common::busy::{piped, until_beside};
 use crate::common::interrupt::STOPS;
 use crate::common::{SHORT_RETIREMENT, Sample, alive, code, tidy, write_script};
-use fastgate_base::test_wait::{HUNG, LOOK};
+use fastgate_base::test_wait::LOOK;
 use serde_json::Value;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// The guard settings to try on this machine.
@@ -101,27 +102,17 @@ fn a_signal_stops_every_process_of_the_run_and_exits_130() {
         let pid_file = s.dir.path().join(format!("sig-{guard}"));
         let script = format!("sleep 300 & echo $! > {}; wait", pid_file.display());
         write_check(&s, &script, "10m");
-        let mut child = s
-            .command()
-            .arg("run")
-            .env("FASTGATE_GUARD", guard)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("starts");
-        let started = s.await_admission(&mut child);
-        let written = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n'));
-        while !written() && started.elapsed() < HUNG {
-            std::thread::sleep(LOOK);
-        }
-        let ready = written();
+        let mut child = piped(s.command().arg("run").env("FASTGATE_GUARD", guard));
+        s.await_admission(&mut child);
+        until_beside(&mut child, "the producer wrote its PID", || {
+            std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n'))
+        });
         Command::new("kill")
             .args(["-INT", &child.id().to_string()])
             .status()
             .expect("kill runs");
-        let status = child.wait().expect("waits");
-        assert_eq!(status.code(), Some(130), "guard {guard}");
-        assert!(ready, "guard {guard}: no producer PID after admission");
+        let out = child.wait_with_output().expect("waits");
+        assert_eq!(code(&out), 130, "guard {guard}: {out:?}");
         let pid = read_pid(&pid_file);
         let gone = Instant::now();
         while alive(pid) && gone.elapsed() < STOPS {
@@ -222,31 +213,22 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
     for guard in guards() {
         let pid_file = s.dir.path().join(format!("born-{guard}"));
         write_check(&s, &racing_sleepers(&pid_file), "10m");
-        let mut child = s
-            .command()
-            .args(["run", "--json"])
-            .env("FASTGATE_GUARD", guard)
-            // The live sleepers alone can use more than 512 MiB.
-            .env(common::LIGHT_JOBS.0, "1024")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("starts");
-        let started = s.await_admission(&mut child);
-        let enough = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.lines().count() > 200);
-        while !enough() && started.elapsed() < HUNG {
-            std::thread::sleep(LOOK);
-        }
-        let ready = enough();
+        let mut child = piped(
+            s.command()
+                .args(["run", "--json"])
+                .env("FASTGATE_GUARD", guard)
+                // The live sleepers alone can use more than 512 MiB.
+                .env(common::LIGHT_JOBS.0, "1024"),
+        );
+        s.await_admission(&mut child);
+        until_beside(&mut child, "over 200 producer PIDs", || {
+            std::fs::read_to_string(&pid_file).is_ok_and(|t| t.lines().count() > 200)
+        });
         Command::new("kill")
             .args(["-INT", &child.id().to_string()])
             .status()
             .expect("kill runs");
         let out = child.wait_with_output().expect("waits");
-        assert!(
-            ready,
-            "guard {guard}: insufficient producer PIDs after admission"
-        );
         std::thread::sleep(Duration::from_millis(300));
         let pids: Vec<i32> = std::fs::read_to_string(&pid_file)
             .expect("pids")

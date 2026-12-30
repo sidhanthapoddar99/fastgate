@@ -1,6 +1,7 @@
 //! Killing a `fastgate run` starter (single PID or process group) or its test owner on a private
 //! queue must stop its test children promptly with no second fastgate run needed.
 
+use crate::common::busy::{Running, piped, until_beside};
 use crate::common::{Sample, commit};
 use fastgate_base::process::{ExitWaiter, Identity};
 use fastgate_base::test_wait::{HUNG, once, until};
@@ -9,7 +10,7 @@ use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 mod left;
@@ -26,7 +27,7 @@ const SLEEPS: &str = "echo $$ > child.pid.tmp && mv child.pid.tmp child.pid && e
 
 /// Cleans up any leftover sleeper process and private-queue slice if a test fails red or panics.
 struct Cleanup {
-    child: Option<Child>,
+    child: Option<Running>,
     child_group: bool,
     sleeper_pid: Option<u32>,
     queue_root: PathBuf,
@@ -45,13 +46,10 @@ impl Cleanup {
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            if self.child_group {
-                let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-            } else {
-                let _ = child.kill();
-            }
-            let _ = child.wait();
+        if let Some(child) = self.child.take()
+            && self.child_group
+        {
+            let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
         }
         if let Some(pid) = self.sleeper_pid.take()
             && let Some(raw) = i32::try_from(pid).ok().and_then(Pid::from_raw)
@@ -83,34 +81,18 @@ fn sample_with(sleeper: &str) -> Sample {
     sample
 }
 
-/// Where a starter's answer goes, so a starter that ends before its child starts says why.
-fn answer_file(sample: &Sample) -> Stdio {
-    fs::File::create(answer_path(sample))
-        .expect("the starter's answer file")
-        .into()
-}
-
-fn answer_path(sample: &Sample) -> PathBuf {
-    sample.home.path().join("starter-answer")
-}
-
-fn wait_for_pid(sample: &Sample, owner: &mut Child) -> Identity {
-    let path = &sample.dir.path().join("child.pid");
-    once(|| {
-        if let Ok(text) = fs::read_to_string(path)
-            && let Ok(pid) = text.trim().parse::<u32>()
-        {
-            return Ok(Identity::of(pid)
-                .expect("read sleeper identity")
-                .expect("sleeper is live when pid file appears"));
-        }
-        if let Some(status) = owner.try_wait().expect("poll starter") {
-            let answer = fs::read_to_string(answer_path(sample))
-                .unwrap_or_else(|why| format!("no answer: {why}"));
-            panic!("starter exited before child wrote pid file: {status}\n{answer}");
-        }
-        Err(path.display())
-    })
+fn wait_for_pid(sample: &Sample, owner: &mut Running) -> Identity {
+    let path = sample.dir.path().join("child.pid");
+    let mut pid = None;
+    until_beside(owner, "the sleeper wrote its PID", || {
+        pid = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| text.trim().parse().ok());
+        pid.is_some()
+    });
+    Identity::of(pid.expect("the sleeper's PID"))
+        .expect("read sleeper identity")
+        .expect("sleeper is live when pid file appears")
 }
 
 #[track_caller]
@@ -128,10 +110,8 @@ fn sigkilling_starter_stops_sleeping_test_child() {
     let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
     let mut cmd = sample.command();
     cmd.args(["run", "api.sleeper", "--json"])
-        .stdin(Stdio::null())
-        .stdout(answer_file(&sample))
-        .stderr(Stdio::null());
-    let mut starter = cmd.spawn().expect("spawn fastgate run");
+        .stdin(Stdio::null());
+    let mut starter = piped(&mut cmd);
     let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 
@@ -181,10 +161,8 @@ fn sigkilling_starter_process_group_stops_sleeping_test_child_within_a_second() 
     let mut cmd = sample.command();
     cmd.args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(answer_file(&sample))
-        .stderr(Stdio::null())
         .process_group(0);
-    let mut starter = cmd.spawn().expect("spawn fastgate run in own pgid");
+    let mut starter = piped(&mut cmd);
     let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 
@@ -205,10 +183,8 @@ fn dropping_sample_stops_leftover_private_queue_run_and_scopes() {
     let mut cmd = sample.command();
     cmd.args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(answer_file(&sample))
-        .stderr(Stdio::null())
         .process_group(0);
-    let mut starter = cmd.spawn().expect("spawn fastgate run");
+    let mut starter = piped(&mut cmd);
     let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
     guard.child = Some(starter);
@@ -244,13 +220,7 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
     let sample = sleeper_sample();
     let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
     // Stand-in test runner process (`sleep 600`) whose (pid, birth) is passed via FG_TEST_OWNER.
-    let mut test_owner = Command::new("sleep")
-        .arg("600")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn stand-in test owner");
+    let mut test_owner = piped(Command::new("sleep").arg("600").stdin(Stdio::null()));
     let owner_id = Identity::of(test_owner.id())
         .expect("read owner identity")
         .expect("owner is live");
@@ -262,10 +232,8 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
     cmd.env("FG_TEST_OWNER", &encoded_owner)
         .args(["run", "api.sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .process_group(0);
-    let mut starter = cmd.spawn().expect("spawn fastgate run");
+    let mut starter = piped(&mut cmd);
     let starter_id = Identity::of(starter.id())
         .expect("read starter identity")
         .expect("starter is live");
@@ -314,10 +282,8 @@ fn sigkilling_starter_without_systemd_stops_sleeping_test_child_within_a_second(
         .env("XDG_RUNTIME_DIR", no_bus.path())
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/no-bus")
         .args(["run", "api.sleeper", "--json"])
-        .stdin(Stdio::null())
-        .stdout(answer_file(&sample))
-        .stderr(Stdio::null());
-    let mut starter = cmd.spawn().expect("spawn fastgate run without systemd");
+        .stdin(Stdio::null());
+    let mut starter = piped(&mut cmd);
     let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 
@@ -351,10 +317,8 @@ fn sigkilling_launcher_scope_stops_bound_runner_slice_via_binds_to() {
     let mut guard = Cleanup::new(queue_root.clone());
     let mut cmd = sample.command();
     cmd.args(["run", "api.sleeper", "--json"])
-        .stdin(Stdio::null())
-        .stdout(answer_file(&sample))
-        .stderr(Stdio::null());
-    let mut starter = cmd.spawn().expect("spawn fastgate run");
+        .stdin(Stdio::null());
+    let mut starter = piped(&mut cmd);
     let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 

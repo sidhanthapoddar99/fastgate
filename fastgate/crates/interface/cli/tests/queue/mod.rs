@@ -16,7 +16,7 @@ mod sizing;
 mod steer;
 
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, stderr, write};
-use fastgate_base::test_wait::{HUNG, once};
+use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 use std::io::{Read, Seek};
 use std::process::{Child, Command, Stdio};
@@ -183,18 +183,16 @@ impl Bg {
 
 /// Waits until `run`'s command has started.
 #[track_caller]
-pub(crate) fn launched(s: &Sample, run: &str) {
+pub(crate) fn launched(s: &Sample, run: &str, starter: &mut Bg) {
     let record = s
         .runtime()
         .join(format!("fastgate/queue/v5/leases/{run}.run"));
-    once(|| {
+    crate::common::busy::until_beside(&mut starter.child, &format!("run {run} to start"), || {
         let doc: Value = std::fs::read(&record)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let runs = doc["stage"] == "running";
-        runs.then_some(())
-            .ok_or_else(|| format!("run {run} to start: {doc}"))
+        doc["stage"] == "running"
     });
 }
 
@@ -206,15 +204,20 @@ pub(crate) fn queue(s: &Sample) -> Value {
 
 /// Waits until the queue shows `running` runs and `waiting` waiters.
 #[track_caller]
-pub(crate) fn settles(s: &Sample, running: usize, waiting: usize) -> Value {
-    once(|| {
-        let q = queue(s);
+pub(crate) fn settles(
+    s: &Sample,
+    running: usize,
+    waiting: usize,
+    children: &mut [&mut Child],
+) -> Value {
+    let mut q = Value::Null;
+    let what = format!("{running} running and {waiting} waiting");
+    crate::common::busy::until_beside_all(children, &what, || {
+        q = queue(s);
         let n = |k: &str| q[k].as_array().map_or(0, Vec::len);
-        if n("running") == running && n("waiting") == waiting {
-            return Ok(q);
-        }
-        Err(format!("{running} running and {waiting} waiting: {q:#}"))
-    })
+        n("running") == running && n("waiting") == waiting
+    });
+    q
 }
 
 /// The steering fixtures need two threads only when the caller can ask for them.
@@ -249,7 +252,7 @@ pub(crate) fn reserve_caller_width(s: &Sample) -> String {
 
 fn fill_with(s: &Sample, env: &[(&str, &str)]) -> Bg {
     let threads = reserve_caller_width(s);
-    let bg = Bg::held(
+    let mut bg = Bg::held(
         s,
         &[
             "queue",
@@ -269,7 +272,7 @@ fn fill_with(s: &Sample, env: &[(&str, &str)]) -> Bg {
         ],
         env,
     );
-    settles(s, 1, 0);
+    settles(s, 1, 0, &mut [&mut bg.child]);
     bg
 }
 

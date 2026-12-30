@@ -3,13 +3,13 @@
 
 use super::worker::{git_calls, recording_git};
 use super::{APP, Sample, app_with, code, fifo, fixture_for_linked_worktree, guard_off, statuses};
-use crate::common::busy::until_beside;
+use crate::common::busy::{Running, piped, until_beside};
 use crate::common::{LIGHT_JOBS, git};
 use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Output, Stdio},
+    process::Output,
 };
 
 mod refused;
@@ -172,17 +172,8 @@ fn held(git_dir: &Path) -> bool {
 }
 
 /// Starts `args` in `dir` and waits until `ready` exists.
-fn parked(s: &Slotted, dir: &Path, args: &[&str], ready: &Path) -> std::process::Child {
-    let mut child = s
-        .sample
-        .command()
-        .current_dir(dir)
-        .args(args)
-        .envs(ENV)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+fn parked(s: &Slotted, dir: &Path, args: &[&str], ready: &Path) -> Running {
+    let mut child = piped(s.sample.command().current_dir(dir).args(args).envs(ENV));
     until_beside(&mut child, "the gate's test started", || ready.exists());
     child
 }

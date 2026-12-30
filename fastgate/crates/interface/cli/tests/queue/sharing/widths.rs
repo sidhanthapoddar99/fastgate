@@ -24,23 +24,20 @@ fn a_run_that_waits_starts_and_grows_says_so_in_its_report_and_in_the_history() 
     s.config(&GROW);
     let (one, others) = (held(&s, "one", "1"), held(&s, "others", "15"));
     let ready = start_signal(&s);
-    let run = s
-        .command()
-        .env(FIXED.0, FIXED.1)
-        .env("FG_TEST_THREAD_MEMORY_MIB", "256")
-        .args(["run", "--no-cache", "--json", "app.first", "app.second"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    super::super::settles(&s, 2, 1);
+    let mut run = piped(
+        s.command()
+            .env(FIXED.0, FIXED.1)
+            .env("FG_TEST_THREAD_MEMORY_MIB", "256")
+            .args(["run", "--no-cache", "--json", "app.first", "app.second"]),
+    );
+    super::super::settles(&s, 2, 1, &mut [&mut run]);
     drop(one);
-    let started = wait_for_first(ready);
-    let queue = super::super::settles(&s, 2, 0);
+    wait_for_first(&mut run, ready);
+    let queue = super::super::settles(&s, 2, 0, &mut [&mut run]);
     drop(others);
     let output = run.wait_with_output().unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).expect("a document");
-    assert!(started && output.status.success(), "{doc}");
+    assert!(output.status.success(), "{doc}");
     check(&validator(&bundled("run.json")), &doc, "run.json");
 
     let entries = doc["widths"]["entries"].as_array().expect("its entries");
@@ -97,27 +94,24 @@ fn blocked_pair(beside: bool) {
     s.config(&[(GROW[0].0, &app)]);
     let peer = beside.then(|| held(&s, "peer", "15"));
     let ready = start_signal(&s);
-    let run = s
-        .command()
-        .env(FIXED.0, FIXED.1)
-        .env("FG_TEST_THREAD_MEMORY_MIB", "256")
-        .args([
-            "run",
-            "--no-cache",
-            "--json",
-            "app.first",
-            "app.second",
-            "app.later",
-        ])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let started = wait_for_first(ready);
+    let mut run = piped(
+        s.command()
+            .env(FIXED.0, FIXED.1)
+            .env("FG_TEST_THREAD_MEMORY_MIB", "256")
+            .args([
+                "run",
+                "--no-cache",
+                "--json",
+                "app.first",
+                "app.second",
+                "app.later",
+            ]),
+    );
+    wait_for_first(&mut run, ready);
     drop(peer);
     let output = run.wait_with_output().unwrap();
     let doc: Value = serde_json::from_slice(&output.stdout).expect("a report");
-    assert!(started && output.status.success(), "{doc}");
+    assert!(output.status.success(), "{doc}");
     let entries = doc["widths"]["entries"].as_array().unwrap();
     let grants: Vec<_> = entries.iter().filter(|e| e["threads"] != 0).collect();
     let pair = grants[usize::from(beside)];

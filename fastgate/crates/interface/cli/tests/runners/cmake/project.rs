@@ -1,6 +1,6 @@
 //! A CMake project in a fresh repository, and the ways a test runs it.
 
-use crate::common::{Sample, code, commit, fixture, stdout, write};
+use crate::common::{Sample, commit, document, fixture, write};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -122,23 +122,27 @@ impl Project {
 
     /// A run in another worktree, with the same home.
     pub(super) fn run_in(&self, root: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
+        let out = self
+            .command(root, args)
+            .envs(env.iter().copied())
+            .output()
+            .expect("run fastgate");
+        document(&out)
+    }
+
+    pub(super) fn command(&self, root: &Path, args: &[&str]) -> Command {
         let _ = fs::remove_file(self.tools.path().join("calls"));
         let mut command = self.sample.kept_command();
         for read in ["CFLAGS", "CXXFLAGS", "LDFLAGS", "CMAKE_GENERATOR"] {
             command.env_remove(read);
         }
-        let out = command
+        command
             .current_dir(root)
             .args(["run", "--json", "--no-fail-fast"])
             .args(args)
             .env("CC", self.tools.path().join("bin/cc"))
-            .env("CXX", self.tools.path().join("bin/c++"))
-            .envs(env.iter().copied())
-            .output()
-            .expect("run fastgate");
-        let doc = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|error| panic!("{error}: {}", stdout(&out)));
-        (doc, code(&out))
+            .env("CXX", self.tools.path().join("bin/c++"));
+        command
     }
 
     /// The project's files that the last run compiled.

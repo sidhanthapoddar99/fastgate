@@ -3,13 +3,13 @@
 use super::red_ends;
 use super::untold::{home, run, run_at};
 use super::whole::{CHECK, CUSTOM, Project};
+use crate::common::busy::{piped, until_beside};
 use crate::common::interrupt::kill_every_fastgate;
 use crate::common::{FIXED_QUEUE, SHORT_RETIREMENT, target};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 #[test]
 fn a_killed_run_takes_the_older_green_away_and_the_next_run_can_store_a_result() {
@@ -20,17 +20,10 @@ fn a_killed_run_takes_the_older_green_away_and_the_next_run_can_store_a_result()
     let mut held = project.sample.kept_command();
     held.envs(project.capacity).args(["run", CHECK]);
     held.env("FG_TEST_DRAW_SAMPLES", project.git.join("draw"));
-    let said_by_it = project.sample.home.path().join("held");
-    let out = fs::File::create(&said_by_it).expect("a file");
-    held.stdout(out.try_clone().expect("the file")).stderr(out);
-    let mut held = held.spawn().expect("the binary starts");
-    let until = Instant::now() + Duration::from_mins(2);
-    while !project.git.join("ready").is_file() {
-        let running = held.try_wait().expect("its state").is_none();
-        let out = || fs::read_to_string(&said_by_it).unwrap_or_default();
-        assert!(running && Instant::now() < until, "never ran: {}", out());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut held = piped(&mut held);
+    until_beside(&mut held, "the test ran", || {
+        project.git.join("ready").is_file()
+    });
     fs::remove_file(project.git.join("hold")).expect("removed");
     for _ in 0..2 {
         let beside = run(&project, &[], 0);

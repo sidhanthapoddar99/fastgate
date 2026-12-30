@@ -4,27 +4,21 @@
 
 use super::super::project::{ALONE, passes};
 use super::{CHANGED_A, Programs};
-use crate::common::commit;
+use crate::common::busy::{piped, until_beside};
+use crate::common::{commit, document};
 use std::fs;
 use std::path::Path;
-use std::thread;
-use std::time::{Duration, Instant};
 
-/// Spawns a thread that waits for `waiting` to appear, runs `edit`, and then creates `go`.
-fn while_running(
-    waiting: std::path::PathBuf,
-    go: std::path::PathBuf,
-    edit: impl FnOnce() + Send + 'static,
-) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        let limit = Instant::now() + Duration::from_secs(15);
-        while !waiting.exists() && Instant::now() < limit {
-            thread::sleep(Duration::from_millis(5));
-        }
-        assert!(waiting.exists(), "test program never reached wait point");
-        edit();
-        fs::write(&go, "go\n").expect("signal go");
-    })
+/// Edit while the test program is held between its two signals.
+fn while_running(programs: &Programs, waiting: &Path, go: &Path, edit: impl FnOnce()) {
+    let project = &programs.project;
+    let _ = fs::remove_file(&programs.ran);
+    let mut run = piped(&mut project.command(project.sample.dir.path(), &["c.unit"]));
+    until_beside(&mut run, "the program waits", || waiting.exists());
+    edit();
+    fs::write(go, "go\n").expect("signal go");
+    passes(&document(&run.wait_with_output().expect("run fastgate")));
+    assert_eq!(programs.said(), ["a", "b"]);
 }
 
 /// C snippet that creates `waiting` and polls until `go` exists.
@@ -70,12 +64,9 @@ fn a_data_file_edited_while_a_program_runs_stores_no_pass() {
     programs.edit("test_b.c", &source);
     commit(root, "b waits then reads notes/b.txt");
 
-    let edit_path = data.clone();
-    let handle = while_running(waiting.clone(), go.clone(), move || {
-        fs::write(&edit_path, "good\n").expect("edit data to good");
+    while_running(&programs, &waiting, &go, || {
+        fs::write(&data, "good\n").expect("edit data to good");
     });
-    assert_eq!(programs.ran(&[]), ["a", "b"]);
-    handle.join().expect("editor thread");
 
     // Put X back to bad and run again: `b` must run and fail (no wrong green from Run 1).
     programs.edit("notes/b.txt", "bad\n");
@@ -111,11 +102,9 @@ fn a_build_read_source_edited_while_tests_run_still_stores_program_passes() {
     commit(root, "a waits so agent can edit part_a.c");
 
     let source_path = root.join("part_a.c");
-    let handle = while_running(waiting, go, move || {
+    while_running(&programs, &waiting, &go, || {
         fs::write(&source_path, CHANGED_A).expect("edit build-read source");
     });
-    assert_eq!(programs.ran(&[]), ["a", "b"]);
-    handle.join().expect("editor thread");
 
     // Run 2 over the edited `part_a.c`: `b` must keep its pass from Run 1.
     assert_eq!(
