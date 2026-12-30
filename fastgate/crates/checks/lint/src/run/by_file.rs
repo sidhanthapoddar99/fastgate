@@ -5,9 +5,7 @@ use crate::inputs::Paths;
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
 use fastgate_diag::findings::finding::Finding;
-use fastgate_diag::findings::result::{
-    Evidence, Invocation, InvocationExit, UnitResult, findings_fit,
-};
+use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use fastgate_workspace::check::Unit;
 
 /// The most bytes of paths in one call. Windows holds a whole command line in 32 KiB.
@@ -39,6 +37,12 @@ pub fn run(
     for chunk in chunks(&rest).into_iter().chain(chunks(&before)) {
         observed.append(observe(unit, ctx, argv, chunk)?);
     }
+    if observed.outside {
+        return Ok(Some(Evidence::outside_batch(
+            result.clone(),
+            observed.findings,
+        )));
+    }
     observed.files.sort();
     observed.findings.sort();
     if scope.partial() && observed.files.is_empty() {
@@ -50,6 +54,12 @@ pub fn run(
             .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
         if custom_walk(unit) {
             let native = invoke::check(unit, ctx, argv, &paths.formatter_paths())?;
+            if native.outside(unit, ctx, &files, &[])? {
+                return Ok(Some(Evidence::outside_batch(
+                    result.clone(),
+                    native.report.findings,
+                )));
+            }
             consistent(unit, native.report, &observed)?;
         }
     }
@@ -86,6 +96,7 @@ fn custom_walk(unit: &Unit) -> bool {
 }
 
 struct Observation {
+    outside: bool,
     files: Vec<String>,
     findings: Vec<Finding>,
     exit: InvocationExit,
@@ -94,6 +105,7 @@ struct Observation {
 impl Default for Observation {
     fn default() -> Self {
         Self {
+            outside: false,
             files: Vec::new(),
             findings: Vec::new(),
             exit: InvocationExit::Clean,
@@ -103,6 +115,7 @@ impl Default for Observation {
 
 impl Observation {
     fn append(&mut self, mut other: Self) {
+        self.outside |= other.outside;
         self.files.append(&mut other.files);
         self.findings.append(&mut other.findings);
         if other.exit == InvocationExit::Findings {
@@ -123,6 +136,13 @@ fn observe(
     chunk: &[String],
 ) -> invoke::Result<Observation> {
     let checked = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+    if checked.outside(unit, ctx, chunk, &[])? {
+        return Ok(Observation {
+            outside: true,
+            findings: checked.report.findings,
+            ..Observation::default()
+        });
+    }
     let report = checked.report;
     let count = report.checked.unwrap_or_else(|| {
         report
@@ -132,7 +152,12 @@ fn observe(
             .collect::<std::collections::BTreeSet<_>>()
             .len()
     });
-    findings_fit(chunk, count, &report.findings).map_err(|why| invoke::bad_batch(unit, why))?;
+    if count > chunk.len() {
+        return Err(invoke::unreadable(
+            unit,
+            "the formatter checked more files than supplied",
+        ));
+    }
     if count == 0 || count == chunk.len() {
         let files = if count == 0 {
             Vec::new()
@@ -140,6 +165,7 @@ fn observe(
             chunk.to_vec()
         };
         return Ok(Observation {
+            outside: false,
             files,
             findings: report.findings,
             exit: if count == 0 {
@@ -162,7 +188,9 @@ fn observe(
         split.append(observe(unit, ctx, argv, left)?);
         split.append(observe(unit, ctx, argv, right)?);
     }
-    consistent(unit, report, &split)?;
+    if !split.outside {
+        consistent(unit, report, &split)?;
+    }
     Ok(split)
 }
 

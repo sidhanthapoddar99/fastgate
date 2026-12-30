@@ -3,6 +3,7 @@
 ## Unreleased
 
 - FG9004 names the unexpected file or shows a short, escaped excerpt of the line a tool reported.
+- A finding on another file in the project fails the check and names the file, even when the tool looked beyond its batch. It earns no pass. An unverified path still gives FG9004.
 - On Windows, `install.ps1` and `fastgate update` wait up to 5 s when something, such as a virus scanner, still holds the new program. Before, they gave up at once.
 
 ## 0.10.6

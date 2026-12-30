@@ -8,9 +8,7 @@ use crate::parse::{Report, Warnings};
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
 use fastgate_diag::findings::finding::{Level, Place};
-use fastgate_diag::findings::result::{
-    Evidence, Invocation, InvocationExit, UnitResult, findings_fit,
-};
+use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use fastgate_workspace::check::{Discovery, Unit};
 
 pub(super) fn run(
@@ -31,19 +29,19 @@ pub(super) fn run(
         return Ok(None);
     }
     watch.require_sources(unit, ctx, paths, &files)?;
-    let report = check_selected(unit, ctx, argv, &files)?;
-    verified(unit, result, files, report, &[]).map(Some)
+    check_selected(unit, ctx, argv, files, result).map(Some)
 }
 
 fn check_selected(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
-    files: &[String],
-) -> invoke::Result<invoke::Checked> {
-    let batches = by_file::chunks(files);
+    files: Vec<String>,
+    result: &UnitResult,
+) -> invoke::Result<Evidence> {
+    let batches = by_file::chunks(&files);
     if batches.len() == 1 {
-        return check_native(unit, ctx, argv, files, |report| {
+        let checked = check_native(unit, ctx, argv, &files, |report| {
             if report
                 .findings
                 .iter()
@@ -53,15 +51,18 @@ fn check_selected(
             } else {
                 Ok(Warnings::default())
             }
-        });
+        })?;
+        return verified(unit, ctx, result, files, checked, &[]);
     }
     let warnings = crate::tools::warning_policy(unit, ctx, argv, &files[0])?;
     let mut report = Report::default();
     for batch in batches {
         let checked = check_native(unit, ctx, argv, batch, |_| Ok(warnings))?;
+        if checked.outside(unit, ctx, batch, &[])? {
+            report.findings.extend(checked.report.findings);
+            return Ok(Evidence::outside_batch(result.clone(), report.findings));
+        }
         verify_count(unit, batch, &checked.report)?;
-        findings_fit(batch, batch.len(), &checked.report.findings)
-            .map_err(|why| invoke::bad_batch(unit, why))?;
         // A batch's warning-limit finding is derived from its own findings. Apply the limit
         // once to the combined native findings after every batch has supplied evidence.
         report
@@ -70,6 +71,16 @@ fn check_selected(
                 finding.file.is_some() || finding.rule.as_deref() != Some("max-warnings")
             }));
     }
+    let checked = combined(unit, ctx, warnings, report)?;
+    record(unit, result, files, checked, &[])
+}
+
+fn combined(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    warnings: Warnings,
+    mut report: Report,
+) -> invoke::Result<invoke::Checked> {
     let combined_limit = warnings.over(unit.tool, &report.findings);
     if let Some(budget) = ctx.control.report_budget {
         budget.charge(unit, usize::from(combined_limit.is_some()))?;
@@ -101,13 +112,30 @@ fn check_native(
 
 pub(crate) fn verified(
     unit: &Unit,
+    ctx: &Ctx<'_>,
+    result: &UnitResult,
+    files: Vec<String>,
+    checked: invoke::Checked,
+    dependencies: &[String],
+) -> invoke::Result<Evidence> {
+    if checked.outside(unit, ctx, &files, dependencies)? {
+        return Ok(Evidence::outside_batch(
+            result.clone(),
+            checked.report.findings,
+        ));
+    }
+    verify_count(unit, &files, &checked.report)?;
+    record(unit, result, files, checked, dependencies)
+}
+
+fn record(
+    unit: &Unit,
     result: &UnitResult,
     files: Vec<String>,
     checked: invoke::Checked,
     dependencies: &[String],
 ) -> invoke::Result<Evidence> {
     let report = checked.report;
-    verify_count(unit, &files, &report)?;
     let mut evidence = Evidence::files(result.clone(), &files);
     evidence
         .record_invocation(Invocation {

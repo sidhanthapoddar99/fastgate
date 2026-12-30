@@ -7,7 +7,7 @@ use crate::parse::{self, Report, Warnings};
 use crate::process;
 use crate::tool::{Argv, Exit, meaning, version_in};
 use fastgate_diag::findings::finding::Place;
-use fastgate_diag::findings::result::{BatchError, InvocationExit};
+use fastgate_diag::findings::result::{BatchError, InvocationExit, findings_fit};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::{Failed, Output};
 use fastgate_workspace::check::Unit;
@@ -286,6 +286,31 @@ pub(super) fn environment<'a>(
 pub struct Checked {
     pub report: Report,
     pub exit: InvocationExit,
+}
+
+impl Checked {
+    /// Only an unexpected finding needs a filesystem check. Never follow a link out of the project.
+    pub fn outside(
+        &self,
+        unit: &Unit,
+        ctx: &Ctx<'_>,
+        files: &[String],
+        dependencies: &[String],
+    ) -> Result<bool> {
+        let regular = |file: &str| {
+            fastgate_base::fs::inspect::regular(ctx.root, Path::new(file)).unwrap_or(false)
+        };
+        let report = &self.report;
+        findings_fit(
+            files,
+            dependencies,
+            report.checked,
+            &report.findings,
+            regular,
+        )
+        .map(|fits| !fits)
+        .map_err(|why| bad_batch(unit, why))
+    }
 }
 
 /// The tool run over `paths`, its report read whole.

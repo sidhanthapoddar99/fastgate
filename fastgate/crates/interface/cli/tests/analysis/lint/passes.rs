@@ -168,6 +168,31 @@ fn a_config_that_leads_out_of_the_checkout_leaves_no_pass() {
 }
 
 #[test]
+fn a_finding_outside_the_batch_never_answers_the_next_gate() {
+    let project = Project::new();
+    let root = project.0.dir.path();
+    let script = r#"
+if [ "$1" = --version ]; then echo 'Version: 0.80.0'; exit 0; fi
+echo checked >> ../.git/format.calls
+echo 'Checking formatting...'
+echo '../.fastgate/fastgate.yaml (0ms)'
+echo 'Format issues found in above 1 files. Run without `--check` to fix.'
+echo 'Finished in 0ms on 2 files using 1 threads.'
+exit 1
+"#;
+    write(root, "web/oxfmt", script);
+    for _ in 0..2 {
+        let (units, _) = project.gate(1);
+        let unit = units.iter().find(|unit| unit["tool"] == "oxfmt").unwrap();
+        assert_eq!(unit["status"], "failed", "{unit}");
+        assert_eq!(unit["findings"][0]["file"], ".fastgate/fastgate.yaml");
+        assert!(unit["reused"].is_null(), "{unit}");
+    }
+    let calls = fs::read_to_string(root.join(".git/format.calls")).unwrap();
+    assert_eq!(calls, "checked\nchecked\n");
+}
+
+#[test]
 fn a_finding_leaves_no_pass_and_takes_the_one_of_the_whole_unit() {
     let project = Project::new();
     let root = project.0.dir.path();

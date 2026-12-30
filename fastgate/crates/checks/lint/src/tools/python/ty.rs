@@ -56,7 +56,7 @@ pub(crate) fn run(
         .filter(|name| watch.before.has_file(name))
         .cloned()
         .collect();
-    let mut evidence = verified(unit, result, sources, report, &configs)?;
+    let mut evidence = verified(unit, ctx, result, sources, report, &configs)?;
     evidence.witness(searched);
     Ok(evidence)
 }

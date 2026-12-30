@@ -1,6 +1,8 @@
 //! Unit results and the evidence behind them, from completed and interrupted checks.
 
-use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit};
+use fastgate_diag::findings::result::{
+    BatchError, Evidence, Invocation, InvocationExit, findings_fit,
+};
 use fastgate_diag::findings::{Finding, Level, UnitResult};
 use std::collections::BTreeSet;
 
@@ -25,6 +27,19 @@ fn a_finding_of_the_whole_run_comes_before_those_of_a_file() {
     let finished = evidence.finish();
     let found = finished.findings().iter().map(|f| f.file.as_deref());
     assert_eq!(found.collect::<Vec<_>>(), [None, Some("a.py")]);
+}
+
+#[test]
+fn the_reported_count_must_cover_each_distinct_file_with_findings() {
+    let files = ["a.ts".to_owned(), "b.ts".to_owned()];
+    let issue = |file: &str| Finding {
+        file: Some(file.to_owned()),
+        ..Finding::new(Level::Error, "bad")
+    };
+    let fits = |found: &[Finding]| findings_fit(&files, &[], Some(1), found, |_| false);
+    let two = [issue("a.ts"), issue("b.ts")];
+    assert!(matches!(fits(&two), Err(BatchError::Invalid(_))));
+    assert!(fits(&[issue("a.ts"), issue("a.ts")]).unwrap());
 }
 
 #[test]

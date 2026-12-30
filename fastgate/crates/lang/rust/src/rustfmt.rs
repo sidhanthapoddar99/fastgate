@@ -82,6 +82,12 @@ pub fn run(
         call(unit, ctx, *edition, batch)
     })?;
     for ((_, batch), checked) in batches.iter().zip(checked) {
+        if checked.outside(unit, ctx, batch, &[])? {
+            return Ok(Some(Evidence::outside_batch(
+                result.clone(),
+                checked.report.findings,
+            )));
+        }
         record(unit, batch, checked, &mut evidence)?;
     }
     Ok(Some(evidence))
