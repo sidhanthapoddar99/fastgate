@@ -119,6 +119,28 @@ pub fn write_agent(
     max: usize,
 ) -> std::fmt::Result {
     findings_text(out, results, max)?;
+    let mut left = max;
+    for unit in results {
+        let findings = unit.findings();
+        let shown = &findings[..left.min(findings.len())];
+        left -= shown.len();
+        let status = match unit.status() {
+            Status::Passed => continue,
+            Status::Failed if shown.iter().any(|f| f.level == Level::Error) => continue,
+            Status::Failed => "failed",
+            Status::NotRun => "not run",
+        };
+        let error = unit
+            .problems()
+            .iter()
+            .find(|d| d.severity == crate::Severity::Error);
+        let finding = || findings.iter().find(|f| f.level == Level::Error);
+        let cause = error
+            .map(|d| d.cause.as_str())
+            .or_else(|| finding().map(|f| f.message.as_str()))
+            .unwrap_or("the tool gave no cause");
+        writeln!(out, "{} {status}: {cause}", unit.name())?;
+    }
     writeln!(out, "{}", verdict(&Summary::of(results), verb))
 }
 
@@ -284,7 +306,10 @@ mod tests {
     fn a_short_report_counts_every_finding_and_every_check_that_could_not_run() {
         let mut text = String::new();
         write_agent(&mut text, &results(), "lint", 1).unwrap();
-        assert!(text.contains("late") && !text.contains("early"), "{text}");
+        assert!(text.contains("api-ruff failed: late"), "{text}");
+        assert!(text.contains("api-mypy failed: early"), "{text}");
+        assert!(text.contains("web-tsc not run: no tsc"), "{text}");
+        assert!(text.contains("soft"), "{text}");
         assert!(text.contains("More findings omitted"), "{text}");
         assert!(text.contains("lint could not run every check"), "{text}");
         assert!(text.contains("1 not run; 2 error(s), 1 warning(s)"), "{text}");

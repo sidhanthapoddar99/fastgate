@@ -143,7 +143,7 @@ The four rungs run in order under one share of the machine.
 
 Each runs one rung of the gate alone, both the built-in tools and the project's own `custom` commands of that kind (`type: lint` or `format` for `lint`, `type: typecheck` for `typecheck`). Neither edits a file. `fastgate lint` checks lint and format of the changed files, and `fastgate typecheck` the whole code of each part that a change reaches. `fastgate lint api` keeps to one boundary. A change to a tool's settings makes it check everything.
 
-For a short report, use `fastgate lint --changed main --agent` or `fastgate typecheck --agent`. The summary counts all checks and shows up to 30 native findings. Add `--json` for the full document. It takes precedence over `--agent`. Both commands still compare against HEAD by default and exit 0 when no change needed a check.
+For a short report, use `fastgate lint --changed main --agent` or `fastgate typecheck --agent`. The summary counts all checks and shows up to 30 native findings. A failed check with no error shown and a check that could not run each get a line with the cause. Add `--json` for the full document. It takes precedence over `--agent`. Both commands still compare against HEAD by default and exit 0 when no change needed a check.
 
 ## Services
 
