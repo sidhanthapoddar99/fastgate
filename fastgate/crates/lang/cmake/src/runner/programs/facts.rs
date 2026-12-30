@@ -131,7 +131,7 @@ pub(super) fn gather(
         .ok()?
         .with_extra(extra);
     attach_byte_names(
-        place, &hash_dir, counted, ctx, &hash, &started, &mut found, &mut reads,
+        &gathered, &hash_dir, counted, ctx, &started, &mut found, &mut reads,
     );
     for (id, facts) in &mut found {
         if let Ok(facts) = facts
@@ -208,17 +208,16 @@ fn attach_libraries(
     all_loaded
 }
 
-#[expect(clippy::too_many_arguments)]
 fn attach_byte_names(
-    place: &Place<'_>,
+    gathered: &Gathering<'_>,
     hash_dir: &Path,
     counted: &BTreeMap<String, Hash>,
     ctx: &Context,
-    hash: &dyn Fn(&Path) -> Option<Hash>,
     started: &[(CaseId, Start)],
     found: &mut Found,
     reads: &mut DataReads,
 ) {
+    let place = gathered.place;
     let checkout_candidates = ctx
         .generated
         .built
@@ -252,7 +251,7 @@ fn attach_byte_names(
         let mut missing = None;
         for rel in matched_exes {
             let full = place.built.dir.join(&rel);
-            match hash(&full) {
+            match (gathered.hash)(&full) {
                 Some(digest) => facts.named.push((format!("<build>/{rel}"), Some(digest))),
                 None => {
                     missing = Some(format!("{} cannot be read", full.display()));
