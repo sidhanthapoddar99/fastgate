@@ -23,6 +23,7 @@ pub(crate) mod home;
 pub(crate) mod improve;
 pub(crate) mod init;
 pub(crate) mod insights;
+pub(crate) mod inspect;
 pub(crate) mod last;
 pub(crate) mod lint;
 pub(crate) mod load_args;
@@ -66,6 +67,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &schema::SPEC,
     &check::SPEC,
     &drift::SPEC,
+    &inspect::SPEC,
     &lint::SPEC,
     &typecheck::SPEC,
     &vulnerabilities::SPEC,

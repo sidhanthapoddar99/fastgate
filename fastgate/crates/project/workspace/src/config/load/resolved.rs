@@ -37,13 +37,17 @@ pub(super) fn check_and_resolve(
     let fresh = sink.into_diagnostics().into_iter();
     let fresh = fresh.filter(|d| !follows(d, &faults)).collect();
     add_new(&mut faults, fresh);
+    let rules = crate::config::build::inspect::read(&made.sources.tree, &mut faults);
     // A failed parse can hide the boundary declarations. Report the missing section only
     // after reading every layer successfully.
     if project.boundary.is_empty() && faults.is_empty() {
         faults.push(no_boundary(layers));
     }
     match resolve(&project, layers, root, user_home) {
-        Ok(config) if faults.is_empty() => Ok((tree, project, config)),
+        Ok(mut config) if faults.is_empty() => {
+            config.project_rules = rules;
+            Ok((tree, project, config))
+        }
         Ok(_) => Err(faults),
         Err(more) => {
             let fresh = more.into_iter().filter(|d| !follows(d, &faults)).collect();

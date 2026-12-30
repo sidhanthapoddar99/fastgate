@@ -54,6 +54,8 @@ pub struct Config {
     pub merge: Merge,
     /// `[vulnerabilities]`: what a gate does with a known vulnerability.
     pub vulnerabilities: super::vulnerabilities::Vulnerabilities,
+    /// Every rule in the project's shared `.fastgate/rules/` folder.
+    pub project_rules: super::inspect::ProjectRules,
     /// Everything selection needs.
     pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
@@ -129,14 +131,6 @@ impl Config {
             }
         }
         names
-    }
-
-    /// Refuse any step input or output whose path started leading to a different location.
-    pub fn verify_step_paths(&self, root: &Path, step: &Step) -> fastgate_diag::Result<()> {
-        if step.inputs.is_empty() && step.outputs.is_empty() {
-            return Ok(());
-        }
-        super::paths::verify_step(root, step)
     }
 }
 
@@ -326,6 +320,7 @@ pub fn resolve(
         gate_without_paths,
         merge: Merge::of(&file.merge),
         vulnerabilities,
+        project_rules: BTreeMap::new(),
         model: model.into(),
         fresh_results,
         graph: RunGraph::compile(&runs, &after),

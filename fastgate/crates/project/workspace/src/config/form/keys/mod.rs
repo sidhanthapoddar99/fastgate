@@ -9,5 +9,6 @@ pub mod language;
 pub mod project;
 pub mod recipe;
 pub mod resource;
+pub mod rules;
 pub mod skip;
 pub mod words;

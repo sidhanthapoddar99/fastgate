@@ -374,12 +374,11 @@ pub struct Step {
     pub timeout: Duration,
 }
 
-/// One filesystem pattern and the spelling by which Git can see its links change.
+/// One filesystem pattern of a step, resolved and as it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepPath {
     pub glob: String,
     pub declared: PathBuf,
-    pub(in crate::config) spelling: String,
     pub source: fastgate_diag::Location,
 }
 
@@ -621,7 +620,6 @@ fn step_paths(
             Some(StepPath {
                 glob: resolved(value, paths.glob(&value.value), faults)?,
                 declared: resolved(value, paths.written(value), faults)?,
-                spelling: value.value.clone(),
                 source: location(value, faults),
             })
         })

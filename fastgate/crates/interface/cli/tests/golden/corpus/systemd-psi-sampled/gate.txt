@@ -658,6 +658,7 @@ fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · width u
   rerun: fastgate run app.tests
 next: rerun fastgate run app.tests
 check: not-run
+rules: 1 rule, 1 place, 0 broken
 fastgate gate failed (exit 1) · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
 --- stderr
@@ -1031,6 +1032,36 @@ exit: Some(1)
     "findings": {},
     "unknown": 0,
     "line": null
+  },
+  "inspect": {
+    "schema_version": 1,
+    "command": "inspect",
+    "ok": true,
+    "exit_code": 0,
+    "diagnostics": [],
+    "next": [],
+    "summary": {
+      "rules": 1,
+      "places": 1,
+      "broken": 0,
+      "failed": 0,
+      "unchecked": 0,
+      "blocking": 0
+    },
+    "counts": [
+      {
+        "rule": "tools",
+        "places": 1,
+        "broken": 0,
+        "excepted": 0,
+        "missed": 0,
+        "folders": [],
+        "filename": null
+      }
+    ],
+    "findings": [],
+    "unread": [],
+    "line": "rules: 1 rule, 1 place, 0 broken"
   }
 }
 --- stderr

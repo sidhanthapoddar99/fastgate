@@ -17,14 +17,7 @@ pub(in crate::config) fn check_name<T>(
     what: &str,
     faults: &mut Vec<Diagnostic>,
 ) {
-    let first_ok = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric());
-    let rest_ok = name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if first_ok && rest_ok {
+    if valid_name(name) {
         return;
     }
     let why = if name.starts_with('@') {
@@ -36,6 +29,13 @@ pub(in crate::config) fn check_name<T>(
         &codes::config::BAD_NAME,
         format!("`{name}` is not a valid {what} name: {why}"),
     ));
+}
+
+pub(super) fn valid_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 #[cfg(test)]

@@ -99,6 +99,8 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG1032 | 3 | the export could not be written | Name a folder that can be written to: `fastgate export --to <folder>` |
 | FG1033 | 2 | the run ID fits no run, or several | Give more of it. `short_id` in `fastgate last --json` has it whole. A run is kept for `retention.history-days` |
 | FG1034 to FG1036 | 2, 3 | `fastgate projects remove` found no such project, or one that is in use | `fastgate projects` lists them. Run the same command again after an interruption |
+| FG1037 | 1 | A [project rule](02_config.md#project-rules) matched nothing, or a rule with `level: fail` was broken | For zero places, check the pattern and exceptions even when the level is `hint`. Otherwise fix the violation |
+| FG1038 | 3 | A gap in the inspection could have changed the result | Check the reported paths and data, restore access or correct the format, then run `fastgate inspect` again |
 
 ## Warnings
 

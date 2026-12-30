@@ -94,6 +94,7 @@ mod tests {
                 "drift",
                 "gate",
                 "improve",
+                "inspect",
                 "last",
                 "lint",
                 "merge",

@@ -217,6 +217,46 @@ A person can do the same in the live view, so point them there when they want to
 
 Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
 
+## `fastgate inspect`
+
+In a configured project, `fastgate inspect` checks every [project rule](02_config.md#project-rules)
+against the current tracked and untracked files Git lists. It only checks the
+conventions in `.fastgate/rules/*.yaml`. Use a compiler or linter for code checks.
+
+```sh
+fastgate inspect --rules apps/ember/crates/tally/Cargo.toml
+fastgate inspect
+fastgate inspect --json
+```
+
+Use `--rules` to look up rules and exceptions for a project-relative path,
+even one you plan to create. It explains the rules without running them.
+Both forms accept `--json`.
+
+Read the counts in the text report or the JSON `counts` array. For example,
+`limits-in-each-crate: 18 places, 4 broken` means the rule checked 18 places
+and found four violations. With rules present, the gate prints one summary,
+such as `rules: 3 rules, 41 places, 1 broken`.
+
+When the `file` pattern ends in a literal name, check the folders the rule
+missed. For example, `apps/*/Cargo.toml` misses `apps/ember/crates/tally`.
+The report names up to three folders and counts any others. This is
+information only. Paths skipped by an exception count separately from
+missed paths. Use `apps/**/Cargo.toml` to cover nested crates.
+
+| Exit | Meaning |
+|---|---|
+| 0 | The checks passed or gave hints only. With no rules, the text report points to `.fastgate/rules/<name>.yaml`. |
+| 1 | A rule with `level: fail` was broken, or a rule matched no places at all, even at `hint`. |
+| 2 | Check the command arguments or the rule file. |
+| 3 | Required data was unreadable or a gap prevented a decision about a required path, and no rule had already failed. |
+
+A link to a regular file inside the project counts as a file name.
+`fastgate inspect` never reads data through a link. It reports relevant folder links and
+submodules without looking inside them. These notices are informational
+unless a required path could be hidden there. A completed check with zero
+places still fails.
+
 ## `fastgate vulnerabilities`
 
 `fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It never asks the network, and no package name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).

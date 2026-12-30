@@ -9,9 +9,10 @@ A project's config is a folder of YAML files, `.fastgate/`, in its main folder. 
 | `.fastgate/languages/<language>.yaml` | what holds for every boundary of one language, such as the test tool | `20_boundaries.md` § Languages |
 | `.fastgate/recipes/<name>.yaml` | how to make files that a check needs, such as generated types | `21_recipes.md` |
 | `.fastgate/resources/<name>.yaml` | services that stay on while tests run, such as a database | `18_resources.md` |
+| `.fastgate/rules/<name>.yaml` | rules for folder contents and paths required by matching files | [Project rules](#project-rules) |
 | `.fastgate/scripts/**` | scripts that the files above call. fastgate never reads them as config | |
 | `.fastgate/skip.yaml` | tests that are skipped until a date | this one |
-| `.fastgate/local/**` | the same files once more, for one person in one checkout. Git ignores it | this one |
+| `.fastgate/local/**` | checkout overrides, except for `rules/`. Git ignores them | this one |
 | `.fastignore` | paths that count for no check. It stands in the main folder or below it, not in `.fastgate/` | this one |
 | `~/.fastgate/fastgate.yaml` | the settings of this computer | this one |
 
@@ -40,6 +41,7 @@ That is enough for lint, format, type check and all tests of `services/api`. `20
 - The computer's settings
 - What counts for a pass, and `.fastignore`
 - Skip one test until a day
+- Project rules
 - Known vulnerabilities
 - The variables that a check sees
 - Which Rust a run uses
@@ -93,7 +95,7 @@ From weak to strong. One setting is decided at a time, not one file:
 A list is replaced as a whole, and `env` and `args` are merged by their names. Three lists are different: `recipes`, `resources` and `reads` of a group are **added** to those at the top of its boundary.
 
 - `fastgate config show` lists every value that is set, with its file and line; `--effective` also lists built-in defaults and inherited values. `fastgate config explain api.unit.case-limit` says which file won, and what lost. `fastgate config explain <key>` says what a key means.
-- `fastgate config schema` prints the JSON Schema of `fastgate.yaml`. `--boundary`, `--recipe`, `--resource`, `--skip`, `--home` and `--language <name>` print the others.
+- `fastgate config schema` prints the JSON Schema of `fastgate.yaml`. `--boundary`, `--recipe`, `--resource`, `--rules`, `--skip`, `--home` and `--language <name>` print the others.
 - `--set` takes the words of the files with dots: `checks.case-limit`, `reserve.cpu`, `api.unit.case-limit`. Of the computer's settings it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, for that one command.
 - `--config-dir <folder>` or `FASTGATE_CONFIG_DIR` names another folder for the computer's settings.
 
@@ -223,6 +225,70 @@ Ask the user first, because a skipped test proves nothing.
 - FG6039 warns when no test has that name, such as after a rename.
 - This works for Rust, pytest, CTest, and a `custom` with `each`. Elsewhere it is an error (FG2041): skip the test in its own code there.
 - `--case` with the name runs it all the same.
+
+## Project rules
+
+Prefer a compiler or linter setting when it can enforce the requirement.
+Use `fastgate inspect` for file and folder conventions the project spells out.
+It checks the rules you write. It does not judge source code.
+
+Suppose `AGENTS.md` says “Each crate under `apps/` keeps a `clippy.toml`
+beside its `Cargo.toml`.” Use the manifest to find each crate, then name
+the file that must sit beside it. Give the rule a unique name and a `why`.
+
+```yaml
+# .fastgate/rules/crates.yaml
+limits-in-each-crate:
+  why: our crates use stricter limits than Clippy's defaults
+  for-each: { file: "apps/**/Cargo.toml" }
+  needs: [./clippy.toml]
+  except:
+    - path: apps/**/vendor/**
+      reason: outside code, kept as published
+```
+
+For `apps/ember/crates/tally/Cargo.toml` the rule requires
+`apps/ember/crates/tally/clippy.toml`. In `needs`, `./` starts in the
+matched file's folder at any depth. Other required paths start at the
+project root. Use `./` only in `needs`. Parent steps such as `../` are
+refused. With only `file`, `for-each` checks each match once without
+opening it. That includes workspace manifests if their paths match.
+
+To use data inside the file, give **both** `value` and `reads`. The dotted
+key selects a string or a list of strings in a JSON, TOML or YAML file.
+The pattern in `reads` captures names for `needs`. For example, a catalog
+entry containing `{"widget":{"id":"glow-dial"}}` in `catalog/west/panel.json`
+requires `catalog/west/glow-dial.md` and `widgets/glow-dial/src/` here.
+
+```yaml
+# .fastgate/rules/widgets.yaml
+widget-files:
+  level: fail
+  why: Each catalog entry needs a guide and an implementation.
+  for-each: { file: "catalog/**/*.json", value: widget.id, reads: "<widget>" }
+  needs: ["./<widget>.md", "widgets/<widget>/src/"]
+
+widget-layout:
+  why: We publish each widget folder as a package.
+  folder: widgets/*/
+  holds-only: [src/, tests/, README.md]
+  instead: Put demos in the examples folder.
+```
+
+- Pair `folder` with `holds-only` to list the direct children allowed or
+  `holds-never` to list forbidden ones. A trailing slash denotes a directory.
+  Use `needs` when a file or folder must exist.
+- Put one or more rules in each `.fastgate/rules/<name>.yaml`. Names must be
+  unique across files. Use `instead` to suggest a repair. Each `except`
+  entry needs a project-relative `path` and a `reason`. Unused exceptions
+  produce findings.
+- Every saved rule runs in `fastgate inspect` and the gate. The default
+  `level` is `hint`. Use `level: fail` to stop the gate on a violation.
+  **A rule that matches nothing always fails**, even at `hint`. Check the
+  number of places reported before you trust a pattern.
+
+Use `fastgate config schema --rules` for the file format. See
+[the inspect command](03_commands.md#fastgate-inspect) for coverage and exits.
 
 ## Known vulnerabilities
 

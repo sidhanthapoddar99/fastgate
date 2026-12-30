@@ -204,6 +204,7 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     schema: "schema";
     check: "check";
     drift: "drift";
+    inspect: "inspect";
     lint: "lint";
     typecheck: "typecheck";
     vulnerabilities: "vulnerabilities";

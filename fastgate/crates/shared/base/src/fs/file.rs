@@ -316,20 +316,6 @@ pub fn has_other_names(meta: &Metadata) -> bool {
     }
 }
 
-/// Number of directory entries (hard links) pointing to this opened file.
-pub fn hard_link_count(file: &File) -> io::Result<u64> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Ok(file.metadata()?.nlink())
-    }
-    #[cfg(windows)]
-    {
-        let info = winapi_util::file::information(winapi_util::HandleRef::from_file(file))?;
-        Ok(info.number_of_links())
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

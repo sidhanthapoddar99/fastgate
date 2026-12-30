@@ -1,0 +1,25 @@
+limits-in-each-crate:
+  why: our crates use stricter limits than Clippy's defaults
+  for-each: { file: "apps/**/Cargo.toml" }
+  needs: [./clippy.toml]
+  except:
+    - path: apps/**/vendor/**
+      reason: outside code, kept as published
+
+widget-layout:
+  why: We publish each widget folder as a package.
+  level: hint
+  folder: widgets/*/
+  holds-only: [src/, tests/, README.md]
+  instead: Put demos in the examples folder.
+
+no-scratch:
+  why: Temporary outputs must stay out of source packages.
+  folder: widgets/*/src/
+  holds-never: [tmp/, debug.log]
+
+widget-files:
+  level: fail
+  why: Each catalog entry needs a guide and an implementation.
+  for-each: { file: "catalog/**/*.json", value: widget.id, reads: "<widget>" }
+  needs: ["./<widget>.md", "widgets/<widget>/src/"]

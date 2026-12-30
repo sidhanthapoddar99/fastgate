@@ -4,7 +4,7 @@ use super::File;
 use crate::config::de::{Sink, read};
 use crate::config::form::files::Shelf;
 use crate::config::form::keys::words::Language;
-use crate::config::form::keys::{boundary, home, language, project, recipe, resource, skip};
+use crate::config::form::keys::{boundary, home, language, project, recipe, resource, rules, skip};
 use crate::config::tree::{Node, yaml_doc};
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,7 @@ fn loads(file: File, node: &Node) -> bool {
         File::Recipe => fits::<recipe::Recipe>(node),
         File::Resource => fits::<resource::Resource>(node),
         File::Boundary => fits::<boundary::Boundary>(node),
+        File::Rules => fits::<rules::RuleFile>(node),
         File::Skip => fits::<Vec<skip::Skip>>(node),
         File::Home => fits::<home::Home>(node),
         File::HomeRust => fits::<home::HomeRust>(node),
@@ -84,6 +85,7 @@ fn kind(path: &Path) -> Option<File> {
         Some(Shelf::Recipes) => Some(File::Recipe),
         Some(Shelf::Resources) => Some(File::Resource),
         Some(Shelf::Boundaries) => Some(File::Boundary),
+        Some(Shelf::Rules) => Some(File::Rules),
         None => match stem {
             "fastgate" => Some(File::Project),
             "skip" => Some(File::Skip),

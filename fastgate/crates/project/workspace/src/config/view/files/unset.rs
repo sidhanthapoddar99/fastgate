@@ -100,7 +100,8 @@ fn below(values: &Values<'_>, file: File, names: &[&str], found: &mut Vec<(Addre
     };
     let node = values.at(names);
     // A table of names has only the ones that somebody wrote.
-    let inner: Vec<&str> = match table.keys.is_empty() {
+    // A project rule has just one of several shapes. Only offer the fields of the rule as written.
+    let inner: Vec<&str> = match table.keys.is_empty() || file == File::Rules {
         true => entries(node).map(|(name, _)| name).collect(),
         false => table.keys.iter().map(String::as_str).collect(),
     };

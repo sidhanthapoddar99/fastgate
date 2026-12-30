@@ -10,7 +10,7 @@ use super::{
 };
 use crate::commands::cache::daily::make_room;
 use crate::commands::resources::funding;
-use crate::commands::{open_ends, queue, run};
+use crate::commands::{inspect, open_ends, queue, run};
 use crate::frame::events::worker::Relay;
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
@@ -126,7 +126,12 @@ fn selected(
     warnings.extend(blind.into_iter().chain(local));
     // Under the lock and before the last look at the commit, so it is the tree the rungs saw.
     report.judge_packages();
-    report.exact = super::exact::confirm(args, &selection.inputs.repo)?;
+    let Inputs { loaded, repo, .. } = &selection.inputs;
+    let check =
+        !mode.test_only() && !report.was_interrupted() && !loaded.config.project_rules.is_empty();
+    let inspection = check.then(|| Box::new(inspect::judge(args, loaded, repo)));
+    report.exact = super::exact::confirm(args, repo)?;
+    report.inspection = inspection;
     Ok(Round::Ended(warnings))
 }
 
