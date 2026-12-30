@@ -29,7 +29,7 @@
  │ Now           ●3 1 │
  │ Recent           2 │ ╭ Open findings ─────╮ ╭ High or worse ─────╮ ╭ Not known ──────╮ ╭ Lists ────────────────────╮
  │ Runs             3 │ │ 5                  │ │ 2                  │ │ 2               │ │ 1 of 4 never read         │
- │ Errors        ✗2 4 │ │ 3 in 2 updates     │ │ 2 have a fix       │ │ not checked     │ │ the last try failed       │
+ │ Errors        ✗2 4 │ │ 3 by 2 updates     │ │ 2 have a fix       │ │ not checked     │ │ the last try failed       │
  │                    │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────╯ ╰───────────────────────────╯
  │ Resources          │ ╭ Projects ────────────────────────────────────────────────────────────────────── 5 projects ─╮
  │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                    GATE      CHECKED        │
@@ -133,8 +133,8 @@
  │ ·     │ ╭ Details ──────────────────────────────────── Makes the gate red ─╮
  │ ·     │ │ Update 2 packages                                                │
  │       │ │ Ends 2 findings, the worst critical                              │
- │ ?     │ │ tinyxml-reader 2.4.1 → 2.4.3                                     │
- │ ·     │ │ pathmatch 6.2.0 → 6.3.0                                          │
+ │ ?     │ │ bun update tinyxml-reader pathmatch  ⧉ c                         │
+ │ ·     │ │ tinyxml-reader 2.4.1 → 2.4.3                                     │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  s sort  c copy  Esc projects              ? explain  q quit
@@ -241,7 +241,7 @@
  │ Disk             6 │ ╭ What to do ──────────────────────────────────────╮ ╭ Details ── Does not make the gate red ─╮
  │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ Raise canvas-ink                       │
  │ Remote CI        · │ │ Update 2 packages                 critical     2 │ │                                        │
- │                    │ │▌Raise canvas-ink                  unknown      1 │ │ Ends 1 finding, unknown                │
+ │                    │ │▌Raise canvas-ink                  unknown      1 │ │ Ends 1 finding of unknown severity     │
  │ Analytics          │ │ No fix yet for datewords 1.9.0    medium       0 │ │                                        │
  │ Analytics        · │ ╰──────────────────────────────────────────────────╯ │ inkblot 0.7.2 → 0.8.0                  │
  │ Improve          8 │ ╭ Findings ────────────────────────────────────────╮ │                                        │
@@ -398,7 +398,7 @@
  │ Now           ●3 1 │
  │ Recent           2 │ ╭ Open findings ─────╮ ╭ High or worse ─────╮ ╭ Not known ──────╮ ╭ Lists ────────────────────╮
  │ Runs             3 │ │ 5                  │ │ 2                  │ │ 2               │ │ never read                │
- │ Errors        ✗2 4 │ │ 3 in 2 updates     │ │ 2 have a fix       │ │ not checked     │ │ read again each day       │
+ │ Errors        ✗2 4 │ │ 3 by 2 updates     │ │ 2 have a fix       │ │ not checked     │ │ read again each day       │
  │                    │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────╯ ╰───────────────────────────╯
  │ Resources          │ ╭ Projects ────────────────────────────────────────────────────────────────────── 5 projects ─╮
  │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                    GATE      CHECKED        │
