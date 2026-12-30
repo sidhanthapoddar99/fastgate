@@ -85,7 +85,6 @@ fn keys<const N: usize>(store: &Results, value: &str, builds: [&str; N]) -> [Ver
     };
     let shared = SharedParts {
         environment: &environment,
-        configs: &[],
         inputs: &[],
         whole: None,
         facts: &[],
@@ -106,7 +105,6 @@ fn another_filter_has_passes_of_its_own_and_is_no_change() {
     };
     let shared = SharedParts {
         environment: &[],
-        configs: &[],
         inputs: &[],
         whole: None,
         facts: &[],

@@ -509,7 +509,6 @@ impl Reader<'_> {
             compiled: &loaded.compiled,
             targets: [target].into(),
             tools: &beside.required,
-            configs: &[],
             search: &declared::search(environment),
             project: &loaded.project,
             around: Around {

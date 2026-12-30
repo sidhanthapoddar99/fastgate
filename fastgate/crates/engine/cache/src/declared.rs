@@ -83,7 +83,6 @@ pub struct Request<'a> {
     /// The programs the target starts itself. Each must be found, and each is read whole with the
     /// interpreters its scripts name.
     pub tools: &'a [String],
-    pub configs: &'a [PathBuf],
     pub search: &'a OsStr,
     pub project: &'a fastgate_workspace::config::project::ProjectFile,
     pub around: Around<'a>,
@@ -159,7 +158,6 @@ impl<'a> Request<'a> {
             compiled: self.compiled,
             targets: self.targets.clone(),
             tools: elsewhere.tools,
-            configs: self.configs,
             search: elsewhere.search,
             project: self.project,
             around: Around {
@@ -362,9 +360,7 @@ pub fn collect_shared_verdict(
     }
     let beside = additional_reads(request, listing, until)?;
     let whole = Whole::of(request, (derived, beside.clone()), listing, until)?;
-    let configs = || request.configs.iter().cloned();
     let paths = listing.paths();
-    let content = configs().map(|path| (path, InputKind::Content));
     let mut tools = verdict_tools::paths(request, paths, until)?;
     let mut programs = programs::tools(request, listing)?;
     for elsewhere in request.around.elsewhere {
@@ -372,14 +368,15 @@ pub fn collect_shared_verdict(
         tools.extend(verdict_tools::paths(&request, paths, until)?);
         programs.extend(programs::tools(&request, listing)?);
     }
-    let exact = configs()
-        .chain(derived.files.iter().cloned())
+    let exact = derived
+        .files
+        .iter()
+        .cloned()
         .chain(beside.iter().map(|path| listing.files().root().join(path)))
         .map(|path| (path, InputKind::NativeContent));
     let named = derived.named.iter().cloned();
     let named = named.map(|path| (path, InputKind::Named));
-    let inputs = content.chain(exact).chain(named);
-    let inputs = inputs.chain(tools).chain(programs);
+    let inputs = exact.chain(named).chain(tools).chain(programs);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
     Ok(RunInputs { stamps, whole })
 }

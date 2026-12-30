@@ -94,7 +94,6 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
             compiled: &loaded.compiled,
             targets: BTreeSet::from([name]),
             tools,
-            configs: std::slice::from_ref(&loaded.file),
             search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
             project: &loaded.project,
             around: Around::default(),

@@ -254,7 +254,6 @@ impl Run<'_> {
             action: &action,
             settings: &settings(self.loaded, target, run),
             environment: &written_environment(self.loaded, target, &effective),
-            configs: &[],
             inputs: &[],
             whole: None,
             facts: &facts,

@@ -11,13 +11,7 @@ use fastgate_base::hex;
 use fastgate_store::{CaseKeys, Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, HashSet},
-    ffi::OsString,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{borrow::Cow, collections::BTreeMap, ffi::OsString, fs, path::Path};
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
@@ -123,7 +117,6 @@ pub struct KeyedRun<'a> {
     /// Canonical encoding of the target's effective settings, hashed as its own `settings` part.
     pub settings: &'a [u8],
     pub environment: &'a [(OsString, OsString)],
-    pub configs: &'a [PathBuf],
     pub inputs: &'a [InputStamp],
     /// The files of the checkout that the target counts.
     pub whole: Option<&'a Whole>,
@@ -136,7 +129,6 @@ pub struct KeyedRun<'a> {
 #[derive(Clone, Copy)]
 pub struct SharedParts<'a> {
     pub environment: &'a [(OsString, OsString)],
-    pub configs: &'a [PathBuf],
     pub inputs: &'a [InputStamp],
     /// The files of the checkout that the target counts.
     pub whole: Option<&'a Whole>,
@@ -217,14 +209,12 @@ impl Results {
             action,
             settings,
             environment,
-            configs,
             inputs,
             whole,
             facts,
         } = run;
         let shared = SharedParts {
             environment,
-            configs,
             inputs,
             whole,
             facts,
@@ -242,7 +232,6 @@ impl Results {
     ) -> KeyedInputs<'a> {
         let SharedParts {
             environment,
-            configs,
             inputs,
             whole,
             facts,
@@ -252,7 +241,7 @@ impl Results {
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
         parts.insert("repository scope".into(), repository_part(keys, scope));
         parts.insert("environment".into(), environment_part);
-        parts.extend(input_parts(keys, root, inputs, configs));
+        parts.extend(input_parts(keys, root, inputs));
         // A target that declares its inputs has none of these parts, so its pass never answers for
         // one that sees the whole checkout.
         for (name, digest) in whole.iter().flat_map(|whole| whole.parts()) {
@@ -358,22 +347,11 @@ fn environment_parts(
 }
 
 /// One part for each [`Role::part`] that holds any of `inputs`.
-fn input_parts(
-    keys: &CaseKeys,
-    root: &Path,
-    inputs: &[InputStamp],
-    configs: &[PathBuf],
-) -> Vec<(String, String)> {
-    // Each config's path as an input names it, worked out once for every input. A project can have
-    // a hundred of them, and each target counts them all.
-    let configs: HashSet<&Path> = configs
-        .iter()
-        .map(|config| config.strip_prefix(root).unwrap_or(config))
-        .collect();
+fn input_parts(keys: &CaseKeys, root: &Path, inputs: &[InputStamp]) -> Vec<(String, String)> {
     let mut stamps = BTreeMap::<_, Sha256>::new();
     for input in inputs.iter().filter(|input| !input.absent_in_session(root)) {
         let (path, kind) = input.key();
-        let part = input_role(path, kind, &configs).part();
+        let part = input_role(path, kind).part();
         let hash = stamps.entry(part).or_default();
         feed(hash, b"path", path.as_os_str().as_encoded_bytes());
         feed(hash, b"kind", kind.name().as_bytes());
@@ -432,12 +410,9 @@ fn fact_parts(
         .collect()
 }
 
-/// What an input of `kind` at `path` is to its target, where `configs` are the config files' paths as
-/// an input names them. It says which part of the key the input joins.
-pub(crate) fn input_role(path: &Path, kind: InputKind, configs: &HashSet<&Path>) -> Role {
-    if configs.contains(path) {
-        Role::Config
-    } else if kind == InputKind::Named {
+/// The role of an input determines which part of the key it joins.
+pub(crate) fn input_role(path: &Path, kind: InputKind) -> Role {
+    if kind == InputKind::Named {
         Role::Named
     } else if matches!(kind, InputKind::Executable | InputKind::NativeContent) {
         Role::Tool

@@ -80,7 +80,6 @@ impl Run<'_> {
             ],
             settings: &[],
             environment: &[],
-            configs: &[],
             inputs: &[],
             whole: None,
             facts: &[],

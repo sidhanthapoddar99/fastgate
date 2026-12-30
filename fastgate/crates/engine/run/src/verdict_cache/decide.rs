@@ -515,7 +515,6 @@ impl<'a> Run<'a> {
         let environment = written_environment(self.loaded, target, environment);
         let shared = SharedParts {
             environment: &environment,
-            configs: &[],
             inputs: before.inputs().stamps(),
             whole: Some(before.inputs().whole()),
             facts: before.facts(),
