@@ -9,8 +9,85 @@ use fastgate_workspace::git::Repo;
 use std::cmp::Reverse;
 
 pub(super) fn log(repo: &Repo, head: &str, period: Period) -> Result<Vec<u8>> {
+    let threads = fastgate_base::threads::own_or_one().min(8);
+    in_parts(repo, head, period, threads, 100)
+}
+
+/// Select and order once. Each process diffs only the commits it is given,
+/// without walking back through other parts of the history.
+pub(super) fn in_parts(
+    repo: &Repo,
+    head: &str,
+    period: Period,
+    threads: usize,
+    minimum: usize,
+) -> Result<Vec<u8>> {
     let shallow = repo.is_shallow()?;
+    let folder = (!repo.prefix.is_empty()).then(|| scope(repo));
+    let path = folder.as_deref();
+    let paths = path.as_slice();
+    let commits = select(repo, head, period, shallow, paths)?;
+    if commits.is_empty() {
+        return Ok(commits);
+    }
+    // Every full object name has the same width as HEAD and ends with LF.
+    let width = head.len() + 1;
+    if !commits.len().is_multiple_of(width) {
+        return Err(invalid("git rev-list"));
+    }
+    let count = commits.len() / width;
+    let parts = (count / minimum).clamp(1, threads);
+    let split = |i: usize| (count * i / parts) * width;
+    let groups: Vec<_> = (0..parts)
+        .map(|i| &commits[split(i)..split(i + 1)])
+        .collect();
+    let args = options(shallow, paths);
+    let results = fastgate_base::parallel::ordered(&groups, parts, |ids| {
+        repo.read_input(&args, ids)
+    });
+    join(results)
+}
+
+fn join(results: Vec<Option<Result<Vec<u8>>>>) -> Result<Vec<u8>> {
+    let mut replies = results
+        .into_iter()
+        .map(|part| part.ok_or_else(|| invalid("git log"))?)
+        .collect::<Result<Vec<_>>>()?
+        .into_iter();
+    let mut joined = replies.next().ok_or_else(|| invalid("git log"))?;
+    joined.reserve_exact(replies.as_slice().iter().map(Vec::len).sum());
+    for bytes in replies {
+        joined.extend_from_slice(&bytes);
+    }
+    Ok(joined)
+}
+
+fn select(
+    repo: &Repo,
+    head: &str,
+    period: Period,
+    shallow: bool,
+    paths: &[&str],
+) -> Result<Vec<u8>> {
     let since = format!("--since-as-filter=@{} +0000", period.since_ms.max(0) / 1000);
+    let mut args = vec![
+        "--no-optional-locks",
+        "rev-list",
+        "--no-abbrev-commit",
+        &since,
+        "--full-history",
+        "--topo-order",
+        "--no-merges",
+    ];
+    if shallow {
+        args.push("--sparse");
+    }
+    args.extend([head, "--"]);
+    args.extend_from_slice(paths);
+    repo.read(&args)
+}
+
+fn options<'a>(shallow: bool, paths: &[&'a str]) -> Vec<&'a str> {
     let root = if shallow {
         "log.showRoot=false"
     } else {
@@ -21,10 +98,9 @@ pub(super) fn log(repo: &Repo, head: &str, period: Period) -> Result<Vec<u8>> {
         "-c",
         root,
         "log",
-        &since,
+        "--no-walk=unsorted",
+        "--stdin",
         "--full-history",
-        "--topo-order",
-        "--no-merges",
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
@@ -44,12 +120,9 @@ pub(super) fn log(repo: &Repo, head: &str, period: Period) -> Result<Vec<u8>> {
     } else {
         args.push("--format=tformat:@%ct");
     }
-    args.extend([head, "--"]);
-    let folder = scope(repo);
-    if !repo.prefix.is_empty() {
-        args.push(&folder);
-    }
-    repo.read(&args)
+    args.push("--");
+    args.extend_from_slice(paths);
+    args
 }
 
 pub(super) fn count(mut files: Files, log: &[u8], prefix: &str, period: Period) -> Result<Code> {

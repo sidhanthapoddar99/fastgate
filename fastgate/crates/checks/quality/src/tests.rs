@@ -323,3 +323,65 @@ fn pairs_ignore_public_doors_same_packages_and_both_sides_of_a_large_commit() {
     assert_eq!(pair.paths, ["a/src/x.rs", "b/src/y.rs"]);
     assert_eq!((pair.together, pair.of()), (8, 8));
 }
+
+fn same_in_parts(root: &Path) -> Code {
+    let repo = Repo::open(root).unwrap();
+    let head = repo.head().unwrap().unwrap();
+    let history = |threads| history::in_parts(&repo, &head, PERIOD, threads, 1).unwrap();
+    let one = history(1);
+    let two = history(2);
+    assert_eq!(two, one);
+    let report = history::count(files::read(&repo).unwrap(), &two, &repo.prefix, PERIOD).unwrap();
+    assert_eq!(report, view(root));
+    report
+}
+
+fn moved(root: &Path, folder: &Path) {
+    put(folder, "old.rs", "first\n");
+    commit(root, 0);
+    put(folder, "old.rs", "first\nsecond\n");
+    commit(root, 1);
+    fs::rename(folder.join("old.rs"), folder.join("new.rs")).unwrap();
+    commit(root, 2);
+    put(folder, "new.rs", "first\nsecond\nthird\n");
+    commit(root, 3);
+}
+
+#[test]
+fn a_rename_in_a_newer_part_carries_edits_from_the_older_part() {
+    let dir = project();
+    moved(dir.path(), dir.path());
+    let code = same_in_parts(dir.path());
+    assert_eq!(code.commits, 3);
+    assert_eq!(code.places[0].path, "new.rs");
+    assert_eq!(code.places[0].changes, 3);
+    assert_eq!(code.code.grew(), 3);
+}
+
+#[test]
+fn each_part_limits_diffs_to_the_project_folder() {
+    let dir = project();
+    let root = dir.path();
+    let folder = root.join("module[1]");
+    put(root, "outside.rs", "before\n");
+    moved(root, &folder);
+    fs::remove_file(root.join("outside.rs")).unwrap();
+    put(&folder, "new.rs", "first\n");
+    commit(root, 4);
+    let code = same_in_parts(&folder);
+    assert_eq!(code.commits, 4);
+    assert_eq!(code.code.grew(), 1);
+    assert_eq!(code.places[0].path, "new.rs");
+}
+
+#[test]
+fn a_shallow_root_stays_a_snapshot_in_the_last_part() {
+    let dir = project();
+    let root = dir.path();
+    moved(root, root);
+    git(root, &["clone", "-q", "--no-local", "--depth=3", ".", "copy"]);
+    let code = same_in_parts(&root.join("copy"));
+    assert_eq!(code.history_since_ms, Some(START + DAY));
+    assert_eq!(code.commits, 1);
+    assert_eq!(code.code.grew(), 1);
+}
