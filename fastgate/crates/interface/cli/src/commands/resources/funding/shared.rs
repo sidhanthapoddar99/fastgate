@@ -3,7 +3,7 @@
 use super::service_id;
 use fastgate_base::fs::flock::{FileLock, open_private_lock};
 use fastgate_base::sync::lock;
-use fastgate_queue::Store;
+use fastgate_queue::{Lease, Store};
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 use sha2::{Digest, Sha256};
@@ -34,15 +34,25 @@ impl<'a> Sharing<'a> {
     }
 
     /// The start of the name, which stays the same when a file of the service changes.
-    pub(in crate::commands::resources) fn start(
-        &self,
-        store: &Store,
-        project: &str,
-        scope: (&Path, &str),
-    ) -> Result<String> {
+    fn start(&self, store: &Store, project: &str, scope: (&Path, &str)) -> Result<String> {
         let mut id = service_id(store, project, scope, &self.made, 0)?;
         id.truncate(START);
         Ok(id)
+    }
+
+    /// A generation and every copy pinned to it must agree on the exact charge.
+    pub(in crate::commands::resources) fn reservation<'l>(
+        &self,
+        lease: &'l Lease,
+        project: &str,
+        scope: (&Path, &str),
+        bytes: u64,
+    ) -> Result<Option<(&'l str, u64)>> {
+        let start = self.start(lease.store(), project, scope)?;
+        let asked = &lease.record().ticket.ask.shared_memory;
+        Ok(asked.iter().find_map(|(id, size)| {
+            (*size == bytes && id.starts_with(&start)).then_some((id.as_str(), *size))
+        }))
     }
 
     /// The name of the running service that this run may use. Where all who use it at once would

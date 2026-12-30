@@ -274,16 +274,11 @@ impl Budget {
         let scope = (dir.as_path(), prefix.as_str());
         for (name, bytes) in &self.kept {
             let reserved = match Sharing::of(loaded, name) {
-                Some(sharing) => {
-                    let start = sharing
-                        .map_err(fault)?
-                        .start(lease.store(), project.as_str(), scope)
-                        .map_err(fault)?;
-                    ask.shared_memory
-                        .iter()
-                        .find(|(id, _)| id.starts_with(&start))
-                        .map(|(_, b)| *b)
-                }
+                Some(sharing) => sharing
+                    .map_err(fault)?
+                    .reservation(lease, project.as_str(), scope, *bytes)
+                    .map_err(fault)?
+                    .map(|(_, size)| size),
                 None => {
                     let id = service_id(lease.store(), project.as_str(), scope, name, *bytes)
                         .map_err(fault)?;

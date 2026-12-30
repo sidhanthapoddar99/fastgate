@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A gate reserves again when the memory of a shared service changed while it waited. Its worker used to stop with "unfunded prepared service".
 - `fastgate why` names the container image or Git state that changed. FG6925 no longer counts a new commit as a toolchain change.
 - Native checks read coloured tool output in CI without treating colour codes as part of a filename.
 - A standalone `fastgate typecheck` reports the missing project file even when `init` left that check out of the gate.
