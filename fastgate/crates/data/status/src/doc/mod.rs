@@ -39,8 +39,8 @@ pub use project::{
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
 pub use shared::Shared;
 pub use vulnerabilities::{
-    AcceptedFinding, FindingKind, KnownVulnerability, NotKnown, PackageVerdict,
-    ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList,
+    AcceptedFinding, AffectedPackage, FindingKind, KnownVulnerability, NotKnown, PackageAction,
+    PackageVerdict, ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList, WhatToDo,
 };
 pub use window::{RunList, RunWindow, RunsAnchor, RunsAsk, RunsBy, RunsFrom, RunsWanted};
 

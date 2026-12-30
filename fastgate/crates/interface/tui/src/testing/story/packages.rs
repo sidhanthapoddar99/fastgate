@@ -2,8 +2,8 @@
 
 use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, HARBOR, NOW, at, tree};
 use fastgate_status::{
-    AcceptedFinding, FindingKind, KnownVulnerability, NotKnown, PackageVerdict,
-    ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList,
+    AcceptedFinding, AffectedPackage, FindingKind, KnownVulnerability, NotKnown, PackageAction,
+    PackageVerdict, ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList, WhatToDo,
 };
 
 const API: &str = "services/api/uv.lock";
@@ -36,6 +36,7 @@ fn checked(project: &str, slot: &str, when: i64) -> ProjectVulnerabilities {
         verdict: PackageVerdict::Passed,
         fail_on: None,
         findings: Vec::new(),
+        steps: Vec::new(),
         unknown: Vec::new(),
         lockfiles: 1,
         packages: 0,
@@ -71,8 +72,34 @@ fn found(
     }
 }
 
-fn harbor() -> ProjectVulnerabilities {
-    use Severity::{Critical, High, Low, Medium};
+/// The story gives one finding per package, the worst first.
+fn step(act: PackageAction, findings: &[&KnownVulnerability], command: Option<&str>) -> WhatToDo {
+    let first = findings[0];
+    let packages = findings.iter().map(|f| AffectedPackage {
+        package: f.package.clone(),
+        version: f.version.clone(),
+        to: f.fixed.clone(),
+        by: f.by.clone(),
+    });
+    WhatToDo {
+        act,
+        language: first.language.clone(),
+        lockfile: first.lockfile.clone(),
+        command: command.map(Into::into),
+        parent: match act {
+            PackageAction::Raise => first.by.clone(),
+            _ => None,
+        },
+        packages: packages.collect(),
+        findings: findings.len(),
+        severity: first.severity,
+        development: findings.iter().all(|f| f.development),
+        red: findings.iter().any(|f| f.red),
+    }
+}
+
+fn harbor_open() -> [KnownVulnerability; 4] {
+    use Severity::{Critical, High, Medium};
     let mut parser = found(
         "tinyxml-reader 2.4.1",
         Some(Critical),
@@ -80,7 +107,7 @@ fn harbor() -> ProjectVulnerabilities {
         Some("2.4.3"),
         "A crafted document runs code while it is read",
     );
-    (parser.lockfile, parser.language, parser.red) = (API.into(), "Python".into(), true);
+    parser.red = true;
     parser.ids.push("CVE-2026-90001".into());
     parser.by = Some("feed-import".into());
     let mut route = found(
@@ -98,17 +125,22 @@ fn harbor() -> ProjectVulnerabilities {
         None,
         "A date from outside can change shared settings",
     );
-    date.development = true;
-    let unrated = found(
+    (date.lockfile, date.language, date.development) = (API.into(), "Python".into(), true);
+    let mut unrated = found(
         "inkblot 0.7.2",
         None,
         "GHSA-gggg-5555-hhhh",
         Some("0.8.0"),
         "A picture can read past the end of its buffer",
     );
+    unrated.by = Some("canvas-ink".into());
+    [parser, route, date, unrated]
+}
+
+fn harbor_aside() -> [KnownVulnerability; 2] {
     let mut accepted = found(
         "argsplit 1.2.5",
-        Some(High),
+        Some(Severity::High),
         "GHSA-jjjj-6666-kkkk",
         Some("1.2.6"),
         "An option name can change shared settings",
@@ -120,15 +152,28 @@ fn harbor() -> ProjectVulnerabilities {
     });
     let mut notice = found(
         "leftfill 1.3.0",
-        Some(Low),
+        Some(Severity::Low),
         "GHSA-mmmm-7777-nnnn",
         None,
         "Nobody maintains it any more",
     );
     notice.kind = FindingKind::Notice;
+    [accepted, notice]
+}
+
+fn harbor() -> ProjectVulnerabilities {
+    use PackageAction::{Raise, Update, Wait};
+    let [parser, route, date, unrated] = harbor_open();
+    let [accepted, notice] = harbor_aside();
+    let command = "bun update tinyxml-reader pathmatch";
     ProjectVulnerabilities {
         verdict: PackageVerdict::Red,
-        fail_on: Some(High),
+        fail_on: Some(Severity::High),
+        steps: vec![
+            step(Update, &[&parser, &route], Some(command)),
+            step(Raise, &[&unrated], None),
+            step(Wait, &[&date], None),
+        ],
         findings: vec![parser, route, date, unrated, accepted, notice],
         unknown: vec![NotKnown {
             path: Some("tools/report/package.json".into()),
@@ -161,6 +206,11 @@ fn notebook() -> ProjectVulnerabilities {
     );
     server.lockfile = "bun.lock".into();
     ProjectVulnerabilities {
+        steps: vec![step(
+            PackageAction::Update,
+            &[&server],
+            Some("bun update smallserve"),
+        )],
         findings: vec![server],
         packages: 846,
         ..checked(AGENT_KS, "main", at(0, "11:02"))

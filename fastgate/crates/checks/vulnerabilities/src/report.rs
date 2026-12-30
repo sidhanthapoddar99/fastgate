@@ -5,6 +5,7 @@ use crate::check::{Checked, Match, Outcome};
 use crate::language::Language;
 use crate::list::{Every, Kind, ListState};
 use crate::severity::Severity;
+use crate::steps::{self, Step};
 use serde::{Deserialize, Serialize};
 
 /// What a person runs when a list is missing or old.
@@ -140,6 +141,8 @@ pub struct Report {
     pub fail_on: Option<Severity>,
     /// The worst first.
     pub findings: Vec<Finding>,
+    /// What to do, the most urgent first.
+    pub steps: Vec<Step>,
     pub unknown: Vec<Unknown>,
     pub lockfiles: Vec<Read>,
     pub lists: Vec<List>,
@@ -203,6 +206,7 @@ impl Report {
                 .filter_map(|finding| undecided(finding, policy)),
         );
         findings.sort_by_key(order);
+        let steps = steps::of(&findings);
         let verdict = if findings.iter().any(|finding| finding.red) {
             Verdict::Red
         } else if unknown.is_empty() {
@@ -214,6 +218,7 @@ impl Report {
             verdict,
             fail_on: policy.fail_on,
             findings,
+            steps,
             unknown,
             lockfiles,
             lists: checked.lists.into_iter().map(List::from).collect(),

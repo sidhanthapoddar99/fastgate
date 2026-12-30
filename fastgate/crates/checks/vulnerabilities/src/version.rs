@@ -178,6 +178,27 @@ pub(crate) fn same(language: Language, version: &Version, text: &str) -> bool {
         .is_some_and(|other| version.compare(&other) == Some(Ordering::Equal))
 }
 
+/// Whether the fix keeps the release numbers through the first nonzero one. A different major
+/// version of a Go module has its own path.
+pub(crate) fn near(language: Language, from: &str, to: &str) -> bool {
+    match (Version::read(language, from), Version::read(language, to)) {
+        (Some(Version::Dotted(a)), Some(Version::Dotted(b))) => {
+            language == Language::Go || near_numbers(&a.numbers, &b.numbers)
+        }
+        (Some(Version::Python(a)), Some(Version::Python(b))) => {
+            a.epoch() == b.epoch() && near_numbers(a.release(), b.release())
+        }
+        _ => false,
+    }
+}
+
+fn near_numbers(from: &[u64], to: &[u64]) -> bool {
+    match from.iter().position(|&n| n != 0) {
+        Some(first) => to.starts_with(&from[..=first]),
+        None => to.iter().all(|&n| n == 0),
+    }
+}
+
 /// The later of two versions. One that cannot be compared loses.
 pub(crate) fn later(language: Language, a: String, b: String) -> String {
     match (Version::read(language, &a), Version::read(language, &b)) {
