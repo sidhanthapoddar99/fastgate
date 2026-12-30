@@ -23,8 +23,6 @@ fn sum(services: &Sizes) -> u64 {
 #[derive(Clone, Default)]
 pub struct Claim {
     pub shared: Sizes,
-    /// The bytes of all its private copies.
-    pub private: u64,
     /// One fixed allocation per prepared service for the entire lease.
     pub warm: Sizes,
     /// Places required by this job and capacity of each named service.
@@ -64,10 +62,6 @@ impl Claim {
             let places = if alone { ALL } else { 1 };
             self.limited.insert(one.to_owned(), (places, ALL));
         }
-    }
-
-    fn bytes(&self) -> u64 {
-        sum(&self.shared).saturating_add(self.private)
     }
 }
 
@@ -124,7 +118,6 @@ impl Order {
             .collect();
         let parallel = shared
             .values()
-            .chain(pending.iter().map(|(_, claim)| &claim.private))
             .try_fold(0u64, |sum, bytes| sum.checked_add(*bytes))
             .ok_or(OVERFLOW)?;
         if fixed {
@@ -135,11 +128,9 @@ impl Order {
         if direct.needed == lower {
             return Ok(direct);
         }
-        // A client joining two services can pin both before a client
-        // needing private space runs. Try an end of the group first.
+        // Try an end of the group before a client that pins several services.
         pending.sort_by_cached_key(|(_, claim)| {
-            let pinned = claim.shared.keys().filter(|name| left[*name] > 1).count();
-            (pinned, std::cmp::Reverse(claim.private))
+            claim.shared.keys().filter(|name| left[*name] > 1).count()
         });
         let edge = Self::witness(pending.clone(), left, parallel, false);
         let mut best = if edge.needed < direct.needed {
@@ -177,7 +168,7 @@ impl Order {
                 live.entry(name.clone())
                     .or_insert_with(|| id.run_name().to_owned());
             }
-            let required = sum(&held).saturating_add(claim.private);
+            let required = sum(&held);
             if required > result.needed {
                 result.needed = required;
                 result.peak = live.values().cloned().collect();
@@ -244,7 +235,7 @@ const OVERFLOW: &str = "container memory exceeds the supported range";
 
 /// The most bytes one of `jobs` needs by itself.
 fn largest(jobs: &Requests) -> Option<u64> {
-    jobs.iter().map(|(_, claim)| claim.bytes()).max()
+    jobs.iter().map(|(_, claim)| sum(&claim.shared)).max()
 }
 
 /// Whether none of `jobs` stands before one that it comes after.
@@ -294,7 +285,7 @@ fn next(pending: &mut Requests, live: &BTreeMap<String, String>, fixed: bool) ->
 /// What a job that needs a service waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// The memory of the services and copies that others hold.
+    /// The memory of the services that others hold.
     Memory,
     /// A place on a kept service whose copies are all taken.
     Copies,
@@ -343,7 +334,6 @@ impl Claims {
     fn admit(&self) -> (Vec<JobId>, Option<Stop>) {
         let mut live = self.live.clone();
         live.extend(self.warm.clone());
-        let mut private: u64 = self.active.iter().map(|id| self.pending[id].private).sum();
         let mut jobs = Vec::new();
         let mut batches = BTreeMap::<&str, u32>::new();
         for id in &self.active {
@@ -370,8 +360,7 @@ impl Claims {
                 *batches.entry(name).or_default() += needed;
             }
             live.extend(claim.shared.clone());
-            private = private.saturating_add(claim.private);
-            if sum(&live).saturating_add(private) > self.limit {
+            if sum(&live) > self.limit {
                 return (jobs, Some(Stop::Memory));
             }
             jobs.push(id.clone());
@@ -473,20 +462,7 @@ fn claim(loaded: &Loaded, id: &JobId) -> Option<Claim> {
     }
     let mut claim = Claim::default();
     for name in names {
-        let spec = &loaded.project.resource[name].value;
-        if spec.service.is_some() {
-            claim.of_service(loaded, name);
-            continue;
-        }
-        let bytes = loaded.resource_memory(name);
-        if spec.release.is_some() {
-            claim.warm.insert(name.clone(), bytes);
-        }
-        if spec.share == Share::Run {
-            claim.shared.insert(name.clone(), bytes);
-        } else if spec.release.is_none() {
-            claim.private = claim.private.saturating_add(bytes);
-        }
+        claim.of_service(loaded, name);
     }
     Some(claim)
 }

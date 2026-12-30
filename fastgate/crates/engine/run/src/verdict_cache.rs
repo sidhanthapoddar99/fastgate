@@ -42,7 +42,7 @@ pub use behind::{
     hidden_by, look, look_names, moved, trusted_reads, trusted_reads_in, with_depended,
 };
 pub use reach::built_in;
-pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
+pub(crate) use reach::inner_tools;
 pub(crate) use resources::{ending_files, resource_names, service_folders};
 mod rewrites;
 mod self_selecting;

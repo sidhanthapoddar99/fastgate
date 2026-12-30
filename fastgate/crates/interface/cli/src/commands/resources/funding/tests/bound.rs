@@ -35,18 +35,18 @@ fn only_a_check_that_uses_a_service_claims_one() {
 
 #[test]
 fn a_target_that_may_not_start_says_what_its_service_lacks() {
-    let stop = |claim: Claim, memory| {
-        let jobs = vec![(job("a"), claim.clone()), (job("b"), claim)];
+    let stop = |a, b, memory| {
+        let jobs = vec![(job("a"), a), (job("b"), b)];
         let mut claims = Claims::new(jobs, memory, false).unwrap();
         let first = claims.ready()[0].clone();
         claims.begin(&first).unwrap();
         claims.stop()
     };
-    assert_eq!(stop(claim(&[], 1), 2), None);
-    assert_eq!(stop(claim(&[], 2), 3), Some(Stop::Memory));
+    assert_eq!(stop(claim(&["x"]), claim(&["y"]), 2), None);
+    assert_eq!(stop(claim(&["x"]), claim(&["y"]), 1), Some(Stop::Memory));
     let places = Claim {
         limited: [("kept".to_owned(), (2, 3))].into(),
         ..Default::default()
     };
-    assert_eq!(stop(places, 9), Some(Stop::Copies));
+    assert_eq!(stop(places.clone(), places, 9), Some(Stop::Copies));
 }

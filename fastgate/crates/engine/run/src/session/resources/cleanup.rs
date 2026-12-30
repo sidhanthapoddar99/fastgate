@@ -195,9 +195,9 @@ impl<'a> Intent<'a> {
             (&self.parent, self.entry.kept.is_some()),
         )?;
         if let Some(pin) = &self.entry.pin {
-            plan.verify_generation(
-                &pin.prepared_folder(&Area::Resources.path(self.grant.home()))?,
-            )?;
+            // A prepared folder that is gone or was replaced fails here, before the service counts
+            // as ready.
+            pin.prepared_folder(&Area::Resources.path(self.grant.home()))?;
         }
         let bytes = serde_json::to_vec(&plan).map_err(|_| "cannot encode stop plan")?;
         if bytes.len() > MAX {

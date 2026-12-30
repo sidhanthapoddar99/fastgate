@@ -115,18 +115,6 @@ impl RunKind {
         )
     }
 
-    /// One resource batch can live through a single test invocation.
-    pub fn whole_resource_launch(&self) -> bool {
-        matches!(
-            self,
-            Self::Command { .. }
-                | Self::Suite(Suite {
-                    tool: SuiteTool::Pytest { split: false, .. },
-                    ..
-                })
-        )
-    }
-
     /// Whether a leaf can use more than one thread at once: a test tool, unless its config says that
     /// its tests may not run side by side, and a command that reads its number of threads.
     pub fn parallel(&self) -> bool {

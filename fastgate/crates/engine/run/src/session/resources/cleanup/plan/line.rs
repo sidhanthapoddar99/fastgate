@@ -67,7 +67,7 @@ fn told(
 }
 
 impl Step {
-    /// The line `step` of a service. `links` is as in [`Step::pin`].
+    /// The line `step` of a service. `links` holds links to programs beside the service's data.
     pub(super) fn line(
         root: &Path,
         step: &ResourceCommand,
@@ -187,15 +187,14 @@ impl Plan {
     }
 }
 
-/// The files that `globs` name now, which leaves none of the globs. They count as they are when the
-/// service starts, and one that comes later is no file of it.
+/// Only files that match when the service starts count towards its copy.
 pub(super) fn readable(
     root: &Path,
-    globs: &mut Vec<Pattern>,
+    globs: &[Pattern],
     private: Option<&Path>,
 ) -> BTreeSet<PathBuf> {
     let until = Instant::now() + Duration::from_secs(10);
-    declared::explicit_inputs(root, &std::mem::take(globs), until, private).unwrap_or_default()
+    declared::explicit_inputs(root, globs, until, private).unwrap_or_default()
 }
 
 /// Whether a copy of `name` can stay with the service. A very large file and one that can hold

@@ -1,10 +1,6 @@
 //! One command that ends a resource, with the programs that it starts.
 use super::CHANGED;
-use crate::{
-    resource_command::{Lookup, command, environment},
-    session::resources::proof,
-};
-use fastgate_base::fs::inspect;
+use crate::{resource_command::command, session::resources::proof};
 use fastgate_cache::declared;
 use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand};
 use serde::{Deserialize, Serialize};
@@ -65,53 +61,6 @@ impl Step {
         Ok((tool, look))
     }
 
-    fn check_operands(
-        root: &Path,
-        tool: &str,
-        args: &[String],
-        dir: &Path,
-        prepared: Option<&Path>,
-        names: &[PathBuf],
-    ) -> Result<(), String> {
-        let mut words = vec![tool.to_owned()];
-        words.extend_from_slice(args);
-        let portable = |word: &str, inline: bool| {
-            let (_, value) = crate::resource_command::operand(word);
-            let path = Path::new(value);
-            !path
-                .components()
-                .any(|p| p == std::path::Component::ParentDir)
-                && (!path.is_absolute()
-                    || !inline
-                        && (path.starts_with(root)
-                            || path.starts_with(dir)
-                            || prepared.is_some_and(|base| path.starts_with(base))))
-        };
-        if !args.iter().all(|arg| portable(arg, false)) {
-            return Err("stop must use scripts and inputs inside the project".into());
-        }
-        let calls = crate::verdict_cache::resource_calls(&words);
-        if let Some(body) = crate::verdict_cache::shell_source(&words)
-            && (body.contains(root.to_str().ok_or(CHANGED)?)
-                || !calls.iter().flatten().all(|arg| portable(arg, true)))
-        {
-            return Err("use relative project paths in stop shell commands".into());
-        }
-        for call in &calls {
-            for script in crate::verdict_cache::resource_scripts(call)? {
-                let rel = fastgate_base::path::project_path(root, script)
-                    .ok_or("stop scripts must be verified project files")?;
-                let file = Path::new(&rel);
-                if !names.iter().any(|path| path == file)
-                    || !matches!(inspect::regular(root, file), Ok(true))
-                {
-                    return Err("stop scripts must be verified project files".into());
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// The words after the program, and every variable that the command has.
     pub(super) fn words(
         root: &Path,
@@ -127,50 +76,6 @@ impl Step {
             value.map(pair)
         });
         Ok((args, env.collect::<Result<_, &str>>()?))
-    }
-
-    /// `links` is a folder to make for links to programs, beside the resource's own data.
-    pub(super) fn pin(
-        root: &Path,
-        step: &ResourceCommand,
-        env: &Env,
-        vars: &Bindings<'_>,
-        (names, links): (&[PathBuf], &Path),
-    ) -> Result<Self, String> {
-        let name = &step.run.value[0];
-        let (args, mut env) = Self::words(root, step, env, vars)?;
-        // `env` has this copy's folder too. Without it the question is the same for every copy.
-        let lookup = Lookup::new(step, &environment(), vars)?;
-        let ask = proof::remembered(root, &lookup.env);
-        let which = lookup.which(&ask);
-        let untold = |name: &str, why: &str| proof::untold(step, name, why);
-        let (tool, look) = Self::programs(root, (name, &args), &env, &which, &untold)?;
-        let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        Self::check_operands(
-            root,
-            &tool,
-            &args,
-            Path::new(dir),
-            env.get("FASTGATE_PREPARED").map(Path::new),
-            names,
-        )?;
-        let search = env.get_mut("PATH").ok_or(CHANGED)?;
-        if let Some(direct) = look.direct(root, (*search).as_ref(), links)? {
-            *search = direct;
-            let (_, again) = Self::programs(root, (&tool, &args), &env, &no_manager, &untold)?;
-            if again.tools != look.tools {
-                let why = "two versions of a program are in the folders that its command needs";
-                return Err(untold(name, why));
-            }
-        }
-        Ok(Self {
-            tool,
-            args,
-            env,
-            chain: look.tools,
-            installed: look.installed,
-            typed: None,
-        })
     }
 
     /// The program, its words and its variables in `snapshot`, a copy of files of `root`.

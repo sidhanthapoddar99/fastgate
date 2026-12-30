@@ -181,7 +181,7 @@ fn a_run_with_a_container_waits_until_the_container_fits() {
     const MIB: u64 = 1 << 20;
     let (_dir, loaded, mut queue) = fixture(WATCHED);
     let container = || {
-        let claims = vec![(JobId::Target("a".into()), sized(&["x"], 0, 4096 * MIB))];
+        let claims = vec![(JobId::Target("a".into()), sized(&["x"], 4096 * MIB))];
         let order = Order::plan(claims, false).unwrap();
         Budget {
             bytes: order.parallel,
