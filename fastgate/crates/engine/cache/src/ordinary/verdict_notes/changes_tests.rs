@@ -20,9 +20,11 @@ fn every_fact_names_the_change_during_a_command_and_between_runs() {
     for name in [facts::MISE, facts::MISE_TOOLS] {
         check_fact(store, name, name, "toolchain");
     }
+    let unnamed = "the toolchain, the packages or their test targets";
     for name in [
         "rustc",
         "cargo",
+        "build targets",
         "container clients",
         "fresh runner results",
         "command GOFLAGS",
@@ -35,7 +37,7 @@ fn every_fact_names_the_change_during_a_command_and_between_runs() {
         "node_modules",
         "unknown /private/path",
     ] {
-        check_fact(store, name, "the toolchain", "toolchain");
+        check_fact(store, name, unnamed, "toolchain");
     }
 }
 
@@ -85,7 +87,6 @@ fn keys<const N: usize>(store: &Results, value: &str, builds: [&str; N]) -> [Ver
     };
     let shared = SharedParts {
         environment: &environment,
-        configs: &[],
         inputs: &[],
         whole: None,
         facts: &[],
@@ -106,7 +107,6 @@ fn another_filter_has_passes_of_its_own_and_is_no_change() {
     };
     let shared = SharedParts {
         environment: &[],
-        configs: &[],
         inputs: &[],
         whole: None,
         facts: &[],

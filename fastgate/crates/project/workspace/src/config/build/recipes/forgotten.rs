@@ -78,19 +78,11 @@ fn service_reads(
     };
     let mut reported = BTreeSet::new();
     for asked in def.value.resources.as_deref().unwrap_or_default() {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![asked.value.as_str()];
-        while let Some(key) = stack.pop() {
-            if !seen.insert(key) {
-                continue;
-            }
-            let Some(res) = file.resource.get(key) else {
-                continue;
-            };
+        for key in file.service_closure([asked.value.as_str()]) {
+            let res = &file.resource[key];
             let Some(service) = &res.value.service else {
                 continue;
             };
-            stack.extend(service.depends_on.iter().map(|d| d.value.as_str()));
             let found = res.value.inputs.iter().find_map(|input| {
                 if input.value.starts_with('!') {
                     return None;

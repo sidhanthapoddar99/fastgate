@@ -5,7 +5,7 @@ mod targets;
 use super::kept::Kept;
 use super::page::{Column, Page, count, maybe, moment};
 use super::source::{Kind, Told};
-use super::summary::{STAGES, command, id, stage_rows, three_numbers};
+use super::summary::{STAGES, id, stage_rows, three_numbers};
 use fastgate_analyze::{Behind, End, Failure, Holder, Later, RunRow, Step, Story, Usual};
 use fastgate_base::format::{bytes, duration};
 use fastgate_status::wait::for_what;
@@ -42,7 +42,7 @@ fn about(page: &mut Page, told: &Told, story: &Story) {
         about.exit,
         duration(run.whole_ms)
     ));
-    page.line(format!("  fastgate {}", command(run)));
+    page.line(format!("  fastgate {}", run.command()));
     let worktree = about.worktree.as_deref();
     let commit = about.commit.as_deref().map(|c| c.get(..12).unwrap_or(c));
     page.line(format!(
@@ -105,7 +105,7 @@ fn waited_behind(page: &mut Page, behind: &Behind) {
         vec![
             id(&holder.run).to_owned(),
             holder.run.project.clone(),
-            command(&holder.run),
+            holder.run.command(),
             holder.threads.to_string(),
             maybe(holder.memory_bytes, bytes),
             duration(holder.together_ms),

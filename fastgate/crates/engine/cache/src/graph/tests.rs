@@ -124,7 +124,7 @@ impl Case {
             evidence: None,
             checkout: None,
         };
-        let held = Things::held(self.root(), &key, (&[], &[]), &Facts::default());
+        let held = Things::held(self.root(), &key, &[], &Facts::default());
         let found = (held, Things::cases(&names), true);
         Row::new(
             (work, &key),
@@ -448,17 +448,12 @@ fn what_a_result_says_can_be_read_again() {
         let stamp = declared_input(root, root.join("built"), kind).unwrap();
         stamp.relative_to(root)
     };
-    let (tool, config) = (input(InputKind::Executable), input(InputKind::Content));
+    let inputs = [input(InputKind::Executable), input(InputKind::Content)];
     let (_, key) = case.work("one");
     let row = Row {
         asked: Asked::Some(b"these".to_vec()),
         built: Built::Group(b"those".to_vec()),
-        holds: Things::held(
-            root,
-            &key,
-            (&[tool, config], &[root.join("built")]),
-            &Facts::default(),
-        ),
+        holds: Things::held(root, &key, &inputs, &Facts::default()),
         ..case.row("one", End::Green)
     };
     let row = row.rests_on(root, [&built], []);
@@ -483,7 +478,7 @@ fn what_a_result_says_can_be_read_again() {
         texts.collect::<Vec<_>>()
     };
     let text = |role: Role, text: &str| (role as u8, 1, text.to_owned());
-    let reads = [Role::Config, Role::BuiltFrom].map(|role| text(role, "built"));
+    let reads = [Role::Tool, Role::Declared, Role::BuiltFrom].map(|role| text(role, "built"));
     assert_eq!(list(outcome.reads), reads);
     let found = list(outcome.found.expect("a list").names);
     let cases = [(32, 6, "a"), (32, 6, "b"), (33, 6, "later")];

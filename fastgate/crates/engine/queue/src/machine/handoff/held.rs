@@ -217,7 +217,7 @@ impl OwnerLife {
 
     /// Attaches the test harness's owner process when running under a private test runtime.
     pub(crate) fn with_test_owner(owner: Option<Self>) -> Result<Option<Self>, String> {
-        let Some((pid, birth)) = test_owner_from_env() else {
+        let Some((pid, birth)) = super::test_owner_from_env() else {
             return Ok(owner);
         };
         let who = fastgate_base::process::Identity::of(pid)
@@ -237,13 +237,6 @@ impl OwnerLife {
     fn state(&self) -> OwnerState {
         lock(&self.state).clone()
     }
-}
-
-fn test_owner_from_env() -> Option<(u32, u64)> {
-    std::env::var_os("FG_TEST_RUNTIME")?;
-    let raw = std::env::var("FG_TEST_OWNER").ok()?;
-    let (pid, birth) = raw.split_once(':')?;
-    Some((pid.parse().ok()?, birth.parse().ok()?))
 }
 
 pub(crate) fn wait_child_or_owner(

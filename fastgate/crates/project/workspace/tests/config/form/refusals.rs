@@ -687,7 +687,7 @@ fn the_memory_of_every_service_is_a_size_in_the_home_alone() {
         );
     }
     let loaded = home("256MiB").loaded();
-    assert_eq!(loaded.container_memory(), 256 << 20);
+    assert_eq!(loaded.container_memory(), Some(256 << 20));
     let told = super::texts(&loaded.warnings);
     assert!(
         !told.iter().any(|text| text.contains("container-memory")),

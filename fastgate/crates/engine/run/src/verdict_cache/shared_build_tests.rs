@@ -26,7 +26,6 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &Path) -> super::Snapshot {
         compiled: &loaded.compiled,
         targets: ["suite.a"].into(),
         tools: &[],
-        configs: &[],
         search: std::ffi::OsStr::new(""),
         project: &loaded.project,
         around: Default::default(),

@@ -6,7 +6,7 @@ use crate::frame::spec::Failure;
 use crate::selection::unseen::{Seen, Sight};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Changed, Inventory, Repo};
-use fastgate_workspace::select::{Rung, SelectionKind};
+use fastgate_workspace::select::SelectionKind;
 use std::collections::BTreeSet;
 
 pub(in crate::commands) fn pick(
@@ -55,7 +55,7 @@ pub(in crate::commands) fn pick(
 fn checks_of<'a>(kind: Kind, loaded: &'a Loaded, boundary: Option<&'a str>) -> BTreeSet<&'a str> {
     let rungs = kind.rungs().iter();
     let mut found: BTreeSet<&'a str> = rungs
-        .flat_map(|rung| loaded.checks_for(word(*rung), boundary))
+        .flat_map(|rung| loaded.checks_for(rung.name(), boundary))
         .filter(|name| loaded.config.checks.contains_key(*name))
         .collect();
     if let Some(boundary) = boundary {
@@ -70,17 +70,6 @@ fn checks_of<'a>(kind: Kind, loaded: &'a Loaded, boundary: Option<&'a str>) -> B
         }
     }
     found
-}
-
-/// The kind of a check in a boundary's own words.
-fn word(rung: Rung) -> &'static str {
-    match rung {
-        Rung::Lint => "lint",
-        Rung::Format => "format",
-        Rung::Typecheck => "typecheck",
-        Rung::Test => "test",
-        Rung::Check => "check",
-    }
 }
 
 impl Pick {

@@ -70,15 +70,11 @@ impl Places {
 }
 
 fn named(path: &Path, places: &[(PathBuf, &'static str)]) -> Result<Spot, String> {
-    let text = |path: &Path| {
-        let parts: Option<Vec<&str>> = path.iter().map(|part| part.to_str()).collect();
-        parts
-            .map(|parts| parts.join("/"))
-            .ok_or_else(|| format!("{} is not text", path.display()))
-    };
     for (place, word) in places {
         if let Ok(rest) = path.strip_prefix(place) {
-            return Ok(Spot::Inside(format!("{word}/{}", text(rest)?)));
+            let text =
+                crate::slashed(rest).ok_or_else(|| format!("{} is not text", rest.display()))?;
+            return Ok(Spot::Inside(format!("{word}/{text}")));
         }
     }
     let whole = path.to_str().map(|name| Spot::Outside(name.to_owned()));

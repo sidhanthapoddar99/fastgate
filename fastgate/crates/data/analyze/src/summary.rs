@@ -166,6 +166,15 @@ pub struct RunRow {
 }
 
 impl RunRow {
+    /// The command as it was typed, or the part of it that is kept.
+    pub fn command(&self) -> String {
+        match &self.args {
+            Some(args) if args.is_empty() => self.command.clone(),
+            Some(args) => format!("{} {}", self.command, args.join(" ")),
+            None => format!("{} (its arguments are not kept)", self.command),
+        }
+    }
+
     pub(crate) fn of(run: &Command) -> Self {
         let waited = past_wait(run).map(|past| run.whole.saturating_sub(past));
         Self {

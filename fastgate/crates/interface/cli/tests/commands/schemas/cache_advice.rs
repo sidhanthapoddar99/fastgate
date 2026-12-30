@@ -81,7 +81,6 @@ fn repeated_mise_changes_get_toolchain_advice_but_commits_do_not() {
             action: &[],
             settings: &[],
             environment: &[],
-            configs: &[],
             inputs: &[],
             whole: None,
             facts: &[(name.to_owned(), value.to_owned())],

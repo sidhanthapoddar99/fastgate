@@ -124,7 +124,7 @@ pub(crate) enum WaitEvent {
 impl OwnerLife {
     /// Attaches the test harness's owner process when running under a private test runtime.
     pub(crate) fn with_test_owner(owner: Option<Self>) -> Result<Option<Self>, String> {
-        let Some((pid, birth)) = test_owner_from_env() else {
+        let Some((pid, birth)) = super::test_owner_from_env() else {
             return Ok(owner);
         };
         let (test_owner, already_gone) = match fastgate_base::process::linux::pin(pid) {
@@ -146,13 +146,6 @@ impl OwnerLife {
         life.already_gone |= already_gone;
         Ok(Some(life))
     }
-}
-
-fn test_owner_from_env() -> Option<(u32, u64)> {
-    std::env::var_os("FG_TEST_RUNTIME")?;
-    let raw = std::env::var("FG_TEST_OWNER").ok()?;
-    let (pid, birth) = raw.split_once(':')?;
-    Some((pid.parse().ok()?, birth.parse().ok()?))
 }
 
 /// Waits for either the payload's pidfd or an owner death event (foreground starter socket close

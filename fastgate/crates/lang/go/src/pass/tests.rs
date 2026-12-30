@@ -161,7 +161,7 @@ fn go_run(loaded: &fastgate_workspace::config::Loaded) -> (&Run, &BTreeMap<Strin
 fn the_list_is_settled_by_the_release_and_the_settings_that_a_key_asks() {
     use std::sync::Mutex;
     let dir = tempfile::tempdir().expect("project");
-    let loaded = crate::tests::project(dir.path(), "");
+    let loaded = crate::tests::project(dir.path());
     let asked = Mutex::new(Vec::new());
     let ask = |query: &ToolQuery| {
         asked.lock().expect("asked").push(query.clone());
@@ -508,7 +508,7 @@ fn inputs_fails_when_go_mod_edit_json_fails() {
         "module example.test/app\n\ngo 1.16\n\nreplace example.test/tools => ../tools\n",
     )
     .expect("go.mod");
-    let loaded = crate::tests::project(root, "");
+    let loaded = crate::tests::project(root);
     let gomod_str = gomod.to_str().expect("utf8").to_owned();
     let root_str = root.to_str().expect("utf8").to_owned();
     let ask = |q: &ToolQuery| -> Result<String, String> {
@@ -819,7 +819,7 @@ fn a_released_assembly_package_needs_a_sum_and_only_covered_includes() {
 #[test]
 fn the_folders_go_builds_in_are_named_before_the_first_build() {
     let dir = tempfile::tempdir().expect("project");
-    let loaded = crate::tests::project(dir.path(), "");
+    let loaded = crate::tests::project(dir.path());
     let root = loaded.root.clone();
     let module = format!(
         r#"{{"ImportPath":"x/a","Name":"a","Dir":"{0}/a","Module":{{"Main":true,"Dir":"{0}"}},"GoFiles":["a.go"]}}"#,

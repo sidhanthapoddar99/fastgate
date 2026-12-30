@@ -8,6 +8,7 @@
 - `fastgate inspect` checks the rules you write in `.fastgate/rules/*.yaml`, such as requiring `./clippy.toml` beside every matching `Cargo.toml`. Use `fastgate inspect --rules <path>` to see which rules apply before editing a file.
 - Each rule reports how many places it checked. Violations give hints unless you set `level: fail`. A rule that matches nothing always fails inspection and the gate.
 - `fastgate secrets` checks your change for leaked keys with Betterleaks 2, including commit messages and keys removed in a later commit. By default, the check finds keys with a shape of their own, not passwords. It shows where a key appeared and what to do, without printing the key. Set `secrets: { level: hint }` for a line in the gate or `level: fail` to stop the gate on a finding or an incomplete check.
+- A gate reserves again when the memory of a shared service changed while it waited. Its worker used to stop with "unfunded prepared service".
 - `fastgate why` names the container image or Git state that changed. FG6925 no longer counts a new commit as a toolchain change.
 
 ## 0.10.7

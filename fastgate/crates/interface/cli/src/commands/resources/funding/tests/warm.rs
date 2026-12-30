@@ -113,6 +113,48 @@ fn a_kept_service_is_charged_once_even_on_a_tight_host() {
 }
 
 #[test]
+fn a_gate_renews_a_kept_reservation_when_the_remembered_size_is_lost() {
+    use crate::commands::resources::Grant;
+    use fastgate_run::session::ResourceGrant;
+
+    let test = "warm::a_gate_renews_a_kept_reservation_when_the_remembered_size_is_lost";
+    if !in_its_own_home(test) {
+        return;
+    }
+    let (dir, mut first, mut queue) = fixture(KEPT);
+    queue.scopes = true;
+    assert!(queue.enclosing_for_run(false).unwrap().is_none());
+    let home = fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
+    let project = fastgate_store::ProjectId::explicit("p").unwrap();
+    let db = "store.db";
+    let raised = queue
+        .store
+        .record_service_kill("p", db, 1 << 30, 64 << 30)
+        .unwrap();
+    first.service_memory.insert(db.into(), raised);
+    let request = request(&first, &queue, "resized", &["api.a", "api.b"]);
+    assert_eq!(request.ask.shared_memory.len(), 1);
+    assert_eq!(request.ask.shared_memory.values().next(), Some(&(2 << 30)));
+    let mut lease = queue.admit(request, Wait::No, &mut |_| {}).unwrap();
+    reserve(&first, &["api.a".into(), "api.b".into()], None, &mut lease).unwrap();
+    let left = ["api.a".to_owned()];
+    let covered = |at: &Loaded| covers_targets(at, &home, &project, &left, &lease).unwrap();
+    assert!(covered(&first));
+
+    // A fresh load with no readable history keeps the same home setting.
+    let later = read(dir.path());
+    assert_eq!(later.resource_memory(db), 1 << 30);
+    let grant = Grant::new(&later, &home, &project, Some(&lease));
+    assert!(matches!(
+        grant.kept(db, later.resource_memory(db)),
+        Err(why) if why == "unfunded prepared service"
+    ));
+    drop(grant);
+    assert!(!covered(&later), "the worker cannot use this reservation");
+    lease.release().unwrap();
+}
+
+#[test]
 fn a_kept_service_is_one_only_for_a_repository_folder_project_and_queue() {
     use fastgate_base::test_git::git;
     let test = "warm::a_kept_service_is_one_only_for_a_repository_folder_project_and_queue";

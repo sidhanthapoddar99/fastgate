@@ -2,6 +2,7 @@
 
 mod both;
 
+use super::placed;
 use crate::config::de::{Sourced, closest};
 use crate::config::form::keys::resource::{Resource, Service};
 use crate::config::form::keys::words::{
@@ -78,15 +79,6 @@ pub fn exported<'a>(
     });
     let names = services.flat_map(|service| &service.value.export);
     names.map(|name| name.value.as_str()).collect()
-}
-
-/// `value` at the place of `at`.
-fn placed<T, U>(at: &Sourced<T>, value: U) -> Sourced<U> {
-    Sourced {
-        value,
-        source: at.source.clone(),
-        key: at.key.clone(),
-    }
 }
 
 fn full(file: &str, own: &str) -> String {

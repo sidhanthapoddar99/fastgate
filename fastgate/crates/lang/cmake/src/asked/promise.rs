@@ -5,6 +5,7 @@
 //! only the files it names do, and whether something is at each path it looks for.
 
 use super::{Tree, hash_tree};
+use crate::slashed;
 use fastgate_reuse::reads::{Globs, looked as found};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -60,10 +61,4 @@ pub(super) fn hash(tree: &Tree, root: &Path) -> String {
     hash.update(hash_tree(&named));
     hash.update(looked);
     fastgate_base::hex::encode(hash.finalize())
-}
-
-/// `path` with `/` between its parts, as the config's globs are written.
-fn slashed(path: &Path) -> Option<String> {
-    let parts: Option<Vec<&str>> = path.iter().map(|part| part.to_str()).collect();
-    parts.map(|parts| parts.join("/"))
 }
