@@ -103,6 +103,9 @@ impl Table {
         held.bytes += bytes;
         held.again += again;
         self.beyond += u32::from(beyond);
+        if beyond {
+            self.reached = self.reached.max(self.slots + self.beyond);
+        }
         Answer::Granted(Room {
             slots: 1,
             bytes,
@@ -151,8 +154,8 @@ impl Table {
         self.held(false).slots == 0
     }
 
-    /// Lets one more case than runs now start until `until`, when a case waits although a whole core
-    /// was idle. Both the run and the machine must have left one: the run of its own threads, and the
+    /// Lets cases refill the width reached on idle cores. A waiting case can grow it by one.
+    /// Both the run and the machine must have left a core idle: the run of its own threads, and the
     /// machine of those that all runs share, which are fewer than a run that is alone can borrow.
     /// Otherwise, and when a look measured nothing, no more start beyond the slots, and those that
     /// did run on. Answers whether the cores are idle.
@@ -164,11 +167,18 @@ impl Table {
             one_of(self.slots, busy.run) && one_of(shared, busy.machine)
         });
         let held = self.held(true).slots;
-        let waits = held >= self.slots && !self.waiting.is_empty() && self.has_room_beyond();
-        self.more = until.filter(|_| idle && waits).map(|until| More {
-            slots: held + 1,
-            until,
-        });
+        if !idle || until.is_none() {
+            self.reached = 0;
+        }
+        // A look can land between many exits and their replacements. Grow only from
+        // what is running, so repeated looks never add to an unfilled offer.
+        let mut slots = self.reached;
+        if held >= self.slots && !self.waiting.is_empty() {
+            slots = slots.max(held.saturating_add(1));
+        }
+        self.more = until
+            .filter(|_| idle && slots > self.slots && self.has_room_beyond())
+            .map(|until| More { slots, until });
         idle
     }
 

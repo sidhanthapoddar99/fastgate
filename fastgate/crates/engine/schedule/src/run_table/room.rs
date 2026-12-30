@@ -50,7 +50,10 @@ impl Table {
     pub(super) fn width(&mut self, slots: Option<u32>) {
         let slots = slots.map_or(self.slots, |slots| slots.max(1));
         // A core that was idle for more threads says nothing for fewer.
-        self.more.take_if(|_| slots < self.slots);
+        if slots < self.slots {
+            self.more = None;
+            self.reached = 0;
+        }
         self.slots = slots;
         self.within();
     }

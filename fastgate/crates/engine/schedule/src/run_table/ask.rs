@@ -155,7 +155,7 @@ pub enum Ask<'a> {
     /// now on. More can be in use until enough of the work that holds them ended.
     Width { slots: Option<u32> },
     /// How many cores were busy, when measured. The answer's bytes are the loan the run could use.
-    /// With `until`, an idle core also allows one more case beyond the slots until that time.
+    /// With `until`, idle cores allow a refill and up to one more case until that time.
     Look {
         busy: Option<Busy>,
         until: Option<u64>,

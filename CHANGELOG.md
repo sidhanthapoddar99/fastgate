@@ -19,6 +19,7 @@
   - The group then runs without extra tests for 7 days, or until its settings change. `fastgate why <check>` says until when. When fastgate can't save that, the run keeps its result and the warning says so.
   - Extra tests stay, because they save up to 44 % where tests wait a lot. A suite that passes runs as before.
 - **Extra Rust tests no longer stop a run for memory again and again.** With 4 threads and 8 GiB, one extra test of 1.9 GiB was enough to stop a suite that fits without it. fastgate then halved the threads and still started extra tests. Now the next run leaves out the extra tests of these groups and keeps its threads. The threads are halved only when that is stopped too. A gate repeats without extra tests by itself.
+- When many Rust tests end at the same moment, fastgate now fills their places again at once. Before, a look at the cores in that moment could forget how many tests had run well, and the number grew back by one every 250 ms.
 
 ## 0.10.6
 
