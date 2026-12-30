@@ -67,7 +67,10 @@ fn a_held_file_is_tried_again_and_another_error_is_not() {
     assert_eq!(calls, 1);
 
     let still = patient(Duration::ZERO, || Err(io::Error::from_raw_os_error(HELD)));
-    assert_eq!(still.expect_err("the limit ends it").raw_os_error(), Some(HELD));
+    assert_eq!(
+        still.expect_err("the limit ends it").raw_os_error(),
+        Some(HELD)
+    );
 }
 
 #[test]
