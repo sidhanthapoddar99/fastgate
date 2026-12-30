@@ -1,14 +1,14 @@
 //! Only a clean stop leaves a result intact when a run breaks off.
 
 use super::whole::Project;
-use crate::common::busy::until_beside;
+use crate::common::busy::{piped, until_beside};
 use crate::common::interrupt::{kill_every_fastgate, kills_fastgate};
 use crate::common::{commit, document};
 use fastgate_base::test_wait::until;
 use rustix::process::{Pid, Signal, kill_process};
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, Output, Stdio};
+use std::process::{Child, Output};
 
 /// A check of three files with one thread. While the folder `GIT/other` is there, the first case that
 /// starts waits for the file `go` in it and ends with the exit code that this file says. The case
@@ -72,8 +72,7 @@ fn run_beside_a_pass(
     fs::create_dir(&other).expect("a folder");
     let mut command = project.sample.kept_command();
     command.envs(project.capacity).args(words.split(' '));
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().expect("the binary starts");
+    let mut child = piped(&mut command);
     until_beside(&mut child, "the other run began", || {
         other.join("first").is_dir()
     });

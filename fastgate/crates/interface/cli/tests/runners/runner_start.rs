@@ -1,8 +1,8 @@
 //! The launcher separates a producer's startup from its workload result.
 
 use crate::common;
+use crate::common::busy::{piped, until_beside};
 use crate::common::{Sample, code, stdout, write_script};
-use fastgate_base::test_wait::{HUNG, LOOK};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule};
 
 #[test]
@@ -137,28 +137,16 @@ exec /bin/bash "$@"
 }
 
 fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
-    use std::process::Stdio;
-    use std::time::Instant;
-
-    let mut child = s
-        .command()
-        .args(["run", "--json"])
-        .env("PATH", path)
-        .envs([common::SHORT_RETIREMENT])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start the guard fixture");
+    let mut child = piped(
+        s.command()
+            .args(["run", "--json"])
+            .env("PATH", path)
+            .envs([common::SHORT_RETIREMENT]),
+    );
     let ready = s.dir.path().join("guard-preflight");
-    let begun = Instant::now();
-    while !ready.is_file() && child.try_wait().expect("status").is_none() {
-        if begun.elapsed() >= HUNG {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("the fixture never reached guard preflight");
-        }
-        std::thread::sleep(LOOK);
-    }
+    until_beside(&mut child, "the guard entered preflight", || {
+        ready.is_file()
+    });
     let out = child.wait_with_output().expect("guard fixture finishes");
     assert!(
         !s.dir.path().join("guard-went-on").exists(),

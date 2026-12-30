@@ -5,13 +5,11 @@
 use super::rust_pool::{
     boundary, builds_until, log, own_harness, recipe_until, workspace, workspace_of,
 };
-use crate::common::{Sample, fixture, target, write};
-use fastgate_base::test_wait::HUNG;
+use crate::common::busy::{Running, piped, until_beside};
+use crate::common::{Sample, document, fixture, target, write};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::process::Stdio;
-use std::time::{Duration, Instant};
 
 /// The threads of the run's share.
 const MACHINE: usize = 4;
@@ -66,7 +64,7 @@ fn waiting() -> String {
     three.map(case).collect()
 }
 
-fn spawned(sample: &Sample, args: &[&str]) -> (std::process::Child, tempfile::TempDir) {
+fn spawned(sample: &Sample, args: &[&str]) -> (Running, tempfile::TempDir) {
     spawned_with(sample, args, &[])
 }
 
@@ -75,15 +73,14 @@ fn spawned_with(
     sample: &Sample,
     args: &[&str],
     extra: &[(&str, &str)],
-) -> (std::process::Child, tempfile::TempDir) {
+) -> (Running, tempfile::TempDir) {
     let home = sample.home.path().join("fastgate");
     let (mut command, runtime) = fixture::command(sample.dir.path(), &home);
     command
         .envs([crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY])
         .envs(extra.iter().copied())
-        .args(args)
-        .stdout(Stdio::piped());
-    (command.spawn().expect("fastgate"), runtime)
+        .args(args);
+    (piped(&mut command), runtime)
 }
 
 fn run(sample: &Sample, checks: &[&str]) -> (Value, i32) {
@@ -112,10 +109,8 @@ fn state_of(sample: &Sample, runtime: &Path, check: &str) -> Option<String> {
     shown["state"].as_str().map(str::to_owned)
 }
 
-fn judged(child: std::process::Child) -> (Value, i32) {
-    let out = child.wait_with_output().expect("the run's report");
-    let doc = serde_json::from_slice(&out.stdout).expect("a report");
-    (doc, out.status.code().expect("an exit code"))
+fn judged(child: Running) -> (Value, i32) {
+    document(&child.wait_with_output().expect("the run's report"))
 }
 
 /// A test program with a harness of its own. It leaves a mark when it is asked for its cases, and
@@ -169,17 +164,12 @@ fn a_check_takes_the_slots_of_one_that_ended_before_it_asked() {
     own_harness(root, "late");
     write(root, "late/tests/cases.rs", LISTS_LATE);
 
-    let (child, runtime) = spawned(&sample, &["run", "rust.first", "rust.late", "--json"]);
-    let begun = Instant::now();
-    let over = || state_of(&sample, runtime.path(), "rust.first").as_deref() == Some("passed");
-    while !over() && begun.elapsed() < HUNG {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let over = over();
-    // The run ends before the test judges, because `late` waits for this file without a bound.
+    let (mut child, runtime) = spawned(&sample, &["run", "rust.first", "rust.late", "--json"]);
+    until_beside(&mut child, "`first` passed before `late` answered", || {
+        state_of(&sample, runtime.path(), "rust.first").as_deref() == Some("passed")
+    });
     write(root, "go", "");
     let (doc, exit) = judged(child);
-    assert!(over, "`first` was not over before `late` answered: {doc}");
     assert_eq!(exit, 0, "{doc}\n{}", log(target(&doc, "rust.late")));
     assert_eq!(target(&doc, "rust.late")["cases"]["passed"], 4, "{doc}");
 }
@@ -320,13 +310,15 @@ fn a_check_that_waits_to_build_again_holds_no_slot() {
         "--json",
         "--no-fail-fast",
     ];
-    let (child, _runtime) = spawned(&sample, &args);
-    let begun = Instant::now();
-    let taken = || fs::read_dir(root.join("seats")).map_or(0, Iterator::count);
-    while taken() < MACHINE && begun.elapsed() < HUNG {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(taken(), MACHINE, "`later` runs on every slot");
+    let (mut child, _runtime) = spawned(&sample, &args);
+    let seats = root.join("seats");
+    until_beside(&mut child, "`later` runs on every slot", || {
+        fs::read_dir(&seats).is_ok_and(|seats| {
+            let taken = seats.count();
+            assert!(taken <= MACHINE, "more slots than threads");
+            taken == MACHINE
+        })
+    });
     drop(lock);
     let (doc, exit) = judged(child);
     assert_eq!(exit, 0, "{doc}");

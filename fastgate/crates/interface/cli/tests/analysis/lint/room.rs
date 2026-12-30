@@ -1,6 +1,5 @@
 use super::{RUFF, code, common, fixture, fs};
 use crate::common::{FIXED_QUEUE, busy};
-use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -27,13 +26,13 @@ fn a_units_time_leaves_out_what_its_starts_waited_for_room() {
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
 
     let began = Instant::now();
-    let run = busy::piped(
+    let mut run = busy::piped(
         sample
             .command()
             .args(["lint", "--json"])
             .envs([FIXED_QUEUE]),
     );
-    until("the unit lists its files", || held.exists());
+    busy::until_beside(&mut run, "the unit lists its files", || held.exists());
     let lease = sample.running_lease();
     let floor = sample.keep_free(&lease, "floor", u64::MAX);
     fs::write(go, "").unwrap();

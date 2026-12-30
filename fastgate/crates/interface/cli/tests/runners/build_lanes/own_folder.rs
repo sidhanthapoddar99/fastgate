@@ -1,18 +1,13 @@
 //! Runs of one checkout that builds in its own folder, whose lock Cargo gives to one of them at a time.
 
-use super::{Lab, Report, commit, until, write};
+use super::{Lab, Report, commit, write};
+use crate::common::busy::{piped, until_beside, until_beside_all};
 use crate::common::conforms;
 use serde_json::Value;
 use std::fs;
-use std::process::{Child, Command, Stdio};
 
 /// A run of both takes two threads, so a second one finds some free.
 const TWICE: [&str; 4] = ["run", "app.unit", "app.again", "--no-cache"];
-
-fn start(mut run: Command) -> Child {
-    run.stdout(Stdio::piped()).stderr(Stdio::null());
-    run.spawn().expect("fastgate")
-}
 
 #[test]
 fn a_second_run_of_a_checkout_waits_for_the_first_ones_build_without_threads() {
@@ -24,12 +19,12 @@ fn a_second_run_of_a_checkout_waits_for_the_first_ones_build_without_threads() {
     );
     commit(root);
     write(lab.more.path(), "slow", "");
-    let first = start(lab.command(root, &TWICE));
-    until("the first build", || lab.outside_builds() == 1);
-    let second = start(lab.command(root, &TWICE));
+    let mut first = piped(&mut lab.command(root, &TWICE));
+    until_beside(&mut first, "the first build", || lab.outside_builds() == 1);
+    let mut runs = [first, piped(&mut lab.command(root, &TWICE))];
     let queue = || Report::of(&mut lab.command(root, &["queue"])).doc;
     let mut seen = Value::Null;
-    until("the wait", || {
+    until_beside_all(&mut runs, "the wait", || {
         seen = queue();
         seen["queue"]["waiting"][0]["reason"]["kind"] == "builds"
     });
@@ -38,7 +33,7 @@ fn a_second_run_of_a_checkout_waits_for_the_first_ones_build_without_threads() {
     assert_eq!(running.iter().filter(holds).count(), 1, "{seen}");
     conforms(&lab.sample, &["queue"], &seen);
     fs::remove_file(lab.more.path().join("slow")).expect("slow");
-    for run in [first, second] {
+    for run in runs {
         let report = Report::from(&run.wait_with_output().expect("fastgate"));
         assert_eq!(report.exit, 0, "{report:?}");
         for target in report.doc["targets"].as_array().expect("targets") {

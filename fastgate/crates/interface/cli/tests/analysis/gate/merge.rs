@@ -305,28 +305,16 @@ fn an_inherited_index_file_is_refused_before_any_write() {
 
 #[cfg(unix)]
 fn wait_message(child: &mut std::process::Child) {
-    use fastgate_base::test_wait::HUNG;
-    use std::io::{BufRead, BufReader};
-
-    let stderr = child.stderr.take().unwrap();
-    let (send, waiting) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if line.contains("waiting for") {
-                let _ = send.send(());
-            }
-        }
+    let mut stderr = child.stderr.take().unwrap();
+    crate::common::busy::until_output(child, &mut stderr, "the merge lock wait", |bytes| {
+        String::from_utf8_lossy(bytes).contains("waiting for")
     });
-    if waiting.recv_timeout(HUNG).is_err() {
-        let _ = child.kill();
-        panic!("merge did not wait, exit {:?}", child.wait());
-    }
+    child.stderr = Some(stderr);
 }
 
 #[cfg(unix)]
 fn interrupt_wait(lease: bool) {
     use rustix::process::{Pid, Signal, kill_process};
-    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     let (sample, slot) = sample();
@@ -340,13 +328,7 @@ fn interrupt_wait(lease: bool) {
     let held = fastgate_base::fs::flock::open_lock_file(&file).unwrap();
     held.lock().unwrap();
     let before = (tip(root, "main"), tip(root, "feature"));
-    let mut child = sample
-        .kept_command()
-        .args(["merge", "feature"])
-        .stderr(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = crate::common::busy::piped(sample.kept_command().args(["merge", "feature"]));
     wait_message(&mut child);
     kill_process(Pid::from_child(&child), Signal::INT).unwrap();
     let end = Instant::now() + Duration::from_secs(1);

@@ -66,7 +66,7 @@ mod whole;
 #[cfg(unix)]
 mod whose;
 
-use crate::common::busy::until_beside;
+use crate::common::busy::{piped, until_beside};
 use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};
 use serde_json::Value;
 use std::{
@@ -74,7 +74,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
 };
 
 const FIXTURE_PATH: &str = "/usr/bin:/bin";
@@ -195,13 +195,10 @@ impl Fixture {
     /// between the run's first look at its inputs and its look after the command.
     fn run_held(&self, change: impl FnOnce(&Self)) -> Value {
         self.write(".git/hold", "");
-        let mut child = self
-            .command("one")
-            .args(["run", "--cache", "--json", CHECK])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = piped(
+            self.command("one")
+                .args(["run", "--cache", "--json", CHECK]),
+        );
         until_beside(&mut child, "the command ran", || {
             self.root().join(".git/ready").is_file()
         });

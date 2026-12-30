@@ -27,6 +27,18 @@ const LOCK: &str = ".lock";
 // The producer prefix puts shared inputs under the same secure cleanup and recovery walk.
 const STAGING: &str = "producer-stage";
 
+/// A test's temporary queue can also be the base of its scratch. Create it private even
+/// when the shell allows the group to write to new folders.
+#[cfg(feature = "test-scratch")]
+pub fn fixture_runtime() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/dev/shm")
+        .expect("private tmpfs fixture runtime")
+}
+
 #[derive(Debug)]
 pub struct Scratch {
     path: PathBuf,

@@ -1,5 +1,6 @@
 //! A command that runs past its time cap.
 
+use crate::common::busy::{Running, piped, until_output};
 use crate::common::{Sample, code, guard_off};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, end_unit};
 use std::sync::{Arc, OnceLock};
@@ -86,7 +87,7 @@ pub(super) fn drain_writer(cap: std::time::Duration) -> fastgate_exec::process::
     limits.check().unwrap();
     let mut lines = 0;
     let mut result = drain::wait(
-        Producer::from_child(child),
+        Producer::from_child(child.into_child()),
         &limits,
         Instant::now(),
         &mut |_| lines += 1,
@@ -102,30 +103,22 @@ pub(super) fn drain_writer(cap: std::time::Duration) -> fastgate_exec::process::
     result
 }
 
-fn started_writer() -> std::process::Child {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
+fn started_writer() -> Running {
+    use std::process::Command;
 
     // Start the drain clock on actual output. The CLI's startup deadline also covers
     // systemd placement, which can expire before the child gets to print a byte.
-    let mut child = Command::new("/usr/bin/python3")
-        .args([
-            "-I",
-            "-S",
-            "-c",
-            "import os, signal\nsignal.alarm(20)\nwhile True: os.write(1, b'x\\n')",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("writer");
-    let mut line = [0; 2];
-    child
-        .stdout
-        .as_mut()
-        .unwrap()
-        .read_exact(&mut line)
-        .expect("writer started");
-    assert_eq!(&line, b"x\n");
+    let mut child = piped(Command::new("/usr/bin/python3").args([
+        "-I",
+        "-S",
+        "-c",
+        "import os, signal\nsignal.alarm(20)\nwhile True: os.write(1, b'x\\n')",
+    ]));
+    let mut pipe = child.stdout.take().expect("writer stdout");
+    let first = until_output(&mut child, &mut pipe, "the writer started", |bytes| {
+        bytes.len() >= 2
+    });
+    assert_eq!(&first[..2], b"x\n");
+    child.stdout = Some(pipe);
     child
 }

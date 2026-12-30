@@ -128,11 +128,6 @@ fn start_pending_scope(fx: &RefusedStop, wait: &[&'static str], extra: &[(&str, 
     )
 }
 
-fn await_scope_probe(fx: &RefusedStop) {
-    let ready = fx.sample.dir.path().join("scope-probed");
-    until("the launcher asks for its scope", || ready.exists());
-}
-
 /// A start whose launcher asks for its scope, with the first opening that this machine needs for
 /// that. An opening that is too short for a busy machine ends before the launcher asks.
 fn opening_scope(answered: bool) -> (RefusedStop, Bg) {
@@ -213,7 +208,8 @@ fn a_cancel_mark_stops_missing_scope_invocation_probes() {
     }
     let fx = pending_scope(Answer::Forward);
     let mut starter = start_pending_scope(&fx, &[], &[]);
-    await_scope_probe(&fx);
+    let ready = fx.sample.dir.path().join("scope-probed");
+    crate::common::busy::until_beside(&mut starter.child, "the scope request", || ready.exists());
     let cancel = fx.sample.run(&["queue", "cancel", PENDING_SCOPE_RUN]);
     assert_eq!(code(&cancel), 0, "{}", stderr(&cancel));
     assert_eq!(starter.ends(), Some(3));
@@ -615,7 +611,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let s = sample();
     let mut full = fill(&s);
     // Crash a supervised run with an owned slice. Pending creation has its own recovery tests.
-    launched(&s, "full");
+    launched(&s, "full", &mut full);
     let record = s.runtime().join("fastgate/queue/v5/leases/full.run");
     let doc: Value =
         serde_json::from_slice(&std::fs::read(&record).expect("the launch record")).expect("JSON");
@@ -646,7 +642,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
         let missing = format!("the end of the slice {}: {doc}", slice.display());
         (!slice.exists()).then_some(()).ok_or(missing)
     });
-    settles(&s, 0, 0);
+    settles(&s, 0, 0, &mut []);
 }
 
 #[test]
@@ -1139,19 +1135,21 @@ fn inherited_exec_still_refuses_a_start_below_the_memory_floor() {
 }
 
 fn inherited_start(limit: &str, blocked: bool) {
-    use std::io::{BufRead, BufReader, Write};
+    use crate::common::busy::{piped, until_output};
+    use std::io::Write;
 
     let s = sample();
-    let mut outer = s.command()
+    let mut outer = piped(s.command()
         .args(["queue", "exec", "--edit", "--run", "parent-reserve", "--memory", "64MiB", "--",
             "sh", "-c", r#"echo ready; read go || exit 4; exec "$1" queue exec --no-wait --memory 64MiB -- touch nested-started"#,
             "fixture", env!("CARGO_BIN_EXE_fastgate")])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn().expect("outer run");
-    let mut stdout_pipe = BufReader::new(outer.stdout.take().expect("stdout"));
-    let mut ready = String::new();
-    stdout_pipe.read_line(&mut ready).expect("ready");
-    assert_eq!(ready, "ready\n");
+        .stdin(Stdio::piped()));
+    let mut pipe = outer.stdout.take().expect("stdout");
+    let ready = until_output(&mut outer, &mut pipe, "the parent is ready", |bytes| {
+        bytes.contains(&b'\n')
+    });
+    assert_eq!(ready, b"ready\n");
+    outer.stdout = Some(pipe);
 
     // The reserve limits new leases. The live floor also gates producers
     // that already own a share. Change only this private fixture's record.

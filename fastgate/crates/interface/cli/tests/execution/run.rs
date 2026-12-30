@@ -9,9 +9,8 @@ mod slow_manager;
 
 use super::{UNIT, checks};
 use crate::common;
-use crate::common::busy::until_beside;
+use crate::common::busy::{piped, until_beside, until_output};
 use crate::common::{Sample, code, stdout};
-use fastgate_base::test_wait::once;
 use serde_json::Value;
 
 /// A project in no repository, whose boundary `api` has these checks.
@@ -65,23 +64,13 @@ pub(super) fn after_a_wait(
     command: &mut std::process::Command,
     meanwhile: impl FnOnce(),
 ) -> std::process::Output {
-    use std::process::Stdio;
-
     let mut full = crate::queue::fill(sample);
-
-    let log = tempfile::NamedTempFile::new().expect("progress capture");
-    let child = command
-        .stdout(Stdio::piped())
-        .stderr(log.reopen().expect("stderr writer"))
-        .spawn()
-        .expect("the job coordinator started");
-    once(|| {
-        let text = std::fs::read_to_string(log.path()).expect("progress");
-        let waits = waiting_tickets(&text) == 1;
-        waits
-            .then_some(())
-            .ok_or_else(|| format!("the wait:\n{text}"))
+    let mut child = piped(command);
+    let mut log = child.stderr.take().expect("progress pipe");
+    until_output(&mut child, &mut log, "the admission wait", |bytes| {
+        waiting_tickets(&String::from_utf8_lossy(bytes)) == 1
     });
+    child.stderr = Some(log);
     meanwhile();
     let cancelled = sample.run(&["queue", "cancel", "full"]);
     assert_eq!(code(&cancelled), 0, "{}", stdout(&cancelled));
@@ -870,8 +859,6 @@ fn a_direct_target_holds_one_lease_through_its_result() {
 
 #[test]
 fn independent_targets_share_one_charged_lease_and_combine_their_results() {
-    use std::process::Stdio;
-
     let s = Sample::new();
     let root = s.dir.path();
     s.write(
@@ -883,13 +870,11 @@ fn independent_targets_share_one_charged_lease_and_combine_their_results() {
     });
     checks(&s, &both.concat());
     s.machine("cpu=2");
-    let mut child = s
-        .command()
-        .env(crate::common::LIGHT_JOBS.0, crate::common::LIGHT_JOBS.1)
-        .args(["run", "api.first", "api.second", "--json"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = piped(
+        s.command()
+            .env(crate::common::LIGHT_JOBS.0, crate::common::LIGHT_JOBS.1)
+            .args(["run", "api.first", "api.second", "--json"]),
+    );
     until_beside(&mut child, "both targets ran at once", || {
         root.join("first-lease").is_file() && root.join("second-lease").is_file()
     });
@@ -958,29 +943,19 @@ custom:
 
 /// Puts `changed` in the place of the config while the first of two checks runs.
 fn changed_while_it_runs(changed: &[(&str, &str)]) {
-    use std::process::Stdio;
-    use std::time::Duration;
-
     let api = first_and("run: ['false']", "");
     let s = Sample::with_config(&[("boundaries/api.yaml", &api)]);
     s.machine("cpu=1");
     let root = s.dir.path();
-    let mut child = s
-        .command()
-        // Keep the threads of the machine as the barrier between these leaves.
-        .env("FG_TEST_COLD_MEMORY_MIB", "512")
-        .args(["run", "api.first", "api.second", "--json"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    while s.queue_entries("leases").next().is_none() {
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "first leaf exited before admission"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let mut child = piped(
+        s.command()
+            // Keep the threads of the machine as the barrier between these leaves.
+            .env("FG_TEST_COLD_MEMORY_MIB", "512")
+            .args(["run", "api.first", "api.second", "--json"]),
+    );
+    until_beside(&mut child, "the first leaf was admitted", || {
+        s.queue_entries("leases").next().is_some()
+    });
     until_beside(&mut child, "the first leaf reached its barrier", || {
         root.join("first-started").exists()
     });
@@ -1007,8 +982,6 @@ fn assert_changed_recipe_report(report: &Value) {
 #[test]
 fn interrupting_a_queued_leaf_stops_it_while_the_holder_stays() {
     use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
-    use std::process::Stdio;
-    use std::time::Duration;
 
     let s = crate::queue::sample();
     let full = crate::queue::fill(&s);
@@ -1017,30 +990,21 @@ fn interrupting_a_queued_leaf_stops_it_while_the_holder_stays() {
         &s,
         "  unit: { type: test, run: [touch, leaf-ran], reads: [], limit: 30s }\n",
     );
-    let mut queued = s
-        .command()
-        .args(["run", "api.unit", "--json"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut queued = piped(s.command().args(["run", "api.unit", "--json"]));
     let suffix = format!("-{}", queued.id());
-    let run = loop {
-        assert!(
-            queued.try_wait().unwrap().is_none(),
-            "the leaf never queued"
-        );
-        if let Some(id) = s.queue_entries("tickets").find_map(|entry| {
+    let mut run = None;
+    until_beside(&mut queued, "the leaf queued", || {
+        run = s.queue_entries("tickets").find_map(|entry| {
             entry
                 .path()
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .filter(|stem| stem.ends_with(&suffix))
                 .map(str::to_owned)
-        }) {
-            break id;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
+        });
+        run.is_some()
+    });
+    let run = run.expect("the leaf's ticket");
     let pidfd = pidfd_open(Pid::from_child(&queued), PidfdFlags::empty()).unwrap();
     pidfd_send_signal(pidfd, Signal::INT).unwrap();
     let out = crate::common::interrupt::output_within(

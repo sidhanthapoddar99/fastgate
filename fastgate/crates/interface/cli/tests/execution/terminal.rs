@@ -6,14 +6,16 @@ mod projects;
 mod turned_on;
 
 use crate::common::Sample;
+use crate::common::busy::{Running, until_beside};
 use crate::common::terminal::pair;
 use fastgate_base::test_wait::once;
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::termios::{LocalModes, Termios, tcgetattr};
+use std::cell::RefCell;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -72,7 +74,7 @@ fn first_page(text: &str) -> bool {
 }
 
 struct View {
-    child: Child,
+    child: RefCell<Running>,
     /// The end that a terminal program holds. `None` once it is closed.
     master: Option<OwnedFd>,
     /// The end that the view has, kept open to read its modes.
@@ -87,8 +89,9 @@ struct View {
 
 impl Drop for View {
     fn drop(&mut self) {
-        drop(self.child.kill());
-        drop(self.child.wait());
+        if std::thread::panicking() {
+            eprintln!("terminal output\n{:?}", self.text());
+        }
         self.closes.store(true, Ordering::Relaxed);
     }
 }
@@ -144,6 +147,7 @@ impl View {
             .stderr(own(&slave))
             .spawn()
             .expect("the view starts");
+        let child = RefCell::new(Running::new(child));
         let output = Arc::new(Mutex::new(Vec::new()));
         rustix::io::ioctl_fionbio(&master, true).expect("reads that do not wait");
         let closes = Arc::new(AtomicBool::new(false));
@@ -178,10 +182,7 @@ impl View {
     }
 
     fn wait_for(&self, what: &str, holds: impl Fn(&Self) -> bool) {
-        once(|| {
-            let missing = || format!("{what}:\n{:?}", self.text());
-            holds(self).then_some(()).ok_or_else(missing)
-        });
+        until_beside(&mut self.child.borrow_mut(), what, || holds(self));
     }
 
     fn press(&self, keys: &str) {
@@ -190,20 +191,26 @@ impl View {
     }
 
     fn signal(&self, signal: Signal) {
-        kill_process(Pid::from_child(&self.child), signal).expect("the signal arrives");
+        kill_process(Pid::from_child(&self.child.borrow()), signal).expect("the signal arrives");
     }
 
     #[track_caller]
     fn ends(&mut self) -> ExitStatus {
         once(|| {
-            let ended = self.child.try_wait().expect("its state");
+            let ended = self.child.get_mut().try_wait().expect("its state");
             ended.ok_or_else(|| format!("its end:\n{:?}", self.text()))
         })
     }
 
     /// The modes as before, the first screen, and the cursor.
     fn is_given_back(&self) {
-        self.wait_for("end of the second screen", |v| v.text().contains(LEAVES));
+        // The terminal reader can still have the last frame after the view has exited.
+        once(|| {
+            self.text()
+                .contains(LEAVES)
+                .then_some(())
+                .ok_or("the last frame")
+        });
         let text = self.text();
         let end = &text[text.rfind(LEAVES).expect("it leaves")..];
         assert!(
@@ -239,8 +246,8 @@ fn a_request_to_stop_gives_the_terminal_back() {
 }
 
 /// The state letter that the kernel gives the process: `T` while it is stopped.
-fn state(view: &View) -> Option<char> {
-    let stat = std::fs::read_to_string(format!("/proc/{}/stat", view.child.id())).ok()?;
+fn state(pid: u32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     stat.rsplit_once(") ")?.1.chars().next()
 }
 
@@ -250,7 +257,10 @@ fn ctrl_z_gives_the_terminal_to_the_shell_until_it_goes_on() {
         let mut view = View::open();
         for round in 1..=2 {
             view.press("\x1a");
-            view.wait_for("stop", |v| state(v) == Some('T'));
+            let pid = view.child.borrow().id();
+            view.wait_for("stop", |v| {
+                state(pid) == Some('T') && v.text().contains(LEAVES)
+            });
             view.is_given_back();
             let entered = view.text().matches(ENTERS).count();
             assert_eq!(entered, round, "it took the terminal before it was stopped");

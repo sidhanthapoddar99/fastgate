@@ -1,8 +1,8 @@
 use super::{APP, PASSES, Sample, app_with, code, fifo, fixture, gate, guard_off, word};
-use crate::common::busy::until_beside;
+use crate::common::busy::{piped, until_beside};
 use crate::common::{LIGHT_JOBS, conforms, stdout};
 use serde_json::Value;
-use std::{fs, path::Path, process::Stdio};
+use std::{fs, path::Path};
 
 #[test]
 fn a_failed_gate_shows_its_failure_as_run_does_and_last_knows_it() {
@@ -164,13 +164,12 @@ fn observe_second_output_refusal(sample: &Sample, build: &Path) -> Value {
         .write(true)
         .open(&release)
         .unwrap();
-    let mut child = sample
-        .command()
-        .args(["gate", "--all", "--json"])
-        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = piped(
+        sample
+            .command()
+            .args(["gate", "--all", "--json"])
+            .envs([LIGHT_JOBS]),
+    );
     let ready = git.join("first-ready");
     until_beside(&mut child, "the first job ran", || ready.is_file());
     // Both jobs name this directory. The first job still holds the only test thread.

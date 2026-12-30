@@ -1,5 +1,5 @@
 use super::{LIGHT_JOBS, Sample, code, fixture, fs, records, stdout, verify_stream};
-use crate::common::busy::until_beside;
+use crate::common::busy::{piped, until_beside};
 use crate::common::{self, interrupt, write};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use serde_json::Value;
@@ -67,11 +67,11 @@ fn an_interrupted_guarded_run_emits_one_terminal_summary() {
 fn the_unguarded_foreground_inside_an_enclosing_lease_finishes_its_stream() {
     let sample = crate::queue::sample();
     hold_target(&sample);
-    let mut child = sample.command().args([
+    let mut child = piped(sample.command().args([
         "queue", "exec", "--edit", "--threads", "1", "--memory", "256MiB", "--",
         "sh", "-ec", r#"printf "%s\n" "$$" > inner.pid; FASTGATE_GUARD=off exec "$1" run api.unit --events > stream.jsonl"#,
         "fixture", env!("CARGO_BIN_EXE_fastgate"),
-    ]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("enclosing lease");
+    ]));
     let root = sample.dir.path();
     until_beside(&mut child, "the unguarded target started", || {
         root.join("workload-ready").is_file()

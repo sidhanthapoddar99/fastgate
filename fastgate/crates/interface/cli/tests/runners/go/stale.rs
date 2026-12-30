@@ -1,12 +1,11 @@
 //! Changes that Go does not see when it looks for a saved result. Each test breaks an input after a
 //! pass, and the next run must fail. A quiet package beside it shows that saved results are in use.
 
-use super::{project, run};
-use crate::common::{Sample, fixture, git, write};
-use fastgate_base::test_wait::until;
+use super::{command, project, run};
+use crate::common::busy::{piped, until_beside};
+use crate::common::{Sample, assert_json_exit, fixture, git, go_seed, write};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
 
 /// A module whose package `reader` has `test`, and a package that never changes.
 fn module(test: &str) -> Sample {
@@ -81,16 +80,16 @@ func TestDuring(t *testing.T) {
     let gate = tempfile::tempdir().expect("gate");
     write(dir, "reader/data.txt", "good");
     write(dir, "reader/gate", gate.path().to_str().expect("text"));
-    let exit = std::thread::scope(|scope| {
-        let first = scope.spawn(|| run(&sample, dir, &[], &[]));
-        wait_for(&gate.path().join("read"));
-        write(dir, "reader/data.txt", "evil");
-        // Go saves no result that read a younger file than this.
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        fs::write(gate.path().join("changed"), "").expect("go on");
-        first.join().expect("first run")
-    });
-    assert_eq!(exit.1, 0, "the test read the good file: {}", exit.0);
+    let cache = go_seed::cache(sample.home.path());
+    let (mut command, _runtime) = command(&sample, dir, Some(&cache));
+    let mut first = piped(&mut command);
+    let read = gate.path().join("read");
+    until_beside(&mut first, "the test read the good file", || read.exists());
+    write(dir, "reader/data.txt", "evil");
+    // Go saves no result that read a younger file than this.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    fs::write(gate.path().join("changed"), "").expect("go on");
+    assert_json_exit(&first.wait_with_output().expect("first run"), 0);
     fails(&sample);
 }
 
@@ -106,11 +105,6 @@ fn nothing_when_go_cannot_say_what_the_tests_are_built_from() {
         assert_eq!(doc["cases"]["passed"], 2, "{doc}");
         assert!(doc["targets"][0]["cached_by_go"].is_null(), "{doc}");
     }
-}
-
-#[track_caller]
-fn wait_for(path: &Path) {
-    until(&path.display().to_string(), || path.exists());
 }
 
 #[test]

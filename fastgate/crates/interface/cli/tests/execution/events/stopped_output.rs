@@ -1,5 +1,5 @@
 use super::{Sample, fs, review::hold_target, stdout};
-use crate::common::busy::until_beside;
+use crate::common::busy::{Running, piped, until_beside};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fd::OwnedFd,
@@ -12,7 +12,6 @@ use std::{
     io::{ErrorKind, Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
-    process::{Child, Stdio},
 };
 
 #[test]
@@ -68,16 +67,16 @@ fn interrupt_with_full_stdout(mode: &str, settled: bool) {
     assert_unchanged_fifo(pipe, bytes);
 }
 
-fn enclosing_lease(sample: &Sample, mode: &str) -> Child {
-    sample.command().args([
+fn enclosing_lease(sample: &Sample, mode: &str) -> Running {
+    piped(sample.command().args([
         "queue", "exec", "--json", "--edit", "--threads", "1", "--memory", "256MiB", "--",
         "sh", "-ec", r#"printf '%s\n' "$$" > inner.pid; FASTGATE_GUARD=off exec "$1" run api.unit "$2" > blocked-stdout"#,
         "fixture", env!("CARGO_BIN_EXE_fastgate"), mode,
-    ]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("enclosing lease")
+    ]))
 }
 
 #[track_caller]
-fn wait_until(child: &mut Child, ready: impl Fn() -> bool) {
+fn wait_until(child: &mut Running, ready: impl Fn() -> bool) {
     until_beside(child, "the foreground was ready", ready);
 }
 

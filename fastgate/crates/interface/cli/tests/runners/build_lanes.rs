@@ -1,12 +1,13 @@
 //! Real Cargo builds of several checkouts of one project that take turns on its build lanes.
 
+use crate::common::busy::{Running, piped, until_beside, until_beside_all, until_output};
 use crate::common::interrupt::interrupt_when;
-use crate::common::{Sample, code, fixture, git, guard_off, scratch_runtime};
+use crate::common::{Sample, code, fixture, git, guard_off};
 use fastgate_base::test_wait::until;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::time::Duration;
 
 mod by_default;
@@ -186,11 +187,7 @@ impl Lab {
 
     /// The command of a run that reports in text.
     fn text(&self, root: &Path, args: &[&str]) -> Command {
-        let home = self.home();
-        let (mut command, _unused) = fixture::command(root, &home);
-        let queue = self.sample.runtime();
-        command.env("FASTGATE_PRIVATE_QUEUE", &queue);
-        command.env("FG_TEST_RUNTIME", scratch_runtime(&queue));
+        let mut command = fixture::command_in(root, &self.home(), &self.sample.runtime());
         command.env("CARGO_HOME", self.more.path().join("cargo"));
         command.env_remove("RUSTC_WRAPPER").args(args);
         command
@@ -211,14 +208,14 @@ impl Lab {
     }
 
     /// Runs them until the test `waits` holds the lane. It ends when [`release`] is called.
-    fn hold(&self, root: &Path) -> Child {
+    fn hold(&self, root: &Path) -> Running {
         write(&root.join("app"), "slow", "");
         let began = root.join("app/began");
         let _ = fs::remove_file(&began);
         let mut command = self.command(root, &["run", "app.unit", "app.quick", "--no-cache"]);
-        let child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        until("the test began", || began.exists());
-        child.expect("fastgate")
+        let mut child = piped(&mut command);
+        until_beside(&mut child, "the test began", || began.exists());
+        child
     }
 
     fn lanes(&self) -> PathBuf {
@@ -327,9 +324,11 @@ fn commit(root: &Path) {
 }
 
 /// Lets the test that [`Lab::hold`] waits for end, and the run `child` with it.
-fn release(root: &Path, mut child: Child) {
+fn release(root: &Path, child: Running) {
     fs::remove_file(root.join("app/slow")).expect("slow");
-    child.wait().expect("the run that held the lane");
+    child
+        .wait_with_output()
+        .expect("the run that held the lane");
 }
 
 #[test]
@@ -439,22 +438,29 @@ fn checkouts_that_start_together_wait_for_the_one_that_fills_the_first_lane() {
     let mut roots = vec![lab.first().to_owned()];
     roots.extend((2..=4).map(|value| lab.checkout(&format!("c{value}"), value)));
     let slow = write(lab.more.path(), "slow", "");
-    let start = |root: &PathBuf| {
-        let mut command = lab.command(root, &RUN);
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        command.spawn().expect("fastgate")
-    };
-    let runs: Vec<Child> = roots.iter().map(start).collect();
-    until("the first fill", || lab.outside_builds() == 1);
+    let start = |root: &PathBuf| piped(&mut lab.command(root, &RUN));
+    let mut runs: Vec<_> = roots.iter().map(start).collect();
+    until_beside_all(&mut runs, "the first fill", || lab.outside_builds() == 1);
     std::thread::sleep(Duration::from_secs(3));
     fs::remove_file(slow).expect("slow");
     // The small crates' own tests take about as long as this fill did.
-    until("its end", || lab.cold().1);
+    until_beside_all(&mut runs, "the fill ends", || lab.cold().1);
     lab.patience(Duration::from_secs(600));
     for run in runs {
         Report::from(&run.wait_with_output().expect("fastgate")).built_in(1, 0);
     }
     assert_eq!((lab.numbers(), lab.outside_builds()), (vec![1], 1));
+}
+
+/// The run says on stderr when another checkout has the lane it needs.
+fn waiting_for_lane(command: &mut Command, text: &str) -> Running {
+    let mut run = piped(command);
+    let mut stderr = run.stderr.take().expect("stderr");
+    let _ = until_output(&mut run, &mut stderr, "the wait for a lane", |bytes| {
+        String::from_utf8_lossy(bytes).contains(text)
+    });
+    run.stderr = Some(stderr);
+    run
 }
 
 #[test]
@@ -463,14 +469,6 @@ fn a_run_waits_for_a_busy_lane_and_makes_one_more_when_that_takes_too_long() {
     let (a, b) = (lab.first(), lab.checkout("b", 2));
     lab.run(a).built_in(1, 0);
     lab.report(&b, &["run", "app.unit"]).built_in(1, 0);
-    let log = lab.more.path().join("stderr");
-    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane"));
-    let logged = || {
-        let mut command = lab.command(&b, &RUN);
-        command.stdout(Stdio::piped());
-        command.stderr(fs::File::create(&log).expect("log"));
-        command
-    };
     lab.patience(Duration::from_secs(600));
     let holder = lab.hold(a);
     // The check's time limit ends the wait too.
@@ -484,13 +482,16 @@ fn a_run_waits_for_a_busy_lane_and_makes_one_more_when_that_takes_too_long() {
     assert_eq!(reused.exit, 0, "{reused:?}");
     assert!(!reused.stderr.contains("has build lane"), "{reused:?}");
     // Ctrl-C ends the wait.
-    let stopped = interrupt_when(&mut logged(), waiting);
+    let log = lab.more.path().join("stderr");
+    let mut logged = lab.command(&b, &RUN);
+    logged.stderr(fs::File::create(&log).expect("log"));
+    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane"));
+    let stopped = interrupt_when(&mut logged, waiting);
     assert_eq!(code(&stopped), 130, "{stopped:?}");
     let told = fs::read_to_string(&log).expect("stderr");
     assert!(told.contains(" has build lane 1, for "), "{told}");
     assert!(!told.contains("place"), "{told}");
-    let waits = logged().spawn().expect("fastgate");
-    until("the wait", waiting);
+    let waits = waiting_for_lane(&mut lab.command(&b, &RUN), "has build lane");
     release(a, holder);
     Report::from(&waits.wait_with_output().expect("fastgate")).built_in(1, 0);
     assert_eq!(lab.numbers(), [1]);
@@ -507,7 +508,7 @@ fn a_run_waits_for_a_busy_lane_and_makes_one_more_when_that_takes_too_long() {
 struct PausedLauncher(PathBuf);
 
 impl PausedLauncher {
-    fn pause_sole_run(lab: &Lab) -> Result<Self, String> {
+    fn pause_sole_run(lab: &Lab, holder: &mut Running) -> Result<Self, String> {
         let store = fastgate_queue::store::Store::at(&lab.sample.runtime().join("fastgate/queue"))
             .expect("private queue store");
         let scan = store.scan().expect("scan private queue");
@@ -534,7 +535,7 @@ impl PausedLauncher {
         }
         let guard = Self(freeze);
         let events = scope_dir.join("cgroup.events");
-        until("the launcher scope froze", || {
+        until_beside(holder, "the launcher scope froze", || {
             fs::read_to_string(&events)
                 .is_ok_and(|text| text.lines().any(|line| line == "frozen 1"))
         });
@@ -557,7 +558,7 @@ fn a_test_that_outlives_its_run_keeps_the_lane() {
     let mut holder = lab.hold(a);
     // Freeze the launcher's scope before SIGKILLing the starter so the test survives past the
     // starter's own FD closing, exercising the inherited lane lock across the teardown window.
-    let paused = match PausedLauncher::pause_sole_run(&lab) {
+    let paused = match PausedLauncher::pause_sole_run(&lab, &mut holder) {
         Ok(paused) => paused,
         Err(why) => {
             release(a, holder);

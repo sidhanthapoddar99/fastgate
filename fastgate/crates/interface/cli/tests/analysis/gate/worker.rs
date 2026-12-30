@@ -1,6 +1,6 @@
 use super::{APP, Sample, app_with, code, fifo, fixture, guard_off, statuses};
+use crate::common::busy::until_beside;
 use crate::common::{LIGHT_JOBS, interrupt, write_script};
-use fastgate_base::test_wait::until;
 use fastgate_queue::{Store, store::Scan};
 use fastgate_schedule::model::Lease;
 use fastgate_schedule::{Class, Priority};
@@ -77,12 +77,14 @@ fn the_gate_keeps_one_machine_grant_during_test_work() {
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut command,
         &root.join(".git/native.ready"),
-        || {
+        |child| {
             let store = store(&sample);
             let grant = sole_root(&store.scan().unwrap(), Class::Suite, "gate");
             assert_gate_cap(&store, &grant);
             fs::write(root.join(".git/native.release"), []).unwrap();
-            until("the test to run", || root.join(".git/test.ready").exists());
+            until_beside(child, "the test to run", || {
+                root.join(".git/test.ready").exists()
+            });
             let scan = store.scan().unwrap();
             let test_grant = sole_root(&scan, Class::Suite, "gate");
             assert_eq!(
@@ -205,7 +207,7 @@ fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut gate_command(&sample),
         &root.join(".git/native.ready"),
-        || {
+        |child| {
             for mode in ["--changed", "--all"] {
                 let calls = tempfile::tempdir().unwrap();
                 let second = sample
@@ -217,7 +219,9 @@ fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
                 seconds.push((mode, second, git_calls(calls.path())));
             }
             fs::write(root.join(".git/native.release"), []).unwrap();
-            until("the test to run", || root.join(".git/test.ready").exists());
+            until_beside(child, "the test to run", || {
+                root.join(".git/test.ready").exists()
+            });
         },
     );
     interrupted(&out);
@@ -275,7 +279,7 @@ fn interrupting_admission_releases_the_checkout_and_the_waiting_ticket() {
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut command,
         &root.join(".git/ready"),
-        || {
+        |_| {
             interrupt_waiting_gate(&sample);
         },
     );
@@ -289,8 +293,8 @@ fn interrupt_waiting_gate(sample: &Sample) {
     let root = sample.dir.path();
     let lock = root.join(".git/fastgate-checkout.lock");
     let out =
-        interrupt::interrupt_after_inspecting_barrier(&mut gate_command(sample), &lock, || {
-            until("the gate to ask for its grant", || {
+        interrupt::interrupt_after_inspecting_barrier(&mut gate_command(sample), &lock, |child| {
+            until_beside(child, "the gate to ask for its grant", || {
                 store(sample)
                     .scan()
                     .unwrap()

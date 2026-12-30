@@ -1,10 +1,8 @@
 //! When a project gets one more lane, and when it loses one again.
 
-use super::{Lab, RUN, Report, release, until, write};
+use super::{Lab, RUN, Report, release, waiting_for_lane, write};
 use serde_json::json;
 use std::fs;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
@@ -31,13 +29,6 @@ impl Lab {
     }
 }
 
-/// Starts `run` on a disk that has the bytes left which the file `left` says. Its stderr goes to `log`.
-fn on_a_disk(mut run: Command, left: &Path, log: &Path) -> Child {
-    run.env("FG_TEST_DISK_LEFT", left).stdout(Stdio::piped());
-    run.stderr(fs::File::create(log).expect("log"));
-    run.spawn().expect("fastgate")
-}
-
 /// None of the runs waited as long as a first fill takes, and one that does not wait at all fills
 /// the next lane.
 #[test]
@@ -48,10 +39,9 @@ fn the_waits_of_several_runs_together_bring_one_more_lane() {
     lab.run(&b).built_in(1, 0);
     lab.waited(&[(9 * HOUR_MS, 9 * HOUR_MS - 300_000)]);
     let holder = lab.hold(a);
-    let log = lab.more.path().join("stderr");
-    let waits = on_a_disk(lab.command(&b, &RUN), &lab.more.path().join("none"), &log);
-    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane"));
-    until("the wait", waiting);
+    let mut run = lab.command(&b, &RUN);
+    run.env("FG_TEST_DISK_LEFT", lab.more.path().join("none"));
+    let waits = waiting_for_lane(&mut run, "has build lane");
     release(a, holder);
     Report::from(&waits.wait_with_output().expect("fastgate")).built_in(1, 0);
     assert_eq!(lab.numbers(), [1]);
@@ -75,13 +65,13 @@ fn one_more_lane_comes_only_when_the_disk_has_room_for_it() {
     let (a, b) = (lab.first(), lab.checkout("b", 2));
     lab.run(a).built_in(1, 0);
     lab.waited(&[(9 * HOUR_MS, 8 * HOUR_MS)]);
-    let (left, log) = (lab.more.path().join("left"), lab.more.path().join("stderr"));
+    let left = lab.more.path().join("left");
     let lanes = lab.lanes().display().to_string();
     fs::write(&left, format!("1048576 {lanes}")).expect("left");
     let holder = lab.hold(a);
-    let mut waits = on_a_disk(lab.command(&b, &RUN), &left, &log);
-    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane"));
-    until("the wait", waiting);
+    let mut run = lab.command(&b, &RUN);
+    run.env("FG_TEST_DISK_LEFT", &left);
+    let mut waits = waiting_for_lane(&mut run, "has build lane");
     // It looks at the disk each second.
     std::thread::sleep(Duration::from_secs(3));
     assert!(waits.try_wait().expect("the run").is_none());
@@ -149,10 +139,9 @@ fn a_checkout_waits_for_the_lane_that_has_its_crates() {
     lab.run(&c).built_in(1, 0);
     lab.waited(&[]);
     let holder = lab.hold(&c);
-    let log = lab.more.path().join("stderr");
-    let mut waits = on_a_disk(lab.command(a, &RUN), &lab.more.path().join("none"), &log);
-    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane 1"));
-    until("the wait", waiting);
+    let mut run = lab.command(a, &RUN);
+    run.env("FG_TEST_DISK_LEFT", lab.more.path().join("none"));
+    let mut waits = waiting_for_lane(&mut run, "has build lane 1");
     // It looks at the waits each second.
     std::thread::sleep(Duration::from_secs(3));
     assert!(

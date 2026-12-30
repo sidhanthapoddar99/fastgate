@@ -2,7 +2,7 @@
 //! that is only made to look temporary. And a daily removal that fails.
 
 use super::{DAY, Machine, names, run};
-use crate::common::{code, stderr, stdout};
+use crate::common::{busy, code, stderr, stdout};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, symlink};
@@ -165,10 +165,9 @@ fn a_removal_that_is_stopped_on_another_disk_leaves_no_pass_in_use() {
         fs::write(folder.join(file.to_string()), "").expect("file");
     }
     let whole = || fs::read_dir(&builds).is_ok_and(|all| all.count() == 40);
-    let mut removal = m.sample.command();
     let words = ["projects", "remove", "ours", "--apply"];
-    let mut removal = removal.args(words).spawn().expect("a removal");
-    while whole() && removal.try_wait().expect("asked").is_none() {}
+    let mut removal = busy::piped(m.sample.command().args(words));
+    busy::until_beside(&mut removal, "the first folder goes", || !whole());
     removal.kill().expect("stopped");
     removal.wait().expect("ended");
     assert!(m.folder("removed", "ours").exists(), "it was not stopped");

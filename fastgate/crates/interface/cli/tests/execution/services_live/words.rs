@@ -2,6 +2,7 @@
 //! service. The script sees nothing else of this shell, as in a run.
 
 use super::*;
+use crate::common::busy::Running;
 use std::os::unix::process::CommandExt;
 
 /// The programs that the script needs. Any other of this computer, such as `psql`, it does not find.
@@ -126,9 +127,9 @@ impl Server {
     }
 
     /// Waits until this holds of one of the server's sessions.
-    fn session(&self, what: &str) {
+    fn session(&self, child: &mut Running, what: &str) {
         let sql = format!("SELECT count(*) > 0 FROM pg_stat_activity WHERE {what}");
-        until(what, || self.admin(&sql) == "t");
+        until_beside(child, what, || self.admin(&sql) == "t");
     }
 
     fn copies(&self) -> String {
@@ -232,12 +233,8 @@ fn a_drop_ends_what_the_test_left_and_may_repeat() {
     let mut open = Command::new("docker");
     open.args(["exec", &server.name, "psql", "-U", "pgsh", name]);
     let open = open.args(["-c", "SELECT pg_sleep(600)"]);
-    let mut open = open
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    server.session("wait_event = 'PgSleep'");
+    let mut open = piped(open);
+    server.session(&mut open, "wait_event = 'PgSleep'");
     for _ in 0..2 {
         run(&mut server.drop(&url));
         assert_eq!(server.copies(), "");
@@ -291,10 +288,13 @@ fn a_copy_killed_half_way_makes_nothing_after_its_drop() {
         "-c",
         lock,
     ]);
-    let mut holder = holder.stdout(Stdio::null()).spawn().unwrap();
-    server.session("wait_event = 'PgSleep'");
-    let mut copy = server.copy("half", 1).process_group(0).spawn().unwrap();
-    server.session("query LIKE 'create database%' AND wait_event_type = 'Lock'");
+    let mut holder = piped(&mut holder);
+    server.session(&mut holder, "wait_event = 'PgSleep'");
+    let mut copy = piped(server.copy("half", 1).process_group(0));
+    server.session(
+        &mut copy,
+        "query LIKE 'create database%' AND wait_event_type = 'Lock'",
+    );
     let group = rustix::process::Pid::from_child(&copy);
     rustix::process::kill_process_group(group, rustix::process::Signal::KILL).unwrap();
     copy.wait().unwrap();

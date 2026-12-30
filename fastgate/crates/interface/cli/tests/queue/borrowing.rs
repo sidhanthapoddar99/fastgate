@@ -3,14 +3,15 @@
 //! thread that each wait for a file, so the number that run is the width in use.
 
 use super::{Bg, GLOBAL, held::hold_script, launched, sample, set_home};
+use crate::common::busy::{Running, piped, until_beside};
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{FIXED_QUEUE as FIXED, Sample, commit, stderr, stdout};
 use crate::runners::rust_pool::boundary;
-use fastgate_base::test_wait::{HUNG, LOOK, once, until};
+use fastgate_base::test_wait::until;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A gate that starts with its tests.
 const TESTS_FIRST: &str = "gate: { without: [lint, typecheck] }\n";
@@ -129,24 +130,20 @@ impl Machine {
         assert!(marked > 0, "no history to mark");
     }
 
-    fn start(&self, args: &[impl AsRef<OsStr>]) -> Child {
+    fn start(&self, args: &[impl AsRef<OsStr>]) -> Running {
         let mut command = self.sample.kept_command();
         command.env(FIXED.0, FIXED.1).args(args);
         command.envs(self.env.iter().copied());
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        command.spawn().unwrap()
+        piped(&mut command)
     }
 
     /// How many of the targets run at once, when as many as may did.
-    fn at_once(&self, names: &[String], expected: usize) -> usize {
+    fn at_once(&self, run: &mut Child, names: &[String], expected: usize) -> usize {
         let on = || {
             let on = |name: &&String| self.sign(&format!("{name}.on")).exists();
             names.iter().filter(on).count()
         };
-        let begun = Instant::now();
-        while on() < expected && begun.elapsed() < HUNG {
-            std::thread::sleep(LOOK);
-        }
+        until_beside(run, "the targets to start", || on() >= expected);
         // One more would start now, if the run were wider.
         std::thread::sleep(Duration::from_millis(300));
         on()
@@ -186,13 +183,13 @@ impl Machine {
 
     /// Waits until the run has seen the one that waits and gave way to it. From then on no case of
     /// its own takes a thread that comes free; before, it cannot know that somebody waits.
-    fn gives_way(&self) {
+    fn gives_way(&self, run: &mut Child) {
         let gave_way = |entry: std::fs::DirEntry| {
             let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
             let record = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
             record["gave_way"] == true
         };
-        until("the run to give way", || {
+        until_beside(run, "the run to give way", || {
             self.sample.queue_entries("leases").any(gave_way)
         });
     }
@@ -217,7 +214,7 @@ fn run_of(names: &[String]) -> Vec<String> {
     words.into_iter().chain(names).collect()
 }
 
-fn passed(run: Child) {
+fn passed(run: Running) {
     let output = run.wait_with_output().unwrap();
     assert!(
         output.status.success(),
@@ -235,8 +232,8 @@ fn a_lone_run_borrows_the_reserve_and_lets_another_run_in_before_it_ends() {
     let tests = names('t');
     let machine = Machine::new("lend");
     machine.project(&machine.commands(&tests, "test"), "");
-    let run = machine.start(&run_of(&tests));
-    assert_eq!(machine.at_once(&tests, 14), 14);
+    let mut run = machine.start(&run_of(&tests));
+    assert_eq!(machine.at_once(&mut run, &tests, 14), 14);
     let mut peer = machine.peer("true");
     machine.end(&tests[..4]);
     assert_eq!(peer.ends(), Some(0), "it ran beside the rest");
@@ -259,10 +256,14 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
         machine.env = FOR_ALL.to_vec();
         machine.rust_targets(&[("one", &tests)], "", "");
         let first = machine.holds("first", "8");
-        let run = machine.start(&["run", "rust.one", "--no-cache", "--json"]);
-        assert_eq!(machine.at_once(&tests, 4), 4, "{idle_cores}, beside a peer");
+        let mut run = machine.start(&["run", "rust.one", "--no-cache", "--json"]);
+        assert_eq!(
+            machine.at_once(&mut run, &tests, 4),
+            4,
+            "{idle_cores}, beside a peer"
+        );
         drop(first);
-        let on = machine.at_once(&tests, width);
+        let on = machine.at_once(&mut run, &tests, width);
         assert_eq!(on, width, "{idle_cores}");
         if width > 12 {
             let mut peer = machine.peer("true");
@@ -296,11 +297,19 @@ fn no_more_cases_start_while_the_run_or_the_machine_uses_the_usual_cores() {
         machine.rust_targets(targets, "", "");
         let mut args = ["run", "--no-cache", "--json"].map(str::to_owned).to_vec();
         args.extend(targets.iter().map(|(name, _)| format!("rust.{name}")));
-        let run = machine.start(&args);
-        assert_eq!(machine.at_once(&tests, 12), 12, "{busy:?} {args:?}");
+        let mut run = machine.start(&args);
+        assert_eq!(
+            machine.at_once(&mut run, &tests, 12),
+            12,
+            "{busy:?} {args:?}"
+        );
         // Time for three more looks.
         std::thread::sleep(Duration::from_millis(750));
-        assert_eq!(machine.at_once(&tests, 12), 12, "{busy:?} {args:?}");
+        assert_eq!(
+            machine.at_once(&mut run, &tests, 12),
+            12,
+            "{busy:?} {args:?}"
+        );
         machine.end(&tests);
         passed(run);
     }
@@ -333,8 +342,12 @@ fn cases_that_leave_a_core_idle_start_on_borrowed_memory() {
         ];
         machine.rust_targets(targets, more, settings);
         commit(machine.sample.dir.path(), "a project");
-        let started = machine.start(args);
-        assert_eq!(machine.at_once(&tests, 14), 14, "{args:?} {targets:?}");
+        let mut started = machine.start(args);
+        assert_eq!(
+            machine.at_once(&mut started, &tests, 14),
+            14,
+            "{args:?} {targets:?}"
+        );
         machine.end(&tests);
         passed(started);
     }
@@ -359,14 +372,22 @@ fn a_gate_takes_back_what_a_killed_test_worker_borrowed() {
     );
     commit(machine.sample.dir.path(), "a project");
     let first = machine.holds("first", "1");
-    let started = machine.start(&["gate", "--all", "--no-cache", "--json"]);
-    assert_eq!(machine.at_once(&tests, 10), 10, "1.5 GiB for each");
+    let mut started = machine.start(&["gate", "--all", "--no-cache", "--json"]);
+    assert_eq!(
+        machine.at_once(&mut started, &tests, 10),
+        10,
+        "1.5 GiB for each"
+    );
     let case = std::fs::read_to_string(machine.sign("t1.on")).unwrap();
     let worker = test_worker(case.parse().unwrap());
     let killed = Command::new("kill").args(["-9", &worker]).status().unwrap();
     assert!(killed.success());
     let after = ["after".to_owned()];
-    assert_eq!(machine.at_once(&after, 1), 1, "the gate goes on");
+    assert_eq!(
+        machine.at_once(&mut started, &after, 1),
+        1,
+        "the gate goes on"
+    );
     drop(first);
     let mut peer = machine.waits(("1", "8GiB"), "true");
     assert_eq!(peer.ends(), Some(0), "it ran beside the gate");
@@ -402,8 +423,8 @@ fn borrowed_memory_goes_back_to_a_run_that_waits() {
     machine.shares_21_gib();
     machine.rust_targets(&[("one", &tests)], "", "");
     let first = machine.holds("first", "1");
-    let run = machine.start(&["run", "rust.one", "--no-cache", "--json"]);
-    assert_eq!(machine.at_once(&tests, 14), 14);
+    let mut run = machine.start(&["run", "rust.one", "--no-cache", "--json"]);
+    assert_eq!(machine.at_once(&mut run, &tests, 14), 14);
     let mut peer = machine.waits(("1", "6GiB"), "true");
     drop(first);
     let early = peer.wait_for_exit(Duration::from_millis(500));
@@ -426,13 +447,13 @@ fn a_target_with_cases_that_wait_leaves_the_threads_of_an_ended_one_to_another_r
     machine.env = vec![("FG_TEST_COLD_MEMORY_MIB", "24576")];
     machine.rust_targets(&[("short", short), ("long", &long)], "", "");
     let all = [short, &long].concat();
-    let run = machine.start(&["run", "rust.short", "rust.long", "--no-cache", "--json"]);
-    assert_eq!(machine.at_once(&all, 16), 16);
+    let mut run = machine.start(&["run", "rust.short", "rust.long", "--no-cache", "--json"]);
+    assert_eq!(machine.at_once(&mut run, &all, 16), 16);
     // The target that was built first can have more of the threads.
     let on = |name: &&String| machine.sign(&format!("{name}.on")).exists();
     let running: Vec<String> = long.iter().filter(on).cloned().collect();
     let mut peer = machine.peer("true");
-    machine.gives_way();
+    machine.gives_way(&mut run);
     machine.end(short);
     machine.end(&running[..running.len().saturating_sub(8)]);
     assert_eq!(peer.ends(), Some(0), "it ran beside the long target");
@@ -452,11 +473,11 @@ fn a_run_gives_back_the_threads_it_took_late_and_needs_no_more() {
     machine.project(&machine.commands(&tests, "test"), "");
     let (first, _small) = (machine.holds("first", "8"), machine.holds("small", "1"));
     let mut run = machine.start(&run_of(&tests));
-    assert_eq!(machine.at_once(&tests, 3), 3);
+    assert_eq!(machine.at_once(&mut run, &tests, 3), 3);
     drop(first);
-    assert_eq!(machine.at_once(&tests, 11), 11);
+    assert_eq!(machine.at_once(&mut run, &tests, 11), 11);
     machine.end(&tests[..12]);
-    assert_eq!(machine.at_once(&tests[12..], 2), 2);
+    assert_eq!(machine.at_once(&mut run, &tests[12..], 2), 2);
     let args = ["queue", "exec", "--run", "third", "--threads", "8"];
     let work = ["--memory", "64MiB", "--", "true"];
     let args = [&args[..], &work].concat();
@@ -494,8 +515,8 @@ fn a_run_borrows_once_it_measured_that_its_memory_holds_more_threads() {
             if memory.len() == 2 {
                 machine.stopped_on_loan();
             }
-            let started = machine.start(&args);
-            let on = machine.at_once(&tests, width);
+            let mut started = machine.start(&args);
+            let on = machine.at_once(&mut started, &tests, width);
             machine.end(&tests);
             passed(started);
             assert_eq!(on, width, "{} {memory:?}", args[0]);
@@ -536,7 +557,7 @@ fn a_run_that_stops_early_gives_back_while_its_last_target_runs() {
     let first = ["red", "deaf"].map(str::to_owned);
     let mut run = machine.start(&run_of(&[&first[..], tests].concat()));
     let all = [tests, &["deaf".to_owned()]].concat();
-    assert_eq!(machine.at_once(&all, 13), 13);
+    assert_eq!(machine.at_once(&mut run, &all, 13), 13);
     let mut peer = machine.peer("true");
     machine.end(&["red".to_owned()]);
     let ended = peer.ends();
@@ -560,15 +581,15 @@ fn a_gate_borrows_for_its_tests_alone_and_leaves_another_run_its_threads() {
     let commands = commands.map(|(names, kind)| machine.commands(names, kind));
     machine.project(&commands.concat(), "gate: { without: [typecheck] }\n");
     commit(machine.sample.dir.path(), "a project");
-    let gate = machine.start(&["gate", "--all", "--no-cache", "--json"]);
-    let linting = machine.at_once(&lints, 12);
-    if linting == 0 {
-        passed(gate);
-        panic!("no lint unit started");
-    }
+    let mut gate = machine.start(&["gate", "--all", "--no-cache", "--json"]);
+    let linting = machine.at_once(&mut gate, &lints, 12);
     assert_eq!(linting, 12, "lint keeps the usual width");
     machine.end(&lints);
-    assert_eq!(machine.at_once(&tests, 14), 14, "the tests borrow");
+    assert_eq!(
+        machine.at_once(&mut gate, &tests, 14),
+        14,
+        "the tests borrow"
+    );
 
     let (width, end) = (machine.sign("peer.width"), machine.sign("peer.end"));
     let mut peer = machine.peer(&format!(
@@ -577,11 +598,11 @@ fn a_gate_borrows_for_its_tests_alone_and_leaves_another_run_its_threads() {
         end.display()
     ));
     machine.end(&tests[..8]);
-    launched(&machine.sample, "peer");
-    let peer_has = read_count(&width);
+    launched(&machine.sample, "peer", &mut peer);
+    let peer_has = read_count(&width, &mut peer);
     machine.end(&tests);
     let left = 12 - peer_has;
-    let checking = machine.at_once(&checks, 1);
+    let checking = machine.at_once(&mut gate, &checks, 1);
     machine.end(&checks);
     std::fs::write(&end, "").unwrap();
     assert_eq!(peer.ends(), Some(0));
@@ -592,10 +613,13 @@ fn a_gate_borrows_for_its_tests_alone_and_leaves_another_run_its_threads() {
     );
 }
 
-fn read_count(file: &Path) -> usize {
-    once(|| {
-        let text = std::fs::read_to_string(file).unwrap_or_default();
-        let count = text.trim().parse();
-        count.map_err(|_| format!("a count in {text:?}"))
-    })
+fn read_count(file: &Path, peer: &mut Bg) -> usize {
+    let mut count = None;
+    until_beside(&mut peer.child, "the peer's width", || {
+        count = std::fs::read_to_string(file)
+            .ok()
+            .and_then(|s| s.trim().parse().ok());
+        count.is_some()
+    });
+    count.expect("the peer's width")
 }

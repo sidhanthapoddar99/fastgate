@@ -2,7 +2,6 @@
 //! while it waits and at its end, and the wait is no part of the command's time or time limit.
 
 use crate::common::{self, FIXED_QUEUE, Sample, busy, code, fixture};
-use fastgate_base::test_wait::until;
 use fastgate_base::{amount::Amount, format::bytes};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -28,11 +27,16 @@ fn project(s: &Sample, names: &[&str], command: &[&str]) {
 
 /// Starts a run of the project, and holds it before its command starts until [`go`] is called.
 /// Gives the run and its ID.
-pub(super) fn held(s: &Sample, args: &[&str]) -> (std::process::Child, String) {
-    let run = busy::piped(s.command().args(args).envs([FIXED_QUEUE]));
-    let mark = s.dir.path().join("held");
-    until("the recipe runs", || mark.exists());
+pub(super) fn held(s: &Sample, args: &[&str]) -> (busy::Running, String) {
+    let run = at_recipe(s, s.command().args(args).envs([FIXED_QUEUE]));
     (run, s.running_lease())
+}
+
+fn at_recipe(s: &Sample, command: &mut std::process::Command) -> busy::Running {
+    let mut run = busy::piped(command);
+    let mark = s.dir.path().join("held");
+    busy::until_beside(&mut run, "the recipe runs", || mark.exists());
+    run
 }
 
 pub(super) fn go(s: &Sample) {
@@ -40,7 +44,7 @@ pub(super) fn go(s: &Sample) {
 }
 
 /// A held run on a machine that is short of memory from then on, and the floor to set back.
-fn short_of_memory(s: &Sample, args: &[&str]) -> (std::process::Child, String, u64) {
+fn short_of_memory(s: &Sample, args: &[&str]) -> (busy::Running, String, u64) {
     let (run, lease) = held(s, args);
     let floor = s.keep_free(&lease, "floor", u64::MAX);
     go(s);
@@ -51,9 +55,9 @@ fn short_of_memory(s: &Sample, args: &[&str]) -> (std::process::Child, String, u
 fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     let s = Sample::new();
     project(&s, &["slow"], &["sleep", "2"]);
-    let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
+    let (mut run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
     let mut waits = Value::Null;
-    until("the queue tells the wait", || {
+    busy::until_beside(&mut run, "the queue tells the wait", || {
         let (doc, _) = s.json_env(&["queue"], &[FIXED_QUEUE]);
         waits = doc["queue"]["running"][0]["targets"][0]["waits"].clone();
         waits.is_string()
@@ -126,8 +130,8 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
 fn a_worker_that_waits_for_room_is_told_at_its_check() {
     let s = Sample::new();
     project(&s, &["one", "two"], &["true"]);
-    let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
-    until("the queue tells both waits", || {
+    let (mut run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
+    busy::until_beside(&mut run, "the queue tells both waits", || {
         let (doc, _) = s.json_env(&["queue"], &[FIXED_QUEUE]);
         let targets = &doc["queue"]["running"][0]["targets"];
         targets[0]["waits"].is_string() && targets[1]["waits"].is_string()
@@ -173,9 +177,7 @@ fn a_run_starts_no_command_on_a_full_disk() {
     run.args(["run", "--json"])
         .envs([FIXED_QUEUE])
         .env("FG_TEST_DISK_LEFT", &left);
-    let run = busy::piped(&mut run);
-    let mark = s.dir.path().join("held");
-    until("the recipe runs", || mark.exists());
+    let run = at_recipe(&s, &mut run);
     s.write("left", "1048576");
     // What was read before counts for a second.
     std::thread::sleep(Duration::from_millis(1_100));
@@ -252,9 +254,7 @@ fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
     run.args(["run", "--json"])
         .envs([FIXED_QUEUE])
         .env("FG_TEST_DISK_LEFT", &left);
-    let run = busy::piped(&mut run);
-    let mark = s.dir.path().join("held");
-    until("the recipe runs", || mark.exists());
+    let run = at_recipe(&s, &mut run);
     // Below the floor of 3 GiB, and above what a command needs.
     s.write("left", "2147483648");
     go(&s);

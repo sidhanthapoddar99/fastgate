@@ -4,8 +4,7 @@ mod widths;
 
 use super::{Bg, launched, sample};
 use crate::common::FIXED_QUEUE as FIXED;
-use crate::common::busy::until_beside;
-use fastgate_base::test_wait::{HUNG, until};
+use crate::common::busy::{piped, until_beside, until_beside_all};
 use std::time::Duration;
 
 #[test]
@@ -33,23 +32,24 @@ fn two_measured_suites_that_wait_together_get_half_of_the_threads_each() {
         text.trim().parse::<u32>().expect("a count")
     };
 
-    let first = start("first", "1-16");
-    launched(&sample, "first");
+    let mut first = start("first", "1-16");
+    launched(&sample, "first", &mut first);
     std::thread::sleep(Duration::from_millis(500));
     end("first", first);
     assert_eq!(width("first"), 16, "alone, a run gets every thread");
 
-    let holder = start("holder", "16");
-    launched(&sample, "holder");
-    let pair = [start("left", "1-16"), start("right", "1-16")];
-    until("both runs wait", || {
-        sample.queue_entries("tickets").count() >= 2
-    });
+    let mut holder = start("holder", "16");
+    launched(&sample, "holder", &mut holder);
+    let mut left = start("left", "1-16");
+    let mut right = start("right", "1-16");
+    until_beside_all(
+        &mut [&mut left.child, &mut right.child],
+        "both runs wait",
+        || sample.queue_entries("tickets").count() >= 2,
+    );
     end("holder", holder);
-    for run in ["left", "right"] {
-        launched(&sample, run);
-    }
-    let [left, right] = pair;
+    launched(&sample, "left", &mut left);
+    launched(&sample, "right", &mut right);
     end("left", left);
     end("right", right);
     assert_eq!((width("left"), width("right")), (8, 8));
@@ -144,21 +144,18 @@ fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
             &[FIXED],
         );
         let ready = start_signal(&s);
-        let run = s
-            .command()
-            .env(FIXED.0, FIXED.1)
-            .env("FG_TEST_THREAD_MEMORY_MIB", per_thread)
-            .args(["run", "--no-cache", "--json", "app.first", "app.second"])
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let started = wait_for_first(ready);
+        let mut run = piped(
+            s.command()
+                .env(FIXED.0, FIXED.1)
+                .env("FG_TEST_THREAD_MEMORY_MIB", per_thread)
+                .args(["run", "--no-cache", "--json", "app.first", "app.second"]),
+        );
+        wait_for_first(&mut run, ready);
         drop(peer);
         let output = run.wait_with_output().unwrap();
         let doc = crate::common::stdout(&output);
         assert!(
-            started && output.status.success(),
+            output.status.success(),
             "{doc} {}",
             crate::common::stderr(&output)
         );
@@ -184,10 +181,12 @@ fn start_signal(s: &crate::common::Sample) -> std::fs::File {
         .unwrap()
 }
 
-fn wait_for_first(ready: std::fs::File) -> bool {
+fn wait_for_first(run: &mut std::process::Child, ready: std::fs::File) {
     use rustix::event::{PollFd, PollFlags, poll};
-    let limit = HUNG.try_into().unwrap();
-    poll(&mut [PollFd::new(&ready, PollFlags::IN)], Some(&limit)).unwrap() == 1
+    let now = Duration::ZERO.try_into().unwrap();
+    until_beside(run, "the first command to start", || {
+        poll(&mut [PollFd::new(&ready, PollFlags::IN)], Some(&now)).unwrap() == 1
+    });
 }
 
 const GROW: [(&str, &str); 1] = [(
@@ -240,17 +239,14 @@ fn gains_threads_while_it_runs(first: &str, each: &str) {
     let hold = super::held::hold_script();
     let held = ["--memory", "128MiB", "--", "/bin/bash", "-c", &hold];
     let peer = Bg::held(&s, &[&peer[..], &held].concat(), &[FIXED]);
-    let mut run = s
-        .command()
-        .env(FIXED.0, FIXED.1)
-        .env(crate::common::LIGHT_JOBS.0, first)
-        .env("FG_TEST_THREAD_MEMORY_MIB", each)
-        .envs(crate::common::fixture::tool_homes())
-        .args(["run", "rust.app", "rust.other", "--no-cache", "--json"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut run = piped(
+        s.command()
+            .env(FIXED.0, FIXED.1)
+            .env(crate::common::LIGHT_JOBS.0, first)
+            .env("FG_TEST_THREAD_MEMORY_MIB", each)
+            .envs(crate::common::fixture::tool_homes())
+            .args(["run", "rust.app", "rust.other", "--no-cache", "--json"]),
+    );
     let marks = s.dir.path().join("case-marks");
     until_beside(&mut run, "a case ran", || marks.exists());
     drop(peer);

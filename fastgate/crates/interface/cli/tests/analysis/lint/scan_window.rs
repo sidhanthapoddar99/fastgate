@@ -2,13 +2,12 @@
 //! not a unit took an earlier unit's version answer. A refusal can suggest project ignore rules.
 
 use super::{LINTED, PYTHON, RUFF, fixture, fs};
-use crate::common::{Sample, code, git};
-use fastgate_base::test_wait::{HUNG, LOOK};
+use crate::common::{Sample, busy, code, git};
 use serde_json::Value;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Output, Stdio};
+use std::process::Output;
 
 /// The fixture with edits its unit passes, and a file in the project the scan window cannot read.
 fn an_unreadable_file() -> Sample {
@@ -196,34 +195,18 @@ fn while_the_database_writes(sample: &Sample, mode: u32) -> Option<(Value, Outpu
     if close(&volume, mode) {
         return None;
     }
-    let child = sample
-        .command()
-        .args(["lint", "--json"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let during = once_started(&started, || database.write_all(b"more rows\n").unwrap());
+    let mut child = busy::piped(sample.command().args(["lint", "--json"]));
+    busy::until_beside(&mut child, "the check starts its tool", || started.exists());
+    database.write_all(b"more rows\n").unwrap();
     fs::write(&written, "").unwrap();
     let out = child.wait_with_output().unwrap();
     fs::set_permissions(&volume, fs::Permissions::from_mode(0o700)).unwrap();
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(during, "the check started its tool: {doc}");
     assert_eq!(
         fs::read_to_string(volume.join("base/data")).unwrap(),
         "rows\nmore rows\n"
     );
     Some((doc, out))
-}
-
-/// Does `act` once the tool has marked `started`, or hangs; says whether it had.
-fn once_started(started: &Path, act: impl FnOnce()) -> bool {
-    let begun = std::time::Instant::now();
-    while !started.exists() && begun.elapsed() < HUNG {
-        std::thread::sleep(LOOK);
-    }
-    act();
-    started.exists()
 }
 
 #[test]

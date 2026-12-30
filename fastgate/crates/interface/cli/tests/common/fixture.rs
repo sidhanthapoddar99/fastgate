@@ -114,7 +114,7 @@ pub(crate) fn readable_write_counter(test: &str) -> bool {
 }
 
 pub(crate) fn runtime() -> tempfile::TempDir {
-    tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime")
+    fastgate_exec::scratch::fixture_runtime()
 }
 
 pub(crate) fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {

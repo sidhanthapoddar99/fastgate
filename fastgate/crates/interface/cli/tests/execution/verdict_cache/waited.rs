@@ -2,10 +2,9 @@
 //! answers nothing.
 
 use super::whole::Project;
-use crate::common::busy::{Busy, asking, piped};
+use crate::common::busy::{Busy, asking, piped, until_beside};
 use crate::common::tools::Tools;
 use crate::common::{commit, document, git, target};
-use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::fs;
 use std::process::Command;
@@ -59,8 +58,10 @@ fn red_beside(project: &Project, waiting: &[&[&str]]) -> (Value, i32) {
     fs::write(slot.join("made/here.txt"), "one\n").unwrap();
     project.write(".git/red", "");
     let mut red = fastgate(project, &["run", "--no-cache", "app.t"]);
-    let red = piped(red.current_dir(&slot));
-    until("the test is red", || project.git.join("met").exists());
+    let mut red = piped(red.current_dir(&slot));
+    until_beside(&mut red, "the test is red", || {
+        project.git.join("met").exists()
+    });
     let ask = |words: &&[&str]| asking(&project.sample, &mut fastgate(project, words)).0;
     let waiting: Vec<_> = waiting.iter().map(ask).collect();
     project.write(".git/go", "");

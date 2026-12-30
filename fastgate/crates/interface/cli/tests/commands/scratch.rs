@@ -1,12 +1,12 @@
 //! Private outputs and owned producers are recovered after the CLI dies.
 
 use crate::common;
+use crate::common::busy::{Running, piped, until_beside};
 use crate::common::interrupt::STOPS;
 use crate::common::{Sample, alive, code, tidy};
-use fastgate_base::test_wait::HUNG;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 #[test]
@@ -52,40 +52,20 @@ fn recover(guard: &str) {
     );
     s.write("produce.sh", &script);
     running(&s, "[sh, produce.sh]", ", report: junit");
-    let stderr = s.dir.path().join("recovery-run.stderr");
-    let mut child = s
-        .command()
-        .args(["run"])
-        .env("XDG_RUNTIME_DIR", runtime.path())
-        .env("DBUS_SESSION_BUS_ADDRESS", &address)
-        .env("FASTGATE_GUARD", guard)
-        .stdout(Stdio::null())
-        .stderr(std::fs::File::create(&stderr).expect("capture stderr"))
-        .spawn()
-        .expect("run");
-    let started = s.await_admission(&mut child);
-    let marker = loop {
-        if let Ok(mark) = std::fs::read_to_string(&marker)
-            && mark.lines().count() == 2
-            && mark.ends_with('\n')
-        {
-            break mark;
-        }
-        let gone = child.try_wait().expect("status");
-        if gone.is_some() || started.elapsed() >= HUNG {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!(
-                "producer didn't start: {}",
-                std::fs::read_to_string(&stderr).expect("stderr")
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let (pid, path) = marker
-        .trim_end()
-        .split_once('\n')
-        .expect("producer and path");
+    let mut child = piped(
+        s.command()
+            .args(["run"])
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", &address)
+            .env("FASTGATE_GUARD", guard),
+    );
+    s.await_admission(&mut child);
+    let mut mark = String::new();
+    until_beside(&mut child, "the producer reports its pid and path", || {
+        mark = std::fs::read_to_string(&marker).unwrap_or_default();
+        mark.lines().count() == 2 && mark.ends_with('\n')
+    });
+    let (pid, path) = mark.trim_end().split_once('\n').expect("producer and path");
     let pid = pid.parse().expect("producer pid");
     let raw = Path::new(path);
     let run = raw.ancestors().nth(3).expect("scratch run");
@@ -160,10 +140,11 @@ fn kill_worker(pid: u32, birth: u64) -> Result<(), String> {
 #[test]
 fn the_recovery_fixture_refuses_to_kill_a_pid_with_a_different_start_time() {
     use fastgate_queue::machine::procs;
-    let mut child = Command::new("sleep")
+    let child = Command::new("sleep")
         .arg("15")
         .spawn()
         .expect("owned fixture");
+    let mut child = Running::new(child);
     let pid = child.id();
     let birth = procs::start_of(pid).expect("start time");
     let result = kill_worker(pid, birth + 1);
@@ -185,11 +166,13 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
     let sample = Sample::of_the_examples();
     let root = scratch_root(&sample);
     let stale = orphan(&root, "prior-boot-fixture");
-    let mut child = Command::new("sleep")
-        .arg("60")
-        .process_group(0)
-        .spawn()
-        .expect("live group");
+    let mut child = Running::new(
+        Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .expect("live group"),
+    );
     let pid = child.id();
     let stat = std::fs::read_to_string(fastgate_base::proc::stat_path(pid)).expect("stat");
     let started = fastgate_base::proc::Stat::parse(&stat)

@@ -2,8 +2,8 @@
 //! `--case`, is held against the runs with the same filter alone.
 
 use super::start_room::{HELD, go, held};
+use crate::common::busy::until_beside;
 use crate::common::{self, FIXED_QUEUE, Sample, code};
-use fastgate_base::test_wait::until;
 use serde_json::Value;
 
 /// A check that is slow while the file `full` is there, after the recipe [`HELD`].
@@ -20,9 +20,9 @@ fn row(s: &Sample, args: &[&str]) -> Value {
     for left in ["held", "go"] {
         let _ = std::fs::remove_file(s.dir.path().join(left));
     }
-    let (run, _) = held(s, args);
+    let (mut run, _) = held(s, args);
     let mut row = Value::Null;
-    until("the run tells its check", || {
+    until_beside(&mut run, "the run tells its check", || {
         let (doc, _) = s.json_env(&["status", "--machine"], &[FIXED_QUEUE]);
         common::conforms(s, &["status"], &doc);
         row = doc["status"]["queue"]["running"][0].clone();

@@ -1,11 +1,10 @@
 //! A run whose systemd is slow: one manager serves every run of a user, so a busy one answers late.
 
 use super::checks;
+use crate::common::busy::{piped, until_output};
 use crate::common::interrupt::interrupt_when;
 use crate::common::{SHORT_RETIREMENT, Sample, code, guard_off, stdout};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Gate, Rule};
-use std::io::{BufRead, BufReader};
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// What a run asks systemd for before its command runs: the first letter of the unit's own name, and
@@ -34,6 +33,15 @@ fn project() -> Sample {
     s
 }
 
+/// Release the fake manager even if the command ends without announcing its wait.
+struct Held(Gate);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
 /// A busy systemd costs seconds, never the run. The run says once what it waits for, however many of
 /// its targets do.
 #[test]
@@ -44,22 +52,22 @@ fn a_run_outlasts_a_busy_systemd_and_says_that_it_waits_for_it() {
     std::thread::scope(|all| {
         for start in STARTS {
             all.spawn(move || {
-                let (s, told) = (project(), Gate::new());
-                let held = told.clone();
-                let busy = Rule::when(starts(start)).before(move |_| held.wait());
+                let (s, held) = (project(), Held(Gate::new()));
+                let gate = held.0.clone();
+                let busy = Rule::when(starts(start)).before(move |_| gate.wait());
                 let bus = FakeSystemd::start(vec![busy]).expect("fake systemd bus");
-                let (mut command, mut said) = (s.command(), String::new());
-                let command = command.args(["run", "api.one", "api.two"]).envs(bus.env());
-                let mut run = command.stdout(Stdio::piped()).spawn().expect("fastgate");
-                let mut lines = BufReader::new(run.stdout.take().expect("its output"));
-                while lines.read_line(&mut said).expect("its lines") > 0 {
-                    if said.contains(WAITS) {
-                        told.open();
-                    }
-                }
-                told.open();
-                let ended = run.wait().expect("its end");
-                assert_eq!(ended.code(), Some(0), "{start:?}: {said}");
+                let mut command = s.command();
+                let mut run = piped(command.args(["run", "api.one", "api.two"]).envs(bus.env()));
+                let mut pipe = run.stdout.take().expect("its output");
+                let mut said = until_output(&mut run, &mut pipe, WAITS, |bytes| {
+                    String::from_utf8_lossy(bytes).contains(WAITS)
+                });
+                drop(held);
+                run.stdout = Some(pipe);
+                let out = run.wait_with_output().expect("its end");
+                said.extend_from_slice(&out.stdout);
+                let said = String::from_utf8(said).expect("its lines");
+                assert_eq!(out.status.code(), Some(0), "{start:?}: {said}");
                 assert_eq!(said.matches(WAITS).count(), 1, "{start:?}: {said}");
             });
         }
