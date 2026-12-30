@@ -4,8 +4,10 @@
 //! No target owns a slot. It says how many launches it may have at once and what it would start
 //! next, and the table gives a free slot to the target whose next launch comes first.
 
+use crate::builds::notes::SlotNote;
 use crate::runner::clock;
 use fastgate_base::sync::lock;
+use fastgate_base::time::now_ms;
 use fastgate_queue::run_table::{Grant, Turns};
 use fastgate_schedule::run_table::Next;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -20,6 +22,8 @@ pub(in crate::runner) struct Member {
     /// The run's table, with this target's name and its place in the run's order, or `None` for a
     /// target that runs alone and only counts its own launches.
     run: Option<(Turns, (String, u32))>,
+    /// Its presence in the project cache keeps this group on its own slots in later runs.
+    pub(in crate::runner) slot_note: Option<SlotNote>,
     /// The most launches of the target at once.
     cap: u32,
     launches: Arc<AtomicU32>,
@@ -143,11 +147,16 @@ impl Launch {
 
     /// Gives both back as `ended` allows, or leaves them held and stops the run. An error says why.
     pub(in crate::runner) fn end(self, ended: Ended) -> Result<(), String> {
+        self.finish(ended, false).map(drop)
+    }
+
+    pub(super) fn finish(self, ended: Ended, failed: bool) -> Result<bool, String> {
         let Some(grant) = self.grant else {
-            return Ok(());
+            return Ok(false);
         };
         match ended {
-            Ended::NotStarted | Ended::Gone => grant.end(),
+            Ended::Gone if failed => grant.failed_case(),
+            Ended::NotStarted | Ended::Gone => grant.end().map(|()| false),
             Ended::Unknown(why) => Err(grant.keep(&why)),
         }
     }
@@ -169,12 +178,30 @@ impl Member {
     ) -> Self {
         Self {
             run,
+            slot_note: None,
             cap: cap.max(1),
             launches: Arc::default(),
             listings: AtomicUsize::new(0),
             line: Mutex::default(),
             deadline,
         }
+    }
+
+    pub(super) fn retried(&self) -> Result<(), String> {
+        if let Some((turns, (member, _))) = &self.run {
+            turns.retried(member)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::runner) fn own_slots(&self) -> Result<(), String> {
+        if let Some((turns, (member, _))) = &self.run {
+            turns.own_slots(member)?;
+        }
+        if let Some(note) = &self.slot_note {
+            note.save(now_ms())?;
+        }
+        Ok(())
     }
 
     pub(in crate::runner) fn asker(&self) -> Asker<'_> {

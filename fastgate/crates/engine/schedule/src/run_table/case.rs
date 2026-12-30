@@ -36,7 +36,7 @@ impl Table {
         if next == Next::Doctest && job.is_none() {
             return Ok(Answer::Wait(Lack::Threads));
         }
-        let beyond = slots == 0 && self.may_go_beyond(next, held);
+        let beyond = slots == 0 && self.may_go_beyond(member, next, held);
         let free = self.allowance.memory.saturating_add(self.lent);
         let fits = |bytes| (slots > 0 || beyond) && free.saturating_sub(used) >= bytes;
         // A process counts for less than it takes only so that no thread of the run stays idle, and
@@ -49,7 +49,7 @@ impl Table {
         let turn = self.turn_of(member, place, next);
         let first = !self.waiting.iter().any(|(place, (member, next, each))| {
             let earlier = self.turn_of(member, *place, *next) > turn;
-            earlier && fits(charge(*each)) && !(beyond && self.sits_out(*next))
+            earlier && fits(charge(*each)) && !(beyond && self.sits_out(member, *next))
         });
         if self.keeper().is_some() || !first || !fits(bytes) {
             // Only a case can ask for a loan or hold a place in line.
@@ -86,6 +86,10 @@ impl Table {
     }
 
     fn launch(&mut self, member: &str, next: Next, bytes: u64, job: bool, beyond: bool) -> Answer {
+        let guest = beyond && !self.only_cases();
+        let native = matches!(next, Next::Case { failed: false, .. }) && !job;
+        let before = native.then_some(self.extra_starts);
+        self.extra_starts += u64::from(beyond);
         let saving = beyond
             .then(|| bytes - self.allowance.charge(bytes))
             .filter(|amount| *amount > 0 || !self.extras.is_empty());
@@ -104,29 +108,41 @@ impl Table {
             bytes,
             jobs: job.into(),
             again,
-            guest: beyond && !self.only_cases(),
+            guest,
             saving,
+            before,
+            overlapped: false,
         })
     }
 
     /// Whether the launch `next` may start although every slot is held. While the run has more cases
     /// than threads because it lost some, it has to give those back first.
-    fn may_go_beyond(&self, next: Next, held: Room) -> bool {
+    fn may_go_beyond(&self, member: &str, next: Next, held: Room) -> bool {
         let more = self.more.is_some_and(|more| held.slots < more.slots);
         let own = held.slots == self.slots.saturating_add(self.beyond);
-        more && own && self.has_room_beyond() && held.again == 0 && !failed(next)
+        let active = |who: &String| self.cases.contains_key(who);
+        more && own
+            && self.has_room_beyond()
+            && held.again == 0
+            && !self.needs_slot(member, next)
+            && !self.own_slots.iter().any(active)
+    }
+
+    fn needs_slot(&self, member: &str, next: Next) -> bool {
+        failed(next) || self.own_slots.contains(member)
     }
 
     /// Whether one more case may run beyond the slots: beside other work than cases only a few.
     fn has_room_beyond(&self) -> bool {
         let (some, of) = GUESTS;
-        self.only_cases() || self.beyond < self.slots.saturating_mul(some) / of
+        self.retries == 0
+            && (self.only_cases() || self.beyond < self.slots.saturating_mul(some) / of)
     }
 
     /// Whether the waiting `next` keeps no guest back: it needs a slot of its own, and the end of no
     /// case can give it one, because other work holds them all.
-    fn sits_out(&self, next: Next) -> bool {
-        failed(next) && self.free(false).slots == 0
+    fn sits_out(&self, member: &str, next: Next) -> bool {
+        self.needs_slot(member, next) && self.free(false).slots == 0
     }
 
     /// Whether nothing but cases holds a slot.
@@ -163,13 +179,16 @@ impl Table {
             self.turn_of(member, **place, *next)
         };
         let starts = idle && self.keeper().is_none() && self.lacks_jobs() == 0;
-        let could = |(_, (_, next, _)): &(&u32, &(String, Next, u64))| !self.sits_out(*next);
+        let could =
+            |(_, (member, next, _)): &(&u32, &(String, Next, u64))| !self.sits_out(member, *next);
         let waits = self.waiting.iter().filter(|waits| starts && could(waits));
         let waits = waits.max_by_key(first);
-        let next = waits.map_or(0, |(_, (_, next, each))| match held.slots < self.slots {
-            true => self.allowance.charge(*each),
-            false if self.may_go_beyond(*next, held) => *each,
-            false => 0,
+        let next = waits.map_or(0, |(_, (member, next, each))| {
+            match held.slots < self.slots {
+                true => self.allowance.charge(*each),
+                false if self.may_go_beyond(member, *next, held) => *each,
+                false => 0,
+            }
         });
         let bytes = held.bytes.saturating_add(next);
         Answer::Granted(Room {

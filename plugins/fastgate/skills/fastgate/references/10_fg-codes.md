@@ -59,6 +59,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6925 | advice | a check misses its pass because something beside the files changes | the same page, § Take nothing from the shell |
 | FG6926 | advice | a recipe changes files that no test opens, and the tests run again | narrow `reads` as it says, then `../optimizations/02_recipes-that-copy-everything.md` |
 | FG6051 | warning | a Rust test program changed between its build and a listing or case. The warning names the first five affected starts and counts the rest | Results can mix builds even if all tests passed. Once the other build ends, rerun the affected group, for example `fastgate run api.unit --no-cache` |
+| FG6052 | 3 | a Rust test failed beside extra tests and passed without them, and the group could not run once more by itself | Run the same command again. It runs without extra tests now. Then repair the cause: `07_flaky-and-slow.md` § Tests that fail only when many run at once |
 | FG8006 | 2 | a `fastgate queue exec` inside a run asks for more threads than the run holds | Ask for a range, such as `--threads 1-4` |
 | FG8011 | 3 | every test needs an explicit request | Keep a default group. A gate with no tests at all can pass, but it cannot silently leave out every configured test |
 | FG8011 | 3 | a worker report could not be relayed | Run the named check alone, for example `fastgate run api.unit`, then read `fastgate last`. A partial or second document cannot prove a pass |

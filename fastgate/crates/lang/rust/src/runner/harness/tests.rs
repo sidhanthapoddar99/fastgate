@@ -42,11 +42,16 @@ fn only_a_failed_or_timed_out_guest_runs_again() {
             faults: Vec::new(),
         };
         assert_eq!(done.failed(), missed, "{reported:?} {seconds}");
+        assert_eq!(done.may_clash(), missed);
+        done.row.as_mut().unwrap().message = Some("the test crashed".into());
+        assert_eq!(done.may_clash(), reported == Reported::TimedOut);
+        done.row.as_mut().unwrap().message = None;
         done.faults = vec![Diagnostic::error(
             &fastgate_diag::codes::run::INTERRUPTED,
             "a fault",
         )];
         assert!(!done.failed());
+        assert!(!done.may_clash());
     }
 }
 

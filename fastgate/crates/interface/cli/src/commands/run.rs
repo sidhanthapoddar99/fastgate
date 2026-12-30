@@ -36,6 +36,7 @@ pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker, work
 pub(crate) mod per_file;
 pub(super) use gate::{GateRun, Tests, gate_request, width as gate_width};
 pub(super) use machine::forecast::{Raise, Stopped, used_all};
+pub(super) use machine::last_round::Confirmation;
 pub(crate) use reuse::Stands;
 mod checkout;
 pub(crate) mod session_environment;

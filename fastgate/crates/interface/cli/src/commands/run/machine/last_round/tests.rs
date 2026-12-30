@@ -20,6 +20,37 @@ fn report(rows: &[(&str, &str)], said: &[(&str, &str, &str)]) -> Value {
     })
 }
 
+#[test]
+fn a_confirming_round_needs_an_unambiguous_recovery_and_no_other_failure() {
+    use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
+
+    let root = tempfile::tempdir().unwrap();
+    let file = "paths: ['**']\ncustom: { t: { type: test, run: ['true'], reads: [] } }\n";
+    test_project::write(root.path(), &[("boundaries/api.yaml", file)]);
+    let options = LoadOptions::files_only(Find::Upward(root.path().into()));
+    let config = load(&options).unwrap().config;
+    let signal = ("FG6052", "error", "api.t");
+    let waiting = ("api.t", "not_run");
+    let confirm = |doc: &Value| super::Confirmation::of(doc, &config);
+    let doc = report(&[waiting, ("ok", "passed")], &[signal]);
+    let check = confirm(&doc).unwrap();
+    let mut answered = Answered::default();
+    check.require_fresh(&mut answered);
+    assert_eq!(answered.sampled, ["api.t".to_owned()].into());
+    assert_eq!(check.warnings[0].code.id, "FG6016");
+    for doc in [
+        report(&[waiting, ("other", "failed")], &[signal]),
+        report(&[waiting], &[signal, ("FG8011", "error", "api.t")]),
+        report(&[waiting], &[("FG6052", "warning", "api.t")]),
+        report(&[("api.t", "passed")], &[signal]),
+    ] {
+        assert!(confirm(&doc).is_none(), "{doc}");
+    }
+    let mut mixed = doc;
+    mixed["targets"][0]["cases"] = json!({"failed": 1});
+    assert!(confirm(&mixed).is_none());
+}
+
 /// A red target that ran once more could be green by luck.
 #[test]
 fn only_an_answer_that_was_taken_back_gets_a_last_round() {

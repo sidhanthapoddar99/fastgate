@@ -141,12 +141,38 @@ fn the_home_s_pruning_removes_the_notes_of_a_build_that_is_gone() {
         let notes = of(&share).made(build).expect("notes");
         notes.keep("held", "x", b"one");
     }
+    let own = SlotNote {
+        path: fixture.share().join("example.own-slots"),
+        settings: [1; 32],
+    };
+    own.save(100).unwrap();
     fs::remove_dir_all(&gone).expect("cargo clean");
     let stale = prune(&fixture.share(), false);
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert!(stale[0].exists(), "a dry run removes nothing");
     assert_eq!(prune(&fixture.share(), true), stale);
     assert!(!stale[0].exists());
+    assert!(own.active(101).is_some());
     let notes = of(&share).found(&kept).expect("the kept build");
     assert_eq!(notes.read("held", "x").as_deref(), Some(&b"one"[..]));
+}
+
+#[test]
+fn a_group_can_try_again_after_seven_days_or_a_settings_change() {
+    let fixture = Fixture::new();
+    let mut note = SlotNote {
+        path: fixture.home.path().join("test.own-slots"),
+        settings: [1; 32],
+    };
+    let start = 1_700_000_000_000;
+    let end = start + 7 * 86_400_000;
+    assert_eq!(note.active(start), None);
+    note.save(start).unwrap();
+    assert_eq!(note.active(start), Some((start, end)));
+    assert_eq!(note.active(end - 1), Some((start, end)));
+    assert_eq!(note.active(end), None);
+    note.settings[0] += 1;
+    assert_eq!(note.active(start + 1), None);
+    note.save(end).unwrap();
+    assert!(note.active(end + 1).is_some());
 }
