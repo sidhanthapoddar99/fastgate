@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Native checks read coloured tool output in CI without treating colour codes as part of a filename.
 - FG9004 names the unexpected file or shows a short, escaped excerpt of the line a tool reported.
 - A finding on another file in the project fails the check and names the file, even when the tool looked beyond its batch. It earns no pass. An unverified path still gives FG9004.
 - `fastgate init` puts one space before a YAML comment and wraps long lists so the default formatters leave them alone.
