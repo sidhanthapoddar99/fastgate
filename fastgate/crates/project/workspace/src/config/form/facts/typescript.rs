@@ -22,12 +22,6 @@ struct Project {
 struct Unknown;
 
 impl Facts<'_> {
-    /// The project file that TypeScript finds for code in `root`.
-    pub(crate) fn tsconfig(&self, root: &str) -> Option<String> {
-        let mut places = upward(root).map(|folder| join(folder, USUAL));
-        places.find(|file| self.is_file(file))
-    }
-
     /// Each project to look at for `files`, in their order: the file itself when it has files of its
     /// own or when that can't be told, else the ones that it refers to.
     pub(crate) fn projects(&self, files: &[String]) -> Vec<String> {

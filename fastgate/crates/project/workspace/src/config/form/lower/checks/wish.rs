@@ -226,7 +226,13 @@ pub(crate) fn of(
         let mut runs = vec![(None, &settings.more, said.clone())];
         let further = settings.also.iter();
         runs.extend(further.map(|(name, more)| (Some(name), &more.value, Some(place(more)))));
-        let calls = calls(model, (root, runner, tool), &settings.projects);
+        let calls = match calls(model, (root, runner, tool), &settings.projects) {
+            Ok(calls) => calls,
+            Err(why) => {
+                lack = Some(why);
+                continue;
+            }
+        };
         let each = runs
             .iter()
             .flat_map(|run| calls.iter().map(move |call| (run, call)));

@@ -30,9 +30,9 @@ fn endings(runner: Runner) -> Option<&'static [&'static str]> {
     }
 }
 
-/// Whether the tool reads which files it checks from `tsconfig.json`.
+/// Whether the tool reads which files it checks from a project file.
 pub(crate) const fn reads_project(runner: Runner) -> bool {
-    matches!(runner, Runner::Tsc | Runner::BunCheck)
+    crate::config::form::facts::project_name(runner).is_some()
 }
 
 /// The entries for the code of `lane` below `root`, without the files of `except`. Empty when it

@@ -84,7 +84,7 @@ fn boundary(facts: &Facts<'_>, part: &Part, lane: &Lane) -> Map {
         let root = if part.at().is_empty() { "." } else { part.at() };
         map.put("root", root);
     }
-    if let Some(why) = part.typecheck_off {
+    if let Some(why) = &part.typecheck_off {
         map.put_with("typecheck", false, why);
     }
     tests(&mut map, facts, part, lane);

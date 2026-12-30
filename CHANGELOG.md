@@ -5,6 +5,7 @@
 - FG9004 names the unexpected file or shows a short, escaped excerpt of the line a tool reported.
 - A finding on another file in the project fails the check and names the file, even when the tool looked beyond its batch. It earns no pass. An unverified path still gives FG9004.
 - `fastgate init` puts one space before a YAML comment and wraps long lists so the default formatters leave them alone.
+- When an automatic check needs a project file, fastgate reports the missing file and leaves the code unchecked. For example, tsc and Bun need a `tsconfig.json` at the boundary root or above it. Explicit type checks still run.
 - On Windows, `install.ps1` and `fastgate update` wait up to 5 s when something, such as a virus scanner, still holds the new program. Before, they gave up at once.
 
 ## 0.10.6

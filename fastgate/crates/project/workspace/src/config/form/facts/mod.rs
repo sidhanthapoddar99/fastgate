@@ -14,7 +14,7 @@ mod typescript;
 pub(crate) use globs::{Base, Globs};
 pub(crate) use names::{Unread, pytest_words};
 pub(crate) use roots::{marks_project, own_folder};
-pub(crate) use tools::{Brings, is_test, package};
+pub(crate) use tools::{Brings, is_test, package, project_name};
 pub(crate) use typescript::USUAL as TSCONFIG;
 
 use fastgate_base::parallel::ordered;
