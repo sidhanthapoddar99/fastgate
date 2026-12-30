@@ -105,14 +105,16 @@ pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {
     default: None,
 };
 
-const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors. Resources: 4 Speed, 5 Disk, 6 Activity, \
-Remote CI. Analytics: Analytics, 7 Improve, Vulnerabilities, AI slop guard, Code quality. \
-Settings: 8 In force, 9 Global, Project, Project local, Export. Then Integrations. Analytics shows \
-what `fastgate analyze` says of many runs, and Improve what to change first. Remote CI, AI slop \
-guard and Code quality say what they will show and are coming soon. Keys: 1 to 9 or Tab to change \
-page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to find, s to \
-sort, p to show one project, t to change the time range, v to change the tab of Activity or \
-Analytics, w on Analytics to compare with another version, e to read an export from another \
+const KEYS: &str = "Pages: 1 Now, 2 Recent, 3 Runs, 4 Errors. Resources: 5 Speed, 6 Disk, 7 Activity, \
+Remote CI. Analytics: Analytics, 8 Improve, Vulnerabilities, AI slop guard, Code quality. \
+Settings: 9 In force, Global, Project, Project local, Export. Then Integrations. Analytics shows \
+what `fastgate analyze` says of many runs, and Improve what to change first. Code quality reads \
+one project's Git history over 30 days. Hard places ranks large files that change often. Together \
+shows files in different parts that change together. Remote CI and AI slop guard are coming soon. \
+Keys: 1 to 9 or Tab in the menu to change page, arrows or j and k to select a row, Enter to open \
+it, Esc to go back, / to find, s to sort, t to change the time range, v to change the tab of \
+Activity, Analytics or Code quality, w on Analytics to compare with another version, p to choose \
+one project of an export, e to read an export from another \
 machine there, n to show or hide narrowed runs, \
 those given --filter or --case, P to show or hide the projects in temporary folders, on \
 Global Space to choose the project of the row, a to choose every temporary one and X to show what \

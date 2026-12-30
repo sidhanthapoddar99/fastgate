@@ -28,7 +28,7 @@ pub(super) fn detail(cx: &Cx<'_>, who: &Who, first: Option<Part>, room: Room) ->
     let mut parts: Vec<Part> = first.into_iter().collect();
     let mut spare = Vec::new();
     if let Who::Project(id) = who {
-        let folder = names.folder(id).map(|folder| names.path(folder));
+        let folder = super::folder(cx, id).map(|folder| names.path(&folder.to_string_lossy()));
         let folder = folder.unwrap_or_else(|| fmt::UNKNOWN.to_owned());
         lines.push(label(t, "Folder", NAME, vec![Span::raw(folder)]));
         lines.extend(live(cx, id));

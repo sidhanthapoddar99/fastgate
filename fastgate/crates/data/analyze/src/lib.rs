@@ -10,6 +10,7 @@
 mod advice;
 mod brief;
 mod compare;
+mod edits;
 #[cfg(any(test, feature = "test-example"))]
 pub mod example;
 mod failures;
@@ -36,6 +37,7 @@ pub use compare::{
     Pair, RunKey, Side, Sides, StagePair, Table, Taken, TargetKey, TargetPair, TwoRuns, Unlike,
     Verdict, compare, two_runs,
 };
+pub use edits::edit_waits;
 pub use failures::{BothWays, Failures, Met, failures};
 pub use filter::Filter;
 pub use findings::{

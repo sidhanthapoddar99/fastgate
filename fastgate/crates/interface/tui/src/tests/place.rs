@@ -112,6 +112,17 @@ fn the_tab_the_time_the_project_the_search_and_the_run_are_kept_too() {
 }
 
 #[test]
+fn code_quality_keeps_its_own_tab_and_days() {
+    let mut stage = at("@Code_quality >fastgate");
+    stage.press("t v");
+    let mut again = later(&last(&stage));
+    assert_eq!(again.app().scope.look.days, crate::model::look::Days::Week);
+    let screen = again.screen(80, 24);
+    assert!(screen.contains("[365 days]"), "{screen}");
+    assert!(screen.contains("[Together]"), "{screen}");
+}
+
+#[test]
 fn a_row_a_line_the_mouse_or_time_that_moves_keeps_nothing() {
     use ratatui::crossterm::event::MouseEventKind::{Moved, ScrollDown};
     for keys in ["3 >harbor", "3 >harbor enter", "4", "6"] {

@@ -5,13 +5,13 @@
  │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ───╮ ╭ Machines ───────╮▐
  │ 3     │ │ 0.1.230   │ │ 4 of 5 on      │ │ 1 set here  │ │ none            │▐
  │ 4 ✗2  │ │ 1 older   │ │ ! 1 can be on  │ │ of 10       │ │ runs stay here  │▐
- │       │ ╰───────────╯ ╰────────────────╯ ╰─────────────╯ ╰─────────────────╯▐
- │ 5     │ ╭ General ─────────────────────────────────────────────────────────╮
- │ 6     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
- │ 7     │ │▌Colours of the live v…  violet          ✓ recommended            │
- │ ·     │ │ Tips after a run        on              ✓ recommended  …global   │
- │ 8     │ │                                                                  │
- │ · !2  │ │ Updates                                                          │
+ │ 5     │ ╰───────────╯ ╰────────────────╯ ╰─────────────╯ ╰─────────────────╯▐
+ │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
+ │ 7     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
+ │ ·     │ │▌Colours of the live v…  violet          ✓ recommended            │
+ │ 8     │ │ Tips after a run        on              ✓ recommended  …global   │
+ │ · !2  │ │                                                                  │
+ │ ·     │ │ Updates                                                          │
  │ 9     │ │ Check once a day        ● on            ✓ recommended  …efault   │
  │▌· !1  │ │ Check for updates now   0.1.230                                  │
  │ ·     │ │ Install update          none found                               │
@@ -161,13 +161,13 @@
  │ 2     │ ╭ Version ──╮ ╭ Abilities ──╮ ╭ Settings ───╮ ╭ Machines ──────────╮▐
  │ 3     │ │ 0.1.230   │ │ unknown     │ │ 1 set here  │ │ none               │▐
  │ 4 ?   │ │ unknown   │ │ unknown     │ │ of 10       │ │ runs stay here     │▐
- │       │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯▐
- │ 5     │ ╭ General ─────────────────────────────────────────────────────────╮
- │ 6     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
- │ 7     │ │▌Colours of the live v…  violet          ✓ recommended            │
- │ ·     │ │ Tips after a run        on              ✓ recommended  …global   │
- │ 8     │ │                                                                  │
- │ · ?   │ │ Updates                                                          │
+ │ 5     │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯▐
+ │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
+ │ 7     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
+ │ ·     │ │▌Colours of the live v…  violet          ✓ recommended            │
+ │ 8     │ │ Tips after a run        on              ✓ recommended  …global   │
+ │ · ?   │ │                                                                  │
+ │ ·     │ │ Updates                                                          │
  │ 9     │ │ Check once a day        ● on            ✓ recommended  …efault   │
  │▌·     │ │ Check for updates now   0.1.230                                  │
  │ ·     │ │ Install update          none found                               │
@@ -227,13 +227,13 @@
  │ 2     │ ╭ Writes to ─────────────────────────╮ ╭ Settings ─────────────────╮▐
  │ 3     │ │ view only                          │ │ 15 set                    │▐
  │ 4 ✗2  │ │ change one on its own page         │ │ of 27 it can set          │▐
- │       │ ╰────────────────────────────────────╯ ╰───────────────────────────╯▐
- │ 5     │ ╭ General ─────────────────────────────────────────────────────────╮▐
- │ 6     │ │ SETTING                     IN FORCE     FROM                    │
- │ 7     │ │▌show-insights               no           global                  │
- │ ·     │ │ check-updates               yes          default                 │
- │ 8     │ │ min-version                 0.9.0        project                 │
- │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 5     │ ╰────────────────────────────────────╯ ╰───────────────────────────╯▐
+ │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮▐
+ │ 7     │ │ SETTING                     IN FORCE     FROM                    │
+ │ ·     │ │▌show-insights               no           global                  │
+ │ 8     │ │ check-updates               yes          default                 │
+ │ · !2  │ │ min-version                 0.9.0        project                 │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │▌9     │ ╭ Boundary core ───────────────────────────────────────────────────╮
  │ · !1  │ │ paths                       crates/**,…  project                 │
  │ ·     │ │ language                    rust         project                 │
@@ -252,13 +252,13 @@
  │ 2     │ ╭ checks · limit  in force ────────────────────────────────────────╮
  │ 3     │ │ How long one whole check may take.                               │
  │ 4 ✗2  │ │                                                                  │
- │       │ │ Where it is set                                                  │
- │ 5     │ │   ● 4m                        .fastgate/local/fastgate.yaml:2    │
- │ 6     │ │     6m                        .fastgate/fastgate.yaml:5          │
- │ 7     │ │     60m                       the default                        │
+ │ 5     │ │ Where it is set                                                  │
+ │ 6     │ │   ● 4m                        .fastgate/local/fastgate.yaml:2    │
+ │ 7     │ │     6m                        .fastgate/fastgate.yaml:5          │
+ │ ·     │ │     60m                       the default                        │
+ │ 8     │ │                                                                  │
+ │ · !2  │ │ Change it on the Global, Project or Project local page.          │
  │ ·     │ │                                                                  │
- │ 8     │ │ Change it on the Global, Project or Project local page.          │
- │ · !2  │ │                                                                  │
  │▌9     │ │                                                                  │
  │ · !1  │ │                                                                  │
  │ ·     │ │                                                                  │

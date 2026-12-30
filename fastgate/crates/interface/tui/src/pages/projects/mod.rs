@@ -3,6 +3,7 @@
 
 mod detail;
 mod errors;
+mod folders;
 mod improve;
 mod runs;
 mod speed;
@@ -60,6 +61,8 @@ struct Row<T> {
 
 /// What one page says of its projects.
 trait Table {
+    const TILED: bool = true;
+
     /// What the page works out once for each project.
     type Of;
     /// What its key numbers are made of.
@@ -100,6 +103,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Improve => made::<improve::Improve>(cx),
         Page::Activity => made::<usage::Activity>(cx),
         Page::Analytics => made::<usage::Analytics>(cx),
+        Page::CodeQuality => made::<folders::Folders>(cx),
         _ => made::<runs::Runs>(cx),
     }
 }
@@ -123,11 +127,20 @@ pub(in crate::pages) fn shown<'a>(cx: &Cx<'a>) -> impl Iterator<Item = &'a Strin
     all.filter(|id| !aside.hides(id))
 }
 
+/// Git reads the current worktree for its own project. The list and its copy must name that one.
+pub(super) fn folder<'a>(cx: &Cx<'a>, id: &str) -> Option<&'a std::path::Path> {
+    if cx.on == Page::CodeQuality && cx.facts.here.as_deref() == Some(id) {
+        Some(&cx.doc.folder)
+    } else {
+        cx.facts.names.folder(id).map(std::path::Path::new)
+    }
+}
+
 fn item<T>(cx: &Cx<'_>, row: &Row<T>) -> Item {
     let name = row.who.name(cx);
     let (key, find) = match &row.who {
         Who::Project(id) => {
-            let folder = cx.facts.names.folder(id).unwrap_or_default();
+            let folder = folder(cx, id).and_then(|p| p.to_str()).unwrap_or_default();
             (RowKey::opens(id), format!("{name} {id} {folder}"))
         }
         Who::All => (RowKey::opens_all(), name),
@@ -204,6 +217,10 @@ pub(in crate::pages) fn counted(cx: &Cx<'_>, count: usize) -> Line<'static> {
 }
 
 impl<T: Table> PageModel for Projects<T> {
+    fn tiled(&self) -> bool {
+        T::TILED
+    }
+
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
         T::tiles(cx, &self.sums)
     }
@@ -244,6 +261,9 @@ impl<T: Table> PageModel for Projects<T> {
         match (cx.commands(), all_temporary(cx)) {
             (Err(gap), _) => say::unread(cx, &gap),
             (Ok(_), Some(text)) => said(&text),
+            (Ok(_), None) if cx.on == Page::CodeQuality => {
+                said("No project folder is known. Run fastgate analyze code in a checkout.")
+            }
             (Ok(_), None) => said("No run is kept yet. `fastgate run` in a project starts one."),
         }
     }
@@ -270,7 +290,7 @@ impl<T: Table> PageModel for Projects<T> {
     /// The project's folder.
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied {
         let folder = match &self.rows[at].who {
-            Who::Project(id) => cx.facts.names.folder(id),
+            Who::Project(id) => folder(cx, id).and_then(|p| p.to_str()),
             Who::All | Who::Nobody => {
                 return Copied::Nothing("This row is of no single project.".into());
             }

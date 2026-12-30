@@ -5,13 +5,13 @@
  │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
  │ 3     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
  │ 4 ✗2  │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
- │ 6     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
- │ 7     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
- │ · !2  │ │                                   WHY IT WAITS          EARLIEST │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
+ │ 7     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
+ │ ·     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ ·     │ │                                   WHY IT WAITS          EARLIEST │
  │ 9     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
  │ · !1  │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -181,13 +181,13 @@
  │▌2     │ ╭ Running and waiting ──────────────────────────────────── 1 of 5 ─╮
  │ 3     │ │ STARTED     PROJECT      WHAT RAN              WORKTREE     TIME │
  │ 4 ✗2  │ │▌14:31    ▸  ● notebook   rust                  main          41s │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │ 5     │ ╭ Last 16 runs ───── 4 of 16 · 12 temporary projects are left out ─╮
- │ 6     │ │ STARTED     PROJECT      WHAT RAN              WORKTREE     TIME │
- │ 7     │ │ 14:27    ✓  ● harbor     gate                  slot-2     2m 41s │
- │ ·     │ │ 14:24    ✗  ● harbor     web                   slot-3        58s │
- │ 8     │ │ 14:19    ✓  ● fastgate   gate                  slot-4     3m 12s │
- │ · !2  │ │ 14:11    ✓  ● fastgate   fastgate              slot-4     2m 52s │
+ │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 6     │ ╭ Last 16 runs ───── 4 of 16 · 12 temporary projects are left out ─╮
+ │ 7     │ │ STARTED     PROJECT      WHAT RAN              WORKTREE     TIME │
+ │ ·     │ │ 14:27    ✓  ● harbor     gate                  slot-2     2m 41s │
+ │ 8     │ │ 14:24    ✗  ● harbor     web                   slot-3        58s │
+ │ · !2  │ │ 14:19    ✓  ● fastgate   gate                  slot-4     3m 12s │
+ │ ·     │ │ 14:11    ✓  ● fastgate   fastgate              slot-4     2m 52s │
  │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
  │ · !1  │ ╭ Details ───────────────────────── ! 41s, 11s over the usual 30s ─╮
  │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━━━╸  2.9 busy now                │
@@ -357,13 +357,13 @@
  │ 2     │ ╭ Runs ──────╮ ╭ Usual time ─╮ ╭ Written ──╮ ╭ Tests not repeated ─╮
  │▌3     │ │ 87% of 338 │ │ 1m 48s      │ │ 1,402 GB+ │ │ 6h 40m              │
  │ 4 ✗2  │ │ ✗41 !3 –5  │ │ was 1m 31s  │ │ 3 unknown │ │ from 507 passes     │
- │       │ ╰────────────╯ ╰─────────────╯ ╰───────────╯ ╰─────────────────────╯
- │ 5     │ ╭ Running now ──────────────────────────────────────────── 1 of 3 ─╮
- │ 6     │ │ PROJECT      NOW            LAST RUN         RUNS    OK    USUAL │
- │ 7     │ │▌● fastgate   1 run, 1 wait  ✓ 14:22           121   90%   2m 26s │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Not running ──────────── 2 projects · P shows 12 temporary ones ─╮
- │ · !2  │ │ PROJECT      NOW            LAST RUN         RUNS    OK    USUAL │
+ │ 5     │ ╰────────────╯ ╰─────────────╯ ╰───────────╯ ╰─────────────────────╯
+ │ 6     │ ╭ Running now ──────────────────────────────────────────── 1 of 3 ─╮
+ │ 7     │ │ PROJECT      NOW            LAST RUN         RUNS    OK    USUAL │
+ │ ·     │ │▌● fastgate   1 run, 1 wait  ✓ 14:22           121   90%   2m 26s │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Not running ──────────── 2 projects · P shows 12 temporary ones ─╮
+ │ ·     │ │ PROJECT      NOW            LAST RUN         RUNS    OK    USUAL │
  │ 9     │ │ ● lumen      —              ! 13:48            23   87%      12s │
  │ · !1  │ │ ● docs-site  —              ✓ 13:40            12   92%      22s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -533,13 +533,13 @@
  │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │▌3     │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
  │ 4 ✗2  │ │ ✓ 2m 41s       │ │ 138, 81% ok  │ │ 2m 12s       │ │ 902 GB+     │
- │       │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
- │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 6     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
- │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
- │ ·     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
- │ 8     │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
- │ · !2  │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
+ │ 5     │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
+ │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 7     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
+ │ ·     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
+ │ 8     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
+ │ · !2  │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
+ │ ·     │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
  │ 9     │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░▒▒ │
  │ · !1  │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯

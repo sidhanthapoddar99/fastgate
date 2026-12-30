@@ -231,6 +231,9 @@ impl fastgate_tui::Actions for Local {
             Ask::Analyze(words) => analyze::live::answer(words)
                 .map(Box::new)
                 .map(Answer::Analyzed),
+            Ask::Code { folder, words } => analyze::live::code_in(words, folder)
+                .map(Box::new)
+                .map(Answer::Analyzed),
             Ask::Improve { project } => improve::live::answer(project.as_deref())
                 .map(Box::new)
                 .map(Answer::Improved),
