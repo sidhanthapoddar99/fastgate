@@ -66,6 +66,61 @@ fn a_second_look_can_find_a_line_removed_in_a_later_commit() {
     assert!(report.left_out.is_empty());
 }
 
+/// A branch adds a line, takes it back and is merged. The line is in the history all the same.
+#[track_caller]
+fn taken_back(path: &str, stays: bool, merged: &[&str]) {
+    let project = Project::new();
+    project.scanner("names");
+    let top = &project.top;
+    git(top, &["checkout", "-qb", "another"]);
+    fs::write(top.join("elsewhere"), "outside the project\n").unwrap();
+    git(top, &["add", "-A"]);
+    git(top, &["commit", "-qm", "another folder"]);
+    git(top, &["checkout", "-qb", "side", "topic"]);
+    let file = project.root.join(path);
+    fs::write(&file, "detect this line\n").unwrap();
+    git(top, &["add", "-A"]);
+    git(top, &["commit", "-qm", "first"]);
+    let id = git(top, &["rev-parse", "HEAD"]).trim().to_owned();
+    fs::remove_file(&file).unwrap();
+    if stays {
+        fs::write(project.root.join("other"), "stays\n").unwrap();
+    }
+    git(top, &["add", "-A"]);
+    git(top, &["commit", "-qm", "second"]);
+    git(top, &["checkout", "-q", "topic"]);
+    git(
+        top,
+        &[&["merge", "--no-ff", "-qm", "merge"], merged].concat(),
+    );
+    let parents = git(top, &["rev-list", "--parents", "-n1", "HEAD"]);
+    assert_eq!(parents.split_whitespace().count(), merged.len() + 2);
+    let report = project.check(&Secrets::default());
+    assert!(report.unknown.is_none(), "{report:?}");
+    assert_eq!(report.findings.len(), 1, "{report:?}");
+    let place = Place::Commit {
+        id,
+        pushed: false,
+        gone: true,
+    };
+    assert_eq!(report.findings[0].place, place);
+}
+
+#[test]
+fn a_merged_branch_is_read_even_when_nothing_of_it_is_left() {
+    taken_back("code.py", false, &["side"]);
+}
+
+#[test]
+fn a_merge_of_several_branches_is_read_too() {
+    taken_back("code.py", false, &["side", "another"]);
+}
+
+#[test]
+fn both_looks_read_the_same_commits_of_a_merged_branch() {
+    taken_back("example.omit", true, &["side"]);
+}
+
 #[test]
 fn a_message_left_out_keeps_its_commit_and_line() {
     let project = Project::new();
