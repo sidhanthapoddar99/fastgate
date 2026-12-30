@@ -24,7 +24,7 @@ If that count still falls short, `left_out` lists every name in the second look.
 count shows that the bytes reached the tool's rules. Individual rules can still skip names.
 
 The current files include the result of a merge. Historical patches cover non-merge commits
-only. Messages cover all commits on the branch, including merges, empty commits and changes
+only, also those of a merged branch that left nothing behind. Messages cover all commits on the branch, including merges, empty commits and changes
 outside the project folder.
 
 ## Depends on
