@@ -1,7 +1,9 @@
 //! The cells of a row. Each says in a word what its colour says.
 
 use super::rows::{Project, word};
-use super::{ADVISORY, FIXED, GATE, LOCKFILE, OPEN, PACKAGE, PROJECT, SEVERITY, UNKNOWN, WORST};
+use super::{
+    ADVISORY, FIRST, FIXED, GATE, LOCKFILE, OPEN, PACKAGE, PROJECT, SEVERITY, UNKNOWN, WORST,
+};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::say;
@@ -14,12 +16,16 @@ pub(super) fn role(finding: &KnownVulnerability) -> Role {
     match (finding.kind, finding.certain, finding.severity) {
         (FindingKind::Notice, ..) => Role::Dim,
         (FindingKind::Malware, ..) => Role::Bad,
-        (FindingKind::Vulnerability, true, Some(severity)) => match severity {
-            Severity::Critical | Severity::High => Role::Bad,
-            Severity::Medium => Role::Warn,
-            Severity::Low => Role::Text,
-        },
+        (FindingKind::Vulnerability, true, Some(severity)) => rated(severity),
         (FindingKind::Vulnerability, ..) => Role::Warn,
+    }
+}
+
+pub(super) fn rated(severity: Severity) -> Role {
+    match severity {
+        Severity::Critical | Severity::High => Role::Bad,
+        Severity::Medium => Role::Warn,
+        Severity::Low => Role::Text,
     }
 }
 
@@ -60,9 +66,10 @@ pub(super) fn project(cx: &Cx<'_>, p: &Project, column: &str) -> Line<'static> {
             0 => Line::from(dash(t)),
             n => Line::from(t.span(Role::Warn, n.to_string())),
         },
-        PACKAGE => match &p.worst {
-            Some(worst) => Line::raw(brief(worst)),
-            None => Line::from(dash(t)),
+        FIRST => match (&p.first, &p.worst) {
+            (Some(first), _) => Line::raw(first.clone()),
+            (None, Some(f)) => Line::raw(brief(&f.package, &f.version, f.fixed.as_deref())),
+            (None, None) => Line::from(dash(t)),
         },
         GATE => Line::from(gate(cx, p.verdict, p.fail_on)),
         _ => Line::from(t.span(Role::Dim, cx.facts.time.ago(p.checked_ms))),
@@ -70,10 +77,11 @@ pub(super) fn project(cx: &Cx<'_>, p: &Project, column: &str) -> Line<'static> {
 }
 
 /// `shell 1.2.0 → 1.2.3`.
-fn brief(finding: &KnownVulnerability) -> String {
-    let fix = finding.fixed.as_ref().map(|fix| format!(" → {fix}"));
-    let fix = fix.unwrap_or_default();
-    format!("{} {}{fix}", finding.package, finding.version)
+pub(super) fn brief(package: &str, version: &str, to: Option<&str>) -> String {
+    match to {
+        Some(to) => format!("{package} {version} → {to}"),
+        None => format!("{package} {version}"),
+    }
 }
 
 pub(super) fn finding(

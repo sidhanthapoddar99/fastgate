@@ -46,12 +46,31 @@ fn project() -> (Sample, Osv, String) {
     (sample, osv, address)
 }
 
+fn source(address: &str) -> [(&str, &str); 2] {
+    [("FASTGATE_ADVISORIES", address), ("no_proxy", "127.0.0.1")]
+}
+
 fn refresh(sample: &Sample, address: &str, more: &[&str]) -> std::process::Output {
     let args = [&["vulnerabilities", "refresh"], more].concat();
-    sample.run_env(
-        &args,
-        &[("FASTGATE_ADVISORIES", address), ("no_proxy", "127.0.0.1")],
-    )
+    sample.run_env(&args, &source(address))
+}
+
+#[track_caller]
+fn sections(text: &str) -> (&str, &str) {
+    let (steps, findings) = text
+        .split_once("\nFindings:\n")
+        .unwrap_or_else(|| panic!("expected steps before findings in: {text}"));
+    assert!(steps.starts_with("Checked "), "{steps}");
+    let heading = "What to do, the most urgent first:";
+    assert!(steps.contains(heading), "{steps}");
+    (steps, findings)
+}
+
+#[track_caller]
+fn includes(text: &str, parts: &[&str]) {
+    for &part in parts {
+        assert!(text.contains(part), "no `{part}` in: {text}");
+    }
 }
 
 #[test]
@@ -59,6 +78,7 @@ fn a_project_is_unknown_until_a_refresh_which_names_no_package() {
     let (sample, osv, address) = project();
     let before = sample.run(COMMAND);
     assert_eq!(code(&before), 3, "{}", stdout(&before));
+    assert!(!stdout(&before).contains("What to do"));
     assert!(stderr(&before).contains("FG5021"), "{}", stderr(&before));
     assert!(stderr(&before).contains("fastgate vulnerabilities refresh"));
     assert!(osv.asked().is_empty(), "a check never asks");
@@ -76,23 +96,25 @@ fn a_project_is_unknown_until_a_refresh_which_names_no_package() {
 }
 
 #[test]
-fn the_findings_are_by_package_and_all_lists_every_record() {
+fn steps_come_before_the_findings_and_all_changes_only_the_findings() {
     let (sample, osv, address) = project();
     assert_eq!(code(&refresh(&sample, &address, &[])), 0);
     osv.asked();
     let after = sample.run(&["vulns"]);
     let text = stdout(&after);
     assert_eq!(code(&after), 0, "no finding is red without a rule: {text}");
-    for part in [
+    let (steps, findings) = sections(&text);
+    let expected = [
         "1 finding: 1 high",
-        "web 1.2.0 → 1.2.3",
-        "GHSA-web1",
-        "1 record more",
-    ] {
-        assert!(text.contains(part), "no `{part}` in: {text}");
-    }
+        "1. Update 1 package in Cargo.lock: ends 1 finding, high\n     cargo update web@1.2.0",
+        "Another package's range can hold one back",
+    ];
+    includes(steps, &expected);
+    let listed = ["web 1.2.0 → 1.2.3", "GHSA-web1", "1 record more"];
+    includes(findings, &listed);
     assert!(!text.contains("RUSTSEC-2026-0002"), "{text}");
     let all = stdout(&sample.run(&["vulnerabilities", "--all"]));
+    assert_eq!(sections(&all).0, steps);
     assert!(all.contains("notice  old 1.0.0"), "{all}");
 
     let (doc, out) = sample.json(COMMAND);
@@ -100,7 +122,67 @@ fn the_findings_are_by_package_and_all_lists_every_record() {
     conforms(&sample, COMMAND, &doc);
     let found = &doc["vulnerabilities"]["findings"][0];
     assert_eq!(found["ids"], json!(["GHSA-web1", "CVE-2026-1"]));
+    let steps = doc["vulnerabilities"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1, "the notice needs no step");
+    assert_eq!(steps[0]["act"], "update");
+    assert_eq!(steps[0]["command"], "cargo update web@1.2.0");
+    assert_eq!(steps[0]["packages"][0]["to"], "1.2.3");
     assert!(osv.asked().is_empty(), "a check never asks");
+}
+
+#[test]
+fn steps_name_the_folder_for_a_command_or_the_versions_to_write() {
+    let (sample, osv, address) = project();
+    sample.write("web/Cargo.lock", LOCK);
+    sample.write("requirements.txt", "one==1.0.0\ntwo==1.0.0\nbig==1.0.0\n");
+    let python = Language::Python;
+    for (name, to) in [("one", "1.0.1"), ("two", "1.1.0"), ("big", "2.0.0")] {
+        let item = record(&format!("GHSA-{name}"), python, name, to, 1);
+        osv.put(python, item);
+    }
+    assert_eq!(code(&refresh(&sample, &address, &[])), 0);
+    let out = sample.run(COMMAND);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let text = stdout(&out);
+    let (steps, _) = sections(&text);
+    let expected = [
+        "in web: cargo update web@1.2.0",
+        "Update 2 packages in requirements.txt: ends 2 findings, the worst high",
+        "one 1.0.0 → 1.0.1\n     two 1.0.0 → 1.1.0",
+        "Raise the package that asks for big in requirements.txt",
+        "big 1.0.0 has to become 2.0.0 or later",
+    ];
+    includes(steps, &expected);
+    assert_eq!(steps.matches("Another package's range").count(), 1);
+}
+
+#[test]
+fn without_an_update_the_steps_say_what_to_remove_raise_or_wait_for() {
+    let (sample, osv, address) = project();
+    let rule = "id: fixture\nvulnerabilities: { fail-on: high }\n";
+    sample.write(".fastgate/fastgate.yaml", rule);
+    let rust = Language::Rust;
+    osv.put(rust, record("GHSA-web1", rust, "web", "2.0.0", 1));
+    osv.put(rust, record("MAL-1", rust, "old", "1.1.0", 2));
+    let mut wait = record("GHSA-web2", rust, "web", "2.0.0", 3);
+    wait["database_specific"] = json!({});
+    wait["affected"][0]["ranges"][0]["events"] = json!([{ "introduced": "0" }]);
+    osv.put(rust, wait);
+    assert_eq!(code(&refresh(&sample, &address, &[])), 0);
+    let out = sample.run(COMMAND);
+    let text = stdout(&out);
+    assert_eq!(code(&out), 1, "{text}");
+    let (steps, _) = sections(&text);
+    let expected = [
+        "Remove old 1.0.0 in Cargo.lock: ends 1 finding, critical, red",
+        "it was published to do harm",
+        "Raise web in Cargo.lock: ends 1 finding, high, red",
+        "web 1.2.0 has to become 2.0.0 or later",
+        "No fix yet for web 1.2.0 in Cargo.lock: 1 finding of unknown severity",
+        "accept it with a reason and a day, or use another package",
+    ];
+    includes(steps, &expected);
+    assert!(!steps.contains("after the update"), "{steps}");
 }
 
 #[test]
@@ -182,26 +264,12 @@ fn a_development_build_without_an_address_reads_no_list() {
     );
 }
 
-#[test]
-fn a_run_ends_with_one_line_while_a_slow_refresh_goes_on() {
-    let sample = Sample::command_without_repo();
-    sample.write("Cargo.lock", LOCK);
-    fastgate_base::test_git::git(sample.dir.path(), &["init", "-q"]);
-    let osv = Osv::new();
-    let web = record("GHSA-web1", Language::Rust, "web", "1.2.3", 1);
-    osv.put(Language::Rust, web);
-    let address = osv.serve();
-    let run = || {
-        sample.json_env(
-            &["run"],
-            &[("FASTGATE_ADVISORIES", &address), ("no_proxy", "127.0.0.1")],
-        )
-    };
+fn run_during_refresh(sample: &Sample, osv: &Osv, address: &str) {
     let slow = osv.hold();
     // The run is over while the server still answers nothing.
-    let (doc, out) = run();
+    let (doc, out) = sample.json_env(&["run"], &source(address));
     assert_eq!(code(&out), 0, "a run keeps its own exit: {doc:#}");
-    conforms(&sample, &["run"], &doc);
+    conforms(sample, &["run"], &doc);
     let said = &doc["vulnerabilities"];
     assert_eq!(said["verdict"], "unknown", "{said}");
     let line = said["line"].as_str().expect("a line");
@@ -224,9 +292,23 @@ fn a_run_ends_with_one_line_while_a_slow_refresh_goes_on() {
     turn.lock().expect("its end");
     drop(turn);
     osv.asked();
+}
+
+#[test]
+fn a_run_ends_with_one_line_while_a_slow_refresh_goes_on() {
+    let sample = Sample::command_without_repo();
+    sample.write("Cargo.lock", LOCK);
+    fastgate_base::test_git::git(sample.dir.path(), &["init", "-q"]);
+    let osv = Osv::new();
+    let web = record("GHSA-web1", Language::Rust, "web", "1.2.3", 1);
+    osv.put(Language::Rust, web);
+    let address = osv.serve();
+    run_during_refresh(&sample, &osv, &address);
+    let run = || sample.json_env(&["run"], &source(&address));
     let (doc, out) = run();
     assert_eq!(code(&out), 0);
-    let line = "vulnerabilities: 1 finding: 1 high. `fastgate vulnerabilities` lists them";
+    let line = "vulnerabilities: 1 finding: 1 high; 1 ends with an update. \
+                `fastgate vulnerabilities` lists them";
     assert_eq!(doc["vulnerabilities"]["line"], line);
     assert_eq!(doc["vulnerabilities"]["findings"], json!({ "high": 1 }));
     let text = stdout(&sample.run(&["run"]));
@@ -257,6 +339,7 @@ fn a_machine_that_checks_nothing_says_so_and_never_says_safe() {
     assert_eq!(code(&out), 3, "{doc:#}");
     conforms(&sample, COMMAND, &doc);
     assert_eq!(doc["vulnerabilities"]["unknown"][0]["about"], "off");
+    assert_eq!(doc["vulnerabilities"]["steps"], json!([]));
     let quiet = refresh(&sample, &address, &["--if-due"]);
     assert_eq!(code(&quiet), 0, "{}", stderr(&quiet));
     assert!(osv.asked().is_empty());
@@ -266,10 +349,7 @@ fn a_machine_that_checks_nothing_says_so_and_never_says_safe() {
 fn a_refresh_in_a_folder_of_the_project_reads_the_lists_of_the_whole_checkout() {
     let (sample, _osv, address) = project();
     sample.write("src/lib.rs", "");
-    let env = [
-        ("FASTGATE_ADVISORIES", address.as_str()),
-        ("no_proxy", "127.0.0.1"),
-    ];
+    let env = source(&address);
     let folder = sample.dir.path().join("src");
     let read = sample.run_in(&folder, &["vulnerabilities", "refresh"], &env);
     assert_eq!(code(&read), 0, "{}", stderr(&read));

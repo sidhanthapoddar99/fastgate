@@ -341,20 +341,35 @@ function Get-AsidePath {
     return $first
 }
 
+# A virus scanner can hold a program for a moment after it was written or started, and Windows
+# refuses to move it until then.
+function Move-Program {
+    param([string]$From, [string]$To)
+    for ($attempt = 1; $attempt -le 20; $attempt++) {
+        try {
+            Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop
+            return
+        } catch [System.IO.IOException] {
+            if ($attempt -eq 20 -or -not (Test-Path -LiteralPath $From)) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
 function Move-ProgramIntoPlace {
     param([string]$Staged, [string]$Dest)
     if (-not (Test-Path -LiteralPath $Dest)) {
-        Move-Item -LiteralPath $Staged -Destination $Dest
+        Move-Program -From $Staged -To $Dest
         return
     }
     $aside = Get-AsidePath -Dir (Split-Path -Parent $Dest)
-    Move-Item -LiteralPath $Dest -Destination $aside
+    Move-Program -From $Dest -To $aside
     try {
-        Move-Item -LiteralPath $Staged -Destination $Dest
+        Move-Program -From $Staged -To $Dest
     } catch {
         $err = $_
         try {
-            Move-Item -LiteralPath $aside -Destination $Dest
+            Move-Program -From $aside -To $Dest
         } catch {
             throw (Get-InstallError "could not replace $Dest ($err); the old program is at $aside")
         }

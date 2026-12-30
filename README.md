@@ -286,7 +286,7 @@ An agent does not work alone in one checkout anymore. Several share one machine,
 
 ## Known vulnerabilities, checked on your machine
 
-Every run and every gate compares the exact versions in your lockfiles with the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET. There is nothing to set up, and it adds no visible time to an unchanged run. When it finds something, or could not check something, the answer ends with one line, and `fastgate vulnerabilities` gives each package, the version that fixes it and the advisory. A finding only warns, until the project writes `vulnerabilities: { fail-on: high }` in `.fastgate/fastgate.yaml`. What could not be checked is called unknown, never safe.
+Every run and every gate compares the exact versions in your lockfiles with the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET. There is nothing to set up, and it adds no visible time to an unchanged run. When a run finds something or cannot check it, you get a one-line summary, and `fastgate vulnerabilities` shows what to do first, with an update command when available, then lists each package and its advisories. A finding only warns, until the project writes `vulnerabilities: { fail-on: high }` in `.fastgate/fastgate.yaml`. What could not be checked is called unknown, never safe.
 
 **What it downloads.** No package name, project name or path leaves your machine. fastgate copies whole lists from [OSV](https://osv.dev) (`osv-vulnerabilities.storage.googleapis.com`), only for the languages your projects use: 3 to 39 MB for each language the first time. After that it fetches what changed, at most once a day, in a process of its own after a run's answer, and never in CI. Under `vulnerabilities` in `~/.fastgate/fastgate.yaml`, `refresh-days: 0` turns the download off, and `enabled: false` the whole check. Not checked: Go's standard library, packages from Git or a private registry, and npm's long history of malicious packages, which `npm-malware: true` adds.
 
@@ -427,14 +427,14 @@ cd fastgate/fastgate && cargo build --release --locked
 
 ```powershell
 # a certain version, or another folder (Windows PowerShell 5.1 or 7)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.10.5 -To "$HOME\bin"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.10.6 -To "$HOME\bin"
 ```
 
 With [mise](https://mise.jdx.dev), pin a release in `mise.toml` using its `github:` backend (the older `ubi:` backend was removed from mise):
 
 ```toml
 [tools]
-"github:sidhanthapoddar99/fastgate" = "0.10.5"
+"github:sidhanthapoddar99/fastgate" = "0.10.6"
 ```
 
 When mise installed fastgate, update it with `mise upgrade`; `fastgate update` refuses to replace it behind mise's back.

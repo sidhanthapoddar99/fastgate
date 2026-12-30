@@ -9,6 +9,7 @@ mod lockfile;
 mod projects;
 mod report;
 mod severity;
+mod steps;
 /// A made-up list and its server, for the tests of the crates that use this one.
 #[cfg(any(test, feature = "test-lists"))]
 pub mod testing;
@@ -22,6 +23,7 @@ pub use list::{
 pub use projects::{Machine, Seen, checkouts, forget, note, projects};
 pub use report::{About, Accept, Finding, List, Policy, REFRESH, Read, Report, Unknown, Verdict};
 pub use severity::Severity;
+pub use steps::{Act, Affected, Step};
 
 /// The languages of the lockfiles among `files`.
 pub fn languages(files: &[String]) -> Vec<Language> {

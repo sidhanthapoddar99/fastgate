@@ -7,7 +7,7 @@ use crate::fmt;
 use crate::pages::{Part, Tile, fitted};
 use crate::say;
 use crate::theme::Role;
-use fastgate_status::{ProjectVulnerabilities, Vulnerabilities};
+use fastgate_status::{PackageAction, ProjectVulnerabilities, Vulnerabilities};
 use ratatui::text::Line;
 
 /// The projects in view and the lists.
@@ -46,13 +46,28 @@ fn open(cx: &Cx<'_>, seen: &Seen<'_>, room: usize) -> crate::pages::Told {
         return unchecked(cx, room);
     }
     let open = Counts::of(seen.projects.iter().flat_map(|p| p.open()));
-    let packages: u64 = seen.projects.iter().map(|p| p.packages).sum();
-    let of = [
-        format!("in {} packages", fmt::number(packages)),
-        format!("in {}", fmt::number(packages)),
-    ];
-    let said = Line::raw(say::fitting(&of, room));
+    let said = Line::raw(updates(seen, room));
     (Line::raw(fmt::number(open.all() as u64)), said)
+}
+
+fn updates(seen: &Seen<'_>, room: usize) -> String {
+    let steps = seen.projects.iter().flat_map(|p| &p.steps);
+    let updates = steps.filter(|s| s.act == PackageAction::Update);
+    let (n, ends) = updates.fold((0, 0), |(n, ends), s| (n + 1, ends + s.findings));
+    if ends == 0 {
+        let packages: u64 = seen.projects.iter().map(|p| p.packages).sum();
+        let n = fmt::number(packages);
+        return say::fitting(&[format!("in {n} packages"), format!("in {n}")], room);
+    }
+    let verb = if ends == 1 { "ends" } else { "end" };
+    let ends = fmt::number(ends as u64);
+    let updates = fmt::count(n, "update", "updates");
+    let words = [
+        format!("{ends} {verb} with {updates}"),
+        format!("{ends} by {updates}"),
+        format!("{ends} by update"),
+    ];
+    say::fitting(&words, room)
 }
 
 fn bad(cx: &Cx<'_>, seen: &Seen<'_>, room: usize) -> crate::pages::Told {
