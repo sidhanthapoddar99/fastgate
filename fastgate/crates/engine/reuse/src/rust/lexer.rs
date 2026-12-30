@@ -44,6 +44,10 @@ pub(crate) fn tokens(source: &str) -> Option<Vec<Token>> {
     if shebang || source.starts_with("---") {
         return None;
     }
+    code(source)
+}
+
+pub(crate) fn code(source: &str) -> Option<Vec<Token>> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < source.len() {

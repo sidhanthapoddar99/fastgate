@@ -93,8 +93,20 @@ pub(crate) fn of_project_placed<T>(
     let jest_cache = || folder(CacheShare::Jest);
     let web = Web::new(&jest_cache, fresh);
     let notes = || folder(CacheShare::Builds);
+    let slots = |ctx: &fastgate_run::contract::RunCtx<'_>| {
+        let group = ctx.whole_target();
+        let note = fastgate_lang_rust::builds::notes::SlotNote::new(&notes()?, loaded, group);
+        let Some((_, end)) = note.active(fastgate_base::time::now_ms()) else {
+            return Ok(Some(note));
+        };
+        let end = fastgate_analytics::local_time::minute(end as i64)?;
+        ctx.launcher.note(&format!(
+            "{group} runs without extra tests until {end} because tests failed beside them. See `fastgate why {group}`."
+        ));
+        Ok(None)
+    };
     let rust = Rust::with_funding(funding)
-        .with_notes(&notes)
+        .with_notes(&notes, &slots)
         .with_placement(placement);
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest);

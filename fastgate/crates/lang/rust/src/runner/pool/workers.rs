@@ -9,7 +9,7 @@ use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use crate::runner::harness::{Case, Completed};
 use crate::runner::{clock, incomplete};
 use fastgate_base::sync::lock;
-use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_diag::{Diagnostic, Result as RunResult, codes::run as code};
 use fastgate_exec::process::owned;
 use fastgate_schedule::run_table::Next;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -242,7 +242,7 @@ impl<'e> Desk<'e> {
 
     /// Runs `case`, which holds `launch` until its process is shown gone. An error stops the target's
     /// cases.
-    pub(super) fn ran(&self, case: &Case, launch: Launch) -> fastgate_diag::Result<Completed> {
+    pub(super) fn ran(&self, case: &Case, launch: Launch) -> RunResult<(Completed, bool)> {
         let pool = self.pool;
         let (ctx, deadline) = (pool.ctx, pool.deadline);
         self.counts.ran.fetch_add(1, Ordering::AcqRel);
@@ -266,8 +266,10 @@ impl<'e> Desk<'e> {
             let done = Completed::fault(Diagnostic::error(&code::INTERRUPTED, why));
             (done, Ended::Unknown(why.into()))
         });
-        launch.end(ended).map_err(|kept| incomplete(ctx, kept))?;
-        Ok(done)
+        let overlap = launch
+            .finish(ended, done.may_clash())
+            .map_err(|why| incomplete(ctx, why))?;
+        Ok((done, overlap))
     }
 }
 

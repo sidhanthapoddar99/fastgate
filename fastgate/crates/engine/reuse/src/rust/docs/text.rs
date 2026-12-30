@@ -1,9 +1,8 @@
 //! Markdown chooses the examples. Rust tokens inside each compiled example
 //! distinguish an actual macro from a comment or a quoted sample program.
 
-use super::{
-    Assembled, Code, Kind, MACROS, Named, Token, cooked, line_at, names_a_file_macro, tokens,
-};
+use super::{Assembled, Code, Kind, MACROS, Named, Token, cooked, line_at, names_a_file_macro};
+use crate::rust::lexer;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 const UNREADABLE: &str = "contains a Rust example the scan cannot parse";
@@ -42,6 +41,18 @@ pub(super) fn in_source(source: &str, all: &[Token], mut joined: Assembled) -> N
                     && let Some(markdown) = cooked(token.text(source))
                 {
                     let mut other = document(&markdown);
+                    if other.unsure == Some(UNREADABLE)
+                        && other.unnamed.is_none()
+                        && !names_a_file_macro(&markdown)
+                    {
+                        let mut prior = all[..at].iter().rev().filter(|t| t.is_code());
+                        let mut word = || prior.next().map(|t| super::bare(t.text(source)));
+                        let doc = word() == Some("=") && word() == Some("doc");
+                        if !doc || !matches!(word(), Some("[" | ",")) {
+                            other.unsure = None;
+                            other.line = None;
+                        }
+                    }
                     if other.unsure.is_some() {
                         other.moved(|_| Some(line_at(source, token.start)));
                     }
@@ -222,7 +233,7 @@ fn reads(code: &str) -> Named {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let Some(tokens) = tokens(&body) else {
+    let Some(tokens) = lexer::code(&body) else {
         return Named {
             unsure: Some(UNREADABLE),
             line: body.lines().position(possible).map(|i| i + 1),

@@ -11,6 +11,25 @@ pub fn needs_cleaning(text: &str) -> bool {
     text.contains(SPELLED) || text.chars().any(|c| c.is_control() || turns(c))
 }
 
+/// Remove only complete ANSI SGR sequences. A machine report needs its exact whitespace,
+/// record order and escapes. Leave an uncoloured buffer in place.
+pub fn strip_colours(text: &mut String) {
+    let mut plain = String::new();
+    let mut start = 0;
+    for (at, _) in text.match_indices("\x1b[") {
+        let rest =
+            text[at + 2..].trim_start_matches(|c: char| c.is_ascii_digit() || c == ';' || c == ':');
+        if let Some(after) = rest.strip_prefix('m') {
+            plain.push_str(&text[start..at]);
+            start = text.len() - after.len();
+        }
+    }
+    if start != 0 {
+        plain.push_str(&text[start..]);
+        *text = plain;
+    }
+}
+
 /// Marks that turn the direction of text can make a line read as another one.
 fn turns(c: char) -> bool {
     matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -57,5 +76,29 @@ fn skip_code(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
             chars.next();
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_colours;
+
+    #[test]
+    fn only_complete_colour_codes_leave_a_report() {
+        let mut text =
+            "\t\x1b[38;2;244;191;117;1mé.js\x1b[0m\r\n\x1b[1m\x1b[38:5:8m中\x1b[m\r\x1b[2K\x1b[31"
+                .to_owned();
+        strip_colours(&mut text);
+        assert_eq!(text, "\té.js\r\n中\r\x1b[2K\x1b[31");
+    }
+
+    #[test]
+    fn escaped_json_is_untouched_in_its_original_buffer() {
+        let json = r##"{"message":"\u001b[31mhello\u001b[0m","path":"#x1B[0m"}"##;
+        let mut text = json.to_owned();
+        let buffer = text.as_ptr();
+        strip_colours(&mut text);
+        assert_eq!(text, json);
+        assert_eq!(text.as_ptr(), buffer);
     }
 }

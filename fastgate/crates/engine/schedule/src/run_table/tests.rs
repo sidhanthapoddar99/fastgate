@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 mod grow;
 mod idle;
 mod order;
+mod retry;
 mod suite;
 
 const MIB: u64 = 1 << 20;
@@ -105,6 +106,8 @@ const CASE_ENDED: Ask<'static> = Ask::CaseEnded {
         again: 0,
         guest: false,
         saving: None,
+        before: None,
+        overlapped: false,
     },
 };
 

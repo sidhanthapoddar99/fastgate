@@ -80,6 +80,12 @@ pub(super) fn packages(language: Language, kind: Kind) -> Vec<&'static str> {
         .collect()
 }
 
+/// The type checker whose inputs require a project file, even if the boundary disabled it.
+pub(super) fn project_checker(language: Language) -> Option<Runner> {
+    let &(_, runner) = known(language, Kind::Typecheck).first()?;
+    super::paths::reads_project(runner).then_some(runner)
+}
+
 /// The tool of the language's file, else the first one that the project has. `None` when it has
 /// none, and then there is no such check.
 pub(crate) fn choose(

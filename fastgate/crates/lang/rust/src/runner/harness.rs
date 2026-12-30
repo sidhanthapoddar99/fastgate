@@ -348,6 +348,12 @@ impl Completed {
                 .as_ref()
                 .is_some_and(|row| matches!(row.reported, Reported::Failed | Reported::TimedOut))
     }
+
+    /// Contention can block a test until its cap. A crash or forced cleanup stands.
+    pub(super) fn may_clash(&self) -> bool {
+        let blocked = |r: &CaseResult| r.reported == Reported::TimedOut || r.message.is_none();
+        self.failed() && self.row.as_ref().is_some_and(blocked)
+    }
 }
 
 impl Case {
