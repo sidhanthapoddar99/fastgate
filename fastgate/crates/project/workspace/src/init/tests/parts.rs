@@ -46,6 +46,15 @@ fn one_project_of_each_language_gives_two_lines() {
 }
 
 #[test]
+fn the_generated_gate_keeps_the_format_of_oxfmt() {
+    let found = given(&[("go.mod", "module shop\n"), ("a_test.go", GO_TEST)]);
+    // The output of oxfmt 0.81.0 with its default YAML settings.
+    let gate = "gate:\n  without: [lint, typecheck] # no check runs for it yet. Remove the word when you add one\n";
+    assert!(found.project.ends_with(gate), "{}", found.project);
+    assert!(boundaries(&found).contains("paths: [\"**\"]\n"));
+}
+
+#[test]
 fn two_languages_in_one_folder_give_two_boundaries() {
     let found = text(&[
         ("native/Cargo.toml", "[package]\nname = 'native'\n"),

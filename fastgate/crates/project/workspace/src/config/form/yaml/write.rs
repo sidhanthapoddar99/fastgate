@@ -5,8 +5,8 @@ use super::quote::quoted;
 use super::{Field, Map, Shape, Yaml};
 use std::fmt::Write as _;
 
-/// The longest line that a list or a map may fill. A command stays on one line at any length.
-const WIDTH: usize = 100;
+/// Keep flow collections within the narrower default width of the YAML formatters.
+const WIDTH: usize = 80;
 
 /// The text of a file: `header` as comment lines, an empty line, the settings.
 pub fn document(header: &[String], body: &Map) -> String {
@@ -47,7 +47,7 @@ fn setting(out: &mut String, field: &Field, indent: usize) {
         let _ = write!(out, " {text}");
     }
     if let Some(text) = &field.comment {
-        let _ = write!(out, "  # {text}");
+        let _ = write!(out, " # {text}");
     }
     out.push('\n');
     match &field.value {

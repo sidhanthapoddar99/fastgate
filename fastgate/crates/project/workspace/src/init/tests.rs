@@ -116,13 +116,13 @@ fn a_tree_like_vite_keeps_its_own_script() {
 == typescript
 paths: [\"**\"]
 language: typescript
-test: false  # the project's own command below runs them
+test: false # the project's own command below runs them
 
 custom:
   test:
     type: test
     run: [pnpm, run, test]
-    reads: []  # more files that the tests read, outside of paths
+    reads: [] # more files that the tests read, outside of paths
 ";
     assert_eq!(boundaries(&found), want);
     assert_eq!(left(&found), [""; 0]);
@@ -194,7 +194,7 @@ custom:
     type: test
     root: web/ui
     run: [pnpm, run, test]
-    reads: []  # more files that the tests read, outside of paths
+    reads: [] # more files that the tests read, outside of paths
 ";
     assert_eq!(boundaries(&found), want);
     let left = left(&found);

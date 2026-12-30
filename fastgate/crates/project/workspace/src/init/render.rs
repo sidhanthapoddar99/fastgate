@@ -8,7 +8,7 @@ use super::{Found, LeftOut, Part, Scan, Suite, Tests, javascript};
 use crate::config::OLDEST_CONFIG;
 use crate::config::form::facts::{Facts, Globs};
 use crate::config::form::keys::boundary::TestTool;
-use crate::config::form::yaml::{Map, Yaml, document};
+use crate::config::form::yaml::{Map, document};
 use std::collections::BTreeSet;
 
 pub(super) fn found(mut scan: Scan<'_>, lanes: &[Lane]) -> Found {
@@ -127,7 +127,7 @@ fn group(suite: &Suite, usual_tool: bool) -> Map {
         };
         unit.put("tool", word);
     }
-    unit.put_full("flags", Yaml::Words(suite.flags.clone()));
+    unit.put_full("flags", suite.flags.clone());
     unit
 }
 
@@ -139,7 +139,7 @@ fn command(at: &str, run: &[String]) -> Map {
     if !at.is_empty() {
         test.put("root", at);
     }
-    test.put("run", Yaml::Words(run.to_vec()));
+    test.put("run", run.to_vec());
     let why = "more files that the tests read, outside of paths";
     test.put_with("reads", Vec::<String>::new(), why);
     test
