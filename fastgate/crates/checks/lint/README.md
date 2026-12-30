@@ -1,6 +1,6 @@
 # fastgate-lint
 
-Runs a project's own lint, format and typecheck tools at their pinned versions over the files each tool would check, and reads their reports into one finding format, so a unit passes only on positive evidence that its tool checked all of it.
+Runs the project's lint, format and type check tools at their pinned versions and counts the files each tool says it checked. A pass can leave files out, and the report says when a tool gave no file count or list.
 
 ## Public API
 

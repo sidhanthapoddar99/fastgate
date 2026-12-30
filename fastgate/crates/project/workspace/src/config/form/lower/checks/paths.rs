@@ -95,6 +95,22 @@ pub(crate) fn excluded(except: &[Text]) -> Globs {
     Globs::new(globs.iter().map(String::as_str))
 }
 
+/// No paths already means the whole root. Only a subtraction needs an explicit starting point.
+pub(super) fn whole_except(root: &Text, except: &[Text]) -> Texts {
+    let mut entries = Vec::new();
+    for at in except {
+        for back in taken_back(&at.value, at, &root.value) {
+            if entries.is_empty() {
+                entries.push(placed(root, ALL.to_owned()));
+            }
+            if !entries.iter().any(|entry| entry.value == back.value) {
+                entries.push(back);
+            }
+        }
+    }
+    entries
+}
+
 fn taken_back(glob: &str, at: &Text, root: &str) -> Texts {
     let globs = below(glob, root).into_iter();
     globs.map(|glob| placed(at, format!("!{glob}"))).collect()

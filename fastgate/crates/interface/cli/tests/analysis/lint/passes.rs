@@ -278,3 +278,60 @@ fn a_formatter_pass_follows_a_link_and_an_external_directory_keeps_no_pass() {
         assert!(reason.contains("web/src/external"), "{reason}");
     }
 }
+
+/// Ruff lists a.py and b.py. The boundary also gives it left.py but takes back own.py.
+fn skipping() -> Sample {
+    let sample = Project::new().0;
+    let boundary = LINTED.replace("app/a.py, app/b.py", "app/**");
+    sample.write(
+        super::PYTHON,
+        &format!("{boundary}lint: {{ except: [app/own.py] }}\n"),
+    );
+    sample.write("app/left.py", "left = 1\n");
+    sample.write("app/own.py", "own = 2\n");
+    commit(sample.dir.path(), "give Ruff a third file");
+    sample
+}
+
+#[test]
+fn a_listing_and_a_count_both_name_omissions_only_once() {
+    let sample = skipping();
+    sample.write("web/src/ok.json", "{}\n");
+    sample.write("web/src/left.json", "{}\n");
+    sample.write("web/src/image.png", "image\n");
+    sample.write("web/src/other.py", "pass\n");
+    // Oxlint read a.ts. No tool read image.png or any other picture.
+    sample.write("web/skips", r"\.ts$|\.py$|\.png$|left\.json$");
+    let expected = serde_json::json!([
+        {"path": "app/left.py", "rule": "ruff"},
+        {"path": "web/src/left.json", "rule": "oxfmt"},
+        {"path": "web/src/other.py", "rule": "oxfmt"}
+    ]);
+    for reused in [false, true] {
+        let (doc, out) = sample.json(&["gate", "--all"]);
+        assert_eq!(code(&out), 0, "{doc:#}");
+        let lint = &doc["rungs"][0]["details"];
+        assert_eq!(lint["waived"], expected, "{lint:#}");
+        assert_eq!(lint["waived_count"], 3);
+        let units = lint["units"].as_array().unwrap();
+        for (tool, files, checked) in [("oxfmt", 5, 1), ("ruff", 3, 2)] {
+            let unit = units.iter().find(|u| u["tool"] == tool).unwrap();
+            assert_eq!(unit["files"], files, "{unit:#}");
+            assert_eq!(unit["checked"], checked, "{unit:#}");
+            assert_eq!(!unit["reused"].is_null(), reused, "{unit:#}");
+        }
+    }
+}
+
+#[test]
+fn a_changed_file_ruff_left_out_needs_proof_instead_of_a_waiver() {
+    let sample = skipping();
+    sample.write("app/left.py", "left = 3\n");
+    let (doc, out) = sample.json(&["gate", "--changed"]);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    let lint = &doc["rungs"][0]["details"];
+    let errors = lint["diagnostics"].as_array().unwrap();
+    let missing = errors.iter().find(|d| d["code"] == "FG9016").unwrap();
+    assert_eq!(missing["notes"], serde_json::json!(["app/left.py"]));
+    assert!(lint["waived"].is_null(), "{lint:#}");
+}

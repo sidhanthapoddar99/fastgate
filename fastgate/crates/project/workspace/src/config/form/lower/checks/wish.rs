@@ -102,6 +102,15 @@ impl Wish {
         as_lint(self) && as_lint(lint) && self.asks_as(lint)
     }
 
+    /// Apply exceptions once, after the boundaries sharing a rustfmt call have joined.
+    pub(super) fn operands(&self) -> Texts {
+        if self.runner == Runner::Rustfmt {
+            paths::whole_except(&self.root, &self.except)
+        } else {
+            paths::shortest(&self.paths)
+        }
+    }
+
     /// The words for the tool.
     pub(crate) fn args(&self) -> Texts {
         let mut args = self.options();

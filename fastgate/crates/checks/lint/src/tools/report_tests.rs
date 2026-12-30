@@ -16,7 +16,7 @@ pub(crate) fn read_with(
     place: Place<'_>,
     warnings: Warnings,
 ) -> Result<Report, String> {
-    read_native(tool, out, place)?.finish(warnings)
+    read_native(tool, out, place, &[])?.finish(warnings)
 }
 
 /// As [`read_with`], with the limit a unit with no arguments has.

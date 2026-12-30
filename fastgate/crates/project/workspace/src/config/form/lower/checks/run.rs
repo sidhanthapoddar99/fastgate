@@ -2,7 +2,7 @@
 
 use super::projects::Part;
 use super::wish::{Kind, Wish};
-use super::{paths, unchecked, word_of};
+use super::{unchecked, word_of};
 use crate::config::form::facts::Globs;
 use crate::config::form::keys::words::Text;
 use crate::config::form::lower::Model;
@@ -202,7 +202,7 @@ impl<'a> Run<'a> {
             &["root"],
             Some(&wish.root).filter(|root| !root.value.is_empty()),
         );
-        out.list(&["paths"], &paths::shortest(&wish.paths));
+        out.list(&["paths"], &wish.operands());
         if wish.kind == Kind::Typecheck && wish.runner != Runner::Clippy {
             out.list(&["reads"], &self.reads());
         }

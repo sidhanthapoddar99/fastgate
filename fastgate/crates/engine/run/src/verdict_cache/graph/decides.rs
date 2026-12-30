@@ -1,6 +1,7 @@
 //! A check runs unless the graph can prove its result over the same inputs.
 
 use super::super::Run;
+use super::super::checks;
 use super::super::decide::Looked;
 use super::super::narrowed::{Builds, Place};
 use fastgate_cache::Unkeyable;
@@ -9,7 +10,7 @@ use fastgate_cache::graph::{
     Answer, Asked, Beside, Built, Files, Purpose, Question, ReadFiles, Reply,
 };
 use fastgate_cache::input::InputStamp;
-use fastgate_cache::ordinary::{Cases, Results, VerdictKey, VerdictPass};
+use fastgate_cache::ordinary::{Results, VerdictKey, VerdictPass};
 use fastgate_workspace::config::Reuse;
 use std::sync::Arc;
 
@@ -153,10 +154,9 @@ impl Run<'_> {
         let cases = match &verdict.cases {
             Some(cases) => cases.clone(),
             None => {
-                let covered = beside.covered_by(proved);
-                let covered = covered.filter(|files| files.len() == counts.passed.get());
-                let named = covered.and_then(|files| serde_json::to_string(&files).ok());
-                Cases::named(named.ok_or(UNNAMED)?)
+                let files = beside.checked_files(proved);
+                let files = files.filter(|files| files.supplied() == counts.passed.get());
+                files.as_ref().and_then(checks::named).ok_or(UNNAMED)?
             }
         };
         let pass = VerdictPass {

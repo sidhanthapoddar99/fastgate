@@ -161,10 +161,31 @@ fn rule(kind: Kind, sources: &[String], claims: &[Claim<'_>]) -> Option<Diagnost
 pub(super) struct Decision {
     pub(super) uncovered: Option<Diagnostic>,
     pub(super) credited: BTreeMap<String, Vec<String>>,
-    pub(super) waived: Vec<Waived>,
+    pub(super) waived: Waivers,
 }
 
-/// A changed source that a person left out of the rung, and the glob that says so.
+/// Only the first few names travel with the rung, even for a whole generated folder.
+pub(super) struct Waivers {
+    pub(super) shown: Vec<Waived>,
+    pub(super) count: usize,
+}
+
+impl Waivers {
+    fn of(paths: BTreeMap<&str, &str>) -> Self {
+        let count = paths.len();
+        let shown = paths
+            .into_iter()
+            .take(100)
+            .map(|(path, rule)| Waived {
+                path: path.to_owned(),
+                rule: rule.to_owned(),
+            })
+            .collect();
+        Self { shown, count }
+    }
+}
+
+/// A file left out of the rung, with the glob or tool that left it out.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct Waived {
     pub(in crate::commands) path: String,
@@ -185,7 +206,7 @@ pub(super) fn decide(
     let carried: Vec<_> = credit.iter().map(|unit| Claim::of(loaded, unit)).collect();
     let all = [own.as_slice(), carried.as_slice()].concat();
     let mut credited = BTreeMap::<String, Vec<String>>::new();
-    let mut waived = Vec::new();
+    let mut waived = BTreeMap::new();
     let mut owed = Vec::new();
     let without = &loaded.config.gate_without_paths;
     for path in &pick.gate_sources {
@@ -203,10 +224,7 @@ pub(super) fn decide(
         {
             // What nobody wrote is not on purpose. The gate and a lone check say it on their own.
             if !no_tool::explains(loaded, pick.kind, path, glob) {
-                waived.push(Waived {
-                    path: path.clone(),
-                    rule: glob.glob.clone(),
-                });
+                waived.insert(path.as_str(), glob.glob.as_str());
             }
         } else {
             owed.push(path.clone());
@@ -218,10 +236,33 @@ pub(super) fn decide(
     {
         uncovered = Some(fault);
     }
+    add_omissions(&mut waived, results, &all, &pick.gate_sources);
     Decision {
         uncovered,
         credited,
-        waived,
+        waived: Waivers::of(waived),
+    }
+}
+
+/// A changed source already has its answer above, including any missing proof.
+/// For the rest, any reader on this rung counts, even a formatter.
+fn add_omissions<'a>(
+    waived: &mut BTreeMap<&'a str, &'a str>,
+    results: &'a [UnitResult],
+    claims: &[Claim<'_>],
+    changed: &[String],
+) {
+    for (unit, claim) in results.iter().zip(claims) {
+        if unit.status() == Status::NotRun {
+            continue;
+        }
+        for path in fastgate_lint::run::by_file::omissions(claim.tool, unit) {
+            if changed.binary_search(path).is_err()
+                && !claims.iter().any(|other| other.covered.contains(path))
+            {
+                waived.entry(path).or_insert(unit.tool());
+            }
+        }
     }
 }
 

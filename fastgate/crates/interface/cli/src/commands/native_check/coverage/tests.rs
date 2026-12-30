@@ -1,7 +1,9 @@
 use super::{Claim, rule};
 use crate::commands::native_check::Kind;
 use fastgate_diag::codes::lint;
-use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, Status, UnitResult};
+use fastgate_diag::findings::result::{
+    Evidence, Invocation, InvocationExit, Reported, Status, UnitResult,
+};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
@@ -22,8 +24,7 @@ fn passed(covered: &[&str]) -> UnitResult {
             unit: ("web-tsc", "tsc"),
             exit: InvocationExit::Clean,
             supplied: &files,
-            checked: &files,
-            excluded: &[],
+            reported: Reported::Files(&files),
             dependencies: &[],
             findings: Vec::new(),
         })
@@ -142,7 +143,7 @@ fn a_lint_clippy_pass_proves_only_the_modules_it_checked() {
 #[test]
 fn the_waiver_line_shows_three_paths_and_counts_the_rest() {
     use super::{Waived, waived_text};
-    assert_eq!(waived_text("lint", &[]), "");
+    assert_eq!(waived_text("lint", &[], 0), "");
     let waived: Vec<_> = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"]
         .iter()
         .map(|path| Waived {
@@ -151,8 +152,19 @@ fn the_waiver_line_shows_three_paths_and_counts_the_rest() {
         })
         .collect();
     assert_eq!(
-        waived_text("lint", &waived),
+        waived_text("lint", &waived, waived.len()),
         "  lint · intentionally unchecked 5 (scripts/a.ts via scripts/**, scripts/b.ts via \
          scripts/**, scripts/c.ts via scripts/** and 2 more)\n"
     );
+}
+
+#[test]
+fn a_long_list_keeps_the_full_count_for_text_and_only_a_hundred_names() {
+    let paths: Vec<_> = (0..1200).map(|i| format!("src/{i:04}.py")).collect();
+    let waived = super::Waivers::of(paths.iter().map(|p| (p.as_str(), "ruff")).collect());
+    assert_eq!(waived.shown.len(), 100);
+    assert_eq!(waived.count, 1200);
+    let text = super::waived_text("lint", &waived.shown, waived.count);
+    assert!(text.contains("intentionally unchecked 1200"), "{text}");
+    assert!(text.ends_with("and 1197 more)\n"), "{text}");
 }

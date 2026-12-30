@@ -51,7 +51,7 @@ impl<'a> Hint<'a> {
         old: &BTreeSet<String>,
         project: &[String],
         supplied: &[String],
-        skipped: &[String],
+        skipped: &BTreeSet<String>,
     ) {
         let Some(folder) = &self.folder else { return };
         let project: BTreeSet<_> = project.iter().collect();

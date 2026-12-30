@@ -328,13 +328,18 @@ pub(super) fn check_with_policy(
     policy: impl FnOnce(&Report) -> Result<Warnings>,
 ) -> Result<Checked> {
     let out = call(unit, ctx, &argv.words(&unit.args, paths), &argv.env)?;
-    decode_with_policy(unit, ctx, &out, policy)
+    decode_with_policy(unit, ctx, &out, &[], policy)
 }
 
 /// The tool run with exactly `words`, its report read whole.
-pub fn check_words(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Checked> {
+pub fn check_words(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    words: &[String],
+    supplied: &[String],
+) -> Result<Checked> {
     let out = call(unit, ctx, words, &[])?;
-    decode(unit, ctx, &out, Warnings::default())
+    decode_with_policy(unit, ctx, &out, supplied, |_| Ok(Warnings::default()))
 }
 
 pub(crate) fn decode(
@@ -343,13 +348,14 @@ pub(crate) fn decode(
     out: &Output,
     warnings: Warnings,
 ) -> Result<Checked> {
-    decode_with_policy(unit, ctx, out, |_| Ok(warnings))
+    decode_with_policy(unit, ctx, out, &[], |_| Ok(warnings))
 }
 
 fn decode_with_policy(
     unit: &Unit,
     ctx: &Ctx<'_>,
     out: &Output,
+    supplied: &[String],
     policy: impl FnOnce(&Report) -> Result<Warnings>,
 ) -> Result<Checked> {
     let cwd = unit.cwd(ctx.root);
@@ -357,7 +363,8 @@ fn decode_with_policy(
         root: ctx.root,
         cwd: &cwd,
     };
-    let native = parse::read_native(unit.tool, out, place).map_err(|why| unreadable(unit, &why))?;
+    let native = parse::read_native(unit.tool, out, place, supplied)
+        .map_err(|why| unreadable(unit, &why))?;
     let warnings = policy(&native.report)?;
     let report = native
         .finish(warnings)

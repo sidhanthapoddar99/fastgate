@@ -62,7 +62,10 @@ pub(super) fn ran(
 
 pub(super) fn covered(files: &[&str]) -> Option<Coverage> {
     Some(Coverage {
-        covered: files.iter().map(|file| (*file).to_owned()).collect(),
+        files: fastgate_cache::graph::CheckFiles {
+            covered: files.iter().map(|file| (*file).to_owned()).collect(),
+            ..Default::default()
+        },
         read: BTreeSet::new(),
         built: None,
     })

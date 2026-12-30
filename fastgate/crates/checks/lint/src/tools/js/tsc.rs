@@ -10,7 +10,8 @@ use super::inventory::{Listed, tsc_inventory};
 use super::parse::is_bundled;
 use crate::inputs::{self, receipt::FileReceipt};
 use crate::parse::Warnings;
-use crate::run::{Ctx, Watch, invoke, whole::verified};
+use crate::run::whole::{Inventory as Sources, verified};
+use crate::run::{Ctx, Watch, invoke};
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
 use fastgate_diag::findings::finding::{Finding, Place};
@@ -172,7 +173,8 @@ fn checked_program(
     deps.extend(outside);
     deps.extend(watch.native.typescript_project.iter().cloned());
     verify_dependencies(unit, ctx, dependencies)?;
-    let mut evidence = verified(unit, ctx, result, files, report, &deps)?;
+    let sources = Sources::project(&files);
+    let mut evidence = verified(unit, ctx, result, sources, report, &deps)?;
     evidence.witness(read);
     Ok(evidence)
 }

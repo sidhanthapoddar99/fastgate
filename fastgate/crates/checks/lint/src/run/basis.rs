@@ -5,7 +5,7 @@
 use super::{checked_args, launch};
 use crate::run::{Control, Ctx};
 use crate::tools::{self, PassReads};
-use fastgate_workspace::check::{ClippyOptions, Unit};
+use fastgate_workspace::check::{ClippyOptions, Discovery, Unit};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -119,6 +119,10 @@ fn words(unit: &Unit, root: &Path, programs: &[PathBuf]) -> Option<Vec<String>> 
         if *no_deps { "no-deps" } else { "" },
     ];
     words.extend(settings.map(str::to_owned));
+    // Older checks credited files without keeping what the tool left out.
+    if tool.discovery() != Discovery::ProjectFile {
+        words.push("file-coverage-v2".to_owned());
+    }
     // A thread limit changes no finding, so it is in no key.
     for part in [launcher, &argv.head, args, &argv.tail, paths] {
         words.push(part.len().to_string());

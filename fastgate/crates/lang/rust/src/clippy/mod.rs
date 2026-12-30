@@ -12,7 +12,7 @@ use crate::metadata::lockfile;
 use crate::toolchain::Launch;
 use fastgate_diag::StaleBuildGuard;
 use fastgate_diag::findings::finding::{Finding, Level, Place};
-use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
+use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, Reported, UnitResult};
 use fastgate_lint::run::{BuildDirFault, CheckoutDir, Ctx, Watch, invoke, keyed};
 use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::TestProfile;
@@ -464,8 +464,7 @@ fn record(
             unit: (&unit.name, Tool::Clippy.name()),
             exit,
             supplied: &files,
-            checked: &files,
-            excluded: &[],
+            reported: Reported::Files(&files),
             dependencies: &dependencies,
             findings,
         })

@@ -69,6 +69,14 @@ impl Retained {
         }
     }
 
+    /// Looking for failures must not copy the file lists before the cache needs them.
+    pub(super) fn status(&self, unit: &UnitResult) -> TargetStatus {
+        self.dropped
+            .get(unit.name())
+            .copied()
+            .unwrap_or_else(|| super::reuse::status(unit))
+    }
+
     /// What the fresh check of `unit` proved, as the cache settles it, also when it is shown
     /// without its findings.
     pub(super) fn checked(&self, unit: &UnitResult) -> Checked {
@@ -106,7 +114,7 @@ impl Retained {
 
     fn full(&mut self, unit: &UnitResult, why: &str) -> UnitResult {
         let name = unit.name();
-        let verdict = super::reuse::checked(unit).status;
+        let verdict = super::reuse::status(unit);
         self.dropped.insert(name.to_owned(), verdict);
         UnitResult::new(name, unit.tool()).not_run(Diagnostic::error(
             &code::REPORT_FULL,
@@ -207,8 +215,12 @@ mod tests {
     fn a_clean_unit_settles_as_its_own_check() {
         let mut retained = Retained::with_limits(1 << 20, 1);
         retained.keep(failed("earlier", 1));
-        let clean =
-            retained.keep(UnitResult::new("clean", "ruff").from_pass("r", Default::default()));
+        let clean = retained.keep(UnitResult::new("clean", "ruff").from_pass(
+            "r",
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        ));
         assert_eq!(retained.checked(&clean).status, TargetStatus::Passed);
     }
 

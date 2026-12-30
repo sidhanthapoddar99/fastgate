@@ -7,12 +7,11 @@ use super::files::{Candidate, Seen};
 use super::looking::Looked;
 use super::numbers::Role;
 use super::question::{Files, Proved, Question, Reply};
-use super::row::Verdict;
+use super::row::{CheckFiles, Verdict};
 use crate::declared::Hints;
 use crate::input::InputStamp;
 use crate::ordinary::{CaseNames, Results, verify_artifacts};
 use fastgate_graph::Chosen;
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
@@ -169,11 +168,19 @@ impl Beside {
         Some(names)
     }
 
-    /// The files that the check behind `proved` covered. `None` when the name of one is masked.
-    pub fn covered_by(&self, proved: &Proved) -> Option<BTreeSet<String>> {
-        let names = self.names(proved)?.into_iter();
-        let covered = names.filter(|(role, _)| *role == Role::Covered);
-        Some(covered.map(|(_, name)| name).collect())
+    /// A masked or ambiguous path cannot answer a later check.
+    pub fn checked_files(&self, proved: &Proved) -> Option<CheckFiles> {
+        let mut files = CheckFiles::default();
+        for (role, name) in self.names(proved)? {
+            let group = match role {
+                Role::Covered => &mut files.covered,
+                Role::LeftOut => &mut files.left_out,
+                Role::Unreported => &mut files.unknown,
+                _ => return None,
+            };
+            group.insert(name);
+        }
+        Some(files)
     }
 
     fn names(&self, proved: &Proved) -> Option<Vec<(Role, String)>> {
