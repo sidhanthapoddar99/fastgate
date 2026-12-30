@@ -64,6 +64,13 @@ fn asked<'a>(model: &mut Model<'_>, lanes: &'a [Lane<'a>]) -> Vec<Run<'a>> {
         for kind in Kind::ALL {
             let wishes = wish::of(model, lane, language.value, kind).unwrap_or_else(|why| {
                 unchecked(model, kind, &lane.boundary().paths);
+                if kind == Kind::Typecheck
+                    && matches!(why, None | Some(Lack::Project(_)))
+                    && let Some(runner) = tools::project_checker(language.value)
+                {
+                    let roots = lane.roots.iter().map(|root| root.value.clone()).collect();
+                    model.type_roots.push((lane.name.to_owned(), runner, roots));
+                }
                 if let Some(why) = why {
                     absent::keep(model, lane, kind, why);
                 }

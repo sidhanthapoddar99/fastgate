@@ -119,7 +119,9 @@ In a run over a change (`--changed`, `gate`), a Rust group runs only those of it
 
 A Go test can call `os.Chmod` on a fixture without making unrelated packages run again. When a file keeps its size and modification time, fastgate compares its content. Replacing `testdata/input` with different bytes and restoring the old time retires the module’s saved results. The first run after the upgrade starts fresh. Worktrees share the module’s saved answers. Stopping a run leaves them usable when the inputs stay the same.
 
-When a Rust group runs doctests, fastgate follows the file macros in its libraries and examples. A doc attribute such as `#[doc = concat!("Needs ", stringify!($name))]` reads no file. A bare call such as `#[doc = guide!()]` does not widen the scan. fastgate looks for file reads in the local macro definition. An unknown call inside `#[doc = concat!("See ", guide!())]` can change the assembled example, so every file Git lists in the group's boundaries counts, even a README. Use `#[doc = include_str!("../guide.md")]` when the file is known.
+When a Rust group runs doctests, fastgate follows the file macros in its libraries and examples. It also follows reads inside strings supplied to macros that can generate documentation. Indented data in an ordinary string without a file macro no longer gives FG4022. An unreadable example in a doc comment or doc attribute can still warn.
+
+A doc attribute such as `#[doc = concat!("Needs ", stringify!($name))]` reads no file. A bare call such as `#[doc = guide!()]` does not widen the scan. fastgate looks for file reads in the local macro definition. An unknown call inside `#[doc = concat!("See ", guide!())]` can change the assembled example, so every file Git lists in the group's boundaries counts, even a README. Use `#[doc = include_str!("../guide.md")]` when the file is known.
 
 A file macro such as `include_str!(concat!("../fixtures/", $name, ".json"))` counts every JSON file Git lists below `../fixtures/` relative to the source, including new files and subfolders. A path without a known folder or ending can still make the whole boundary count. Name any ignored inputs in `reads`.
 

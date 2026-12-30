@@ -8,7 +8,7 @@ use super::{
 };
 use crate::commands::cache::daily::make_room;
 use crate::commands::resources::funding;
-use crate::commands::run::{Stands, disks};
+use crate::commands::run::{Confirmation, Stands, disks};
 use fastgate_lang_rust::builds::lane::Held;
 use fastgate_queue::{Finished, history::WorkloadHistory, launch::Interrupt};
 use fastgate_schedule::Wait;
@@ -17,6 +17,7 @@ use std::ops::ControlFlow::{self, Break, Continue};
 use std::time::Instant;
 
 struct Starter<'a> {
+    may_confirm: bool,
     ctx: &'a Ctx<'a>,
     home: &'a Home,
     queue: &'a Queue,
@@ -40,6 +41,7 @@ pub(in crate::commands::run) enum Turn {
     First,
     Reselected(Box<Grant>),
     Repeat(forecast::Raise),
+    Confirm(Confirmation),
     Last,
 }
 
@@ -56,6 +58,7 @@ pub(super) fn run(
     let graph = launch_graph(work, &mut warnings);
     let queue = scoped_queue(ctx, queue, work, graph.is_some(), &mut warnings)?;
     let starter = Starter {
+        may_confirm: !work.audit && matches!(turn, Turn::First | Turn::Reselected(_)),
         ctx,
         home,
         work,
@@ -70,7 +73,10 @@ pub(super) fn run(
             format!("the run stopped at its share of {had} and repeated with more memory"),
         ));
     }
-    let last = matches!(turn, Turn::Last | Turn::Repeat(_));
+    if let Turn::Confirm(check) = &turn {
+        warnings.extend(check.warnings.iter().cloned());
+    }
+    let last = matches!(turn, Turn::Last | Turn::Repeat(_) | Turn::Confirm(..));
     let grant = match starter.take(request, turn, &mut warnings)? {
         Break(outcome) => return Ok(Continue(outcome)),
         Continue(grant) => grant,
@@ -408,10 +414,11 @@ impl Starter<'_> {
             let cancelled = finished.1 || grant.interrupt.requested();
             if forecast::Raise::allowed(finished.2.is_empty(), !failed.is_empty(), cancelled) {
                 drop(grant);
-                return self.repeat(raise);
+                return self.repeat(Turn::Repeat(raise));
             }
         }
-        let settled = finish(
+        let clean = !finished.1 && finished.2.is_empty();
+        let mut settled = finish(
             self.ctx,
             output,
             (&finished.0, finished.1, finished.2),
@@ -419,11 +426,23 @@ impl Starter<'_> {
             self.work.picked.targets.iter().zip(peaks),
             next_ask,
         )?;
+        if self.may_confirm
+            && clean
+            && !grant.interrupt.requested()
+            && let Some(report) = settled.outcome.supervised_output().filter(|p| p.exit == 3)
+            && let Some(check) = Confirmation::of(
+                &super::last_round::document(self.ctx, report)?,
+                &self.work.loaded.config,
+            )
+        {
+            drop(grant);
+            return self.repeat(Turn::Confirm(check));
+        }
         self.report(&grant.lease, history, *finished.0, settled)
     }
 
     /// Recheck passes under the same checkout lock after releasing the old lease and lane.
-    fn repeat(&self, raise: forecast::Raise) -> Result<Outcome, Failure> {
+    fn repeat(&self, turn: Turn) -> Result<Outcome, Failure> {
         let run_id = super::super::new_run_id(std::time::SystemTime::now());
         let mut picked = self.work.picked.clone();
         picked.targets = self.work.selection.to_vec();
@@ -433,10 +452,13 @@ impl Starter<'_> {
             answered: None,
             ..*self.work
         };
-        let answered = work.look(self.home, self.queue, |_| {});
+        let mut answered = work.look(self.home, self.queue, |_| {});
+        if let Turn::Confirm(check) = &turn {
+            check.require_fresh(&mut answered);
+        }
         super::super::show_run(self.ctx, work.stream(self.home), true);
         let paired = (self.home, self.queue);
-        let next = super::round(self.ctx, paired, &work, answered, None, Turn::Repeat(raise))?;
+        let next = super::round(self.ctx, paired, &work, answered, None, turn)?;
         next.continue_value().ok_or_else(super::unleased)
     }
 

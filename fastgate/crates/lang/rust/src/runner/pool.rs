@@ -90,8 +90,7 @@ pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn 
     if counts.ran.load(Ordering::Acquire) > 0 {
         retire(pool, &mut run, &counts, began);
     }
-    let passed = guests::warning(pool.ctx.target, &lock(&counts.passed_alone));
-    run.warnings.extend(passed);
+    guests::report(pool.ctx.target, &counts, &mut run);
     run
 }
 
@@ -126,7 +125,7 @@ struct Counts {
     doctests: AtomicBool,
     /// Cases claimed at all.
     ran: AtomicUsize,
-    /// The cases that did not pass as guests, and did on a slot of their own.
+    /// The cases that passed only on a slot of their own.
     passed_alone: Mutex<BTreeSet<CaseId>>,
     faults: Mutex<Vec<Diagnostic>>,
 }

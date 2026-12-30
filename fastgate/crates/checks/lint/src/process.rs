@@ -27,7 +27,12 @@ pub(crate) fn run(
         || ByteBudget::new(MAX_OUTPUT),
         |budget| budget.capture_budget(),
     );
-    session.run_checked(command, limit, bytes, control.before_child)
+    // Some tools use colours in CI despite the environment switches. Every native reader,
+    // including a language's own, receives these streams after the raw byte budget was charged.
+    let mut out = session.run_checked(command, limit, bytes, control.before_child)?;
+    fastgate_base::plain::strip_colours(&mut out.stdout);
+    fastgate_base::plain::strip_colours(&mut out.stderr);
+    Ok(out)
 }
 
 /// The child's command: `argv` started in `cwd` with `search` as its search path, the settings every
@@ -128,6 +133,14 @@ mod tests {
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {
         let argv = ["sh", "-c", script].map(str::to_owned);
         launch(&argv, limit, |_| {})
+    }
+
+    #[test]
+    fn native_readers_receive_both_streams_without_colour() {
+        let script = r"printf '\033[31ma\033[m\tb\n'; printf '\033[1mwarn\033[0m\n' >&2";
+        let out = sh(script, Duration::from_secs(10)).expect("ran");
+        assert_eq!(out.stdout, "a\tb\n");
+        assert_eq!(out.stderr, "warn\n");
     }
 
     #[test]

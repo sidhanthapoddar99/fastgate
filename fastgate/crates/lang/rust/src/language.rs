@@ -40,8 +40,13 @@ impl<'a> Rust<'a> {
 
     /// The same language with its notes of each build folder kept in the home folder that `share`
     /// gives.
-    pub fn with_notes(mut self, share: fastgate_run::language::Folder<'a>) -> Self {
+    pub fn with_notes(
+        mut self,
+        share: fastgate_run::language::Folder<'a>,
+        slots: builds::notes::Slots<'a>,
+    ) -> Self {
         self.builds = crate::builds::notes::Builds::new(share);
+        self.builds.slots = Some(slots);
         self
     }
 

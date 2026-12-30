@@ -3,6 +3,9 @@
 ## Unreleased
 
 - `fastgate secrets` checks your change for leaked keys with Betterleaks 2, including commit messages and keys removed in a later commit. It shows where a key appeared and what to do, without printing the key. Set `secrets: { level: hint }` for a line in the gate or `level: fail` to stop the gate on a finding or an incomplete check.
+- Native checks read coloured tool output in CI without treating colour codes as part of a filename.
+- A standalone `fastgate typecheck` reports the missing project file even when `init` left that check out of the gate.
+- The Rust doctest scan no longer warns about indented data in ordinary strings without file macros. It still tracks reads in examples that start with three minus signs.
 - FG9004 names the unexpected file or shows a short, escaped excerpt of the line a tool reported.
 - A finding on another file in the project fails the check and names the file, even when the tool looked beyond its batch. It earns no pass. An unverified path still gives FG9004.
 - `fastgate init` puts one space before a YAML comment and wraps long lists so the default formatters leave them alone.
@@ -11,6 +14,11 @@
 - The page Code quality in the live view shows the same for one project: Hard places, and with `v` the files that change together. Enter opens a file with its growth by week.
 - `fastgate vulnerabilities` and the live view show what to do first. They group updates by lockfile and give you one command to run where possible. Runs and gates say how many findings an update ends. `fastgate vulnerabilities --json` includes the same steps in `vulnerabilities.steps`.
 - On Windows, `install.ps1` and `fastgate update` wait up to 5 s when something, such as a virus scanner, still holds the new program. Before, they gave up at once.
+- **A green Rust suite no longer turns red because fastgate ran too many tests at once.** While cores are idle, fastgate starts more Rust tests than the run has threads. When the tests share something with a limit, such as the connections of a database, a range of ports or a lock file, some could fail that pass with `cargo test`. This was so since 0.7.1, on Linux.
+  - A test that fails or reaches its time limit beside extra tests now runs once more without them. If it fails again, it is red.
+  - If it passes, the same `run` or `gate` runs the group once more without extra tests, and only that counts. The warning FG6016 names the tests and what to set.
+  - The group then runs without extra tests for 7 days, or until its settings change. `fastgate why <check>` says until when.
+  - Extra tests stay, because they save up to 44 % where tests wait a lot. A suite that passes runs as before.
 
 ## 0.10.6
 

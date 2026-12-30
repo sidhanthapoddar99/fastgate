@@ -145,6 +145,15 @@ impl Turns {
         let _ = self.ask(member, Ask::Quiet);
     }
 
+    /// From this point on the member launches only on slots of its own.
+    pub fn own_slots(&self, member: &str) -> Result<(), String> {
+        self.ask(member, Ask::OwnSlots).map(drop)
+    }
+
+    pub fn retried(&self, member: &str) -> Result<(), String> {
+        self.ask(member, Ask::Retried).map(drop)
+    }
+
     /// A build of the target `member`, which the run started as number `place`, that plans with
     /// `sizes`.
     pub fn line<'t>(&'t self, (member, place): (&'t str, u32), sizes: Sizes) -> Line<'t> {

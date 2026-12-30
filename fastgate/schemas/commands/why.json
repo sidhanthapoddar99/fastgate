@@ -17,6 +17,10 @@
           "oneOf": [{ "type": "null" }, { "$ref": "envelope.json#/$defs/verdict_cache" }],
           "description": "For a lint, format or type-check unit: the last decision about its stored pass in this checkout, or null when none is recorded. A test target has it in `explanation`."
         },
+        "own_slots": {
+          "type": "string",
+          "description": "Present while the group runs without extra tests, because tests failed beside them and passed without them: since when, and until when. Absent with --run."
+        },
         "explanation": {
           "type": ["object", "null"],
           "description": "Null when this checkout has no retained explanation for the requested run and target, or for a lint, format or type check without --changed.",

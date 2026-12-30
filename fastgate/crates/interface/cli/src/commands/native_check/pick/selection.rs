@@ -43,7 +43,7 @@ pub(super) fn selected<'a>(
     widen: &mut Option<Widen<'a>>,
 ) -> Result<Selected, Failure> {
     if !super::has_units(kind, loaded) {
-        let missing = super::NoTool::everywhere(loaded).only(kind);
+        let missing = super::NoTool::unavailable(loaded, kind);
         let why = missing
             .line()
             .unwrap_or_else(|| format!("the config has no {} check", kind.label()));

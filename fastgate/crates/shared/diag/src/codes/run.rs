@@ -376,6 +376,15 @@ code. Run again to test the current code together.",
     next: Some("fastgate run"),
 };
 
+pub const EXTRA_CASES: Code = Code {
+    id: "FG6052",
+    exit: ExitClass::CouldNotRun,
+    title: "a test passed only after extra tests ended",
+    explain: "A second attempt can pass because the first changed a service. The group needs a \
+fresh run without extra tests. Fastgate remembers that restriction for this group.",
+    next: Some("fastgate run"),
+};
+
 pub const RECURRING_WRITES: Code = Code {
     id: "FG6923",
     exit: ExitClass::Warning,
@@ -460,6 +469,7 @@ pub const ALL: &[&Code] = &[
     &RECIPE_UNKEPT,
     &OPEN_HANDLES,
     &PROGRAM_REPLACED,
+    &EXTRA_CASES,
     &RECURRING_WRITES,
     &REBUILT_PROGRAMS,
     &INPUT_CHANGES,

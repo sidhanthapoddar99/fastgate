@@ -55,6 +55,17 @@ type Missing = BTreeMap<String, Option<&'static str>>;
 pub(in crate::commands) struct NoTool([Missing; 3]);
 
 impl NoTool {
+    /// A standalone request needs the cause even for a check left out of the gate.
+    pub(super) fn unavailable(loaded: &Loaded, kind: Kind) -> Self {
+        let mut missing = Self::everywhere(loaded).only(kind);
+        if kind == Kind::Typecheck {
+            for (name, file) in loaded.missing_type_projects() {
+                missing.0[Slot::Typecheck as usize].insert(name.to_owned(), Some(file));
+            }
+        }
+        missing
+    }
+
     /// Every boundary that has none.
     pub(in crate::commands) fn everywhere(loaded: &Loaded) -> Self {
         Self(SLOTS.map(|slot| {

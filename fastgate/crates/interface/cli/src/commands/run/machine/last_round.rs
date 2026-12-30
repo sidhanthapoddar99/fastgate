@@ -16,9 +16,48 @@ use crate::frame::{emit, render};
 use fastgate_diag::codes::run as code;
 use fastgate_run::TargetStatus;
 use fastgate_run::verdict_cache::{Answered, Moved};
+use fastgate_workspace::config::Config;
 use serde_json::Value;
 use settle::{refuse_green, unsettled, unstored_why};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// A recovery on a second attempt cannot decide a pass. A run and a gate both
+/// need a fresh attempt, including the parts that might have stored a pass.
+pub(in crate::commands) struct Confirmation {
+    pub warnings: Vec<Diagnostic>,
+    fresh: BTreeSet<String>,
+}
+
+impl Confirmation {
+    /// No other error or failed case may disappear in a repeat.
+    pub(in crate::commands) fn of(doc: &Value, config: &Config) -> Option<Self> {
+        let mut warnings = Vec::new();
+        for d in crate::runview::rows(doc, "diagnostics").filter(|d| d["severity"] == "error") {
+            if d["code"] != code::EXTRA_CASES.id {
+                return None;
+            }
+            warnings.push(Diagnostic::warning(&code::FLAKY_CASE, d["cause"].as_str()?));
+        }
+        let mut fresh = BTreeSet::new();
+        for row in crate::runview::rows(doc, "targets") {
+            if row["status"] == TargetStatus::Passed.name() {
+                continue;
+            }
+            let failed = row["cases"]["failed"].as_u64().unwrap_or(0);
+            if row["status"] != TargetStatus::NotRun.name() || failed > 0 {
+                return None;
+            }
+            let names = config.execution_names(row["name"].as_str()?);
+            fresh.extend(names.map(str::to_owned));
+        }
+        (!fresh.is_empty() && !warnings.is_empty()).then_some(Self { warnings, fresh })
+    }
+
+    pub(in crate::commands) fn require_fresh(&self, answered: &mut Answered) {
+        answered.passes.retain(|name, _| !self.fresh.contains(name));
+        answered.sampled.extend(self.fresh.iter().cloned());
+    }
+}
 
 /// Callbacks supplied by the coordinator for deciding, running, and verifying a last round.
 pub(in crate::commands::run) struct Hooks<A, L, G, R> {
@@ -232,7 +271,7 @@ fn finish_document(
     Ok(Outcome::supervised(printed))
 }
 
-fn document(ctx: &Ctx<'_>, printed: &emit::Printed) -> Result<Value, Failure> {
+pub(super) fn document(ctx: &Ctx<'_>, printed: &emit::Printed) -> Result<Value, Failure> {
     if ctx.json {
         return serde_json::from_str(&printed.stdout).map_err(output_fault);
     }

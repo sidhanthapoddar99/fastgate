@@ -18,6 +18,7 @@ use std::time::Duration;
 /// Why a gate worker asks the supervisor for another round.
 pub(super) enum Retry {
     Memory(Box<Before>),
+    Confirm,
     ServiceReservation,
 }
 
@@ -84,19 +85,21 @@ impl Coordinator<'_, '_> {
         if stop.is_some() && !report.is_red() && failed.is_empty() {
             stopped_everywhere(self.home, self.project, lease.run().as_str());
         }
-        if report.needs_service_reservation
-            && settled.is_ok()
+        let can_repeat = settled.is_ok()
             && cleanup.is_ok()
             && !report.is_red()
             && failed.is_empty()
-            && !interrupt.requested()
-        {
+            && !interrupt.requested();
+        if report.needs_service_reservation && can_repeat {
             if learns.service_retries < 2 {
                 return Ok(Some(Retry::ServiceReservation));
             }
             return Err(super::fault(
                 "a check with a service needed a fresh reservation while files kept changing",
             ));
+        }
+        if can_repeat && report.confirm(&self.inputs.loaded.config) {
+            return Ok(Some(Retry::Confirm));
         }
         let again = stop.as_mut().and_then(|stop| stop.again.take());
         if let Some(stopped) = again

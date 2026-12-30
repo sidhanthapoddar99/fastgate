@@ -160,6 +160,35 @@ fn a_gate_explains_why_typescript_cannot_find_a_project_to_check() {
 }
 
 #[test]
+fn a_lone_typecheck_explains_a_missing_project_even_when_init_turned_it_off() {
+    let sample = project(&[
+        (MAIN, "gate: { without: [lint, typecheck] }\n"),
+        (
+            API,
+            "paths: [api/**]\nlanguage: python\ntest: false\nlint: false\ntypecheck: false\n",
+        ),
+        (WEB, &web("typecheck: false\n")),
+        (
+            "web/package.json",
+            r#"{"devDependencies":{"typescript":"5"}}"#,
+        ),
+    ]);
+    let (doc, exit) = told(&sample, &["typecheck"]);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9014");
+    assert!(
+        doc["diagnostics"][0]
+            .to_string()
+            .contains("no tsconfig.json here or above"),
+        "{doc}"
+    );
+    sample.write("tsconfig.json", "{}");
+    let (doc, exit) = told(&sample, &["typecheck"]);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(!doc.to_string().contains("no tsconfig.json"), "{doc}");
+}
+
+#[test]
 fn check_is_silent_about_what_a_person_turned_off_or_does_with_a_tool_of_their_own() {
     let off = web("lint: false\nformat: false\ntypecheck: false\n");
     assert_eq!(hints(&project(&[(WEB, &off)])), [""; 0]);
