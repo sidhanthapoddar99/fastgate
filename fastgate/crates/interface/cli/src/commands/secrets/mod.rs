@@ -9,7 +9,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Project, Sp
 use crate::runview::project_id_of;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_secrets::{Base, Report, Verdict, kept};
+use fastgate_secrets::{Base, NO_KEY, Report, Verdict, kept};
 use fastgate_store::Home;
 use fastgate_workspace::config::{self, Find, Secrets};
 use fastgate_workspace::git::{Repo, checkout_root};
@@ -157,7 +157,7 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     let less_sure_count = report.less_sure.len();
     let binary_count = report.binary.len();
     if !all {
-        report.less_sure.clear();
+        report.less_sure.retain(|f| f.what.ends_with(NO_KEY));
         report.binary.clear();
     }
     let document = Document {
