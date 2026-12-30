@@ -165,7 +165,6 @@ impl<'e> Desk<'e> {
 
     /// Runs `next`, and then what the target gets a slot for, until there is none for it now.
     fn work(&self, mut next: Option<Work>, send: &mpsc::Sender<Done>) {
-        let _working = self.counts.enter();
         let _runs = clock::running();
         while let Some(work) = next {
             let goes_on = match work {
@@ -186,6 +185,7 @@ impl<'e> Desk<'e> {
             self.unused(launch);
             return true;
         };
+        self.counts.starts(&launch);
         // Stop an untimed try when the last case ends. Compared with running the
         // full-width call after the cases, we risk only one slot while they run.
         let stop = || {
@@ -246,6 +246,7 @@ impl<'e> Desk<'e> {
         let pool = self.pool;
         let (ctx, deadline) = (pool.ctx, pool.deadline);
         self.counts.ran.fetch_add(1, Ordering::AcqRel);
+        self.counts.starts(&launch);
         // A case stopped before its launch started nothing, so its slot goes back.
         let unstarted = |launch: Launch, why: Diagnostic| match launch.end(Ended::NotStarted) {
             Ok(()) => Err(why.boxed()),

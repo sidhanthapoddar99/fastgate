@@ -200,9 +200,29 @@ fn a_target_that_runs_alone_counts_its_own_launches() {
     let alone = Member::new(2, None, later());
     let alone = alone.asker();
     let both = [got(&alone).expect("free"), got(&alone).expect("free")];
+    assert_eq!(both.each_ref().map(Launch::at_once), [1, 2]);
     assert!(got(&alone).is_none());
     both.into_iter().for_each(end);
-    end(got(&alone).expect("both came back"));
+    let last = got(&alone).expect("both came back");
+    assert_eq!(last.at_once(), 1);
+    end(last);
+}
+
+/// A slot can go to the next launch while the worker that gave it back is still there. The two never
+/// held it at once.
+#[test]
+fn a_launch_whose_slot_is_back_counts_no_more() {
+    let (_dir, [target]) = members(2, [8]);
+    let asker = target.asker();
+    let both = [got(&asker).expect("free"), got(&asker).expect("free")];
+    assert_eq!(both.each_ref().map(Launch::at_once), [1, 2]);
+    let [first, other] = both;
+    let (grant, still_there) = first.into_parts();
+    grant.expect("a slot").end().expect("given back");
+    let next = got(&asker).expect("the slot that came back");
+    assert_eq!(next.at_once(), 2);
+    drop(still_there);
+    [other, next].into_iter().for_each(end);
 }
 
 /// What could still run keeps its slot, and nothing of the run starts any more.

@@ -94,6 +94,15 @@ impl Grant {
         matches!(self.held, Held::Launch(room) if room.extra)
     }
 
+    /// How many launches of its member held a slot when it got its own, with itself. The table
+    /// counts them in the step that gives the slot. 0 for a build.
+    pub fn at_once(&self) -> u32 {
+        match self.held {
+            Held::Launch(room) => room.at_once,
+            Held::Build(_) | Held::Settled => 0,
+        }
+    }
+
     /// Hands it to the thread that will use it, which takes it with [`Self::taken`].
     pub fn pass(&mut self) {
         self.holds.pass();
