@@ -1,6 +1,6 @@
 //! The command and the gate describe only what the check could establish.
 
-use fastgate_secrets::{Finding, Report};
+use fastgate_secrets::{Finding, NO_KEY, Report};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -88,6 +88,9 @@ pub(super) fn report(report: &Report, all: bool) -> String {
         let _ = writeln!(out, "{}", unknown.way_out);
     }
     let entries = listed(&mut out, report, all);
+    let dropped = report.less_sure.iter().filter(|f| f.what.ends_with(NO_KEY));
+    let dropped: Vec<_> = dropped.map(|f| f.place.location(&f.path, f.line)).collect();
+    paths(&mut out, "No whole key", &dropped);
     paths(&mut out, "Over 10 MB", &report.large);
     paths(&mut out, "Left out by Betterleaks", &report.left_out);
     if all {

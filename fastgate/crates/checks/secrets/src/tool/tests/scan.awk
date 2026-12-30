@@ -29,7 +29,7 @@ old || added {
     bytes += length($0)
     counted = 1
     if (fixed) next
-    if ($0 == "+detect this line") finding("detect_this_line", "c")
+    if ($0 == "+detect this line") finding("detect1" "_this_line", "c")
     if (mode != "blind" && $0 ~ /^\+ghp_[a-zA-Z0-9]+$/ && length($0) == 41)
         finding(substr($0, 2), "d")
     next

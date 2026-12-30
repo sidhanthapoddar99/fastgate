@@ -281,7 +281,7 @@ fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one 
 
 ## `fastgate secrets`
 
-Run `fastgate secrets` before pushing a change that might contain a key. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
+Run `fastgate secrets` before pushing a change that might contain a key. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` also lists less certain findings, including some passwords. A match that seems to hold no whole key, such as a placeholder or a certificate, doesn't count as a leak, but every answer names its place.
 
 It works without a project file and when the gate leaves the check off. It uses Betterleaks 2 locally. It never sends the change or a key elsewhere, tests a key, or prints the key. If the tool is missing, the check says so and exits 3. With the user's approval, install it with `mise use betterleaks@2`, `brew install --cask betterleaks/tap/betterleaks` or `pip install betterleaks-cli`.
 
@@ -305,7 +305,7 @@ Read the path, line, rule and confidence. In JSON, `place.in` is `files`, `commi
 
 The command exits 1 for a finding under `level: fail`, 2 for bad arguments or settings, and 3 for an incomplete check at any level. A finding that fails the check takes precedence. Read `secrets.unknown` even then. An exit of 0 can still include findings.
 
-`secrets.binary_count` and `secrets.less_sure_count` give the counts even without `--all`. A finding about a path alone has no line or fingerprint. The text ends with one settings block for the findings with fingerprints. Keep only confirmed false alarms and fill in each reason before using the block. See `02_config.md` § Leaked keys and `13_static-checks.md` § Leaked keys.
+`secrets.binary_count` and `secrets.less_sure_count` give the counts even without `--all`. `secrets.less_sure` then holds only the matches without a whole key, which the text lists as `No whole key: <path>:<line>`. Look at one of these if a real key could stand there. A finding about a path alone has no line or fingerprint. The text ends with one settings block for the findings with fingerprints. Keep only confirmed false alarms and fill in each reason before using the block. See `02_config.md` § Leaked keys and `13_static-checks.md` § Leaked keys.
 
 ## Updating fastgate
 

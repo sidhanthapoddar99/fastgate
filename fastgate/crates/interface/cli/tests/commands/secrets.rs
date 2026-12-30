@@ -47,8 +47,8 @@ fn hit(sure: &str, line: u32, digit: &str) -> Value {
         "description": "A sample key",
         "confidence": sure,
         "location": { "path": "src/lib.rs", "start_line": line },
-        "match": { "fingerprint": digit.repeat(64), "value": "$key", "full": "$key" },
-        "context": "$key", "captures": ["$key"]
+        "match": { "fingerprint": digit.repeat(64), "value": "$key", "context": "$key" },
+        "captures": ["$key"]
     })
 }
 
@@ -266,6 +266,38 @@ fn missing_bytes_that_no_name_explains_make_the_check_incomplete() {
     let text = checked(&out, 3);
     assert!(text.contains("Checked only in part."), "{text}");
     assert!(!text.contains("No leaked key") && !stderr(&out).contains("No leaked key"));
+}
+
+#[test]
+fn a_placeholder_is_counted_and_explained_without_failing_the_gate() {
+    let sample = Sample::new();
+    let bin = tools();
+    settings(&sample, "fail", "");
+    commit(sample.dir.path(), "check for keys");
+    let value = ["YOUR", "ACCESS", "TOKEN"].join("_");
+    let mut found = hit("high", 1, "a");
+    found["match"]["value"] = json!(value);
+    found["match"]["context"] = json!(format!("$key {value}"));
+    answer(&bin, &[found]);
+    let (doc, out) = sample.json_env(CHECK, &env(&bin));
+    assert_eq!(code(&out), 0);
+    no_key(&out.stdout);
+    assert_eq!(doc["secrets"]["less_sure_count"], 1);
+    assert_eq!(doc["secrets"]["less_sure"][0]["path"], "src/lib.rs");
+    let usual = sample.run_env(&["secrets"], &env(&bin));
+    no_key(&usual.stdout);
+    assert!(stdout(&usual).contains("No whole key: src/lib.rs:1"));
+    let all = sample.run_env(&["secrets", "--all"], &env(&bin));
+    assert_eq!(code(&all), 0);
+    no_key(&all.stdout);
+    no_key(&all.stderr);
+    let text = stdout(&all);
+    assert!(text.contains("src/lib.rs:1  ") && text.contains("No whole key: src/lib.rs:1"));
+    assert!(!text.contains(&value) && !stderr(&all).contains(&value));
+    let (gate, out) = sample.json_env(&["gate"], &env(&bin));
+    assert_eq!(code(&out), 0);
+    assert_eq!(gate["secrets"]["less_sure"], 1);
+    assert_eq!(gate["secrets"]["verdict"], "passed");
 }
 
 #[test]
