@@ -105,6 +105,10 @@ fn gate() {
     // The first gate stores the pass that answers the two of the case.
     sample.run_env(&["gate", "--all"], &[LIGHT_JOBS, super::FIXED]);
     r.both(&["gate", "--all"], &[LIGHT_JOBS]);
+    sample.write(
+        ".fastgate/rules/layout.yaml",
+        "tools: { why: Keep the linter nearby, for-each: { file: 'app/*.py' }, needs: [./ruff] }\n",
+    );
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").expect("break the test");
     r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
     // A PATH without `busctl` is a host with no user systemd: the gate refuses.

@@ -93,6 +93,9 @@ pub(super) struct Report {
     pub(super) again: Option<Again>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
+    /// The supervisor inspects the selected checkout once, after the last rung.
+    #[serde(skip)]
+    pub(super) inspection: Option<Box<Outcome>>,
     /// The code that no tool looked at, which a rung without a check can't tell.
     #[serde(skip)]
     pub(super) no_tool: NoTool,
@@ -148,6 +151,7 @@ impl Report {
             not_asked: None,
             again: None,
             judged: None,
+            inspection: None,
             no_tool: NoTool::default(),
             other_rust: Vec::new(),
             needs_service_reservation: false,
@@ -233,7 +237,7 @@ impl Report {
         )]);
     }
 
-    fn was_interrupted(&self) -> bool {
+    pub(super) fn was_interrupted(&self) -> bool {
         self.ladder_exit() == 130
     }
 
@@ -260,7 +264,12 @@ impl Report {
     }
 
     pub(super) fn exit(&self) -> u8 {
-        self.with_packages(self.ladder_exit())
+        let own = self.with_packages(self.ladder_exit());
+        match (own, &self.inspection) {
+            (0, Some(rules)) => rules.exit_code(true),
+            (3, Some(rules)) if rules.exit_code(true) == 1 => 1,
+            _ => own,
+        }
     }
 
     /// The exit by the rungs alone.

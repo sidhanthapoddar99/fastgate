@@ -79,8 +79,8 @@ const SCHEMA: Doc = Doc {
             does: "The JSON Schema of .fastgate/fastgate.yaml, for an editor",
         },
         Example {
-            run: "fastgate config schema --boundary",
-            does: "The JSON Schema of a boundary's file, .fastgate/boundaries/<name>.yaml",
+            run: "fastgate config schema --rules",
+            does: "The JSON Schema of a project rule file, .fastgate/rules/<name>.yaml",
         },
         Example {
             run: "fastgate config schema --home --language rust",
@@ -186,10 +186,11 @@ fn explain_command() -> Command {
 }
 
 /// The kinds of file that `config schema` knows beside `fastgate.yaml` and the languages.
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 6] = [
     ("boundary", "The schema of .fastgate/boundaries/<name>.yaml"),
     ("recipe", "The schema of .fastgate/recipes/<name>.yaml"),
     ("resource", "The schema of .fastgate/resources/<name>.yaml"),
+    ("rules", "The schema of .fastgate/rules/<name>.yaml"),
     ("skip", "The schema of .fastgate/skip.yaml"),
     (
         "home",

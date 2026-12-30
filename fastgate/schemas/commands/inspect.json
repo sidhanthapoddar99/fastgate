@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate inspect --json",
+  "allOf": [
+    { "$ref": "envelope.json" },
+    {
+      "type": "object",
+      "if": { "properties": { "exit_code": { "enum": [0, 1] } } },
+      "then": { "oneOf": [{ "required": ["summary"] }, { "required": ["path"] }] },
+      "dependentRequired": {
+        "summary": ["counts", "findings", "unread"],
+        "path": ["rules"]
+      },
+      "properties": {
+        "summary": {
+          "type": "object",
+          "description": "Totals for the checkout. Broken includes hints. Failed counts only findings that fail the check. Blocking counts unread entries that could change the answer.",
+          "required": ["rules", "places", "broken", "failed", "unchecked", "blocking"],
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "counts": {
+          "type": "array",
+          "description": "One row per rule. Missed counts other files of the same name outside the pattern. Folders lists at most three of their parent folders.",
+          "items": {
+            "type": "object",
+            "required": ["rule", "places", "broken", "excepted", "missed", "folders", "filename"],
+            "properties": {
+              "rule": { "type": "string" },
+              "places": { "type": "integer", "minimum": 0 },
+              "broken": { "type": "integer", "minimum": 0 },
+              "excepted": { "type": "integer", "minimum": 0 },
+              "missed": { "type": "integer", "minimum": 0 },
+              "folders": { "type": "array", "maxItems": 3, "items": { "type": "string" } },
+              "filename": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule", "at", "says", "way_out", "level"],
+            "properties": {
+              "rule": { "type": "string" },
+              "at": {
+                "type": "object",
+                "required": ["file", "line", "column", "key"],
+                "properties": {
+                  "file": { "type": "string" },
+                  "line": { "type": ["integer", "null"] },
+                  "column": { "type": ["integer", "null"] },
+                  "key": { "type": ["string", "null"] }
+                }
+              },
+              "says": { "type": "string" },
+              "way_out": { "type": "string" },
+              "level": { "enum": ["hint", "fail"] }
+            }
+          }
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule", "file", "reason", "blocking"],
+            "properties": {
+              "rule": { "type": "string" },
+              "file": { "type": "string" },
+              "reason": { "type": "string" },
+              "blocking": { "type": "boolean" }
+            }
+          }
+        },
+        "path": { "type": "string" },
+        "rules": {
+          "type": "array",
+          "description": "Project rules for the proposed path. No checks ran.",
+          "items": {
+            "type": "object",
+            "required": ["name", "level", "why", "instead", "exception"],
+            "properties": {
+              "name": { "type": "string" },
+              "level": { "enum": ["hint", "fail"] },
+              "why": { "type": "string" },
+              "instead": { "type": ["string", "null"] },
+              "exception": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

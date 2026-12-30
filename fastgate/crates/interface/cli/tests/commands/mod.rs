@@ -10,6 +10,7 @@ mod export;
 mod gate_rungs;
 mod home;
 mod init;
+mod inspect;
 mod no_tool;
 mod older_flags;
 mod optimizations;

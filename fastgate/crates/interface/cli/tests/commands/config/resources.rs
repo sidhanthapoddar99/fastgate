@@ -45,6 +45,7 @@ fn the_resource_schema_goes_with_no_other_schema_flag() {
     for flag in [
         "--boundary",
         "--recipe",
+        "--rules",
         "--skip",
         "--home",
         "--language=rust",

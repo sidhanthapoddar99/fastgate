@@ -9,9 +9,10 @@ computer run anywhere.
   .fastgate/boundaries/<name>.yaml   one part of the code, with its checks and tests
   .fastgate/recipes/<name>.yaml      how to make files that a check needs
   .fastgate/resources/<name>.yaml    services that stay on while tests run
+  .fastgate/rules/<name>.yaml        checks on folders and data files, one or more per file
   .fastgate/skip.yaml                tests that are skipped until a date
   .fastgate/scripts/                 the project's own scripts for tests, never read as config
-  .fastgate/local/                   the same files once more, for this checkout alone, not in Git
+  .fastgate/local/                   checkout overrides, except for rules/
   .fastignore                        paths that no check reads, beside .fastgate/
   ~/.fastgate/fastgate.yaml          this computer, for all projects, and ~/.fastgate/languages/
 
