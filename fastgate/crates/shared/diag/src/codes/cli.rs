@@ -378,6 +378,25 @@ finishes this removal too.",
     next: Some("fastgate projects"),
 };
 
+pub const INSPECT_FAILED: Code = Code {
+    id: "FG1037",
+    exit: ExitClass::Failed,
+    title: "a project rule failed or matched nothing",
+    explain: "Run `fastgate inspect` to see what the rule checked. If it matched nothing, \
+correct its paths or remove the rule. Otherwise repair the problem or add the path under \
+`except` with a reason for the exception.",
+    next: Some("fastgate inspect"),
+};
+
+pub const INSPECT_INCOMPLETE: Code = Code {
+    id: "FG1038",
+    exit: ExitClass::CouldNotRun,
+    title: "the inspection could not check everything",
+    explain: "Run `fastgate inspect` to see which files and rules could not be checked. \
+Restore access to the data, fix its format or supply the required path, then run it again.",
+    next: Some("fastgate inspect"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -412,6 +431,8 @@ pub const ALL: &[&Code] = &[
     &PROJECT_NOT_ONE,
     &PROJECT_ACTIVE,
     &PROJECT_LEFT,
+    &INSPECT_FAILED,
+    &INSPECT_INCOMPLETE,
     &PANIC,
     &INTERNAL,
 ];

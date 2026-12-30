@@ -1231,8 +1231,14 @@ dependencies = [
 name = "fastgate-slop"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-diag",
  "fastgate-workspace",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

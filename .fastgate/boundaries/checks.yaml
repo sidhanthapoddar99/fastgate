@@ -1,4 +1,4 @@
-# Lint, code quality, slop and the lists of known vulnerabilities.
+# Lint, code quality, project rules, drift and the lists of known vulnerabilities.
 paths: [fastgate/crates/checks/**]
 uses: [shared, project, data, machine, engine]
 language: rust
