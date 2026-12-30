@@ -46,6 +46,34 @@ fn a_failed_final_rename_puts_the_old_program_back() {
 }
 
 #[test]
+fn a_held_file_is_tried_again_and_another_error_is_not() {
+    let mut calls = 0;
+    patient(Duration::from_secs(60), || {
+        calls += 1;
+        if calls < 3 {
+            return Err(io::Error::from_raw_os_error(HELD));
+        }
+        Ok(())
+    })
+    .expect("free at the third try");
+    assert_eq!(calls, 3);
+
+    let mut calls = 0;
+    patient(Duration::from_secs(60), || {
+        calls += 1;
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, "refused"))
+    })
+    .expect_err("another error ends it");
+    assert_eq!(calls, 1);
+
+    let still = patient(Duration::ZERO, || Err(io::Error::from_raw_os_error(HELD)));
+    assert_eq!(
+        still.expect_err("the limit ends it").raw_os_error(),
+        Some(HELD)
+    );
+}
+
+#[test]
 fn aside_path_avoids_an_existing_file_with_the_same_pid() {
     let dir = tempfile::tempdir().expect("a folder");
     let first = aside_path(dir.path());

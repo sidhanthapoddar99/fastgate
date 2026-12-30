@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, `install.ps1` and `fastgate update` wait up to 5 s when something, such as a virus scanner, still holds the new program. Before, they gave up at once.
+
 ## 0.10.6
 
 - `fastgate run --filter player/pack` selects just the matching test files with Bun, Jest, Vitest and pytest. A name miss can suggest a file command and still fails with FG6030.
