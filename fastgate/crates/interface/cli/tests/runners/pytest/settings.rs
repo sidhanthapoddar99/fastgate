@@ -74,6 +74,9 @@ fn a_filter_and_a_case_run_what_they_name() {
         def test_wrong(): assert 1 == 2\n\ndef test_skips(): pytest.skip('no')\n";
     let suite = Suite::new(&[("a dir/test_a.py", names), ("test_b.py", PASS)]);
     suite.run(&["--filter", "test_odd"]).is(0, 1).cases(4, &[]);
+    suite.run(&["--filter", "test_b.py"]).is(0, 1).cases(1, &[]);
+    let mixed = ["--filter", "test_b.py", "--filter", "test_odd"];
+    suite.run(&mixed).is(0, 1).cases(5, &[]);
     // Several texts take the cases of each, in one run, and one that takes none stops it.
     let both = ["--filter", "test_odd", "--filter", "test_ok"];
     suite.run(&both).is(0, 1).cases(5, &[]);

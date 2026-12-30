@@ -24,6 +24,8 @@ pub(crate) struct Job {
     pub cases: Option<Vec<String>>,
     /// The texts of which a case's name must hold one.
     pub holds: Option<Vec<String>>,
+    /// Files selected by path, in addition to any cases selected by name.
+    pub whole_files: Vec<String>,
     /// Its place among the processes beside it, and their number.
     pub worker: Option<(usize, usize)>,
 }
@@ -56,6 +58,7 @@ impl Job {
             "ends": ends, "claims": claims.map(|folder| folder.join("")),
             "skip": left_out.iter().map(|id| &id.0).collect::<Vec<_>>(),
             "exact_filter": self.exact_filter, "cases": self.cases, "holds": self.holds,
+            "whole_files": self.whole_files,
         })
         .to_string()
     }

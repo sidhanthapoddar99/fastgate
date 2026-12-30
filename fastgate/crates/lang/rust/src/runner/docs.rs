@@ -45,6 +45,7 @@ pub(super) fn takes(filter: &Filter) -> bool {
     match filter {
         Filter::Holds(texts) => !texts.iter().any(|text| spaced(text)),
         Filter::Case(id) => !is_doc(id),
+        Filter::Files(_) => false,
     }
 }
 
@@ -71,7 +72,7 @@ pub(super) fn run(
         Some(Filter::Case(id)) if is_doc(id) => {
             return unsupported(ctx, "stable rustdoc cannot receive an exact doctest name");
         }
-        Some(Filter::Case(_)) => return result,
+        Some(Filter::Case(_) | Filter::Files(_)) => return result,
         Some(Filter::Holds(texts)) => texts.as_slice(),
         None => &settings.names.parts,
     };

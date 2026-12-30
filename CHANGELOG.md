@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `fastgate run --filter player/pack` selects just the matching test files with Bun, Jest, Vitest and pytest. A name miss can suggest a file command and still fails with FG6030.
 - After a killed run, `fastgate resources gc` and a run with services no longer stop with FG8011 "systemd reports another owner" for a slice of fastgate's own that ends at that moment. A slice that belongs to somebody else is still refused.
 
 ## 0.10.5

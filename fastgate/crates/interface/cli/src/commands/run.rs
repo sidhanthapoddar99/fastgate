@@ -243,7 +243,7 @@ fn case_args() -> Vec<Arg> {
             .long("filter")
             .value_name("TEXT")
             .action(clap::ArgAction::Append)
-            .help("Run only the cases whose name holds TEXT; repeat it for the cases of each text, and a text that matches none is an error. Unchanged cases answer from their last pass, as without it; --no-cache runs them [default: every case]"),
+            .help("Select cases by name or, with Bun, Jest, Vitest and pytest, by test file or folder (for example src/math or math/). Repeat for a union. An unmatched text is an error. Unchanged cases answer from their last pass, as without it; --no-cache runs them [default: every case]"),
         Arg::new("case")
             .long("case")
             .value_name("ID")

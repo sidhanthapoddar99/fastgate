@@ -36,6 +36,7 @@ class Plugin:
         self.mine = None if job.get("mine") is None else set(job["mine"])
         self.others = set(job.get("others") or ())
         self.exact_filter = job.get("exact_filter")
+        self.whole_files = set(job.get("whole_files") or ())
         self.cases, self.worker = job.get("cases"), job.get("worker")
         self.skip = set(job.get("skip") or ())
         self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
@@ -175,7 +176,10 @@ class Plugin:
         if self.holds is not None:
             # The name a filter reads is all after the first space of an ID; it holds one of the texts.
             held = lambda name: any(text in name for text in self.holds)
-            mine = [pair for pair in mine if held(("%s %s" % pair[0]).partition(" ")[2])]
+            mine = [
+                (key, item) for key, item in mine
+                if key[0] in self.whole_files or held(("%s %s" % key).partition(" ")[2])
+            ]
         if self.skip:
             out = [(key, item) for key, item in mine if "%s %s" % key in self.skip]
             config.hook.pytest_deselected(items=[item for _, item in out])

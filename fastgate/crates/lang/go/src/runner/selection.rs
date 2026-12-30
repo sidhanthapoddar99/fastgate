@@ -49,6 +49,7 @@ impl Selection {
                     all(Some(named.join("|")))
                 }
             }
+            Some(filter @ Filter::Files(_)) => Chosen::None(filter.missed(ctx.target)),
             Some(filter @ Filter::Case(id)) => match exact(go, ctx, options, id) {
                 Ok(Some(selection)) => Chosen::Some(selection),
                 Ok(None) => Chosen::None(filter.missed(ctx.target)),

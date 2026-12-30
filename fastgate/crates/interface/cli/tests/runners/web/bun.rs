@@ -37,6 +37,31 @@ fn bun_spreads_its_files_and_each_case_keeps_its_folder() {
 }
 
 #[test]
+fn a_folder_filter_starts_only_its_files_and_a_partial_name_suggests_them() {
+    let project = Project::new("tool: bun, root: web");
+    let file = "src/player/pack/b.test.ts";
+    project.sample.write(&format!("web/{file}"), "");
+    project.sample.write("web/src/player/packet/a.test.ts", "");
+    let report = junit(CASES, 1).replace("b.test.ts", file);
+    write(project.bin.path(), "report", &report);
+    project.ends(0, &format!("{file}:\n(pass) adds\n"));
+    let (doc, exit) = project.run(&["--filter", "player/pack"]);
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(doc["cases"]["passed"], 1, "{doc:#}");
+    let args = project.told("args");
+    assert!(args.lines().any(|arg| arg.ends_with(file)), "{args}");
+    assert!(!args.contains("packet") && !args.contains("testNamePattern"));
+
+    let (doc, exit) = project.run(&["--filter", "playe"]);
+    assert_eq!(exit, 2, "{doc:#}");
+    says(
+        &doc,
+        "FG6030",
+        "fastgate run app.web --filter ./web/src/player/pack/b.test.ts",
+    );
+}
+
+#[test]
 fn a_bun_report_that_is_missing_or_incomplete_is_no_pass() {
     let project = Project::new("tool: bun");
     for (report, why) in [

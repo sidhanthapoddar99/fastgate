@@ -177,7 +177,13 @@ impl<'a> Bench<'a> {
             word(self.temp.path().join(index.to_string()))
         ));
         argv.push("--continue-on-collection-errors".to_owned());
-        argv.extend(self.suite.args.iter().chain(&self.suite.paths).cloned());
+        argv.extend(self.suite.args.iter().cloned());
+        if job.holds.is_none() && !job.whole_files.is_empty() {
+            // File operands also reach pytest-xdist's workers, which collect independently.
+            argv.extend(job.whole_files.iter().map(|path| word(ctx.root.join(path))));
+        } else {
+            argv.extend(self.suite.paths.iter().cloned());
+        }
         let mut env = self.active();
         env.push((EVENTS_ENV.to_owned(), word(file("events"))));
         env.extend(job.variables(ctx.invocation));

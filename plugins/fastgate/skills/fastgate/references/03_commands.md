@@ -59,6 +59,7 @@ Runs tests, and judges each one against its time limit. A test with no result is
 | keep that to one boundary | `fastgate run web --changed main` |
 | run every test of the project, also `change` and `asked` | `fastgate run --all`, or `fastgate --all` |
 | run the tests whose name holds a text | `--filter <text>` |
+| run a folder or file with Bun, Vitest, Jest or pytest | `fastgate run web.unit --filter player/pack` or `fastgate run api.unit --filter test_parser.py` |
 | run those of several texts in one run | `--filter <a> --filter <b>` |
 | run one test by its whole name | `--case <name>` |
 | go on after a failure | `--no-fail-fast` |
@@ -66,7 +67,8 @@ Runs tests, and judges each one against its time limit. A test with no result is
 | see Go's build-cache settings | `--why` |
 
 - Put several texts into one run and not into one run each, because each run pays its own start, build check and wait. Repeat the flag. A comma list does not work, because a comma can be part of a test's name.
-- A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran.
+- A path matches whole path components inside the group. Use `pack/` for a single folder, `pack` for a name and `./src/pack/a.test.ts` to start at the project root. A matching path takes every case in those files. Adding a name filter can make the tool search the whole group. Other language runners keep their usual name filters.
+- On a name miss, check the suggested command for matching test paths. A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran.
 - `9 cases, 6 overlap` says that an earlier group of the run had already judged six of the nine. `fastgate check` names two groups that run the same tests (FG4023). Keep them apart with `only` and `except`.
 - After a failure fastgate starts nothing new, apart from the other tests in the failing one's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing.

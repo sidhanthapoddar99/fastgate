@@ -131,7 +131,7 @@ impl Redactor {
         }
         let private_name = match filter {
             crate::contract::Filter::Case(id) => id.name(),
-            crate::contract::Filter::Holds(_) => text,
+            _ => text,
         };
         masked.with_values([text.to_owned(), private_name.to_owned()])
     }

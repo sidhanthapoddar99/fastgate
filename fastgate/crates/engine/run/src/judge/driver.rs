@@ -120,6 +120,9 @@ pub fn drive<R: Runner + ?Sized>(
         filterable: caps.filter,
         folders: Folders::of(ctx.root, ctx.run),
     };
+    let files = crate::contract::SuiteFiles::new(ctx.root, ctx.run);
+    let resolved = filter.and_then(|f| files.resolve(f));
+    let filter = resolved.as_ref().or(filter);
     let mut executed = runner.execute(ctx, filter, phase, &mut sink);
     let rows = executed.end.as_ref().and_then(|end| end.report.rows());
     let rows = rows.unwrap_or(&sink.results);
@@ -132,6 +135,9 @@ pub fn drive<R: Runner + ?Sized>(
         executed.inventory,
         executed.end.as_ref(),
     );
+    if let (Some(filter), Listing::Missed(miss)) = (filter, &mut selection) {
+        files.suggest(filter, ctx.whole_target(), miss);
+    }
     if matches!(&selection, Listing::Cases(cases) if cases.is_empty())
         && filter.is_none()
         && sink.results.is_empty()

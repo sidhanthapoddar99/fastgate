@@ -30,6 +30,13 @@ impl Chosen {
                     pattern: any_of(texts),
                 });
             }
+            Some(Filter::Files(selection)) => {
+                let files = selection.only().unwrap_or_default();
+                return Some(Self {
+                    files: files.iter().map(|file| root.join(file)).collect(),
+                    pattern: None,
+                });
+            }
             Some(Filter::Case(id)) => id,
         };
         // Only the tool's report tells which of them holds the case, by its whole ID.

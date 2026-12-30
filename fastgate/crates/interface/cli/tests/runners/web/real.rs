@@ -392,6 +392,7 @@ fn a_filter_ends_as_it_does_without_a_pass(runner: &str, modules: &str, more: &[
         (["--filter", "add"], true),
         (["--filter", "adds#2"], twice),
         (["--filter", "holds"], true),
+        (["--filter", other], true),
         (["--case", case], true),
     ] {
         let (exit, passed, .., doc) = run(&sample, &words);
