@@ -43,6 +43,7 @@ fastgate-lint.workspace = true
 fastgate-merge.workspace = true
 fastgate-exec.workspace = true
 fastgate-link.workspace = true
+fastgate-quality.workspace = true
 fastgate-queue.workspace = true
 fastgate-run.workspace = true
 fastgate-reuse.workspace = true
