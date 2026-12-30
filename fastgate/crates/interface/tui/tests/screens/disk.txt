@@ -5,13 +5,13 @@
  │ 2     │ ╭ Today ──────╮ ╭ Whole disk ─╮ ╭ Disk wear ───╮ ╭ Build folders ──╮
  │ 3     │ │ 182 GB      │ │ 611 GB      │ │ 3% used      │ │ 213 GB          │
  │ 4 ✗2  │ │ 30% of disk │ │ ? says why  │ │ 63.1 TB ever │ │ 429 GB free     │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
- │▌6     │ │ fastgate  7.0 GB   Space fine · 429 GB free · floor 100 GB       │
- │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Projects ────────────── 4 of 5, 6.0 GB together · ↓ This disk 2 ─╮
- │ 8     │ │ WHO WROTE                 TODAY     7 DAYS  WORKTREES    FOLDERS │
- │ · !2  │ │ ● harbor                 121 GB    902 GB+          4   ! 148 GB │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │▌6     │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
+ │ 7     │ │ fastgate  7.0 GB   Space fine · 429 GB free · floor 100 GB       │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ ╭ Projects ────────────── 4 of 5, 6.0 GB together · ↓ This disk 2 ─╮
+ │ · !2  │ │ WHO WROTE                 TODAY     7 DAYS  WORKTREES    FOLDERS │
+ │ ·     │ │ ● harbor                 121 GB    902 GB+          4   ! 148 GB │
  │ 9     │ │▌● fastgate                48 GB     411 GB          2      51 GB │
  │ · !1  │ │ ● notebook               9.0 GB      61 GB          1     9.0 GB │
  │ ·     │ │ ● lumen                  3.0 GB      22 GB          1     4.0 GB │
@@ -161,13 +161,13 @@
  │ 2     │ ╭ Today ──────╮ ╭ Whole disk ──╮ ╭ Disk wear ──╮ ╭ Build folders ──╮
  │ 3     │ │ unknown     │ │ unknown      │ │ unknown     │ │ unknown         │
  │ 4 ?   │ │ ? says why  │ │ ? says why   │ │ ? says why  │ │ room unknown    │
- │       │ ╰─────────────╯ ╰──────────────╯ ╰─────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Project storage · unknown in fastgate's home ────────────────────╮
- │▌6     │ │ Projects unknown   Space unknown · unknown free · floor unknown  │
- │ 7     │ │ Inspect · fastgate projects                                      │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ · ?   │ │ The kept runs are unknown: the store is locked.                  │
+ │ 5     │ ╰─────────────╯ ╰──────────────╯ ╰─────────────╯ ╰─────────────────╯
+ │▌6     │ ╭ Project storage · unknown in fastgate's home ────────────────────╮
+ │ 7     │ │ Projects unknown   Space unknown · unknown free · floor unknown  │
+ │ ·     │ │ Inspect · fastgate projects                                      │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · ?   │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ ·     │ │ The kept runs are unknown: the store is locked.                  │
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
@@ -186,12 +186,12 @@
  │ 2     │ ╭ Today ──╮ ╭ Whole disk ──╮ ╭ Disk wear ────╮ ╭ Build folders ────╮
  │ 3     │ │ 0 GB    │ │ unknown      │ │ 3% used       │ │ none              │
  │ 4     │ │ no run  │ │ ? says why   │ │ 63.1 TB ever  │ │ 429 GB free       │
- │       │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
- │ 5     │ ╭ Project storage · unknown in fastgate's home ────────────────────╮
- │▌6     │ │ Projects unknown   Space fine · 429 GB free · floor 100 GB       │
- │ 7     │ │ Nothing to do. Daily cleanup runs automatically.                 │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ 5     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
+ │▌6     │ ╭ Project storage · unknown in fastgate's home ────────────────────╮
+ │ 7     │ │ Projects unknown   Space fine · 429 GB free · floor 100 GB       │
+ │ ·     │ │ Nothing to do. Daily cleanup runs automatically.                 │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ·     │ │ No run has written anything yet.                                 │
  │ 9     │ │ Start one in a project with  fastgate run                        │
  │ · !1  │ │                                                                  │
@@ -211,13 +211,13 @@
  │ 2     │ ╭ Today ──────╮ ╭ Whole disk ─╮ ╭ Disk wear ───╮ ╭ Build folders ──╮
  │ 3     │ │ 182 GB      │ │ 611 GB      │ │ 3% used      │ │ 213 GB          │
  │ 4 ✗2  │ │ 30% of disk │ │ ? says why  │ │ 63.1 TB ever │ │ 429 GB free     │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
- │▌6     │ │ All projects   Space fine · 429 GB free · floor 100 GB           │
- │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ This disk ──────────────────────────────────────── ↑ Projects 5 ─╮
- │ 8     │ │   everything else       ~429 GB  ~3,468 GB          —          — │
- │ · !2  │ │▌  the whole disk         611 GB   4,870 GB          —          — │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │▌6     │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
+ │ 7     │ │ All projects   Space fine · 429 GB free · floor 100 GB           │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ ╭ This disk ──────────────────────────────────────── ↑ Projects 5 ─╮
+ │ · !2  │ │   everything else       ~429 GB  ~3,468 GB          —          — │
+ │ ·     │ │▌  the whole disk         611 GB   4,870 GB          —          — │
  │ 9     │ │                                                                  │
  │ · !1  │ │                                                                  │
  │ ·     │ │                                                                  │
@@ -236,13 +236,13 @@
  │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │ 3     │ ╭ Today ──────╮ ╭ Whole disk ─╮ ╭ Unused builds ─╮ ╭ Builds ───────╮
  │ 4 ✗2  │ │ 121 GB      │ │ 611 GB      │ │ ! 31 GB        │ │ 148 GB        │
- │       │ │ 20% of disk │ │ ? says why  │ │ in 1 worktree  │ │ 4 worktrees   │
- │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰────────────────╯ ╰───────────────╯
- │▌6     │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
- │ 7     │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB          │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Worktrees ────────────────────────────────────────── ↓ Checks 5 ─╮
- │ · !2  │ │ WHO WROTE                    7 DAYS     RAN      EACH    FOLDERS │
+ │ 5     │ │ 20% of disk │ │ ? says why  │ │ in 1 worktree  │ │ 4 worktrees   │
+ │▌6     │ ╰─────────────╯ ╰─────────────╯ ╰────────────────╯ ╰───────────────╯
+ │ 7     │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
+ │ ·     │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB          │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Worktrees ────────────────────────────────────────── ↓ Checks 5 ─╮
+ │ ·     │ │ WHO WROTE                    7 DAYS     RAN      EACH    FOLDERS │
  │ 9     │ │▌slot-2                       421 GB      66    6.3 GB      44 GB │
  │ · !1  │ │ slot-3                      341 GB+      54   6.3 GB+      42 GB │
  │ ·     │ │ slot-1                       140 GB      21    6.6 GB      31 GB │
@@ -351,13 +351,13 @@
  │ 2     │ ╭ Today ──────╮ ╭ Whole disk ─╮ ╭ Disk wear ───╮ ╭ Build folders ──╮
  │ 3     │ │ 18 MB       │ │ 611 GB      │ │ 3% used      │ │ 213 GB          │
  │ 4 ✗2  │ │ <1% of disk │ │ ? says why  │ │ 63.1 TB ever │ │ 429 GB free     │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
- │▌6     │ │ fastgate  7.0 GB   Space fine · 429 GB free · floor 100 GB       │
- │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Projects ────────────── 4 of 5, 600 kB together · ↓ This disk 2 ─╮
- │ 8     │ │ WHO WROTE                 TODAY     7 DAYS  WORKTREES    FOLDERS │
- │ · !2  │ │ ● harbor                  12 MB     90 MB+          4   ! 148 GB │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │▌6     │ ╭ Project storage · 25 GB in fastgate's home ──────────────────────╮
+ │ 7     │ │ fastgate  7.0 GB   Space fine · 429 GB free · floor 100 GB       │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ ╭ Projects ────────────── 4 of 5, 600 kB together · ↓ This disk 2 ─╮
+ │ · !2  │ │ WHO WROTE                 TODAY     7 DAYS  WORKTREES    FOLDERS │
+ │ ·     │ │ ● harbor                  12 MB     90 MB+          4   ! 148 GB │
  │ 9     │ │▌● fastgate                 4 MB      41 MB          2      51 GB │
  │ · !1  │ │ ● notebook               900 kB       6 MB          1     9.0 GB │
  │ ·     │ │ ● lumen                  300 kB       2 MB          1     4.0 GB │

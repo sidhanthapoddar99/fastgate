@@ -355,6 +355,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 A JavaScript boundary takes these too. `javascript.yaml` holds only what differs there. JavaScript has no type check.
 
 - With Bun 1.5 or newer the type check runs as `bun check`, which is several times faster than `tsc`. It stays on `tsc`, and FG9018 says why, when no such Bun is there, the project pins another one, or the `tsconfig.json` has `references`. `typecheck: tsc` under `tools` keeps `tsc`.
+- An automatic type check needs `tsconfig.json` at the boundary root or above it in the repository. If only a nested project exists, the gate names the missing file and leaves types unchecked. A standalone `fastgate typecheck` with no checks exits 3 with FG9014. Use `typecheck: { project: web/src/tsconfig.json }` to check that project. An explicit `typecheck: true` or `tools: { typecheck: tsc }` still starts the tool, so a missing project can fail the check.
 - **A `tsconfig.json` with `"files": []` and `references`,** as in a new Vite project, stands for the projects that it names. Each has a type check of its own, such as `web.typecheck-app` for `tsconfig.app.json`, and nothing is built. A `project` in the config wins.
 - Vitest must be 3 or newer, Jest 29 or newer. Run an older one as a `custom`.
 - Leave the reporter, the number of workers and the snapshot mode out of `flags`, because fastgate sets them. A missing snapshot is red. Update snapshots with the tool itself.

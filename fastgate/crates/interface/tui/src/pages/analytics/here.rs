@@ -19,7 +19,7 @@ impl<'a> Here<'a> {
     pub(super) fn of(cx: &'a Cx<'a>, ask: &Ask) -> Self {
         let words = match ask {
             Ask::Analyze(words) => words.clone(),
-            Ask::Improve { .. } => Vec::new(),
+            Ask::Code { .. } | Ask::Improve { .. } => Vec::new(),
         };
         Self { cx, words }
     }

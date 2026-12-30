@@ -5,13 +5,13 @@
  │ 2     │   ‹ Projects     The last 7 days, always
  │ 3     │ ╭ Best change ───╮ ╭ Suggestions ───╮ ╭ Run time ────╮ ╭ Unused ───╮
  │ 4 ✗2  │ │ at most 1h 03m │ │ 4 open         │ │ 1h 31m       │ │ none      │
- │       │ │ fastgate       │ │ 4 can win time │ │ over 21 runs │ │           │
- │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
- │ 6     │ ╭ What to change first ────────────────────────────────────────────╮
- │ 7     │ │    SUGGESTION                                               WINS │
- │ ·     │ │▌▸  fastgate: set the end of 21 of 21 runs                 1h 03m │
- │▌8     │ │    7 commands ran though already green                   24m 09s │
- │ · !2  │ │    fastgate: 7 runs though already green                 21m 00s │
+ │ 5     │ │ fastgate       │ │ 4 can win time │ │ over 21 runs │ │           │
+ │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
+ │ 7     │ ╭ What to change first ────────────────────────────────────────────╮
+ │ ·     │ │    SUGGESTION                                               WINS │
+ │▌8     │ │▌▸  fastgate: set the end of 21 of 21 runs                 1h 03m │
+ │ · !2  │ │    7 commands ran though already green                   24m 09s │
+ │ ·     │ │    fastgate: 7 runs though already green                 21m 00s │
  │ 9     │ │    memory: 21 runs waited in line                        19m 01s │
  │ · !1  │ │    1 more left out. l shows it                                   │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -173,13 +173,13 @@
  │ 2     │ ╭ Best change ───╮ ╭ Suggestions ───╮ ╭ Run time ────╮ ╭ Unused ───╮
  │ 3     │ │ at most 1h 03m │ │ 9 open         │ │ 2h 27m       │ │ unknown   │
  │ 4 ?   │ │ fastgate       │ │ 9 can win time │ │ over 56 runs │ │           │
- │       │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
- │ 5     │ ╭ Projects ────────────────────────────────────────────────────────╮
- │ 6     │ │ The kept runs are unknown: the store is locked.                  │
- │ 7     │ │                                                                  │
+ │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
+ │ 6     │ ╭ Projects ────────────────────────────────────────────────────────╮
+ │ 7     │ │ The kept runs are unknown: the store is locked.                  │
  │ ·     │ │                                                                  │
  │▌8     │ │                                                                  │
  │ · ?   │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
@@ -198,12 +198,12 @@
  │ 2     │ ╭ Best change ───╮ ╭ Suggestions ───╮ ╭ Run time ────╮ ╭ Unused ───╮
  │ 3     │ │ at most 1h 03m │ │ 9 open         │ │ 2h 27m       │ │ none      │
  │ 4     │ │ fastgate       │ │ 9 can win time │ │ over 56 runs │ │           │
- │       │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
- │ 5     │ ╭ Projects ────────────────────────────────────────────────────────╮
- │ 6     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
- │ 7     │ │                                                                  │
+ │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰──────────────╯ ╰───────────╯
+ │ 6     │ ╭ Projects ────────────────────────────────────────────────────────╮
+ │ 7     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
  │ ·     │ │                                                                  │
  │▌8     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 9     │ │                                                                  │
  │ · !1  │ │                                                                  │

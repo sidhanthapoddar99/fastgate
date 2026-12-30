@@ -149,7 +149,7 @@ impl Study {
 
     /// Today is the day of the calendar. An export ends when its last run did, so there it is the
     /// last 24 hours before that.
-    fn since(&self, days: Days, time: &Time) -> String {
+    pub(crate) fn since(&self, days: Days, time: &Time) -> String {
         let day = time.day_of(0).filter(|_| self.export.is_none());
         match days {
             Days::Today => day.unwrap_or_else(|| "24h".to_owned()),
@@ -166,7 +166,7 @@ mod tests {
         let doc = crate::testing::story();
         match study.ask(project, days, &Time::of(&doc)) {
             Ask::Analyze(words) => words.join(" "),
-            Ask::Improve { .. } => panic!("Analytics asks for an analysis"),
+            _ => panic!("Analytics asks for an analysis"),
         }
     }
 

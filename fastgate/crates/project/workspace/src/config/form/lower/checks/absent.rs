@@ -29,6 +29,8 @@ pub enum Lack {
     Tool(Vec<&'static str>),
     /// A check that fastgate knows for this language.
     Language(&'static str),
+    /// The project file from which the tool selects its inputs.
+    Project(&'static str),
     /// A Cargo package that has the code.
     Package,
 }

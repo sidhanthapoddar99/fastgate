@@ -32,9 +32,14 @@ impl Kind {
 
     /// Whether the code in the folder `at` gets it.
     pub(super) fn comes(self, facts: &Facts<'_>, language: Language, at: &str) -> bool {
-        let tools = self.tools(language).iter();
-        let mut tools = tools.map(|tool| facts.brings(at, *tool));
-        tools.any(|brings| brings == Brings::Yes)
+        self.runner(facts, language, at).is_some()
+    }
+
+    pub(super) fn runner(self, facts: &Facts<'_>, language: Language, at: &str) -> Option<Runner> {
+        self.tools(language)
+            .iter()
+            .copied()
+            .find(|runner| facts.brings(at, *runner) == Brings::Yes)
     }
 }
 

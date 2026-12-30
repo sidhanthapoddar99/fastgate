@@ -78,7 +78,7 @@
           "items": { "enum": ["lint", "typecheck"] }
         },
         "without_tool": {
-          "description": "The code that no tool looked at although nobody wrote so: each boundary that has no such check, because the project has no tool for it. After a change only the boundaries with changed code. Absent when there are none.",
+          "description": "The code that no tool looked at although nobody wrote so: each boundary that has no such check, because its tool or project file is missing. After a change only the boundaries with changed code. Absent when there are none.",
           "$ref": "envelope.json#/$defs/without-tool"
         },
         "rungs": {

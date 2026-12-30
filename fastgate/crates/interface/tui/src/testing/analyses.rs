@@ -1,6 +1,8 @@
 //! What `fastgate analyze` and `fastgate improve` say of made-up runs, for the words that the
 //! pages ask with.
 
+mod quality;
+
 use super::story::{AGENT_KS, FASTGATE, HARBOR, NOW, insights};
 use crate::analysis::{Analyzed, Answer, Ask, Improved, Others, Says, Side, Worth};
 use fastgate_analyze::example::Example;
@@ -73,6 +75,11 @@ impl Runs {
             (Some(why), _) => Err(why.to_owned()),
             (None, Ask::Analyze(words)) => {
                 let analyzed = self.analyze(&Words(words));
+                Ok(Answer::Analyzed(Box::new(analyzed)))
+            }
+            (None, Ask::Code { words, .. }) => {
+                let period = (Words(words).since(), NOW);
+                let analyzed = quality::answer(period, self.none);
                 Ok(Answer::Analyzed(Box::new(analyzed)))
             }
             (None, Ask::Improve { project }) => {

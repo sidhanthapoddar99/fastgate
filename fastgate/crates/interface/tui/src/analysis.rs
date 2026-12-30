@@ -1,4 +1,4 @@
-//! What `fastgate analyze` and `fastgate improve` say, for the pages Analytics and Improve. The
+//! What `fastgate analyze` and `fastgate improve` say, for Analytics, Code quality and Improve. The
 //! program answers with the functions behind those commands, so a page and its command cannot
 //! disagree, and the view adds nothing up by itself. One answer reads every kept run of its days, so
 //! it is made on a thread of its own while the page already shows.
@@ -16,6 +16,8 @@ use std::rc::Rc;
 pub enum Ask {
     /// What `fastgate analyze` says with these words after it.
     Analyze(Vec<String>),
+    /// Git history belongs to a checkout, even when two projects ask with the same words.
+    Code { folder: PathBuf, words: Vec<String> },
     /// What to change in one project, or in every one: the findings of `fastgate analyze` over the
     /// last 7 days, and the time that each suggestion of `fastgate improve` can win.
     Improve { project: Option<String> },
@@ -40,6 +42,11 @@ pub struct Analyzed {
 
 #[derive(Debug)]
 pub enum Says {
+    Code {
+        period: Period,
+        code: fastgate_quality::Code,
+        waits: BTreeMap<String, u64>,
+    },
     Summary {
         period: Period,
         read: Read,
@@ -192,7 +199,9 @@ impl Analyses {
     pub(crate) fn came(&mut self, ask: Ask, read: Result<Answer, String>) {
         // An answer that nobody waits for any more is as good for the next time, and older.
         let of = self.waits.take_if(|(waits, _)| *waits == ask);
-        if let Ok(Answer::Analyzed(analyzed)) = &read {
+        if let Ask::Analyze(_) = &ask
+            && let Ok(Answer::Analyzed(analyzed)) = &read
+        {
             self.others.clone_from(&analyzed.others);
         }
         self.kept.retain(|kept| kept.ask != ask);

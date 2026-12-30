@@ -5,13 +5,13 @@
  │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
  │ 3     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
  │ 4 ✗2  │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
- │ 6     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
- │ 7     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
- │ · !2  │ │                                   WHY IT WAITS          EARLIEST │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
+ │ 7     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
+ │ ·     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ ·     │ │                                   WHY IT WAITS          EARLIEST │
  │ 9     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
  │ · !1  │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -161,13 +161,13 @@
  │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
  │ 3     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
  │ 4 ✗2  │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Waiting ─────────────────────────────────────────────────────────╮
- │ 6     │ │                                   WHY IT WAITS          EARLIEST │
- │ 7     │ │ ○  ● harbor     web       slot-2  48s for memory         in ~28s │
- │ ·     │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ Last finished ─────────────────────────── 1 of 10 · ↑ Running 3 ─╮
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Waiting ─────────────────────────────────────────────────────────╮
+ │ 7     │ │                                   WHY IT WAITS          EARLIEST │
+ │ ·     │ │ ○  ● harbor     web       slot-2  48s for memory         in ~28s │
+ │ 8     │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
+ │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Last finished ─────────────────────────── 1 of 10 · ↑ Running 3 ─╮
  │ 9     │ │    PROJECT      CHECK           WHERE   BY          TOOK    WHEN │
  │ · !1  │ │▌✗  ● harbor     api             slot-2  ● Claude  2m 31s   13:14 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -268,13 +268,13 @@
  │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ─────╮ ╭ Saved today ──────╮
  │ 3     │ │ unknown     │ │ unknown     │ │ unknown    │ │ unknown           │
  │ 4 ?   │ │             │ │             │ │            │ │                   │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰────────────╯ ╰───────────────────╯
- │ 5     │ ╭ What runs now is unknown ────────────────────────────────────────╮
- │ 6     │ │▌? the store is locked                                            │
- │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ───────────────────────── ! the queue could not be read ─╮
- │ 8     │ │ Why          the store is locked                                 │
- │ · ?   │ │ Ask it                                                           │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰────────────╯ ╰───────────────────╯
+ │ 6     │ ╭ What runs now is unknown ────────────────────────────────────────╮
+ │ 7     │ │▌? the store is locked                                            │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ ╭ Details ───────────────────────── ! the queue could not be read ─╮
+ │ · ?   │ │ Why          the store is locked                                 │
+ │ ·     │ │ Ask it                                                           │
  │ 9     │ │ fastgate queue  ⧉ c                                              │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
@@ -293,12 +293,12 @@
  │ 2     │ ╭ Running ╮ ╭ Waiting ─╮ ╭ Today ───────────╮ ╭ Saved today ───────╮
  │ 3     │ │ none    │ │ none     │ │ none             │ │ none               │
  │ 4     │ │         │ │          │ │ no run ended yet │ │ nothing was reused │
- │       │ ╰─────────╯ ╰──────────╯ ╰──────────────────╯ ╰────────────────────╯
- │ 5     │ ╭ Nothing is running. These finished last ─────────────────────────╮
- │ 6     │ │ Nothing is running.                                              │
- │ 7     │ │ Start one with  fastgate run                                     │
- │ ·     │ │                                                                  │
+ │ 5     │ ╰─────────╯ ╰──────────╯ ╰──────────────────╯ ╰────────────────────╯
+ │ 6     │ ╭ Nothing is running. These finished last ─────────────────────────╮
+ │ 7     │ │ Nothing is running.                                              │
+ │ ·     │ │ Start one with  fastgate run                                     │
  │ 8     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 9     │ │                                                                  │
  │ · !1  │ │                                                                  │

@@ -14,6 +14,8 @@ use crate::init::tree::{join, resolve, upward, within};
 /// How a tool starts. Nothing at all means the program of that name on `PATH`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Chosen {
+    /// Neither a check nor its tool was named in the config.
+    pub(crate) implicit: bool,
     /// The only version that may run.
     pub(crate) version: Option<Text>,
     pub(crate) executable: Option<Text>,
@@ -101,7 +103,9 @@ pub(crate) fn choose(
         let found = found.or_else(|| known.first().filter(|_| said.is_some()));
         let (_, runner) = found?;
         let at = said.clone().unwrap_or_else(|| place(root));
-        return Some((*runner, found_at(model, &at, root, *runner)));
+        let mut chosen = found_at(model, &at, root, *runner);
+        chosen.implicit = said.is_none();
+        return Some((*runner, chosen));
     };
     let runner = named(model, language, kind, tool)?;
     Some((runner, started(model, tool, root, runner)))
@@ -168,6 +172,7 @@ fn started(model: &Model<'_>, tool: &Sourced<Tool>, root: &Text, runner: Runner)
     let mut words = run.value.clone();
     let last = words.pop().unwrap_or_default();
     Chosen {
+        implicit: false,
         version,
         executable: last.contains('/').then(|| placed(run, last)),
         launcher: words.into_iter().map(|word| placed(run, word)).collect(),

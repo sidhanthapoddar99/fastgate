@@ -191,6 +191,13 @@ pub struct Invocation<'a> {
     pub findings: Vec<Finding>,
 }
 
+/// Why the tool's evidence cannot be used. Keep a reported name separate until it is masked.
+#[derive(Debug)]
+pub enum BatchError {
+    Invalid(&'static str),
+    Outside(String),
+}
+
 /// Evidence is owned by the unit it measures. Each requested input needs a check or exclusion.
 pub struct Evidence {
     unit: UnitResult,
@@ -240,9 +247,14 @@ impl Evidence {
         if !findings.iter().any(|finding| finding.level == Level::Error) {
             return Err("a failed native command needs an error diagnostic");
         }
+        Ok(Self::outside_batch(unit, findings))
+    }
+
+    /// The report proves a failure in this project, but its count cannot prove source coverage.
+    pub fn outside_batch(unit: UnitResult, findings: Vec<Finding>) -> Self {
         let mut evidence = Self::new(unit, &[], EvidenceKind::NativeFailure);
         evidence.findings = findings;
-        Ok(evidence)
+        evidence
     }
 
     fn new(unit: UnitResult, paths: &[String], kind: EvidenceKind) -> Self {
@@ -257,15 +269,19 @@ impl Evidence {
     }
 
     /// A tool batch needs checked operands and a native exit that agrees with its findings.
-    pub fn record_invocation(&mut self, invocation: Invocation<'_>) -> Result<(), &'static str> {
+    pub fn record_invocation(&mut self, invocation: Invocation<'_>) -> Result<(), BatchError> {
         if invocation.unit != (self.unit.name(), self.unit.tool()) {
-            return Err("the invocation belongs to another unit");
+            return Err(BatchError::Invalid(
+                "the invocation belongs to another unit",
+            ));
         }
         let errors = invocation.findings.iter().any(|f| f.level == Level::Error);
         if self.kind != EvidenceKind::NativeSources
             || errors != (invocation.exit == InvocationExit::Findings)
         {
-            return Err("the invocation exit disagrees with the unit or findings");
+            return Err(BatchError::Invalid(
+                "the invocation exit disagrees with the unit or findings",
+            ));
         }
         self.observe(
             invocation.supplied,
@@ -283,7 +299,7 @@ impl Evidence {
         excluded: &[String],
         dependencies: &[String],
         findings: Vec<Finding>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), BatchError> {
         let batch: BTreeSet<_> = files.iter().map(String::as_str).collect();
         let observed: BTreeSet<_> = checked.iter().chain(excluded).map(String::as_str).collect();
         if batch.len() != files.len()
@@ -293,20 +309,11 @@ impl Evidence {
             || observed.len() != checked.len() + excluded.len()
             || observed != batch
         {
-            return Err("a batch contains an unexpected, repeated, or unaccounted input");
+            return Err(BatchError::Invalid(
+                "a batch contains an unexpected, repeated, or unaccounted input",
+            ));
         }
-        let visible: BTreeSet<_> = checked
-            .iter()
-            .chain(dependencies)
-            .map(String::as_str)
-            .collect();
-        if findings
-            .iter()
-            .filter_map(|f| f.file.as_deref())
-            .any(|p| !visible.contains(p))
-        {
-            return Err("a finding names a file outside the verified inputs");
-        }
+        findings_fit(checked, dependencies, None, &findings, |_| false)?;
         self.answered.extend(files.iter().cloned());
         self.checked.extend(checked.iter().cloned());
         self.findings.extend(findings);
@@ -346,7 +353,7 @@ impl Evidence {
                 "the tool checked no file",
             ));
         }
-        unit.status = if unit.errors() > 0 {
+        unit.status = if self.kind == EvidenceKind::NativeFailure || unit.errors() > 0 {
             Status::Failed
         } else {
             Status::Passed
@@ -359,18 +366,35 @@ fn stopping(problem: &Diagnostic) -> bool {
     problem.severity == Severity::Error && problem.code.exit != ExitClass::Failed
 }
 
+/// Whether all named files are verified inputs. An extra project file can fail the check,
+/// but cannot certify any of its inputs. Reject the whole report if even one name is unverified.
 pub fn findings_fit(
     files: &[String],
-    checked: usize,
+    dependencies: &[String],
+    checked: Option<usize>,
     found: &[Finding],
-) -> Result<(), &'static str> {
-    let paths: BTreeSet<&str> = files.iter().map(String::as_str).collect();
-    let named: BTreeSet<&str> = found.iter().filter_map(|f| f.file.as_deref()).collect();
-    if !named.is_subset(&paths) {
-        return Err("a finding names a file outside the supplied batch");
+    in_project: impl Fn(&str) -> bool,
+) -> Result<bool, BatchError> {
+    if found.is_empty() {
+        return Ok(true);
     }
-    if checked < named.len() || checked > paths.len() {
-        return Err("the reported count disagrees with the supplied files or findings");
+    let paths: BTreeSet<_> = files
+        .iter()
+        .chain(dependencies)
+        .map(String::as_str)
+        .collect();
+    let named: BTreeSet<_> = found.iter().filter_map(|f| f.file.as_deref()).collect();
+    if checked.is_some_and(|count| count < named.len()) {
+        return Err(BatchError::Invalid(
+            "the tool named more files with findings than it checked",
+        ));
     }
-    Ok(())
+    let mut fits = true;
+    for file in named.difference(&paths) {
+        if !in_project(file) {
+            return Err(BatchError::Outside((*file).to_owned()));
+        }
+        fits = false;
+    }
+    Ok(fits)
 }

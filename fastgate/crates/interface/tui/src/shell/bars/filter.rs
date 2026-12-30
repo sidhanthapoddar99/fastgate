@@ -9,6 +9,7 @@ use crate::fmt::{self, cells as fmt_cells};
 use crate::model::look::{Days, Tab};
 use crate::model::study::View;
 use crate::pages::Page;
+use crate::pages::quality::Tab as CodeTab;
 use crate::theme::{Role, Theme};
 use crate::widgets::tabs;
 use ratatui::buffer::Buffer;
@@ -46,7 +47,9 @@ pub(crate) fn days_of(app: &App) -> &'static [Days] {
     match app.page {
         page if page.has_projects() && !app.scope.opened() => &[],
         Page::Analytics if app.scope.study.compares().is_some() => &[],
-        Page::Activity | Page::Analytics => &[Days::Today, Days::Week, Days::Month, Days::Kept],
+        Page::Activity | Page::Analytics | Page::CodeQuality => {
+            &[Days::Today, Days::Week, Days::Month, Days::Kept]
+        }
         page if page.has_range() => &[Days::Today, Days::Week, Days::Month],
         _ => &[],
     }
@@ -56,6 +59,7 @@ pub(crate) fn days_of(app: &App) -> &'static [Days] {
 pub(crate) fn days_now(app: &App) -> Days {
     match app.page {
         Page::Activity | Page::Analytics => app.scope.look.days,
+        Page::CodeQuality => app.scope.code_days,
         _ => Days::of(app.scope.range),
     }
 }
@@ -232,7 +236,12 @@ fn pieces_in(app: &App, short: bool, brief_days: bool) -> Vec<Piece> {
             line.extend(key(t, "t"));
             let now = days_now(app);
             let look = |d: &Days| (Chip::Days(*d), Look::Choice);
-            let label = |d: &Days| if brief_days { d.brief() } else { d.short() };
+            let label = |d: &Days| match (app.page, d, brief_days) {
+                (Page::CodeQuality, Days::Kept, true) => "365d",
+                (Page::CodeQuality, Days::Kept, false) => "365 days",
+                (_, _, true) => d.brief(),
+                _ => d.short(),
+            };
             line.extend(apart(
                 days.iter().map(|d| chip(t, label(d), *d == now, look(d))),
             ));
@@ -365,6 +374,14 @@ pub(crate) fn tabs_of(app: &App) -> Option<(Vec<&'static str>, usize)> {
                 View::ALL
                     .iter()
                     .position(|view| *view == app.scope.study.view),
+            ),
+        ),
+        Page::CodeQuality => (
+            CodeTab::ALL.into_iter().map(CodeTab::name).collect(),
+            place(
+                CodeTab::ALL
+                    .iter()
+                    .position(|tab| *tab == app.scope.code_tab),
             ),
         ),
         _ => return None,

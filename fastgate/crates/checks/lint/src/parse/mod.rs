@@ -125,6 +125,11 @@ pub(crate) fn agrees(exit: Exit, code: i32, findings: &[Finding]) -> Result<(), 
     }
 }
 
+/// The particular text record the reader rejected. Never echo the rest of the stream.
+pub(crate) fn bad_line(why: &str, line: &str) -> String {
+    format!("{why}: {}", crate::run::invoke::excerpt(line))
+}
+
 /// Where a JSON report stopped being valid.
 pub fn json_error(error: serde_json::Error) -> String {
     format!(

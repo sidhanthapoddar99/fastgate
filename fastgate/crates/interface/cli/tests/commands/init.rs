@@ -51,7 +51,7 @@ fn written() -> String {
 
 min-version: {oldest}
 gate:
-  without: [lint, typecheck]  # no check runs for it yet. Remove the word when you add one
+  without: [lint, typecheck] # no check runs for it yet. Remove the word when you add one
 "
     )
 }
@@ -66,7 +66,7 @@ custom:
     type: test
     root: web/ui
     run: [pnpm, run, test]
-    reads: []  # more files that the tests read, outside of paths
+    reads: [] # more files that the tests read, outside of paths
 ";
 const GO_FILE: &str = ".fastgate/boundaries/go.yaml";
 const JS_FILE: &str = ".fastgate/boundaries/web-ui.yaml";

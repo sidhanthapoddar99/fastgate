@@ -7,7 +7,7 @@
 use crate::app::App;
 use crate::app::mode::{Mode, SettingPage};
 use crate::cx::Cx;
-use crate::pages::Room;
+use crate::pages::{Detail, Room, RowKey};
 use crate::setup::Choice;
 use crate::setup::draw::body::choice_page;
 use crate::shell::layout::Frame;
@@ -90,10 +90,56 @@ fn of_choice(t: &Theme, choice: &Choice, room: Room) -> Popup {
     }
 }
 
+/// The detail and its pop-up follow the same row and the same first visible line.
+pub(crate) struct Reading {
+    pub(crate) key: RowKey,
+    pub(crate) top: usize,
+    pub(crate) rows: usize,
+    pub(crate) detail: Detail,
+}
+
+pub(crate) fn reading(app: &App, cx: &Cx<'_>) -> Option<Reading> {
+    let (shown, at) = (app.shown.as_ref()?, app.selected()?);
+    if !shown.model.tells_all() {
+        return None;
+    }
+    let over = Frame::of(app.size).unfiltered();
+    let rows = usize::from(popup::room(over));
+    let room = Room {
+        width: popup::width(over),
+        rows: Room::ALL,
+    };
+    let detail = shown.model.detail(cx, at, room);
+    let key = shown.fixed.items.get(at)?.key.clone();
+    let read = app.state().read.as_ref().filter(|(row, _)| row == &key);
+    let last = detail.lines.len().saturating_sub(rows);
+    let top = read.map_or(0, |(_, at)| (*at).min(last));
+    Some(Reading {
+        key,
+        top,
+        rows,
+        detail,
+    })
+}
+
 /// The selected row's own words, which change nothing.
 fn of_row(app: &App, cx: &Cx<'_>, room: Room) -> Option<Popup> {
     let (shown, at) = (app.shown.as_ref()?, app.selected()?);
-    let detail = shown.model.detail(cx, at, room);
+    let mut scrolls = false;
+    let detail = match reading(app, cx) {
+        Some(Reading {
+            mut detail,
+            top,
+            rows,
+            ..
+        }) => {
+            scrolls = detail.lines.len() > rows;
+            crate::widgets::details::ruled(cx.theme, &mut detail.lines, room.width);
+            detail.lines = detail.lines.into_iter().skip(top).take(rows).collect();
+            detail
+        }
+        None => shown.model.detail(cx, at, room),
+    };
     let mut title = detail.title;
     if !detail.right.spans.is_empty() {
         title.push_span(cx.theme.span(Role::Dim, "  "));
@@ -105,6 +151,7 @@ fn of_row(app: &App, cx: &Cx<'_>, room: Room) -> Option<Popup> {
         lines: detail.lines,
         keys: match shown.model.repair(cx, at) {
             Some(_) => keys(cx.theme, &["Enter turn it on now", "Esc close", "c copy"]),
+            None if scrolls => keys(cx.theme, &["↑↓ scroll", "Esc close", "c copy"]),
             None => keys(cx.theme, &["Esc close", "c copy"]),
         },
     })

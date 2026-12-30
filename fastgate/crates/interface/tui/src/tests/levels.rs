@@ -25,7 +25,7 @@ fn project(s: &mut Stage) -> Option<String> {
 }
 
 /// Every page about projects, by the keys that open it.
-const PAGES: [(&str, Page); 8] = [
+const PAGES: [(&str, Page); 9] = [
     ("3", Page::Runs),
     ("4", Page::Errors),
     ("5", Page::Speed),
@@ -33,6 +33,7 @@ const PAGES: [(&str, Page); 8] = [
     ("7", Page::Activity),
     ("8", Page::Improve),
     ("@Analytics", Page::Analytics),
+    ("@Code_quality", Page::CodeQuality),
     ("@Vulnerable", Page::Vulnerabilities),
 ];
 

@@ -49,6 +49,8 @@ Write down every test, lint and type check that CI runs. Step 4 compares the con
 3. Read what it left out and why. Each one is a decision: add it, or say in your reply why not.
 4. Look at a `test` script in `package.json` that builds or generates before it tests. Make a recipe of the first part, and let the group run the tool itself.
 
+The generated YAML uses one space before a comment and quotes globs such as `paths: ["**"]`. If the project sets a different quote style, format `.fastgate/` with its own formatter before committing.
+
 With Jest's `testRegex`, `init` writes the folders in `roots` under `test.unit.files`. For example, `roots: ['./tests']` at the top gives `files: [tests]`. If the folders are unclear, `files: ["**"]` lets Jest discover the whole suite. Replace it only when you can name every test folder from the repository root. The commented line is an example.
 
 When a TypeScript tool is present but no `tsconfig.json` is at the boundary root or above it, `init` writes `typecheck: false`. It cannot tell which nested projects must build first. Add the project's own command, for example `custom: { types: { type: typecheck, run: [npm, run, typecheck], reads: [] } }` when that script checks the whole boundary and reads nothing outside it. Remove `typecheck` from `gate.without` if listed.

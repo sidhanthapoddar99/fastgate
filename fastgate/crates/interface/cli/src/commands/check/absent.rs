@@ -30,6 +30,7 @@ fn text(absent: &Absent, file: Option<&str>) -> String {
             let why = format!("fastgate has none for {language} yet");
             (why, "Run your own tool with `custom`".to_owned())
         }
+        Lack::Project(name) => (format!("no {name} here or above"), format!("Add it, {own}")),
         Lack::Package => {
             let why = "no Cargo package has its code".to_owned();
             (why, "Add the package's `Cargo.toml` to `paths`".to_owned())

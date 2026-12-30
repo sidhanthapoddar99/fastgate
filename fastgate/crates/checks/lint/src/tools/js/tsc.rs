@@ -172,7 +172,7 @@ fn checked_program(
     deps.extend(outside);
     deps.extend(watch.native.typescript_project.iter().cloned());
     verify_dependencies(unit, ctx, dependencies)?;
-    let mut evidence = verified(unit, result, files, report, &deps)?;
+    let mut evidence = verified(unit, ctx, result, files, report, &deps)?;
     evidence.witness(read);
     Ok(evidence)
 }

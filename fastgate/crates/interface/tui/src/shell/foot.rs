@@ -232,22 +232,8 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         if app.page == Page::Vulnerabilities {
             hints.push(at(Act::ReadLists, "read lists", 8));
         }
-        let opened = app.scope.opened();
-        if app.page == Page::Activity && opened {
-            hints.push(at(Act::Tab(1), "tab", 2));
-            hints.extend(activity_keys(app, &at));
-        }
-        if app.page == Page::Analytics && opened {
-            hints.push(at(Act::Tab(1), "tab", 2));
-            if app.scope.study.view == crate::model::study::View::Compare {
-                hints.push(at(Act::Against, "versions", 4));
-            }
-            if app.scope.study.export.is_some() {
-                hints.push(at(Act::Project, "project", 7));
-            }
-        }
-        if app.page == Page::Analytics {
-            hints.push(at(Act::Source, "export", 6));
+        if app.page.has_tabs() {
+            hints.extend(tab_keys(app, &at));
         }
         if app.page == Page::Improve {
             hints.extend(improve_keys(app, &at));
@@ -258,6 +244,28 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         hints.push(at(Act::Back, word, 0));
     }
     hints.push(at(Act::Quit, "quit", 1));
+    hints
+}
+
+fn tab_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    let mut hints = Vec::new();
+    if app.scope.opened() {
+        hints.push(at(Act::Tab(1), "tab", 2));
+        if app.page == Page::Activity {
+            hints.extend(activity_keys(app, at));
+        }
+        if app.page == Page::Analytics {
+            if app.scope.study.view == crate::model::study::View::Compare {
+                hints.push(at(Act::Against, "versions", 4));
+            }
+            if app.scope.study.export.is_some() {
+                hints.push(at(Act::Project, "project", 7));
+            }
+        }
+    }
+    if app.page == Page::Analytics {
+        hints.push(at(Act::Source, "export", 6));
+    }
     hints
 }
 
@@ -371,10 +379,13 @@ fn linked(app: &App) -> bool {
 
 /// Whether `c` sends something for the selected row.
 fn copies(app: &App) -> bool {
-    let (Some(cx), Some(shown), Some(at)) = (app.cx(), &app.shown, app.selected()) else {
+    let (Some(cx), Some(shown)) = (app.cx(), &app.shown) else {
         return false;
     };
-    matches!(shown.model.copy(&cx, at), Copied::Text { .. })
+    shown.model.page_command().is_some()
+        || app
+            .selected()
+            .is_some_and(|at| matches!(shown.model.copy(&cx, at), Copied::Text { .. }))
 }
 
 /// Whether the selected row's detail is about a run with an ID, which `i` copies.

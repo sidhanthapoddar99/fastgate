@@ -11,9 +11,9 @@
  │ ·     │ │  └ ✓ 3 of them  passed                           ≤ 47s           │
  │ 8     │ │  ✓ ui-bundle                                       14s           │
  │ · !2  │ │  ┠ ✓ contract   19 passed, also needs gen-types    11s           │
- │ 9     │ │  ┡ ✓ browser    74 passed                          39s ◂         │
- │ · !1  │ │  └ ✓ visual     31 passed                          17s           │
- │ ·     │ │ ▌✓ vector       212 passed                         31s           │
+ │ ·     │ │  ┡ ✓ browser    74 passed                          39s ◂         │
+ │ 9     │ │  └ ✓ visual     31 passed                          17s           │
+ │ · !1  │ │ ▌✓ vector       212 passed                         31s           │
  │ ·     │ │  ✓ 2 more       passed                           ≤ 20s           │
  │ ·     │ │  = 4 reused: queue, status, store, web  z shows each             │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -73,9 +73,9 @@
  │ ·     │ │  ┡ ✓ api        1,208 passed                           47s ◂     │
  │ 8     │ │  └ ✓ 2 more     passed                               ≤ 28s       │
  │ · !2  │ │  ✗ ui-bundle    blocks 3                               14s       │
- │ 9     │ │  ├ ! contract   blocked by ui-bundle, also needs gen-types       │
- │ · !1  │ │  ├▌! browser    blocked by ui-bundle                             │
- │ ·     │ │  └ ! visual     blocked by ui-bundle                             │
+ │ ·     │ │  ├ ! contract   blocked by ui-bundle, also needs gen-types       │
+ │ 9     │ │  ├▌! browser    blocked by ui-bundle                             │
+ │ · !1  │ │  └ ! visual     blocked by ui-bundle                             │
  │ ·     │ │  ✓ 3 of them    passed                               ≤ 31s       │
  │ ·     │ │  = 4 reused: queue, status, store, web  z shows each             │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -135,9 +135,9 @@
  │ ·     │ │  ├ ✓ crate-97   40 passed    11s ◂                               │
  │ 8     │ │  └ ✓ 65 more    passed     ≤ 13s                                 │
  │ · !2  │ │ ▌✓ crate-00     40 passed     3s                                 │
- │ 9     │ │  ✓ crate-03     40 passed    13s                                 │
- │ · !1  │ │  ✓ 32 more      passed     ≤ 13s                                 │
- │ ·     │ │ ◂ crate-97 ended last                                            │
+ │ ·     │ │  ✓ crate-03     40 passed    13s                                 │
+ │ 9     │ │  ✓ 32 more      passed     ≤ 13s                                 │
+ │ · !1  │ │ ◂ crate-97 ended last                                            │
  │ ·     │ │ Builds are not recorded one by one: each is in the time of its   │
  │ ·     │ │ check                                                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -197,9 +197,9 @@
  │ ·     │ │  ├ ✗ crate-40   2 of 40 failed, 12 not started after it     8s   │
  │ 8     │ │  ├ ✓ crate-80   40 passed                                  13s ◂ │
  │ · !2  │ │  └ ! 64 more    8 not run, 56 passed                     ≤ 13s   │
- │ 9     │ │ ▌✓ crate-00     40 passed                                   3s   │
- │ · !1  │ │  ! 33 more      4 not run, 29 passed                     ≤ 13s   │
- │ ·     │ │ ◂ crate-80 ended last                                            │
+ │ ·     │ │ ▌✓ crate-00     40 passed                                   3s   │
+ │ 9     │ │  ! 33 more      4 not run, 29 passed                     ≤ 13s   │
+ │ · !1  │ │ ◂ crate-80 ended last                                            │
  │ ·     │ │ Builds are not recorded one by one: each is in the time of its   │
  │ ·     │ │ check                                                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -259,9 +259,9 @@
  │ ·     │ │▌⠦  ● harbor     parser an…  slot-3  20s, no usual time yet     — │
  │ 8     │ │                                                                  │
  │ · !2  │ │                                                                  │
- │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !1  │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
- │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
+ │ · !1  │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
  │ ·     │ │  ✓ gen-types                                     3s              │
  │ ·     │ │  … 6 more lines in a larger window                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -321,9 +321,9 @@
  │ ·     │ │▌⠦  ● harbor     parser an…  slot-3  20s, no usual time yet     — │
  │ 8     │ │                                                                  │
  │ · !2  │ │                                                                  │
- │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !1  │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
- │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
+ │ · !1  │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
  │ ·     │ │  ✓ gen-types                                     3s              │
  │ ·     │ │  … 7 more lines in a larger window                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -383,9 +383,9 @@
  │ ·     │ │▌⠦  ● harbor     crate-00 …  slot-3  20s, no usual time yet     — │
  │ 8     │ │                                                                  │
  │ · !2  │ │                                                                  │
- │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !1  │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
- │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
+ │ · !1  │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
  │ ·     │ │  ✓ gen-types                                            2s       │
  │ ·     │ │  … 4 more lines in a larger window                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -445,9 +445,9 @@
  │ ·     │ │▌⠦  ● harbor     crate-00 …  slot-3  20s, no usual time yet     — │
  │ 8     │ │                                                                  │
  │ · !2  │ │                                                                  │
- │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !1  │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
- │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
+ │ · !1  │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
  │ ·     │ │  ✓ gen-types                                              2s     │
  │ ·     │ │  … 4 more lines in a larger window                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -507,9 +507,9 @@
  │ ·     │ │   2 checks    0s              2m 41s      Took  Result           │
  │ 8     │ │   whole run   ··░▓▓▓▓▓▓▓▓▓▓▓▓██████▒    2m 41s  ✓ passed         │
  │ · !2  │ │ ▌ api            ▓▓▓▓▓▓▓▓▓▓▓▓██████     2m 15s  ✓ 1,208 passed   │
- │ 9     │ │   lint           █                          9s  ✓ passed         │
- │ · !1  │ │   reused      web, vector, db-migra…         —  ✓ saved 4m 31s   │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ │   lint           █                          9s  ✓ passed         │
+ │ 9     │ │   reused      web, vector, db-migra…         —  ✓ saved 4m 31s   │
+ │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Log of api ──────────────────────────────────────────────────────╮
  │ ·     │ │   This log is no longer on disk.                                 │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -569,9 +569,9 @@
  │ ·     │ │    ┡ ✓ api-tests  1,208 passed                    9s ◂           │
  │ 8     │ │    └ ✓ web-tests  480 passed                      4s             │
  │ · !2  │ │ ▌✓ docs           12 passed, build 2s, tests 5s   7s             │
- │ 9     │ │ ◂ gen-types 3s, then the build of api and web 16s, then          │
- │ · !1  │ │ api-tests 9s set the end                                         │
- │ ·     │ │ web-tests waited 14s for the build that api-tests made           │
+ │ ·     │ │ ◂ gen-types 3s, then the build of api and web 16s, then          │
+ │ 9     │ │ api-tests 9s set the end                                         │
+ │ · !1  │ │ web-tests waited 14s for the build that api-tests made           │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │
  ╰───────╯
@@ -631,9 +631,9 @@
  │ ·     │ │    ┡ ✓ core-cli         604 passed                         52s ◂ │
  │ 8     │ │    └ ✓ 5 more           passed                           ≤ 31s   │
  │ · !2  │ │  ✓ ui-bundle                                               14s   │
- │ 9     │ │  └ ✓ ui                                                    23s   │
- │ · !1  │ │    ├ ✓ ui-browser       31 passed, also needs gen-types    39s   │
- │ ·     │ │    └ ✓ ui-unit          74 passed                           6s   │
+ │ ·     │ │  └ ✓ ui                                                    23s   │
+ │ 9     │ │    ├ ✓ ui-browser       31 passed, also needs gen-types    39s   │
+ │ · !1  │ │    └ ✓ ui-unit          74 passed                           6s   │
  │ ·     │ │  ✓ all packages                                             9s   │
  │ ·     │ │  ├▌✓ tools              9 passed                            2s   │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -693,9 +693,9 @@
  │ ·     │ │   build api…     ▓▓▓▓▓▓▓▓▓▓▓▓              16s  ✓ for 2 checks   │
  │ 8     │ │ ▌ docs         ▓████                        7s  ✓ 12 passed      │
  │ · !2  │ │   api-tests      ▓▓▓▓▓▓▓▓▓▓▓▓██████        25s  ✓ 1,208 passed   │
- │ 9     │ │   web-tests       ···········███           18s  ✓ 480 passed     │
- │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Log of docs ─────────────────────────────────────────────────────╮
+ │ ·     │ │   web-tests       ···········███           18s  ✓ 480 passed     │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !1  │ ╭ Log of docs ─────────────────────────────────────────────────────╮
  │ ·     │ │   This log is no longer on disk.                                 │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -755,9 +755,9 @@
  │ ·     │ │   whole run   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    1m 40s  ✓ passed         │
  │ 8     │ │ ▌ tools       ▓▓█                          11s  ✓ 9 passed       │
  │ · !2  │ │   core-cli      ········████████████    1m 30s  ✓ 604 passed     │
- │ 9     │ │   and 9 more  core-api, tools-docs,…            ✓ all passed     │
- │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Log of tools ────────────────────────────────────────────────────╮
+ │ ·     │ │   and 9 more  core-api, tools-docs,…            ✓ all passed     │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !1  │ ╭ Log of tools ────────────────────────────────────────────────────╮
  │ ·     │ │   This log is no longer on disk.                                 │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯

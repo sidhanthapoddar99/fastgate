@@ -42,6 +42,30 @@ const BOTH: &[(&str, &str, &str)] = &[
 ];
 const WHOLE: &[(&str, &str, &str)] = &[("web.typecheck", "web", "")];
 
+#[test]
+fn only_an_implicit_type_check_needs_a_discoverable_tsconfig() {
+    let package = (PACKAGE.0, r#"{"devDependencies":{"typescript":"5"}}"#);
+    let nested = ("web/src/tsconfig.json", "{}");
+    assert!(checks(&[WEB, package, nested]).is_empty());
+    let native = (
+        PACKAGE.0,
+        r#"{"devDependencies":{"@typescript/native":"7"}}"#,
+    );
+    assert!(checks(&[WEB, native, nested]).is_empty());
+    let parent = ("tsconfig.json", "{}");
+    assert_eq!(checks(&[WEB, package, parent]), these(WHOLE));
+
+    let own = format!("{}typecheck: true\n", WEB.1);
+    assert_eq!(checks(&[(WEB.0, &own), package]), these(WHOLE));
+    let usual = (".fastgate/languages/typescript.yaml", "typecheck: true\n");
+    assert_eq!(checks(&[WEB, package, usual]), these(WHOLE));
+    let tool = (usual.0, "tools: { typecheck: tsc }\n");
+    assert_eq!(checks(&[WEB, package, tool]), these(WHOLE));
+    let named = format!("{}typecheck: {{ project: {} }}\n", WEB.1, APP.0);
+    let one = [("web.typecheck", "web", "tsconfig.app.json")];
+    assert_eq!(checks(&[(WEB.0, &named), package, APP]), these(&one));
+}
+
 type Case<'a> = (
     &'a str,
     &'a [(&'a str, &'a str)],

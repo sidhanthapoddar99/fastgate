@@ -69,7 +69,7 @@ fn tests_that_no_known_tool_runs_are_told_and_stay_off() {
         let code = if language == "python" { "a.py" } else { "a.js" };
         let found = given(&[manifest, (test, ""), (code, "")]);
         let want =
-            format!("== {language}\npaths: [\"**\"]\nlanguage: {language}\ntest: false  # {way}\n");
+            format!("== {language}\npaths: [\"**\"]\nlanguage: {language}\ntest: false # {way}\n");
         assert_eq!(boundaries(&found), want);
         let told = format!(
             "{}: nothing in the project says what runs its tests, such as `{test}`",
@@ -101,7 +101,7 @@ fn a_root_leaves_the_tests_of_its_packages_to_them() {
             let root = root
                 .split("== ")
                 .find(|text| text.starts_with("javascript\n"));
-            let line = "test: false  # other parts run the tests in here\n";
+            let line = "test: false # other parts run the tests in here\n";
             assert!(
                 root.is_some_and(|root| root.ends_with(line)),
                 "{}",

@@ -6,6 +6,7 @@ members = [
   "crates/shared/base",
   "crates/shared/diag",
   "crates/shared/fake-systemd",
+  "crates/checks/quality",
   "crates/checks/slop",
   "crates/checks/vulnerabilities",
   "crates/project/workspace",
@@ -91,6 +92,7 @@ fastgate-lang-web = { path = "crates/lang/web" }
 fastgate-lang-cmake = { path = "crates/lang/cmake" }
 fastgate-lang-dotnet = { path = "crates/lang/dotnet" }
 fastgate-projects = { path = "crates/data/projects", default-features = false }
+fastgate-quality = { path = "crates/checks/quality" }
 fastgate-queue = { path = "crates/engine/queue" }
 fastgate-reuse = { path = "crates/engine/reuse" }
 fastgate-run = { path = "crates/engine/run" }

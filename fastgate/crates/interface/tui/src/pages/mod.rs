@@ -14,6 +14,7 @@ mod lists;
 mod now;
 pub(crate) mod opened;
 pub(crate) mod projects;
+pub(crate) mod quality;
 pub(crate) mod ran;
 pub(crate) mod recent;
 pub(crate) mod runs;
@@ -181,6 +182,7 @@ impl Page {
             Self::Errors => errors::least_list(),
             Self::Speed => speed::least_list(),
             Self::Improve => improve::least_list(),
+            Self::CodeQuality => 64,
             _ => 0,
         }
     }
@@ -204,11 +206,17 @@ impl Page {
         soon::plan(self).is_some()
     }
 
-    /// Whether `t` means something: Runs, Errors, Speed, Disk, Activity and Analytics.
+    /// Whether `t` changes the days.
     pub(crate) fn has_range(self) -> bool {
         matches!(
             self,
-            Self::Runs | Self::Errors | Self::Speed | Self::Disk | Self::Activity | Self::Analytics
+            Self::Runs
+                | Self::Errors
+                | Self::Speed
+                | Self::Disk
+                | Self::Activity
+                | Self::Analytics
+                | Self::CodeQuality
         )
     }
 
@@ -223,13 +231,14 @@ impl Page {
                 | Self::Activity
                 | Self::Analytics
                 | Self::Improve
+                | Self::CodeQuality
                 | Self::Vulnerabilities
         )
     }
 
     /// Whether what it opens is told in tabs.
     pub(crate) fn has_tabs(self) -> bool {
-        matches!(self, Self::Activity | Self::Analytics)
+        matches!(self, Self::Activity | Self::Analytics | Self::CodeQuality)
     }
 
     /// Whether the page shows every run, whatever the other pages leave out. It has no filter line
@@ -241,7 +250,7 @@ impl Page {
     /// Whether `n` leaves narrowed runs out on this page. Analytics and Improve count every run,
     /// as their commands do; Now and Recent show every run.
     pub(crate) fn leaves_out_narrowed(self) -> bool {
-        self.has_range() && self != Self::Analytics
+        self.has_range() && !matches!(self, Self::Analytics | Self::CodeQuality)
     }
 
     /// Its place, from 0.
@@ -370,6 +379,10 @@ pub(crate) trait PageModel {
     }
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter;
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied;
+    /// A command for the whole page, even when the selected days have no rows.
+    fn page_command(&self) -> Option<&str> {
+        None
+    }
     /// The ID of the run that the row's detail is about, which `i` copies.
     fn run_id(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
         None
@@ -834,7 +847,8 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Integrations => integrations::model(cx),
         Page::Export => export::model(cx),
         Page::Analytics => analytics::model(cx),
-        Page::RemoteCi | Page::SlopGuard | Page::CodeQuality => soon::model(page),
+        Page::CodeQuality => quality::model(cx),
+        Page::RemoteCi | Page::SlopGuard => soon::model(page),
     }
 }
 
@@ -842,8 +856,9 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
 pub(crate) fn asks(page: Page, cx: &Cx<'_>) -> Option<Ask> {
     match page {
         // The list of projects is made of the sums that Activity has.
-        Page::Analytics if cx.lists_projects() => None,
+        Page::Analytics | Page::CodeQuality if cx.lists_projects() => None,
         Page::Analytics => Some(analytics::asks(cx)),
+        Page::CodeQuality => quality::ask(cx).ok(),
         Page::Improve => Some(improve::asks(cx)),
         _ => None,
     }
