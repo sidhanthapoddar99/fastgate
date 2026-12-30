@@ -213,20 +213,6 @@ impl crate::config::Loaded {
             .unwrap_or(u32::MAX)
     }
 
-    /// Fail before cache lookup as well as before launch.
-    pub fn resource_shape(&self, run: &crate::config::Run) -> Result<(), &'static str> {
-        use super::service::Refresh;
-        // What a service gives a whole group is no more than variables, which any launch takes.
-        let mut names = run.resources.iter().map(|name| self.service(name));
-        if names.all(|service| service.is_some_and(|s| s.refresh != Refresh::EachTest)) {
-            return Ok(());
-        }
-        if run.kind.case_resources() || run.kind.whole_resource_launch() {
-            return Ok(());
-        }
-        Err("this launch is not yet supported")
-    }
-
     /// Every service in `names`, together with every service reached through `depends-on`.
     pub fn resource_closure(&self, names: &[String]) -> Vec<String> {
         self.project
