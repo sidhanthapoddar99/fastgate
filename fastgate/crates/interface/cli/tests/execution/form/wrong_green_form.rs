@@ -98,6 +98,47 @@ fn a_service_depending_on_a_reuse_false_service_never_reuses_passes() {
     }
 }
 
+#[test]
+fn a_pass_counts_reads_and_scripts_two_services_below_the_one_named() {
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", ""),
+        (
+            ".fastgate/resources/svc.yaml",
+            "services:\n  \
+             a: { depends-on: [b], run: ['true'], reads: [] }\n  \
+             b: { depends-on: [c], run: ['true'], reads: [] }\n  \
+             c: { run: [sh, tools/start.sh], reads: [data/seed] }\n",
+        ),
+        (
+            ".fastgate/boundaries/app.yaml",
+            "paths: [app/**]\ncustom:\n  \
+             t: { type: test, run: [sh, tools/check.sh], reads: [], resources: [svc.a] }\n",
+        ),
+        ("app/code", "code\n"),
+        ("tools/check.sh", "echo ran >> NOTES/log\n"),
+        ("tools/start.sh", ". tools/part.sh\ngrep -qx \"$word\" data/seed\n"),
+        ("tools/part.sh", "word=first\n"),
+        ("data/seed", "first\n"),
+        ("other/unused", "one\n"),
+    ]);
+    let check = |step: &str, state: &str, notes: &[&str]| {
+        let (doc, exit) = project.ask(&["run", "app.t"]);
+        assert_eq!(exit, 0, "{step} {doc}");
+        let cache = &target(&doc, "app.t")["cache"];
+        assert_eq!(cache["state"], state, "{step} {doc}");
+        assert_eq!(project.noted(), notes, "{step} {doc}");
+    };
+    check("first run", "fresh", &["ran"]);
+    check("no change", "reused", &[]);
+    project.write("other/unused", "two\n");
+    check("unrelated edit", "reused", &[]);
+    project.write("data/seed", "first\nsecond\n");
+    check("changed seed", "fresh", &["ran"]);
+    check("same seed", "reused", &[]);
+    project.write("tools/part.sh", "word=second\n");
+    check("changed sourced script", "fresh", &["ran"]);
+}
+
 /// Row 13: on a clean checkout where a check's `root` directory does not exist yet because its
 /// recipe creates it, looking up the check before the recipe runs must not fail with "its root
 /// does not exist", and running it must pass and reuse its pass.

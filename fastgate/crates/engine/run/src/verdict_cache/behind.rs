@@ -300,17 +300,7 @@ pub(crate) fn checkout(loaded: &Loaded) -> Result<Files, String> {
 
 /// `names` with each service that one of them depends on.
 pub fn with_depended(loaded: &Loaded, names: &[String]) -> BTreeSet<String> {
-    let (mut found, mut next) = (BTreeSet::new(), names.to_vec());
-    while let Some(name) = next.pop() {
-        let resource = loaded.project.resource.get(&name);
-        if let Some(service) = resource.and_then(|resource| resource.value.service.as_ref())
-            && !found.contains(&name)
-        {
-            next.extend(service.depends_on.iter().map(|other| other.value.clone()));
-        }
-        found.insert(name);
-    }
-    found
+    loaded.resource_closure(names).into_iter().collect()
 }
 
 /// Where the project's home keeps what earlier looks read of a checkout. Without a home it is below
