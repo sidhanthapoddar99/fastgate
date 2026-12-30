@@ -15,6 +15,7 @@ use super::super::queue;
 use super::probe::Observation;
 use super::{Kind, Output, header, history, pick::Pick};
 use crate::commands::cache::daily::{AfterAnswer, make_room};
+use crate::commands::gate::retirement;
 use crate::commands::run::{fault, queue_fault};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
@@ -325,23 +326,20 @@ fn start(
 }
 
 fn worker_exit(kind: Kind, ended: &Ended, left: usize) -> Result<u8, Failure> {
-    match ended {
-        Ended::Exited(status) if left == 0 => status
-            .code()
-            .and_then(|n| u8::try_from(n).ok())
-            .ok_or_else(|| fault(format!("the {} worker ended with {status}", kind.name()))),
-        Ended::Exited(_) => Err(fault(format!(
+    retirement::queued(ended, left).ok_or_else(|| match ended {
+        Ended::Exited(_) if left != 0 => fault(format!(
             "the {} worker left processes that had to be stopped",
             kind.name()
-        ))),
-        Ended::Cancelled(_) => Err(Diagnostic::error(
+        )),
+        Ended::Exited(status) => fault(format!("the {} worker ended with {status}", kind.name())),
+        Ended::Cancelled(_) => Diagnostic::error(
             &code::CANCELLED,
             format!("{} was cancelled", kind.name()),
         )
-        .into()),
-        Ended::NotRun(why) => Err(fault(why)),
-        Ended::Retired(why) => Err(Diagnostic::error(retirement_code(why), why).into()),
-    }
+        .into(),
+        Ended::NotRun(why) => fault(why),
+        Ended::Retired(why) => Diagnostic::error(retirement_code(why), why).into(),
+    })
 }
 
 fn relay(
