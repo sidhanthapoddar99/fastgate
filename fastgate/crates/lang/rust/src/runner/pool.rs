@@ -17,9 +17,9 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::{CaseId, CaseResult};
 use fastgate_run::contract::{ResultSink, RunCtx};
 use queue::Queue;
-use slots::Member;
+use slots::{Launch, Member};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::Scope;
 use std::time::{Duration, Instant};
@@ -126,9 +126,8 @@ fn outlast_doctests(
 struct Counts {
     /// The worker can be killed before the pool reports its results.
     first_extra: std::sync::Once,
-    /// Workers now, and the most there were at once, for the target's note.
-    working: AtomicUsize,
-    most: AtomicUsize,
+    /// The most launches that held a slot at once, for the target's note.
+    most: AtomicU32,
     /// The doctest call may start now and has not yet.
     doctests: AtomicBool,
     /// Cases claimed at all.
@@ -138,20 +137,10 @@ struct Counts {
     faults: Mutex<Vec<Diagnostic>>,
 }
 
-/// One worker, counted until this is dropped.
-struct Working<'c>(&'c AtomicUsize);
-
-impl Drop for Working<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 impl Counts {
-    fn enter(&self) -> Working<'_> {
-        let now = self.working.fetch_add(1, Ordering::AcqRel) + 1;
-        self.most.fetch_max(now, Ordering::AcqRel);
-        Working(&self.working)
+    /// Notes a launch that starts on its slot.
+    fn starts(&self, launch: &Launch) {
+        self.most.fetch_max(launch.at_once(), Ordering::AcqRel);
     }
 }
 

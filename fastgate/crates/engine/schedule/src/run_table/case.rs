@@ -102,6 +102,7 @@ impl Table {
         held.jobs += u32::from(job);
         held.bytes += bytes;
         held.again += again;
+        let at_once = held.slots;
         self.beyond += u32::from(beyond);
         if beyond {
             self.reached = self.reached.max(self.slots + self.beyond);
@@ -115,6 +116,7 @@ impl Table {
             extra: beyond,
             saving,
             before,
+            at_once,
             overlapped: false,
         })
     }

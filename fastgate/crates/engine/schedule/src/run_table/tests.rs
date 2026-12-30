@@ -109,6 +109,7 @@ const CASE_ENDED: Ask<'static> = Ask::CaseEnded {
         extra: false,
         saving: None,
         before: None,
+        at_once: 0,
         overlapped: false,
     },
 };
@@ -244,6 +245,15 @@ impl World {
         self
     }
 
+    /// The launches that run of the member whose work is `n`.
+    fn launches(&self, actors: &[Actor], n: usize) -> u32 {
+        let all = actors.iter().zip(&self.at);
+        let own = all.filter(|((member, ask), at)| {
+            *member == actors[n].0 && matches!((ask, at), (Ask::Case { .. }, At::Runs(_)))
+        });
+        own.count() as u32
+    }
+
     /// The world after the work `n` asked, and whether it got an answer other than "not now".
     fn asked(&self, actors: &[Actor], n: usize) -> (Self, bool) {
         let mut next = self.clone();
@@ -254,7 +264,11 @@ impl World {
                     return (next, false);
                 };
                 assert!(!self.lost, "something started after a loss: {self:?}");
-                next.at[n] = At::Runs(room);
+                if matches!(actors[n].1, Ask::Case { .. }) {
+                    assert_eq!(room.at_once, self.launches(actors, n) + 1, "{self:?}");
+                }
+                // The count changes nothing that follows, so it makes no other world.
+                next.at[n] = At::Runs(Room { at_once: 0, ..room });
                 let slots = next.used().slots;
                 let within = room.slots == 0 || slots <= next.table.slots + next.table.beyond;
                 assert!(within, "{slots} after a start: {next:?}");
