@@ -55,8 +55,8 @@ fn go(packages: &[Affected]) -> Option<String> {
     Some(command)
 }
 
-/// Every word from a lockfile or list must stand on its own in a shell and never be a flag.
+/// A word from a lockfile or list must neither expand in the shell nor act as a flag.
 fn word(text: &str) -> Option<&str> {
     let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-+/@~".contains(&b);
-    (!text.is_empty() && !text.starts_with('-') && text.bytes().all(allowed)).then_some(text)
+    (!text.is_empty() && !text.starts_with(['-', '~']) && text.bytes().all(allowed)).then_some(text)
 }

@@ -216,6 +216,7 @@ fn one_odd_word_withholds_the_whole_command() {
     for (path, name, version, fixed) in [
         ("bun.lock", "a;b", "1", "1.3"),
         ("package-lock.json", "--help", "1", "1.3"),
+        ("package-lock.json", "~/web", "1", "1.3"),
         ("pnpm-lock.yaml", "two words", "1", "1.3"),
         ("uv.lock", "café", "1", "1.3"),
         ("Cargo.lock", "web", "1.2.0-a;b", "1.3"),
