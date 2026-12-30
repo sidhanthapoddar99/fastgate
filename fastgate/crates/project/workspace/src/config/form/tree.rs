@@ -28,17 +28,22 @@ pub(crate) fn place(tree: &mut Node, file: &Found, held: Node) -> Result<(), Box
             put(tree, &[shelf.name(), name], held);
             Ok(())
         }
-        Kind::Project => top(tree, held),
+        Kind::Project => top(tree, held, file.local),
     }
 }
 
 /// The project's file gives the keys at the top, and none of the names that stand for a folder.
-fn top(tree: &mut Node, held: Node) -> Result<(), Box<Diagnostic>> {
+fn top(tree: &mut Node, held: Node, local: bool) -> Result<(), Box<Diagnostic>> {
     tree.source = held.source;
     let Value::Table(Table { entries }) = held.value else {
         return Ok(());
     };
     for (key, entry) in entries {
+        if local && key == "secrets" {
+            let why = "set `secrets` in the shared .fastgate/fastgate.yaml";
+            let fault = Diagnostic::error(&codes::config::NOT_IN_INCLUDE, why);
+            return Err(entry.key_source.place(fault, &key).boxed());
+        }
         if let Some(why) = elsewhere(&key) {
             let fault = Diagnostic::error(
                 &codes::config::UNKNOWN_KEY,

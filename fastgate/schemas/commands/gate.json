@@ -10,6 +10,26 @@
         "wide_selection": { "type": "string" },
         "insights": { "type": "array", "items": { "$ref": "envelope.json#/$defs/insight" }, "description": "Only in a kept report of fastgate 0.9.0 or older, as `fastgate last` shows it. `fastgate improve` works the suggestions out." },
         "vulnerabilities": { "$ref": "envelope.json#/$defs/packages" },
+        "secrets": {
+          "type": "object",
+          "description": "The check for leaked keys. Absent when the gate left it off. Only a level of fail changes the gate's exit.",
+          "additionalProperties": false,
+          "required": ["verdict", "level", "sure", "findings", "accepted", "less_sure", "excluded", "binary", "large", "closed", "unknown", "line"],
+          "properties": {
+            "verdict": { "enum": ["passed", "red", "unknown"] },
+            "level": { "enum": ["hint", "fail"] },
+            "sure": { "enum": ["low", "medium", "high"] },
+            "findings": { "type": "integer", "minimum": 0 },
+            "accepted": { "type": "integer", "minimum": 0 },
+            "less_sure": { "type": "integer", "minimum": 0 },
+            "excluded": { "type": "integer", "minimum": 0 },
+            "binary": { "type": "integer", "minimum": 0 },
+            "large": { "type": "integer", "minimum": 0 },
+            "closed": { "type": "integer", "minimum": 0, "description": "Private paths that made the check incomplete." },
+            "unknown": { "type": "boolean", "description": "The check could not finish, even if a finding took precedence." },
+            "line": { "type": "string" }
+          }
+        },
         "command": { "const": "gate" },
         "mode": { "enum": ["changed", "delta", "all", "test"] },
         "base_ref": { "type": ["string", "null"] },

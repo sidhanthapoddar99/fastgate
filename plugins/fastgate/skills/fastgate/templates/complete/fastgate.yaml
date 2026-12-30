@@ -39,6 +39,16 @@ vulnerabilities:
       reason: only a script of ours uses it, with fixed words
       until: 2027-03-01
 
+# ── LEAKED KEYS ──────────────────────────────────────────────
+secrets:                            # shared project file only
+  level: hint                       # off (normal), hint or fail
+  sure: high                        # minimum confidence, high (normal), medium or low
+  exclude: [tests/fixtures/**]      # project-relative globs
+  accept:
+    - fingerprint: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+      reason: a made-up value in the parser tests
+      until: 2027-03-01             # optional, counts again from this day in UTC
+
 # ── A WARNING THAT STOPS THE GATE ────────────────────────────
 strict: [unowned-code]              # a changed file that belongs to no boundary makes it red;
                                     # documents and files in .fastignore don't count

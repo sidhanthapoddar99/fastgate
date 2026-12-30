@@ -2,12 +2,33 @@
 
 use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, HARBOR, NOW, at, tree};
 use fastgate_status::{
-    AcceptedFinding, AffectedPackage, FindingKind, KnownVulnerability, NotKnown, PackageAction,
-    PackageVerdict, ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList, WhatToDo,
+    AcceptedFinding, AffectedPackage, CheckedKeys, FindingKind, KnownVulnerability, NotKnown,
+    PackageAction, PackageVerdict, ProjectVulnerabilities, SecretChecks, Severity, Vulnerabilities,
+    VulnerabilityList, WhatToDo,
 };
 
 const API: &str = "services/api/uv.lock";
 const WEB: &str = "web/bun.lock";
+
+pub(super) fn secrets() -> SecretChecks {
+    SecretChecks {
+        checkouts: vec![CheckedKeys {
+            project: HARBOR.into(),
+            root: tree(HARBOR, "slot-1"),
+            at_ms: at(0, "14:27") as u64,
+            fail: true,
+            findings: Vec::new(),
+            more: 0,
+            less_sure: 0,
+            excluded: 0,
+            binary: 0,
+            large: 0,
+            closed: 0,
+            unknown: None,
+        }],
+        read_at_ms: NOW as u64 - 400,
+    }
+}
 
 pub(super) fn vulnerabilities() -> Vulnerabilities {
     let list = |language: &str, refreshed_ms: Option<i64>, error: Option<&str>| VulnerabilityList {

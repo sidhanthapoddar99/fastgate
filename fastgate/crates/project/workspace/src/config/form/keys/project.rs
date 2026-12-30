@@ -5,6 +5,7 @@ use crate::config::de::Sourced;
 use crate::config::keys::gate::GateRung;
 use crate::config::keys::merge::MergeSection;
 use crate::config::keys::project::EnvMode;
+use crate::config::keys::secrets::SecretsSection;
 use crate::config::keys::vulnerabilities::VulnerabilitiesSection;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -37,6 +38,9 @@ pub struct Project {
     /// What this project does with a known vulnerability in its packages.
     #[serde(default)]
     pub vulnerabilities: VulnerabilitiesSection,
+    /// What this project does with a leaked key.
+    #[serde(default)]
+    pub secrets: SecretsSection,
     /// Warnings to switch off. Normal: none.
     #[serde(default)]
     pub quiet: Vec<Sourced<Warning>>,

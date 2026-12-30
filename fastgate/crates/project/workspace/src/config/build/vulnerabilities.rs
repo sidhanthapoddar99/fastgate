@@ -1,18 +1,18 @@
 //! `[vulnerabilities]` resolved: its globs compiled, and each accepted advisory as it stands today.
 
+use super::rules::Paths;
 use crate::config::de::Sourced;
 use crate::config::keys::skip::EndDate;
 use crate::config::keys::vulnerabilities::{FailOn, VulnerabilitiesSection};
-use crate::select::matcher::PatternSet;
 use fastgate_diag::{Diagnostic, codes};
 
 /// What the project does with a known vulnerability.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Vulnerabilities {
     pub fail_on: FailOn,
     pub development: bool,
     pub accept: Vec<Accepted>,
-    exclude: Option<PatternSet>,
+    exclude: Paths,
 }
 
 /// One advisory the project accepts.
@@ -27,24 +27,10 @@ pub struct Accepted {
     pub over: bool,
 }
 
-impl PartialEq for Vulnerabilities {
-    fn eq(&self, other: &Self) -> bool {
-        let of = |rules: &Self| {
-            rules
-                .exclude
-                .as_ref()
-                .map(|globs| globs.patterns().to_vec())
-        };
-        (self.fail_on, self.development, &self.accept)
-            == (other.fail_on, other.development, &other.accept)
-            && of(self) == of(other)
-    }
-}
-
 impl Vulnerabilities {
     /// Whether the project leaves out the lockfile or the manifest at `path`.
     pub fn excludes(&self, path: &str) -> bool {
-        (self.exclude.as_ref()).is_some_and(|globs| globs.first_match(path).is_some())
+        self.exclude.matches(path)
     }
 }
 
@@ -55,12 +41,7 @@ pub(super) fn resolve(
     today: Option<EndDate>,
     faults: &mut Vec<Diagnostic>,
 ) -> Vulnerabilities {
-    let exclude = (!section.exclude.is_empty())
-        .then(|| {
-            let patterns = super::rules::patterns(&section.exclude, faults);
-            PatternSet::new(&patterns, "`vulnerabilities.exclude`", faults)
-        })
-        .flatten();
+    let exclude = Paths::new(&section.exclude, "`vulnerabilities.exclude`", faults);
     let mut accept = Vec::new();
     for entry in &section.accept {
         let def = &entry.value;

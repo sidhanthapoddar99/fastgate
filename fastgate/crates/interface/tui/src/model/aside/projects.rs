@@ -4,7 +4,7 @@
 use super::{join, split};
 use crate::came::{builds, cases};
 use fastgate_status::{
-    Bucket, CaseTimes, CommandDay, CommandRun, FailureCause, InsightProject, Part,
+    Bucket, CaseTimes, CheckedKeys, CommandDay, CommandRun, FailureCause, InsightProject, Part,
     ProjectVulnerabilities, Status, TargetDay, WorktreeBuild,
 };
 use std::collections::BTreeSet;
@@ -25,6 +25,7 @@ pub(super) struct Projects {
     total: Option<u64>,
     insights: Taken<InsightProject>,
     packages: Taken<ProjectVulnerabilities>,
+    secrets: Taken<CheckedKeys>,
 }
 
 impl Projects {
@@ -61,6 +62,9 @@ impl Projects {
         if let Part::Read(v) = &mut doc.vulnerabilities {
             out.packages = split(&mut v.projects, |p| of(&p.project));
         }
+        if let Some(Part::Read(s)) = &mut doc.secrets {
+            out.secrets = split(&mut s.checkouts, |c| of(&c.project));
+        }
         out
     }
 
@@ -91,6 +95,9 @@ impl Projects {
         }
         if let Part::Read(v) = &mut doc.vulnerabilities {
             join(&mut v.projects, self.packages);
+        }
+        if let Some(Part::Read(s)) = &mut doc.secrets {
+            join(&mut s.checkouts, self.secrets);
         }
     }
 }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `fastgate secrets` checks your change for leaked keys with Betterleaks 2, including commit messages and keys removed in a later commit. It shows where a key appeared and what to do, without printing the key. Set `secrets: { level: hint }` for a line in the gate or `level: fail` to stop the gate on a finding or an incomplete check.
 - `fastgate vulnerabilities` and the live view show what to do first. They group updates by lockfile and give you one command to run where possible. Runs and gates say how many findings an update ends. `fastgate vulnerabilities --json` includes the same steps in `vulnerabilities.steps`.
 - On Windows, `install.ps1` and `fastgate update` wait up to 5 s when something, such as a virus scanner, still holds the new program. Before, they gave up at once.
 

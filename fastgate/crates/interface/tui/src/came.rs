@@ -4,8 +4,8 @@
 
 use crate::clean;
 use fastgate_status::{
-    Activity, Builds, CaseLists, Commands, Part, ProjectInsights, RunList, RunWindow, Shared,
-    Status, Vulnerabilities,
+    Activity, Builds, CaseLists, Commands, Part, ProjectInsights, RunList, RunWindow, SecretChecks,
+    Shared, Status, Vulnerabilities,
 };
 
 /// The parts as the reader gave them, to know them again in the next document.
@@ -16,6 +16,7 @@ pub(crate) struct Came {
     of_project: Option<Shared<RunList>>,
     of_checkouts: Option<Shared<RunList>>,
     vulnerabilities: Option<Shared<Vulnerabilities>>,
+    secrets: Option<Shared<SecretChecks>>,
     activity: Option<Shared<Activity>>,
     insights: Option<Shared<ProjectInsights>>,
     cases: Option<Shared<CaseLists>>,
@@ -30,6 +31,7 @@ impl Came {
             of_project: doc.project_runs.as_ref().and_then(Part::read).cloned(),
             of_checkouts: doc.checkout_runs.as_ref().and_then(Part::read).cloned(),
             vulnerabilities: doc.vulnerabilities.read().cloned(),
+            secrets: doc.secrets.as_ref().and_then(Part::read).cloned(),
             activity: doc.activity.read().cloned(),
             insights: doc.insights.read().cloned(),
             cases: doc.timings.read().and_then(|t| t.cases.read()).cloned(),
@@ -68,7 +70,16 @@ pub(crate) fn settle(doc: &mut Status, before: Option<(&Came, &mut Status)>) -> 
     if let Some(new) = keep(vulnerabilities(doc), was.vulnerabilities.as_ref(), old) {
         clean::vulnerabilities(new);
     }
-    // No program wrote a text of these.
+    let old = held.as_deref_mut().and_then(secrets);
+    if let Some(new) = keep(secrets(doc), was.secrets.as_ref(), old) {
+        clean::secrets(new);
+    }
+    unchanged(doc, was, held);
+    came
+}
+
+/// No program wrote a text of these.
+fn unchanged(doc: &mut Status, was: &Came, mut held: Option<&mut Status>) {
     let old = held.as_deref_mut().and_then(activity);
     keep(activity(doc), was.activity.as_ref(), old);
     let old = held.as_deref_mut().and_then(insights);
@@ -76,7 +87,6 @@ pub(crate) fn settle(doc: &mut Status, before: Option<(&Came, &mut Status)>) -> 
     let old = held.as_deref_mut().and_then(cases);
     keep(cases(doc), was.cases.as_ref(), old);
     keep(builds(doc), was.builds.as_ref(), held.and_then(builds));
-    came
 }
 
 /// Puts what the view holds in the place of `new` when both are of one read. Gives `new` back when
@@ -114,6 +124,10 @@ fn of_checkouts(doc: &mut Status) -> Option<&mut Shared<RunList>> {
 
 fn vulnerabilities(doc: &mut Status) -> Option<&mut Shared<Vulnerabilities>> {
     doc.vulnerabilities.read_mut()
+}
+
+fn secrets(doc: &mut Status) -> Option<&mut Shared<SecretChecks>> {
+    doc.secrets.as_mut()?.read_mut()
 }
 
 fn activity(doc: &mut Status) -> Option<&mut Shared<Activity>> {

@@ -2,12 +2,18 @@
 
 use super::rows::Row;
 use crate::cx::Cx;
+use fastgate_status::Part;
 
-pub(super) const ABOUT: &str = "The exact versions in each project's lockfiles, held against the \
-                                public lists of known vulnerabilities on this machine. No package \
-                                name leaves it.";
+pub(super) const ABOUT: &str = "The last check for leaked keys in each checkout and the exact \
+                                versions in each project's lockfiles, held against the public \
+                                lists of known vulnerabilities on this machine.";
 
 pub(super) const WORDS: &[(&str, &str)] = &[
+    (
+        "Leaked keys",
+        "A gate checks for keys when the project turns it on. The view shows where a key was \
+         found and never shows the key itself.",
+    ),
     (
         "Update",
         "One update can end several findings in a lockfile if the other packages allow it.",
@@ -51,6 +57,30 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
 ];
 
+fn key_checks(cx: &Cx<'_>, mut say: impl FnMut(&str, String)) {
+    let Some(Part::Read(checks)) = &cx.doc.secrets else {
+        return;
+    };
+    for check in checks.checkouts.iter().filter(|c| cx.shows(&c.project)) {
+        let skipped = [check.binary, check.large, check.excluded, check.closed];
+        if skipped == [0; 4] && check.less_sure == 0 && check.more == 0 {
+            continue;
+        }
+        let text = format!(
+            "Key check in {}. Skipped {} binary, {} too large, {} excluded and {} private. \
+             {} less sure and {} more findings left out.",
+            cx.facts.names.path(&check.root),
+            check.binary,
+            check.large,
+            check.excluded,
+            check.closed,
+            check.less_sure,
+            check.more,
+        );
+        say(&cx.facts.names.project(&check.project), text);
+    }
+}
+
 pub(super) fn of(cx: &Cx<'_>, row: Option<&Row>) -> Vec<(String, String)> {
     let mut said = Vec::new();
     let mut say = |name: &str, text: String| said.push((name.to_owned(), text));
@@ -67,6 +97,7 @@ pub(super) fn of(cx: &Cx<'_>, row: Option<&Row>) -> Vec<(String, String)> {
         }
         _ => {}
     }
+    key_checks(cx, &mut say);
     let Ok(all) = cx.vulnerabilities() else {
         return said;
     };

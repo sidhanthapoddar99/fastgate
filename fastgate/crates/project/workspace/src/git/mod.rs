@@ -594,6 +594,15 @@ impl Repo {
         Ok(present)
     }
 
+    /// A repository for repeated diffs. Hold the folder until the last diff has ended, so Git
+    /// refreshes only the private index, even when the checkout has no index yet.
+    pub fn for_diff(&self) -> fastgate_diag::Result<(tempfile::TempDir, Self)> {
+        let (folder, _) = self.scratch_index()?;
+        let mut repo = self.clone();
+        repo.index = Some(folder.path().join("index"));
+        Ok((folder, repo))
+    }
+
     /// A temporary folder holding a copy of the index in use, as `index`. `git diff` refreshes the
     /// file times in the index it reads and writes it back, even with optional locks off, so the
     /// changes are read from the copy and the checkout's own index is never written or locked. git

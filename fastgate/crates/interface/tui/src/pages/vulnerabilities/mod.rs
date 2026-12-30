@@ -1,9 +1,9 @@
-//! Vulnerabilities: which packages of each project have a known one, what fixes it, and what
-//! nobody could check.
+//! Leaked keys and known package vulnerabilities, with what to do about each.
 
 mod cells;
 mod detail;
 mod explain;
+mod keys;
 mod rows;
 mod steps;
 #[cfg(test)]
@@ -13,8 +13,7 @@ mod tiles;
 use crate::cx::{Cx, Gap, Width};
 use crate::pages::projects;
 use crate::pages::{
-    Column, Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Sort,
-    Tile, Val,
+    Column, Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Sort, Tile,
 };
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -23,6 +22,7 @@ use ratatui::text::Line;
 use rows::Row;
 
 struct Shown {
+    keys: keys::Keys,
     rows: Vec<Row>,
     tiles: Vec<Tile>,
     /// The rows are one project's steps and findings.
@@ -49,21 +49,25 @@ const FINDINGS: &[Sort] = &[Sort::up(PACKAGE), Sort::down(SEVERITY), Sort::up(LO
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     let all = cx.vulnerabilities();
-    let rows = all
-        .as_ref()
-        .map_or_else(|_| Vec::new(), |all| rows::of(cx, all));
+    let mut rows = Vec::new();
+    let keys = keys::Keys::rows(cx, &mut rows);
+    if let Ok(all) = &all {
+        rows.extend(rows::of(cx, all));
+    }
     let one = cx.scope.project().is_some();
+    let sorts = if one { FINDINGS } else { PROJECTS };
     let fixed = Fixed {
         items: rows
             .iter()
             .enumerate()
-            .map(|(at, row)| item(at, row))
+            .map(|(at, row)| rows::item(at, row, sorts))
             .collect(),
-        sorts: if one { FINDINGS } else { PROJECTS },
+        sorts,
         words: explain::WORDS,
         about: explain::ABOUT,
     };
     let page = Shown {
+        keys,
         tiles: tiles::of(cx, &all),
         empty: empty(cx, &all),
         one,
@@ -79,33 +83,6 @@ pub(crate) fn needs_a_look(cx: &Cx<'_>) -> Result<usize, Gap> {
         .flat_map(|p| p.open())
         .filter(|f| rows::high(f))
         .count())
-}
-
-fn item(at: usize, row: &Row) -> Item {
-    let (key, find, vals) = match row {
-        Row::Project(p) => return p.item(),
-        Row::Step(step) => return steps::item(at, step),
-        Row::Finding(f) => rows::finding(f),
-        Row::Unknown(u) => (
-            format!("unknown:{at}"),
-            format!(
-                "unknown {} {}",
-                u.path.as_deref().unwrap_or_default(),
-                u.why
-            ),
-            vec![
-                Val::Missing,
-                Val::Missing,
-                u.path.clone().map_or(Val::Missing, Val::Text),
-            ],
-        ),
-    };
-    Item {
-        key: RowKey(key),
-        group: 1,
-        find: find.to_lowercase(),
-        vals,
-    }
 }
 
 /// What stands in place of the table.
@@ -152,7 +129,8 @@ fn nothing(cx: &Cx<'_>, all: &Vulnerabilities) -> String {
 impl Shown {
     /// The projects that the list does not have: those nobody checked, and the temporary ones.
     fn not_listed(&self, cx: &Cx<'_>) -> Option<String> {
-        let unchecked = projects::shown(cx).count().saturating_sub(self.rows.len());
+        let listed = self.rows.len() - self.keys.count;
+        let unchecked = projects::shown(cx).count().saturating_sub(listed);
         let unchecked = (unchecked > 0).then(|| format!("{unchecked} not checked yet"));
         let said: Vec<String> = unchecked
             .into_iter()
@@ -212,23 +190,30 @@ impl PageModel for Shown {
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
+        let keys = self.keys.section(cx);
         if self.one {
-            // Only sections with rows are drawn.
-            return vec![
-                steps::section(cx),
-                Section::new(Some("Findings".into()), true, findings(cx)),
-            ];
+            let mut steps = steps::section(cx);
+            let mut found = Section::new(Some("Findings".into()), true, findings(cx));
+            let first = match self.rows.first() {
+                Some(Row::Step(_)) => &mut steps,
+                _ => &mut found,
+            };
+            self.keys.quiet(cx, first);
+            return vec![keys, steps, found];
         }
         let columns = of_projects(cx, &self.rows);
-        vec![Section {
-            note: Some(projects::counted(cx, self.rows.len())),
+        let mut projects = Section {
+            note: Some(projects::counted(cx, self.rows.len() - self.keys.count)),
             left_out: self.not_listed(cx),
             ..Section::new(Some("Projects".into()), true, columns)
-        }]
+        };
+        self.keys.quiet(cx, &mut projects);
+        vec![keys, projects]
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         drawn.row(|name, width| match &self.rows[at] {
+            Row::Key(key) => key.cell(cx, name, width),
             Row::Project(p) => cells::project(cx, p, name),
             Row::Step(step) => steps::cell(cx, step, name, width),
             Row::Finding(f) => cells::finding(cx, f, name, width),
@@ -236,12 +221,16 @@ impl PageModel for Shown {
         })
     }
 
-    fn empty(&self, _: &Cx<'_>) -> Vec<Line<'static>> {
-        self.empty.clone()
+    fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
+        let note = cx.theme.span(Role::Dim, self.keys.note.clone());
+        let mut lines = vec![Line::from(note)];
+        lines.extend(self.empty.clone());
+        lines
     }
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
         match &self.rows[at] {
+            Row::Key(key) => key.detail(cx, room),
             Row::Project(p) => detail::project(cx, p, room),
             Row::Step(step) => steps::detail(cx, step, room),
             Row::Finding(f) => detail::finding(cx, f, room),
@@ -252,6 +241,9 @@ impl PageModel for Shown {
     /// A project's own findings.
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
         match at.map(|at| &self.rows[at]) {
+            Some(Row::Key(key)) if !self.one => {
+                key.project.clone().map_or(Enter::Nothing, Enter::Project)
+            }
             Some(Row::Project(project)) => Enter::Project(project.id.clone()),
             _ => Enter::Nothing,
         }
@@ -259,6 +251,7 @@ impl PageModel for Shown {
 
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied {
         match &self.rows[at] {
+            Row::Key(_) => Copied::Nothing("There is no command to copy for this check.".into()),
             Row::Project(p) => Copied::Text {
                 text: detail::LISTS.into(),
                 folder: Some(p.root.clone().into()),

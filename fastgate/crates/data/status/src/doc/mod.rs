@@ -11,6 +11,7 @@ mod insights;
 mod machine;
 mod project;
 mod queue;
+mod secrets;
 mod shared;
 mod vulnerabilities;
 mod window;
@@ -37,6 +38,7 @@ pub use project::{
     TemporaryProjects, WorktreeBuild,
 };
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
+pub use secrets::{CheckedKeys, KeyGap, LeakedKey, SecretChecks};
 pub use shared::Shared;
 pub use vulnerabilities::{
     AcceptedFinding, AffectedPackage, FindingKind, KnownVulnerability, NotKnown, PackageAction,
@@ -79,6 +81,9 @@ pub struct Status {
     pub analytics: Part<Analytics>,
     pub insights: Part<Shared<ProjectInsights>>,
     pub vulnerabilities: Part<Shared<Vulnerabilities>>,
+    /// Absent in documents from before the check for leaked keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<Part<Shared<SecretChecks>>>,
     /// The projects that lie only in folders for temporary files.
     pub temporary: Part<TemporaryProjects>,
     /// Every kept command with its cost and causes.
@@ -216,6 +221,7 @@ mod tests {
         let original: serde_json::Value = serde_json::from_str(text).expect("JSON");
         assert_eq!(serde_json::to_value(&doc).expect("serialise"), original);
         assert_eq!(doc.format, FORMAT);
+        assert!(doc.secrets.is_none());
     }
 
     #[test]

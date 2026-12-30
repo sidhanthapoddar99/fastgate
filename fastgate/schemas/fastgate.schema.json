@@ -36,6 +36,14 @@
         "development": true
       }
     },
+    "secrets": {
+      "$ref": "#/$defs/SecretsSection",
+      "description": "What this project does with a leaked key.",
+      "default": {
+        "level": "off",
+        "sure": "high"
+      }
+    },
     "quiet": {
       "type": "array",
       "items": {
@@ -403,6 +411,99 @@
       "type": "string",
       "format": "date",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "SecretsSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/Level",
+          "description": "Whether to check the change for leaked keys and what to do with a finding.",
+          "default": "off"
+        },
+        "sure": {
+          "$ref": "#/$defs/Sure",
+          "description": "The least confidence that counts as a finding.",
+          "default": "high"
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Paths to leave out of the check, as globs from the project root."
+        },
+        "accept": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AcceptSecret"
+          },
+          "description": "Findings to show with a reason without failing the gate."
+        }
+      },
+      "description": "What the gate does about leaked keys."
+    },
+    "Level": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "off",
+          "description": "Leave the check out of the gate. A check by hand still runs as a hint."
+        },
+        {
+          "type": "string",
+          "const": "hint",
+          "description": "Show the finding."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "Show the finding and fail the gate. Stop the gate if the check could not finish."
+        }
+      ],
+      "description": "What happens when the check finds something."
+    },
+    "Sure": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "description": "How sure the tool is, from least to most."
+    },
+    "AcceptSecret": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fingerprint": {
+          "type": "string",
+          "description": "The key's SHA-256 fingerprint, 64 lowercase hex digits. Never write the key here.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "Why the finding may stay.",
+          "minLength": 1
+        },
+        "until": {
+          "$ref": "#/$defs/EndDate",
+          "description": "The day it counts again, starting at midnight UTC. Normal: no expiry."
+        }
+      },
+      "required": [
+        "fingerprint",
+        "reason"
+      ],
+      "description": "A key the project accepts."
     },
     "Warning": {
       "oneOf": [

@@ -2,7 +2,7 @@
 //! characters, which would shift the columns or make a line read as another one.
 
 use fastgate_base::plain;
-use fastgate_status::{CommandRun, Commands, FailureCause, Vulnerabilities};
+use fastgate_status::{CommandRun, Commands, FailureCause, SecretChecks, Vulnerabilities};
 
 /// Cleans the texts that came out of a test: what failed, where and why. The commands to copy stay
 /// as they are, because a changed command is another command.
@@ -19,6 +19,30 @@ pub(crate) fn runs(runs: &mut [CommandRun]) {
 /// Cleans the texts of the public lists and the lockfiles.
 pub(crate) fn vulnerabilities(found: &mut Vulnerabilities) {
     found_texts(found).for_each(clean);
+}
+
+pub(crate) fn secrets(checks: &mut SecretChecks) {
+    for check in &mut checks.checkouts {
+        clean(&mut check.project);
+        clean(&mut check.root);
+        if let Some(gap) = &mut check.unknown {
+            clean(&mut gap.why);
+            clean(&mut gap.way_out);
+        }
+        for key in &mut check.findings {
+            let text = [
+                &mut key.location,
+                &mut key.rule,
+                &mut key.sure,
+                &mut key.place,
+                &mut key.way_out,
+            ];
+            text.into_iter()
+                .chain(&mut key.reason)
+                .chain(&mut key.until)
+                .for_each(clean);
+        }
+    }
 }
 
 /// A text that a page shows as it is, such as a name from another machine's export.

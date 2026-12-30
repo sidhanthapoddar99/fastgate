@@ -54,6 +54,8 @@ pub struct Config {
     pub merge: Merge,
     /// `[vulnerabilities]`: what a gate does with a known vulnerability.
     pub vulnerabilities: super::vulnerabilities::Vulnerabilities,
+    /// What a gate does with a leaked key.
+    pub secrets: super::secrets::Secrets,
     /// Everything selection needs.
     pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
@@ -293,6 +295,7 @@ pub fn resolve(
     super::skips::apply(file, today, &mut runs, &mut faults);
     let vulnerabilities =
         super::vulnerabilities::resolve(&file.vulnerabilities, today, &mut faults);
+    let secrets = super::secrets::resolve(&file.secrets, today, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     made_from((file, root), &runs, &mut model);
     let recipes = super::recipes::recipes_of(file, &paths, &mut faults);
@@ -326,6 +329,7 @@ pub fn resolve(
         gate_without_paths,
         merge: Merge::of(&file.merge),
         vulnerabilities,
+        secrets,
         model: model.into(),
         fresh_results,
         graph: RunGraph::compile(&runs, &after),

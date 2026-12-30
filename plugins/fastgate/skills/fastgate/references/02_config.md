@@ -41,6 +41,7 @@ That is enough for lint, format, type check and all tests of `services/api`. `20
 - What counts for a pass, and `.fastignore`
 - Skip one test until a day
 - Known vulnerabilities
+- Leaked keys
 - The variables that a check sees
 - Which Rust a run uses
 - `fastgate check`, and finding the files that a test reads
@@ -109,6 +110,7 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | `gate` | `without: [lint, typecheck]`: this project has no such check, on purpose. Without it the gate goes on too, and names the code that no tool looked at. It is an error when a boundary has such a check |
 | `merge` | for `fastgate merge`: `into`, the branch that takes the work; `version`, a command that sets the versions; `after`, a command once the merge landed. `03_commands.md` § `fastgate merge` |
 | `vulnerabilities` | § Known vulnerabilities |
+| `secrets` | § Leaked keys |
 | `quiet` | warnings to switch off, § Warnings |
 | `strict` | `[unowned-code]`: a changed or new file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore`. Documents don't count, nor does a file only for Git or an editor, such as `.editorconfig`. A file that every test counts, such as `.gitignore` or a lock file at the top, needs no boundary |
 
@@ -255,6 +257,29 @@ Take these steps in this order, because the gate exits 3 while anything is unkno
 6. Take out the project's own `cargo audit`, `npm audit`, `bun audit` or `pip-audit`, because it asks the same lists.
 
 On the computer, `vulnerabilities.enabled: false` looks up nothing, `refresh-days` (0 to 30, normal 1) says how old a list may be, and `npm-malware: true` also keeps npm's history of malicious packages.
+
+## Leaked keys
+
+Try `fastgate secrets --base main` before the first push. Start with `hint` to see which findings count. Once everyone who runs the gate has Betterleaks 2, use `fail` to stop the gate for a leaked key or an incomplete check.
+
+```yaml
+# .fastgate/fastgate.yaml
+secrets:
+  level: hint
+  sure: high
+  exclude: [tests/fixtures/**]
+  accept:
+    - fingerprint: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+      reason: a made-up value in the parser tests
+      until: 2027-03-01
+```
+
+- Only the shared `.fastgate/fastgate.yaml` can set `secrets`. The home, `.fastgate/local/` and `--set` cannot override it.
+- `level` defaults to `off`, so the gate starts no check. A check by hand still runs. `hint` adds a line to the gate and leaves its exit alone. With `fail`, a finding exits 1 and an incomplete check exits 3. A gate for tests alone answers only for those tests. `fastgate run` never starts this check.
+- With `level: hint`, every gate also tells you when Betterleaks is missing.
+- `sure` sets the least confidence that counts. It takes `high` (the default), `medium` or `low`. Use `fastgate secrets --all` to read the less certain findings too.
+- `exclude` leaves out findings by path, using globs from the project root. Prefer a narrow `accept` for a false alarm. Use the reported `fingerprint` (64 lowercase hex digits) and a nonempty `reason`. Never paste a key into the file. An accepted finding stays visible. With an optional `until`, it counts again at midnight UTC at the start of that day.
+- Ask the user before accepting a finding or excluding a path. `03_commands.md` § `fastgate secrets` explains how to handle an exposed key.
 
 ## The variables that a check sees
 

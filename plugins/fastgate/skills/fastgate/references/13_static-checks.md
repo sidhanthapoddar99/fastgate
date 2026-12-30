@@ -17,13 +17,13 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 | Dead code, unused exports and dependencies | Dead-code detection | a `custom` with `type: check` and `when: asked` | the first dead-code cleanup |
 | Security patterns in source | SAST | the same | the first external user or deploy |
 | Known-vulnerable dependencies | SCA, vulnerability scanning | `fastgate vulnerabilities`, which every project has without any setting (§ Known vulnerabilities) | the first commit |
-| Committed secrets | Secret scanning | the same, with `reuse: false` | the first external user or deploy |
+| Leaked keys | Secret scanning | `fastgate secrets` for the change, an optional `custom` for the whole history | before the first push |
 | Copy-pasted code | Clone detection | a `custom` with `type: check` and `when: asked` | a refactor round |
 | Images and bundles build | Build verification | a `custom` with `type: check` | the first image or bundle |
 
-Ready to copy: `templates/apps-stack/` holds the dead-code, security, secret and copy-paste checks (`repo.knip`, `api.deptry`, `api.bandit`, `repo.gitleaks`, `repo.clones`), and `templates/bun-web/` a build check (`web.build`). Copy the ones that the project needs, and pin each tool in the project's tool file when its check joins, not before. More fit the same shape: `govulncheck ./...` for Go, `staticcheck` for unused Go code (U1000), and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Clippy's `dead_code` already runs as a lint.
+The `templates/apps-stack/` example includes checks for dead code, security, leaked keys and copied code (`repo.knip`, `api.deptry`, `api.bandit`, `repo.history`, `repo.clones`). The `templates/bun-web/` example includes a build check (`web.build`). Copy the ones that the project needs and pin each tool when its check joins. Other examples include `govulncheck ./...` for Go, `staticcheck` for unused Go code (U1000), and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Clippy's `dead_code` already runs as a lint.
 
-A check with `when: asked` runs only when named, as `fastgate run repo.knip repo.gitleaks`, so the gate stays fast. Run these when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the gate.
+A check with `when: asked` runs only when named, as in `fastgate run repo.knip repo.clones`, so the gate stays fast. Run these when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the gate.
 
 Give a scanner whose answer depends on a database outside the repository, such as `govulncheck`, `reuse: false`: an advisory changes without a commit, so a stored pass could hide a new one. A gate with nothing else to run still answers from the scanner's green run in a gate of the last 24 hours, so run the scanner by name before a release (`04_reuse.md` § A gate with nothing else to run). A dead-code census and a clone count depend only on the files, so give them `reads` and they keep their pass.
 
@@ -37,6 +37,16 @@ Give a scanner whose answer depends on a database outside the repository, such a
 - A manifest without a lockfile, and a lockfile fastgate cannot read, such as `bun.lockb` or `Pipfile.lock`. It calls these unknown, so the user can commit or convert the lockfile.
 
 It says that a version is affected, never that the project calls the vulnerable code. Read the advisory before you call a finding urgent.
+
+## Leaked keys
+
+Use `fastgate secrets` to check a change before it leaves the computer. Nothing leaves the machine during the check. With Betterleaks 2 installed on every machine that runs the gate, set `secrets: { level: fail }` in the shared `.fastgate/fastgate.yaml` to require it. See `02_config.md` § Leaked keys for a trial with hints.
+
+The check reads added lines, new files Git would add and the branch's own commits. It sees changes made by a merge commit itself only where they remain in the files today. The history check skips merge diffs. Commit messages include merges, empty commits and commits that changed only files outside the project folder.
+
+The check leaves out binary files, new files over 10 MB and symbolic links to other files. Betterleaks also leaves out paths such as lockfiles and pictures under its own rules. A clean result says nothing about those files. `03_commands.md` § `fastgate secrets` says what to do with a finding.
+
+For a separate look through the whole history, the `repo.history` check in `templates/apps-stack/` runs `betterleaks git . --redact --no-banner`. Run it only when asked with `fastgate run repo.history`. It has `reuse: false` because Git history can change while the files stay the same.
 
 ## A project's own check
 

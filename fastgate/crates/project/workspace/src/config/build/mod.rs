@@ -21,6 +21,7 @@ pub mod resolve;
 pub(in crate::config) mod resources;
 mod rules;
 pub mod runs;
+pub mod secrets;
 mod services;
 pub mod settings;
 pub(in crate::config) mod skips;

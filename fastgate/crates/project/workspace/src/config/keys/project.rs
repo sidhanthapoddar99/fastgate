@@ -64,6 +64,9 @@ pub struct ProjectFile {
     /// What this project does with a known vulnerability in its packages.
     #[serde(default)]
     pub vulnerabilities: super::vulnerabilities::VulnerabilitiesSection,
+    /// What this project does with a leaked key.
+    #[serde(default)]
+    pub secrets: super::secrets::SecretsSection,
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
@@ -174,6 +177,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "gate",
     "merge",
     "vulnerabilities",
+    "secrets",
     "selection",
     "cache",
     "log",

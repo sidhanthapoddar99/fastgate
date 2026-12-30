@@ -14,11 +14,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The sections that decide nothing about a single check: what the gate asks for, what is printed,
 /// and what this version of fastgate is told about the project. What a recipe made counts by its
 /// content, and never how it was made.
-const NEVER: [&str; 7] = [
+const NEVER: [&str; 8] = [
     "general",
     "gate",
     "merge",
     "vulnerabilities",
+    "secrets",
     "warnings",
     "log",
     "recipe",

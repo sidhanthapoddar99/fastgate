@@ -12,8 +12,10 @@ use crate::config::keys::project::{
     RustFormatSection, RustSection, RustTestSection, SelectionSection, StepDef, TargetDef,
     TestSection, TypeScriptSection, TypeScriptTypecheckSection, Warnings,
 };
+use crate::config::keys::secrets::{AcceptSecret, SecretsSection};
 use crate::config::keys::skip::SkipDef;
 use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
+use crate::config::keys::vulnerabilities::{AcceptDef, VulnerabilitiesSection};
 use crate::config::tree::{Node, Value, join_index, join_key};
 use fastgate_diag::{Diagnostic, codes};
 use serde::de::DeserializeOwned;
@@ -42,7 +44,10 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "gate" => check_fields::<crate::config::keys::gate::GateSection>(node, name, &sink),
             "merge" => check_fields::<crate::config::keys::merge::MergeSection>(node, name, &sink),
-            "vulnerabilities" => vulnerabilities(node, name, &sink),
+            "vulnerabilities" => {
+                with_accept::<VulnerabilitiesSection, AcceptDef>(node, name, &sink);
+            }
+            "secrets" => with_accept::<SecretsSection, AcceptSecret>(node, name, &sink),
             "cache" => {
                 check_fields::<CacheSection>(node, name, &sink);
                 session_environment(node, &mut faults);
@@ -285,11 +290,10 @@ fn per_file_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
 }
 
 /// Each accepted finding is checked on its own, so one with a fault hides no other.
-fn vulnerabilities(node: &Node, key: &str, sink: &Sink) {
-    use crate::config::keys::vulnerabilities::{AcceptDef, VulnerabilitiesSection};
-    check_fields_except::<VulnerabilitiesSection>(node, key, &["accept"], sink);
+fn with_accept<T: DeserializeOwned, A: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) {
+    check_fields_except::<T>(node, key, &["accept"], sink);
     if let Some(accept) = node.at(&["accept"]) {
-        each_element::<AcceptDef>(accept, &join_key(key, "accept"), sink);
+        each_element::<A>(accept, &join_key(key, "accept"), sink);
     }
 }
 

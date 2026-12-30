@@ -1,4 +1,4 @@
-# Lint, slop and the lists of known vulnerabilities.
+# Lint, slop, leaked keys and the lists of known vulnerabilities.
 paths: [fastgate/crates/checks/**]
 uses: [shared, project, data, machine, engine]
 language: rust
@@ -6,4 +6,4 @@ root: fastgate
 
 test:
   unit:
-    packages: [fastgate-lint, fastgate-slop, fastgate-vulnerabilities]
+    packages: [fastgate-lint, fastgate-secrets, fastgate-slop, fastgate-vulnerabilities]
