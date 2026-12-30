@@ -250,12 +250,11 @@ impl Turns {
         Ok(changed.in_use)
     }
 
-    /// Tells the run how many cores were `busy` just now, which counts for the time `lasts`. While one
-    /// is idle and its cases hold every slot, one more case than now may start. `None`, when nothing
-    /// could be measured, takes back what an earlier look allowed. Gives the loan that the run could
-    /// use beside its own memory, for what it holds and for that case.
-    pub fn look(&self, busy: Option<Busy>, lasts: Duration) -> Result<u64, String> {
-        let until = boot_ms().saturating_add(millis(lasts));
+    /// Tells the run how many cores were `busy` just now and returns the memory it could borrow.
+    /// With `extra`, an idle core can also let one more case start for that long. Without a
+    /// measurement or without `extra`, an earlier permission to start another case expires.
+    pub fn look(&self, busy: Option<Busy>, extra: Option<Duration>) -> Result<u64, String> {
+        let until = extra.map(|lasts| boot_ms().saturating_add(millis(lasts)));
         self.loan(Ask::Look { busy, until })
     }
 

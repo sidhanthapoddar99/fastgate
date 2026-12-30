@@ -389,6 +389,7 @@ impl Coordinator<'_, '_> {
             waited: &in_vain,
         };
         let mut answered = tests.look(queue, &BTreeSet::new());
+        answered.confirming = stopped.is_some();
         if let Some(check) = &report.confirmation {
             check.require_fresh(&mut answered);
         }

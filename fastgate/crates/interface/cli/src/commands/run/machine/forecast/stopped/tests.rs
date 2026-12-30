@@ -2,7 +2,7 @@
 //! gate gets that runs in the place of the stopped one.
 
 use super::super::tests::queue;
-use super::{Raise, Stopped, narrower, width};
+use super::{Extras, Raise, Stopped, narrower, width};
 use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::{Ended, Finished, Probe, Queue};
 use fastgate_schedule::{Ask, Machine, Request, Wait};
@@ -71,10 +71,115 @@ impl Runs {
             width: asked.ask.threads_max,
         };
         let raise = stopped.again();
-        let told = stopped.teach(&at_its_limit(), Duration::from_secs(3600));
+        let told = stopped.teach(&at_its_limit(), Duration::from_secs(3600), || Extras::None);
         lease.release().unwrap();
         (told.unwrap(), raise)
     }
+}
+
+fn four_threads() -> Runs {
+    use fastgate_base::amount::Amount;
+
+    let mut runs = Runs::new();
+    runs.queue.limits.reserve_memory = Some(Amount::Count(2 * GIB));
+    runs.queue.limits.reserve_cpu = Amount::Count(0);
+    runs.queue.probe = Probe::Fixed(Machine::fixed(4, 10 * GIB, 10 * GIB));
+    runs
+}
+
+/// Four 1.9 GiB cases fit an 8 GiB grant. Five do not. Only a second stop without
+/// extra tests says that four threads are too many.
+#[test]
+fn a_memory_stop_removes_extra_cases_before_halving_the_threads() {
+    let runs = four_threads();
+    for (extras, next) in [(Extras::Saved, 4), (Extras::None, 2)] {
+        let (mut asked, history) = runs.sized(4);
+        asked.ask.memory = 8 * GIB;
+        let lease = runs
+            .queue
+            .admit(asked.clone(), Wait::No, &mut |_| {})
+            .unwrap();
+        assert_eq!((lease.threads(), lease.runner_memory()), (4, 8 * GIB));
+        let stopped = Stopped {
+            queue: &runs.queue,
+            asked: &asked,
+            lease: &lease,
+            history: Some(&history),
+            width: 4,
+        };
+        let mut retry = asked.clone();
+        let raise = stopped.again().expect("the gate retries");
+        raise.apply(&runs.queue, &mut retry).unwrap();
+        let told = stopped
+            .teach(&at_its_limit(), Duration::from_secs(60), || extras)
+            .unwrap();
+        lease.release().unwrap();
+        assert_eq!(
+            retry.ask.threads_max, 2,
+            "the gate halves on its only retry"
+        );
+        assert_eq!(
+            runs.sized(4).0.ask.threads_max,
+            next,
+            "run after {extras:?}"
+        );
+        assert_eq!(told.contains("without extra tests"), next == 4, "{told}");
+    }
+}
+
+#[test]
+fn a_stop_with_room_for_more_memory_never_restricts_an_extra_group() {
+    let runs = Runs::new();
+    let (mut asked, history) = runs.sized(4);
+    asked.ask.memory = 8 * GIB;
+    let lease = runs
+        .queue
+        .admit(asked.clone(), Wait::No, &mut |_| {})
+        .unwrap();
+    let stopped = Stopped {
+        queue: &runs.queue,
+        asked: &asked,
+        lease: &lease,
+        history: Some(&history),
+        width: 4,
+    };
+    let retry = stopped.again().expect("the gate retries with more");
+    assert!(retry.least > retry.had);
+    assert_eq!(retry.fewer, None);
+    let said = stopped.teach(&at_its_limit(), Duration::ZERO, || {
+        panic!("must not save a group note when more memory is available")
+    });
+    assert!(said.unwrap().contains("when that much is free"));
+    lease.release().unwrap();
+    let (next, _) = runs.sized(4);
+    assert!(next.ask.grow.unwrap().wanted > 8 * GIB);
+    assert_eq!(next.ask.threads_max, 4);
+}
+
+#[test]
+fn an_unsaved_limit_still_narrows_the_next_run() {
+    let runs = four_threads();
+    let (mut asked, history) = runs.sized(4);
+    asked.ask.memory = 8 * GIB;
+    let lease = runs
+        .queue
+        .admit(asked.clone(), Wait::No, &mut |_| {})
+        .unwrap();
+    let stopped = Stopped {
+        queue: &runs.queue,
+        asked: &asked,
+        lease: &lease,
+        history: Some(&history),
+        width: 4,
+    };
+    let retry = stopped.again().expect("the gate can retry");
+    assert_eq!(retry.fewer, Some((4, 2)));
+    let said = stopped
+        .teach(&at_its_limit(), Duration::ZERO, || Extras::Unsaved)
+        .unwrap();
+    assert!(said.contains("could not be saved"), "{said}");
+    lease.release().unwrap();
+    assert_eq!(runs.sized(4).0.ask.threads_max, 2);
 }
 
 /// The next run goes by the largest stop, not by the last one.
@@ -209,7 +314,7 @@ fn a_split_stop_restores_its_offer_instead_of_doubling_the_part() {
     assert_eq!(again.least, 11 * GIB);
     assert_eq!(again.fewer, None);
     stopped
-        .teach(&at_its_limit(), Duration::from_secs(3600))
+        .teach(&at_its_limit(), Duration::from_secs(3600), || Extras::None)
         .unwrap();
     let had = lease.most_memory();
     lease.release().unwrap();

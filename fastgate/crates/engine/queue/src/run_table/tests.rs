@@ -150,8 +150,8 @@ fn a_look_at_idle_cores_counts_for_its_time() {
         (Some(idle), minute, true),
     ] {
         assert!(launch().is_none(), "it waits");
-        coordinator.look(Some(idle), lasts).unwrap();
-        coordinator.look(busy, lasts).unwrap();
+        coordinator.look(Some(idle), Some(lasts)).unwrap();
+        coordinator.look(busy, Some(lasts)).unwrap();
         a_tick();
         let more = launch();
         assert_eq!(more.is_some(), starts, "{busy:?} {lasts:?}");

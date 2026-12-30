@@ -16,8 +16,9 @@
 - **A green Rust suite no longer turns red because fastgate ran too many tests at once.** While cores are idle, fastgate starts more Rust tests than the run has threads. When the tests share something with a limit, such as the connections of a database, a range of ports or a lock file, some could fail that pass with `cargo test`. This was so since 0.7.1, on Linux.
   - A test that fails or reaches its time limit beside extra tests now runs once more without them. If it fails again, it is red.
   - If it passes, the same `run` or `gate` runs the group once more without extra tests, and only that counts. The warning FG6016 names the tests and what to set.
-  - The group then runs without extra tests for 7 days, or until its settings change. `fastgate why <check>` says until when.
+  - The group then runs without extra tests for 7 days, or until its settings change. `fastgate why <check>` says until when. When fastgate can't save that, the run keeps its result and the warning says so.
   - Extra tests stay, because they save up to 44 % where tests wait a lot. A suite that passes runs as before.
+- **Extra Rust tests no longer stop a run for memory again and again.** With 4 threads and 8 GiB, one extra test of 1.9 GiB was enough to stop a suite that fits without it. fastgate then halved the threads and still started extra tests. Now the next run leaves out the extra tests of these groups and keeps its threads. The threads are halved only when that is stopped too. A gate repeats without extra tests by itself.
 
 ## 0.10.6
 

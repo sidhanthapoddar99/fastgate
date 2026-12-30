@@ -7,6 +7,7 @@ mod ground;
 pub(super) mod limits;
 mod plan;
 mod report;
+pub(super) mod retirement;
 mod shown;
 mod supervisor;
 

@@ -4,6 +4,7 @@ use super::fault;
 use crate::commands::gate::{
     capture::Captured,
     report::{Report, Step},
+    retirement,
 };
 use crate::frame::spec::Failure;
 use fastgate_queue::{Ended, launch::Interrupt};
@@ -51,18 +52,15 @@ fn complete(
     launched: fastgate_diag::Result<Option<fastgate_queue::Finished>>,
     grant: u64,
 ) -> Result<(), Failure> {
-    let finished = launched?
-        .filter(|finished| finished.left == 0)
-        .ok_or_else(|| fault("the gate worker's retirement could not be proved"))?;
-    let Ended::Exited(status) = finished.ended else {
-        return Err(fault(format!(
-            "the gate worker did not settle ({:?})",
-            finished.ended
-        )));
-    };
-    let exit = status.code().and_then(|code| u8::try_from(code).ok());
+    let unproved = || fault("the gate worker's retirement could not be proved");
+    let finished = launched?.ok_or_else(unproved)?;
+    let exit = retirement::queued(&finished.ended, finished.left);
     let Some(exit @ (0..=3 | 130)) = exit else {
-        return Err(fault(format!("the gate worker did not settle ({status})")));
+        return Err(match &finished.ended {
+            _ if finished.left != 0 => unproved(),
+            Ended::Exited(status) => fault(format!("the gate worker did not settle ({status})")),
+            other => fault(format!("the gate worker did not settle ({other:?})")),
+        });
     };
     report.complete_worker(captured.final_report()?, exit)?;
     if let Some(usage) = &finished.temp {

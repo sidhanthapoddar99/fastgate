@@ -35,6 +35,7 @@ pub(super) struct Run {
 /// What every worker of one target's pool shares.
 pub(super) struct Pool<'p, 'c> {
     pub ctx: &'p RunCtx<'c>,
+    pub extra: Option<&'p (dyn Fn(&str) + Sync)>,
     pub deadline: Instant,
     pub fail_fast: bool,
     pub member: &'p Member,
@@ -90,7 +91,12 @@ pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn 
     if counts.ran.load(Ordering::Acquire) > 0 {
         retire(pool, &mut run, &counts, began);
     }
-    guests::report(pool.ctx.target, &counts, &mut run);
+    guests::report(
+        pool.ctx.target,
+        &counts,
+        &mut run,
+        pool.member.slot_note.as_ref(),
+    );
     run
 }
 
@@ -118,6 +124,8 @@ fn outlast_doctests(
 /// What the pool's workers count while they run.
 #[derive(Default)]
 struct Counts {
+    /// The worker can be killed before the pool reports its results.
+    first_extra: std::sync::Once,
     /// Workers now, and the most there were at once, for the target's note.
     working: AtomicUsize,
     most: AtomicUsize,

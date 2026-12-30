@@ -306,11 +306,10 @@ impl Driver<'_, '_> {
             .open(place, allowance, batch.width)
             .map_err(fault)?;
         let targets = batch.graph.nodes().map(JobId::run_name);
-        let config = &self.work.loaded.config;
         let growth = self.growth_limits();
         let limits = self.owns_grant().then_some(&growth);
         let table = || batch.suites.table();
-        let looks = Looks::new((self.lease, limits), config, targets, table);
+        let looks = Looks::new((self.lease, limits), self.work, targets, table);
         let driven = looks.during(|| self.drive(&mut batch, &dir, due));
         let safe = batch.active.is_empty() && !batch.suites.unproved();
         let retired = if batch.services.active() {
