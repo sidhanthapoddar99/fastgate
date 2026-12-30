@@ -81,7 +81,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG9004 | 3 | any other cause | Run the tool by hand to see all that it says |
 | FG9013 | 3 | a file changed while the gate ran, so its parts did not check the same files | Stop the edits and run it again. When a test writes the file: `04_reuse.md` § Files that a run writes |
 | FG9013 | 3 | `permission denied at <path>` | Grant read access, or name the folder in `.fastignore`, such as `/pgdata/` |
-| FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no built-in check | For a `custom` run `fastgate gate`. Else add the tool |
+| FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no built-in check | For a `custom` run `fastgate gate`. If `init` disabled the check because there is no `tsconfig.json` here or above, name the project with `typecheck: { project: web/src/tsconfig.json }` and remove `typecheck` from `gate.without` |
 | FG9016, FG9017 | 3, warning | no tool looked at a changed source file | `03_commands.md` § `fastgate gate`. Add the tool that the message names. For a gap on purpose: `lint.except` or `typecheck.except` |
 | FG9018 | 3 or a warning | bun check can't do what the `tsconfig.json` asks, or tsc ran in its place | Install Bun 1.5 or later, or write `tools: { typecheck: tsc }`. A plugin that changes the code needs ts-patch in the project |
 | FG9019 | 3 | the findings `do not fit in what is left of the run's report` | Fix the findings of the other checks first, or run one boundary |

@@ -35,9 +35,13 @@ pub(crate) struct Lowered {
     pub(crate) resources: BTreeMap<String, Sourced<ResourceDef>>,
     pub(crate) names: Names,
     pub(crate) absent: Vec<Absent>,
+    pub(crate) type_roots: TypeRoots,
     /// What a person should know although the config is right.
     pub(crate) warnings: Vec<Diagnostic>,
 }
+
+/// Boundary, type checker and roots to explain an empty standalone check on demand.
+pub(crate) type TypeRoots = Vec<(String, crate::config::keys::target::Runner, Vec<String>)>;
 
 /// The checks behind each name of a boundary's own lint, format and type check, such as
 /// `lint.main` behind `api.lint` when several boundaries share it.
@@ -88,6 +92,7 @@ struct Model<'a> {
     names: Names,
     /// The checks that a boundary doesn't have although nobody wrote so.
     absent: Vec<Absent>,
+    type_roots: TypeRoots,
     faults: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
 }
@@ -113,6 +118,7 @@ impl<'a> Model<'a> {
             waived: BTreeMap::new(),
             names: Names::new(),
             absent: Vec::new(),
+            type_roots: Vec::new(),
             faults: std::mem::take(faults),
             warnings: Vec::new(),
         }
@@ -173,6 +179,7 @@ impl<'a> Model<'a> {
             resources: services.defs,
             names: self.names,
             absent: self.absent,
+            type_roots: self.type_roots,
             warnings: self.warnings,
         }
     }
