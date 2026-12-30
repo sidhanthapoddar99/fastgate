@@ -116,7 +116,10 @@ fn a_pass_counts_reads_and_scripts_two_services_below_the_one_named() {
         ),
         ("app/code", "code\n"),
         ("tools/check.sh", "echo ran >> NOTES/log\n"),
-        ("tools/start.sh", ". tools/part.sh\ngrep -qx \"$word\" data/seed\n"),
+        (
+            "tools/start.sh",
+            ". tools/part.sh\ngrep -qx \"$word\" data/seed\n",
+        ),
         ("tools/part.sh", "word=first\n"),
         ("data/seed", "first\n"),
         ("other/unused", "one\n"),

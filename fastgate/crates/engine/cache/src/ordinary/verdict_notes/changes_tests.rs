@@ -20,11 +20,13 @@ fn every_fact_names_the_change_during_a_command_and_between_runs() {
     for name in [facts::MISE, facts::MISE_TOOLS] {
         check_fact(store, name, name, "toolchain");
     }
-    let unnamed = "the toolchain, the packages or their test targets";
+    for name in ["build targets", "group targets"] {
+        let during = "the packages or their test targets";
+        check_fact(store, name, during, "toolchain");
+    }
     for name in [
         "rustc",
         "cargo",
-        "build targets",
         "container clients",
         "fresh runner results",
         "command GOFLAGS",
@@ -37,7 +39,7 @@ fn every_fact_names_the_change_during_a_command_and_between_runs() {
         "node_modules",
         "unknown /private/path",
     ] {
-        check_fact(store, name, unnamed, "toolchain");
+        check_fact(store, name, "the toolchain", "toolchain");
     }
 }
 

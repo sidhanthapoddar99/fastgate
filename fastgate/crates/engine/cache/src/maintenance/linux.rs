@@ -11,7 +11,7 @@ pub(crate) use disabled::record_disable_locked;
 
 use super::{LockMode, ORDINARY, Policy, Pruned, Status};
 use fastgate_base::fs::{atomic, regular};
-use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId};
+use fastgate_store::{Area, Home, PROJECT_ID_FILE, ProjectId};
 use fs::Folder;
 use std::{collections::BTreeMap, io, path::Path};
 
@@ -161,7 +161,7 @@ fn add_project(
 
 fn claimed_id(folder: &Path) -> io::Result<Option<ProjectId>> {
     let path = folder.join(PROJECT_ID_FILE);
-    let Some(bytes) = regular::read(&path, MAX_PROJECT_ID_LEN + 1)
+    let Some(bytes) = regular::read(&path, fastgate_base::MAX_ID_LEN + 1)
         .map_err(|error| io::Error::other(format!("project claim could not be read: {error:?}")))?
     else {
         return Ok(None);
