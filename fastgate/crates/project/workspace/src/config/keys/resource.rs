@@ -235,7 +235,7 @@ impl crate::config::Loaded {
     /// number without one, raised when an earlier start of this service was killed for memory.
     pub fn resource_memory(&self, name: &str) -> u64 {
         let spec = &self.project.resource[name].value;
-        let set = self.set_container_memory();
+        let set = self.container_memory();
         let base = spec.service_memory(set).or(set).unwrap_or(1 << 30);
         if spec.service.is_some() && spec.prepare.is_empty() {
             return base;
@@ -248,12 +248,8 @@ impl crate::config::Loaded {
         base.max(remembered)
     }
 
-    pub fn container_memory(&self) -> u64 {
-        self.set_container_memory().unwrap_or(1 << 30)
-    }
-
-    /// The global layer has already rejected invalid amounts.
-    fn set_container_memory(&self) -> Option<u64> {
+    /// The machine's explicit setting. Without it the service determines its own default.
+    pub fn container_memory(&self) -> Option<u64> {
         self.layers
             .iter()
             .filter(|layer| layer.kind == crate::config::LayerKind::Global)

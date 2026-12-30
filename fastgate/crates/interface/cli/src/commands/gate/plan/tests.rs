@@ -271,8 +271,10 @@ fn gate_binding_seals_the_cost_loaded_before_the_first_snapshot() {
             ],
         );
         let global = Path::new(&std::env::var_os("FASTGATE_HOME").unwrap()).join("fastgate.yaml");
-        fs::write(&global, "resources: { container-memory: 1GiB }\n").unwrap();
         let mode = Mode::Test(vec!["fixture.a".into(), "fixture.b".into()]);
+        fs::write(&global, "{}\n").unwrap();
+        let unset = load(dir.path(), &mode).unwrap();
+        fs::write(&global, "resources: { container-memory: 1GiB }\n").unwrap();
         let before = load(dir.path(), &mode).unwrap();
         fs::write(&global, "resources: { container-memory: 2GiB }\n").unwrap();
         let tests = before.tests(&mode).unwrap();
@@ -281,9 +283,9 @@ fn gate_binding_seals_the_cost_loaded_before_the_first_snapshot() {
             before.loaded.container_memory(),
             after.loaded.container_memory()
         );
-        assert_ne!(
-            before.binding(Some(&tests)).unwrap(),
-            after.binding(Some(&tests)).unwrap()
-        );
+        let binding = before.binding(Some(&tests)).unwrap();
+        assert_ne!(binding, after.binding(Some(&tests)).unwrap());
+        let default = unset.binding(Some(&tests)).unwrap();
+        assert_ne!(binding, default, "the gate treated unset as 1 GiB");
     });
 }
