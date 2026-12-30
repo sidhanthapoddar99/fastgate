@@ -1,30 +1,49 @@
-//! What the project's packages add to a gate: one line, and an exit that is worse than the
-//! ladder's own when a finding is red or, for a project with a rule, when nobody knows.
+//! The checks that follow the rungs, even when every rung reused its pass.
 
-use super::Report;
+use super::{Judged, Report, secrets};
+use crate::commands::vulnerabilities::Project;
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::{Level, Loaded};
 
 impl Report {
-    /// Checks the project's packages after the rungs of a gate that ran: a stored pass says nothing
-    /// about a list that changed since. An interrupted gate has its answer already.
-    pub(in crate::commands::gate) fn judge_packages(&mut self) {
-        if !self.was_interrupted() {
-            self.judged = (self.packages.take()).map(|packages| packages.judge(None));
+    pub(in crate::commands::gate) fn judge_change(
+        &mut self,
+        home: &Home,
+        project: &ProjectId,
+        loaded: &Loaded,
+    ) {
+        if self.was_interrupted() {
+            return;
         }
+        let packages = Project::of(home, loaded, Some(project));
+        let check = || packages.judge(None);
+        if loaded.config.secrets.level == Level::Off {
+            fastgate_secrets::kept::forget(home, &loaded.root, project.as_str());
+            self.packages = Some(check());
+            return;
+        }
+        let keys = || secrets::judge(home, project, loaded);
+        let (keys, packages) = fastgate_base::parallel::along(keys, check);
+        self.secrets = Some(keys);
+        self.packages = Some(packages);
     }
 
     /// Tests alone answer for the tests alone.
-    pub(super) fn with_packages(&self, ladder: u8) -> u8 {
-        match &self.judged {
-            Some(judged) if self.mode != "test" => judged.exit(ladder),
-            _ => ladder,
+    pub(super) fn with_checks(&self, ladder: u8) -> u8 {
+        if self.mode == "test" {
+            return ladder;
         }
+        self.side_checks()
+            .fold(ladder, |exit, (_, judged)| judged.exit(exit))
     }
 
-    pub(super) fn packages_line(&self) -> Option<&str> {
-        self.judged.as_ref()?.line.as_deref()
-    }
-
-    pub(super) fn packages_document(&self) -> Option<&serde_json::Value> {
-        self.judged.as_ref().map(|judged| &judged.document)
+    pub(super) fn side_checks(&self) -> impl Iterator<Item = (&'static str, &Judged)> {
+        let checks = [
+            ("vulnerabilities", &self.packages),
+            ("secrets", &self.secrets),
+        ];
+        checks
+            .into_iter()
+            .filter_map(|(key, judged)| Some((key, judged.as_ref()?)))
     }
 }

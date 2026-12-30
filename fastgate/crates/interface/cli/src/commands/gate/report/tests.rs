@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn the_two_checks_can_only_worsen_a_full_gate_and_never_a_test_exit() {
+    use fastgate_vulnerabilities::Verdict;
+
+    let judged = |v| Some(Judged::new(v, true, None, Value::Null));
+    let mut gate = Report::new(&Mode::All);
+    gate.packages = judged(Verdict::Unknown);
+    gate.secrets = judged(Verdict::Red);
+    assert_eq!(gate.with_checks(0), 1);
+    assert_eq!(gate.with_checks(130), 130);
+    let mut tests = Report::new(&Mode::Test(Vec::new()));
+    tests.secrets = gate.secrets.take();
+    assert_eq!(tests.with_checks(0), 0);
+    assert_eq!(gate.with_checks(0), 3);
+    let refused = gate.refused(fault("the checkout moved"));
+    assert_eq!(refused.side_checks().count(), 0);
+}
+
+#[test]
 fn a_later_refusal_cannot_turn_a_verified_red_rung_into_a_replay() {
     let mut report = Report::new(&Mode::All);
     let row = Row::new(

@@ -17,6 +17,7 @@ mod insights;
 mod lists;
 mod local;
 mod roots;
+mod secrets;
 mod stored_parts;
 mod temporary;
 mod vulnerabilities;
@@ -26,8 +27,8 @@ pub use commands::Runs;
 
 use crate::doc::{
     BEING_MEASURED, Builds, CASES_NOT_ASKED, Capability, CaseLists, ConfigView, Disks, FORMAT,
-    Listed, NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, RunsFrom, RunsWanted, Shared,
-    Status, TemporaryProjects, Vulnerabilities,
+    Listed, NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, RunsFrom, RunsWanted,
+    SecretChecks, Shared, Status, TemporaryProjects, Vulnerabilities,
 };
 use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
@@ -117,6 +118,7 @@ pub struct Gatherer {
     cases_wanted: bool,
     insights: insights::Reader,
     vulnerabilities: vulnerabilities::Reader,
+    secrets: secrets::Reader,
     temporary: temporary::Reader,
     commands: commands::Reader,
     /// Whose newest commands the document lists, and how many: `[retention] listed-runs`.
@@ -152,6 +154,7 @@ struct Live {
     disks: Part<Disks>,
     insights: Part<Shared<ProjectInsights>>,
     vulnerabilities: Part<Shared<Vulnerabilities>>,
+    secrets: Part<Shared<SecretChecks>>,
     temporary: Part<TemporaryProjects>,
 }
 
@@ -191,6 +194,7 @@ impl Gatherer {
             cases: None,
             insights: insights::Reader::default(),
             vulnerabilities: vulnerabilities::Reader::default(),
+            secrets: secrets::Reader::default(),
             temporary: temporary::Reader::default(),
             commands: commands::Reader::default(),
             activity: activity::Reader::default(),
@@ -218,6 +222,7 @@ impl Gatherer {
         self.cases = None;
         self.insights = insights::Reader::default();
         self.vulnerabilities = vulnerabilities::Reader::default();
+        self.secrets = secrets::Reader::default();
         self.temporary = temporary::Reader::default();
         self.commands = commands::Reader::default();
         self.activity.forget();
@@ -304,6 +309,7 @@ impl Gatherer {
             disks,
             insights,
             vulnerabilities,
+            secrets: self.secrets.get(&self.setup.home, now, at_ms),
             temporary,
         };
         let status = self.document(live, now, at_ms);
@@ -335,6 +341,7 @@ impl Gatherer {
             },
             insights: live.insights,
             vulnerabilities: live.vulnerabilities,
+            secrets: Some(live.secrets),
             temporary: live.temporary,
             commands: self.commands.part(),
             disks: live.disks,

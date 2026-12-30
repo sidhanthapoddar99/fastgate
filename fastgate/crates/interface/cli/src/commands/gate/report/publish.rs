@@ -134,8 +134,8 @@ impl Report {
             document["exact"] = json!(exact);
         }
         document["rungs"] = json!(rungs);
-        if let Some(packages) = self.packages_document() {
-            document["vulnerabilities"] = packages.clone();
+        for (key, judged) in self.side_checks() {
+            document[key] = judged.document.clone();
         }
         if let Some(rules) = &mut self.inspection {
             let diagnostics = rules.all_diagnostics(true);
@@ -188,7 +188,7 @@ impl Report {
             text.push_str(&said_once(own, rung, &mut once));
         }
         text.push_str(&self.no_tool.text());
-        if let Some(line) = self.packages_line() {
+        for line in self.side_checks().filter_map(|(_, j)| j.line.as_deref()) {
             let _ = writeln!(text, "{line}");
         }
         if let Some(inspection) = &self.inspection {

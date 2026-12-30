@@ -114,6 +114,7 @@ pub(super) fn status() -> Status {
         commands: Part::Read(commands().into()),
         disks: Part::Read(live::disks()),
         vulnerabilities: Part::Read(packages::vulnerabilities().into()),
+        secrets: Some(Part::Read(packages::secrets().into())),
         config: Part::Read(settings::config()),
         capabilities: settings::abilities(),
         remote: fastgate_status::Remote::none_configured(),

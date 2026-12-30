@@ -24,6 +24,27 @@
             }
           ]
         },
+        "secrets": {
+          "type": "object",
+          "description": "The check for leaked keys. Absent when the gate left it off. Only a level of fail changes the gate's exit.",
+          "additionalProperties": false,
+          "required": ["verdict", "level", "sure", "findings", "accepted", "less_sure", "excluded", "binary", "large", "left_out", "closed", "unknown", "line"],
+          "properties": {
+            "verdict": { "enum": ["passed", "red", "unknown"] },
+            "level": { "enum": ["hint", "fail"] },
+            "sure": { "enum": ["low", "medium", "high"] },
+            "findings": { "type": "integer", "minimum": 0 },
+            "accepted": { "type": "integer", "minimum": 0 },
+            "less_sure": { "type": "integer", "minimum": 0 },
+            "excluded": { "type": "integer", "minimum": 0 },
+            "binary": { "type": "integer", "minimum": 0 },
+            "large": { "type": "integer", "minimum": 0 },
+            "left_out": { "type": "integer", "minimum": 0, "description": "Number of files Betterleaks left out and could not read even under a plain name." },
+            "closed": { "type": "integer", "minimum": 0, "description": "Private paths that made the check incomplete." },
+            "unknown": { "type": "boolean", "description": "The check could not finish, even if a finding took precedence." },
+            "line": { "type": "string" }
+          }
+        },
         "command": { "const": "gate" },
         "mode": { "enum": ["changed", "delta", "all", "test"] },
         "base_ref": { "type": ["string", "null"] },

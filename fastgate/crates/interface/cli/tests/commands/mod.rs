@@ -22,6 +22,7 @@ mod report;
 mod rust_native;
 pub(crate) mod schemas;
 mod scratch;
+mod secrets;
 mod setup;
 mod skill_names;
 mod templates;

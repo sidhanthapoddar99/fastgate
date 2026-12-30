@@ -14,10 +14,10 @@ custom:
     run: [apps/web/node_modules/.bin/knip, --no-progress, --config, knip.json]
     reads: [apps/web/**, apps/packages/**]
     when: asked
-  gitleaks:
-    description: Secrets in Git
+  history:
+    description: Leaked keys in the whole Git history
     type: check
-    run: [gitleaks, detect, --no-banner, --redact, --source, .]
+    run: [betterleaks, git, ., --redact, --no-banner]
     when: asked
     reuse: false                    # it reads Git's history, which is no file
   clones:                           # at least 10 lines and 70 words the same

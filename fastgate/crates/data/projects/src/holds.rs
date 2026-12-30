@@ -21,7 +21,9 @@ pub(crate) enum Holds {
 
 pub(crate) const fn holds(area: Area) -> Holds {
     match area {
-        Area::Cache | Area::Runs | Area::Logs | Area::Queue | Area::Removed => Holds::Folders,
+        Area::Cache | Area::Runs | Area::Logs | Area::Queue | Area::Removed | Area::Secrets => {
+            Holds::Folders
+        }
         Area::RunGraphs => Holds::Places,
         Area::Store | Area::Vulnerabilities => Holds::Rows,
         Area::Config => Holds::Shared("the settings of this machine"),

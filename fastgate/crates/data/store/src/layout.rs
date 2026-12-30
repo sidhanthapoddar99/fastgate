@@ -38,13 +38,14 @@ pub enum Area {
     Reports,
     Update,
     Vulnerabilities,
+    Secrets,
     Removed,
     Cleanup,
     RunGraphs,
 }
 
 impl Area {
-    pub const ALL: [Area; 16] = [
+    pub const ALL: [Area; 17] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -58,6 +59,7 @@ impl Area {
         Self::Reports,
         Self::Update,
         Self::Vulnerabilities,
+        Self::Secrets,
         Self::Removed,
         Self::Cleanup,
         Self::RunGraphs,
@@ -79,6 +81,7 @@ impl Area {
             Self::Reports => "reports",
             Self::Update => "update.json",
             Self::Vulnerabilities => "vulnerabilities",
+            Self::Secrets => "secrets",
             Self::Removed => "removed",
             Self::Cleanup => "cleanup",
             Self::RunGraphs => "run-graphs",
@@ -88,7 +91,9 @@ impl Area {
     pub const fn kind(self) -> Kind {
         match self {
             Self::Config | Self::Store | Self::Tui | Self::LastPage | Self::Update => Kind::File,
-            Self::Cache | Self::Runs | Self::Logs | Self::Removed => Kind::PerProject,
+            Self::Cache | Self::Runs | Self::Logs | Self::Secrets | Self::Removed => {
+                Kind::PerProject
+            }
             Self::Queue
             | Self::Tools
             | Self::Resources
@@ -112,6 +117,7 @@ impl Area {
             Self::Tui | Self::LastPage | Self::Reports => "fastgate-store",
             Self::Update => "fastgate-update",
             Self::Vulnerabilities => "fastgate-vulnerabilities",
+            Self::Secrets => "fastgate-secrets",
             Self::Removed => "fastgate-projects",
             Self::Cleanup => "fastgate-base",
             Self::RunGraphs => "fastgate-graph",
@@ -152,6 +158,7 @@ impl Area {
             Self::Vulnerabilities => {
                 "the public lists of known vulnerabilities, for every project here, in SQLite"
             }
+            Self::Secrets => "the last check for leaked keys in each checkout, without the keys",
             Self::Removed => {
                 "what a removal of a project has taken out of the other folders, until it is deleted"
             }
@@ -166,8 +173,10 @@ impl Area {
 
     /// Whether the home creates this entry on first use. Files are written by their owners.
     pub const fn created_with_home(self) -> bool {
-        !matches!(self, Self::Resources | Self::Removed | Self::RunGraphs)
-            && !matches!(self.kind(), Kind::File)
+        !matches!(
+            self,
+            Self::Resources | Self::Secrets | Self::Removed | Self::RunGraphs
+        ) && !matches!(self.kind(), Kind::File)
     }
 
     /// The entry's path in the home at `root`.

@@ -4,6 +4,7 @@ use super::names::check_name;
 use super::resolve::location;
 use crate::config::de::{Sourced, closest};
 use crate::config::keys::project::ProjectFile;
+use crate::select::matcher::PatternSet;
 use crate::select::{Boundary, Model, Name, Pattern, Rule, Rung};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::config::BOUNDARY_BAD;
@@ -50,6 +51,29 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
 }
 
 type Globs = Vec<Sourced<String>>;
+
+/// A list of paths in a gate setting. Empty lists need no matcher.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Paths(Option<PatternSet>);
+
+impl PartialEq for Paths {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ref().map(PatternSet::patterns) == other.0.as_ref().map(PatternSet::patterns)
+    }
+}
+
+impl Paths {
+    pub(super) fn new(globs: &[Sourced<String>], what: &str, faults: &mut Vec<Diagnostic>) -> Self {
+        if globs.is_empty() {
+            return Self::default();
+        }
+        Self(PatternSet::new(&patterns(globs, faults), what, faults))
+    }
+
+    pub(super) fn matches(&self, path: &str) -> bool {
+        self.0.as_ref().is_some_and(|set| set.is_match(path))
+    }
+}
 
 /// A list where the last entry that matches a file decides, as lists without an order: each run of
 /// plain globs with every `!` entry behind it. A file is in the list when it is in one of them.

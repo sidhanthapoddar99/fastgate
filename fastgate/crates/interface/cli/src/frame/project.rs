@@ -122,6 +122,7 @@ mod tests {
                 "report",
                 "resources",
                 "schema",
+                "secrets",
                 "setup",
                 "tui",
                 "uninstall",

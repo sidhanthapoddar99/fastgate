@@ -20,9 +20,13 @@
 #   fastgate run api.fuzz web.fuzz engine.fuzz    property tests and fuzzing
 #   fastgate run api.perf engine.bench            benchmarks: read the numbers
 #   fastgate run repo.knip api.deptry             dead code
-#   fastgate run repo.gitleaks api.bandit         secrets, risky patterns
+#   fastgate run repo.history                     leaked keys in all of Git history, on request
+#   fastgate run api.bandit                       risky patterns
 #   fastgate run repo.clones                      copied code
 min-version: 0.9.0
+
+# Start with a hint until every machine that runs the gate has Betterleaks 2.
+secrets: { level: hint }
 
 # Known holes in the packages need no check of their own. This makes one of them stop the gate:
 # vulnerabilities:

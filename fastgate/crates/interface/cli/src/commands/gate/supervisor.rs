@@ -125,7 +125,6 @@ fn selected(
     };
     warnings.extend(blind.into_iter().chain(local));
     // Under the lock and before the last look at the commit, so it is the tree the rungs saw.
-    report.judge_packages();
     let Inputs { loaded, repo, .. } = &selection.inputs;
     let check =
         !mode.test_only() && !report.was_interrupted() && !loaded.config.project_rules.is_empty();
@@ -291,11 +290,6 @@ fn supervise(
         ended: Default::default(),
         saved: runview::costs::LastSave::look(Some(&inputs.repo)),
     });
-    report.packages = Some(crate::commands::vulnerabilities::Project::of(
-        &home,
-        &inputs.loaded,
-        Some(&project),
-    ));
     let worktree = runview::canonical_worktree(&inputs.loaded.root)?;
     fastgate_store::logs::started::Started::now("gate").keep(&home, &project, &worktree);
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
@@ -334,6 +328,11 @@ fn supervise(
     };
     if let Some(earlier) = again {
         return Ok(Round::Again(Box::new(earlier)));
+    }
+    // Under the checkout lock and before the last look at the commit.
+    report.judge_change(&home, &project, &inputs.loaded);
+    if interrupt.requested() && report.exit() != 130 {
+        report.interrupted();
     }
     Ok(Round::Ended(warnings))
 }

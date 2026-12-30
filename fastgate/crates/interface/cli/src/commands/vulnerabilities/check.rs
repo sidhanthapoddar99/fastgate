@@ -117,18 +117,14 @@ impl Project {
         let counts: serde_json::Map<String, Value> = (report.counts().into_iter())
             .map(|(severity, n)| (text::word(severity).to_owned(), json!(n)))
             .collect();
-        Judged {
-            verdict: report.verdict,
-            ruled: report.fail_on.is_some(),
-            document: json!({
-                "verdict": report.verdict,
-                "fail_on": report.fail_on,
-                "findings": counts,
-                "unknown": report.unknown.len(),
-                "line": line,
-            }),
-            line,
-        }
+        let document = json!({
+            "verdict": report.verdict,
+            "fail_on": report.fail_on,
+            "findings": counts,
+            "unknown": report.unknown.len(),
+            "line": line,
+        });
+        Judged::new(report.verdict, report.fail_on.is_some(), line, document)
     }
 
     fn policy(&self, every: Every) -> Policy {
@@ -149,6 +145,20 @@ impl Project {
 }
 
 impl Judged {
+    pub(crate) fn new(
+        verdict: Verdict,
+        ruled: bool,
+        line: Option<String>,
+        document: Value,
+    ) -> Self {
+        Self {
+            verdict,
+            ruled,
+            line,
+            document,
+        }
+    }
+
     /// A gate's exit with this answer: it can only make it worse. A finding the project calls red
     /// is a failure, and with such a rule an unknown answer is a check that could not run.
     pub(crate) fn exit(&self, own: u8) -> u8 {

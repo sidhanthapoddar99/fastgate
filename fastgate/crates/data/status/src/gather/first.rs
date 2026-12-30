@@ -22,6 +22,7 @@ impl Gatherer {
             disks: not_read(),
             insights: not_read(),
             vulnerabilities: not_read(),
+            secrets: not_read(),
             temporary: not_read(),
         };
         self.document(live, now, at_ms)
@@ -63,6 +64,7 @@ mod tests {
         );
         assert!(first.machine.is_coming() && first.queue.is_coming() && first.share.is_coming());
         assert!(first.disks.is_coming());
+        assert!(first.secrets.as_ref().is_some_and(crate::Part::is_coming));
         assert!(
             !first.commands.is_coming(),
             "the store was read, and it holds nothing"

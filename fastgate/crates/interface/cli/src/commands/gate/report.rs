@@ -3,6 +3,7 @@
 use super::{plan::Mode, supervisor::fault};
 use crate::commands::native_check::no_tool::NoTool;
 use crate::commands::open_ends::failed::Failed;
+use crate::commands::vulnerabilities::Judged;
 use crate::frame::render;
 use crate::frame::{
     emit::{self, Printed},
@@ -24,6 +25,7 @@ mod ladder;
 mod older;
 mod publish;
 mod row;
+mod secrets;
 mod timing;
 mod vulnerabilities;
 
@@ -79,9 +81,6 @@ pub(super) struct Report {
     /// What it shows until it prints this, once it asked the queue.
     #[serde(skip)]
     pub(super) shown: Option<super::shown::Shown>,
-    /// What a check of the project's packages needs, once the gate knows its project.
-    #[serde(skip)]
-    pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
     /// What the gate answered from the passes of targets that always run.
     #[serde(skip)]
     pub(super) day_old: Option<DayOld>,
@@ -92,7 +91,9 @@ pub(super) struct Report {
     #[serde(skip)]
     pub(super) again: Option<Again>,
     #[serde(skip)]
-    judged: Option<crate::commands::vulnerabilities::Judged>,
+    packages: Option<Judged>,
+    #[serde(skip)]
+    secrets: Option<Judged>,
     /// The supervisor inspects the selected checkout once, after the last rung.
     #[serde(skip)]
     pub(super) inspection: Option<Box<Outcome>>,
@@ -147,10 +148,10 @@ impl Report {
             kept: None,
             shown: None,
             packages: None,
+            secrets: None,
             day_old: None,
             not_asked: None,
             again: None,
-            judged: None,
             inspection: None,
             no_tool: NoTool::default(),
             other_rust: Vec::new(),
@@ -223,8 +224,9 @@ impl Report {
 
     pub(super) fn refused(mut self, error: Failure) -> Self {
         self.failure = Some(self.unread_config.unwrap_or(3));
-        // The packages of a tree that is not the one asked for answer nothing.
-        self.judged = None;
+        // The checks of a different tree answer nothing about the one asked for.
+        self.packages = None;
+        self.secrets = None;
         self.add(error.0);
         self
     }
@@ -264,7 +266,7 @@ impl Report {
     }
 
     pub(super) fn exit(&self) -> u8 {
-        let own = self.with_packages(self.ladder_exit());
+        let own = self.with_checks(self.ladder_exit());
         match (own, &self.inspection) {
             (0, Some(rules)) => rules.exit_code(true),
             (3, Some(rules)) if rules.exit_code(true) == 1 => 1,

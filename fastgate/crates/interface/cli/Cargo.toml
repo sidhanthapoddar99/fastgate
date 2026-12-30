@@ -48,6 +48,7 @@ fastgate-queue.workspace = true
 fastgate-run.workspace = true
 fastgate-reuse.workspace = true
 fastgate-schedule.workspace = true
+fastgate-secrets.workspace = true
 fastgate-slop.workspace = true
 fastgate-status.workspace = true
 fastgate-tui.workspace = true

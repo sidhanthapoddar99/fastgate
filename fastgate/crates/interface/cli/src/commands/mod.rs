@@ -39,6 +39,7 @@ pub(crate) mod report;
 pub(crate) mod resources;
 pub(crate) mod run;
 pub(crate) mod schema;
+pub(crate) mod secrets;
 pub(crate) mod setup;
 pub(crate) mod status;
 pub(crate) mod times;
@@ -71,6 +72,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &lint::SPEC,
     &typecheck::SPEC,
     &vulnerabilities::SPEC,
+    &secrets::SPEC,
     &init::SPEC,
     &config::SPEC,
     &doctor::SPEC,

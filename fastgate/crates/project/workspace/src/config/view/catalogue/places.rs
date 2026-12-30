@@ -84,7 +84,7 @@ impl Places {
 /// The kind of file in which `layer` keeps the key at `at`.
 pub(super) fn kind(layer: Layer, at: &Address) -> Option<File> {
     let first = at.path.first().map(|step| step.name.as_str());
-    if layer == Layer::Local && first == Some("rules") {
+    if layer == Layer::Local && matches!(first, Some("rules" | "secrets")) {
         return None;
     }
     let mut kinds = at.files.iter().copied();
