@@ -118,7 +118,8 @@ pub fn changed<'a>(before: &'a [(String, String)], after: &'a [(String, String)]
         return name.into();
     }
     match part(name) {
-        TOOLCHAIN => "the toolchain".into(),
+        // Every fact without a name of its own lands here, a build tool's target list too.
+        TOOLCHAIN => "the toolchain, the packages or their test targets".into(),
         group => word(group),
     }
 }
