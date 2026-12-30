@@ -23,6 +23,24 @@ fn a_case_is_named_by_its_program_and_its_test() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_ctest_program_matches_the_relative_name_from_the_build_folder() {
+    let dir = Path::new("/build");
+    let list = r#"{"kind":"ctestInfo","tests":[
+        {"name":"parse","command":["/build/bin//./unit tests"]},
+        {"name":"script","command":["/usr/bin/python3"]}
+    ]}"#;
+    let tests = Tests::read(list, dir).unwrap();
+    let names: Vec<_> = tests
+        .programs(dir)
+        .into_iter()
+        .map(|path| crate::slashed(path.strip_prefix(dir).unwrap()).unwrap())
+        .collect();
+    assert_eq!(names, ["bin/unit tests"]);
+    assert_eq!(crate::slashed(dir.strip_prefix(dir).unwrap()).unwrap(), "");
+}
+
 #[test]
 fn ctest_is_given_the_numbers_of_the_chosen_tests() {
     let tests = tests();

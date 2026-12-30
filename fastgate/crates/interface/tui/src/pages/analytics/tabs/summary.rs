@@ -254,7 +254,7 @@ fn longest(here: &Here<'_>, several: bool, longest: &[RunRow]) -> List {
     let row = |run: &RunRow| {
         let waited = run.waited_ms.map_or_else(|| fmt::UNKNOWN.into(), fmt::took);
         let mut cells = vec![
-            Cell::new(say::command(run)),
+            Cell::new(run.command()),
             Cell::dim(here.when(run.started_ms)),
             result_cell(run),
             Cell::new(&waited),

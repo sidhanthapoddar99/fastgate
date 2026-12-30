@@ -12,6 +12,7 @@
 
 use crate::changes::{Moment, moment};
 use crate::folder::LEFTOVERS;
+use crate::slashed;
 use fastgate_base::fs::{atomic, file};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -186,11 +187,6 @@ impl Notes {
         }
         after.into_keys().collect()
     }
-}
-
-fn slashed(path: &Path) -> Option<String> {
-    let parts: Option<Vec<&str>> = path.iter().map(|part| part.to_str()).collect();
-    parts.map(|parts| parts.join("/"))
 }
 
 /// Every regular file under `folder`, without following a link. An error past `MOST` entries.

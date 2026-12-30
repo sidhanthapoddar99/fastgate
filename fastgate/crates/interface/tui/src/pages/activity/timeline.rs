@@ -7,7 +7,7 @@ use super::sums::{Slot, Span};
 use super::tabs::{agents, machine};
 use crate::cx::Cx;
 use crate::model::look::Tab;
-use crate::pages::{Item, RowKey};
+use crate::pages::{Drawn, Item, RowKey};
 use crate::theme::Theme;
 use crate::widgets::chart::{Axes, time_axis};
 use crate::widgets::stacks::Spacing;
@@ -17,6 +17,26 @@ use ratatui::text::Line;
 pub(super) fn slot(data: &Data, at: usize) -> Option<&Slot> {
     let last = data.slots.len().checked_sub(1)?;
     data.slots.get(last.checked_sub(at)?)
+}
+
+pub(super) fn cells(
+    cx: &Cx<'_>,
+    data: &Data,
+    at: usize,
+    drawn: Drawn<'_>,
+    cell: impl Fn(&Theme, &Slot, &str) -> Line<'static>,
+) -> Vec<Line<'static>> {
+    let Some(s) = slot(data, at) else {
+        return Vec::new();
+    };
+    let when = || Line::raw(say::slot(cx, s.span));
+    if !s.held {
+        return vec![when(), say::missing(cx.theme)];
+    }
+    drawn.row(|name, _| match name {
+        "When" => when(),
+        _ => cell(cx.theme, s, name),
+    })
 }
 
 /// The slot of the selected row, as a place from the oldest.

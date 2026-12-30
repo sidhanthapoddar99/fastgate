@@ -23,6 +23,7 @@ use crate::config::tree::Node;
 pub use checks::{Absent, Lack};
 use fastgate_diag::{Diagnostic, codes};
 use lane::Lane;
+pub(super) use out::placed;
 use out::{Out, Place};
 pub(crate) use project::kept_names;
 use std::collections::{BTreeMap, BTreeSet};

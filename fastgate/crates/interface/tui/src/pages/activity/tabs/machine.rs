@@ -8,7 +8,7 @@ use crate::pages::activity::data::Data;
 use crate::pages::activity::say::{self, hours};
 use crate::pages::activity::sums::{Slot, Sums};
 use crate::pages::activity::timeline::{self, slot};
-use crate::pages::{Column, Detail, Drawn, Room, Section};
+use crate::pages::{Column, Detail, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, Layers, Stack, area, scaled};
 use crate::widgets::label;
@@ -219,23 +219,9 @@ fn threads_text(v: Option<f64>) -> String {
     v.map_or_else(|| fmt::UNKNOWN.to_owned(), |v| format!("{v:.1}"))
 }
 
-pub(in crate::pages::activity) fn cells(
-    cx: &Cx<'_>,
-    data: &Data,
-    at: usize,
-    drawn: Drawn<'_>,
-) -> Vec<Line<'static>> {
-    let t = cx.theme;
-    let Some(s) = slot(data, at) else {
-        return Vec::new();
-    };
-    let when = Line::raw(say::slot(cx, s.span));
-    if !s.held {
-        return vec![when, crate::pages::activity::say::missing(t)];
-    }
+pub(in crate::pages::activity) fn cell(t: &Theme, s: &Slot, name: &str) -> Line<'static> {
     let a = &s.all;
-    drawn.row(|name, _| match name {
-        "When" => when.clone(),
+    match name {
         "Threads" => Line::raw(threads_text(busy(s))),
         "In runs" => Line::raw(threads_text(a.cores())),
         "Used at most" => gib(t, a.peak_most),
@@ -244,7 +230,7 @@ pub(in crate::pages::activity) fn cells(
             0 => Line::from(t.span(Role::Dim, "0")),
             n => Line::from(t.span(Role::Warn, format!("! {n}"))),
         },
-    })
+    }
 }
 
 /// Whether memory is short, reserved and not used, or fine.

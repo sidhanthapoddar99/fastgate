@@ -101,8 +101,8 @@ impl PageModel for Activity {
             Tab::Summary => self
                 .starter(at)
                 .map_or_else(Vec::new, |(d, s)| summary::cells(cx, d, s, drawn)),
-            Tab::Runs => counts::cells(cx, data, at, drawn),
-            Tab::Machine => machine::cells(cx, data, at, drawn),
+            Tab::Runs => timeline::cells(cx, data, at, drawn, counts::cell),
+            Tab::Machine => timeline::cells(cx, data, at, drawn, machine::cell),
             Tab::Agents => self
                 .starter(at)
                 .map_or_else(Vec::new, |(_, s)| agents::cells(cx, s, drawn)),

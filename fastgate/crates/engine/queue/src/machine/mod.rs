@@ -39,3 +39,10 @@ pub(crate) use home::account_home;
 pub use linux::*;
 #[cfg(not(target_os = "linux"))]
 pub use other::*;
+
+fn test_owner_from_env() -> Option<(u32, u64)> {
+    std::env::var_os("FG_TEST_RUNTIME")?;
+    let raw = std::env::var("FG_TEST_OWNER").ok()?;
+    let (pid, birth) = raw.split_once(':')?;
+    Some((pid.parse().ok()?, birth.parse().ok()?))
+}

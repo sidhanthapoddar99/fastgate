@@ -11,6 +11,7 @@ use crate::folder::HASHES;
 use crate::sharing::link::elf;
 use crate::sharing::paths::LINK;
 use crate::sharing::store::{clock, index::Index};
+use crate::slashed;
 use fastgate_base::path::canonical;
 use fastgate_reuse::program::{self, DataReads, Facts, Hash};
 use fastgate_run::CaseId;
@@ -500,9 +501,4 @@ pub(super) fn cmake_own(path: &str) -> bool {
     let mut parts = path.split('/');
     let last = path.rsplit('/').next().unwrap_or(path);
     parts.any(|part| CMAKE_FOLDERS.contains(&part)) || CMAKE_FILES.contains(&last)
-}
-
-fn slashed(path: &Path) -> Option<String> {
-    let parts: Option<Vec<&str>> = path.iter().map(|part| part.to_str()).collect();
-    parts.map(|parts| parts.join("/"))
 }

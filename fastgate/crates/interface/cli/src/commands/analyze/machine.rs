@@ -5,7 +5,7 @@ use super::change::{ONE_RUN, Unit};
 use super::many::Many;
 use super::page::{Column, Page, known, maybe, moment, percent, time};
 use super::source::{self, Told};
-use super::summary::{command as typed, id, of_project, three_numbers, waited_for, what_was_read};
+use super::summary::{id, of_project, three_numbers, waited_for, what_was_read};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{ArgMatches, Command};
 use fastgate_analyze::{AtOnce, Beside, FEW, MANY, Machine, Memory, MemoryOf, Read, Waited};
@@ -148,7 +148,7 @@ fn longest(page: &mut Page, longest: &[Waited], several: bool) {
             maybe(run.waited_ms, duration),
             maybe(took, duration),
             said,
-            typed(run),
+            run.command(),
         ]
     };
     let rows: Vec<_> = longest.iter().map(row).collect();

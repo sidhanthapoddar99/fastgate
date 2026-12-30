@@ -274,20 +274,11 @@ fn run_row(run: &RunRow) -> Vec<String> {
         run.result.replace('_', " "),
         duration(run.whole_ms),
         maybe(run.waited_ms, duration),
-        command(run),
+        run.command(),
     ]
 }
 
 /// The ID to ask about the run with.
 pub(super) fn id(run: &RunRow) -> &str {
     run.short_id.as_deref().unwrap_or(&run.run_id)
-}
-
-/// The command as it was typed, or the part of it that is kept.
-pub(super) fn command(run: &RunRow) -> String {
-    match &run.args {
-        Some(args) if args.is_empty() => run.command.clone(),
-        Some(args) => format!("{} {}", run.command, args.join(" ")),
-        None => format!("{} (its arguments are not kept)", run.command),
-    }
 }

@@ -9,7 +9,7 @@ use crate::pages::activity::data::Data;
 use crate::pages::activity::say::{self, amount, measured, who};
 use crate::pages::activity::sums::{Slot, Sums};
 use crate::pages::activity::timeline::{self, slot};
-use crate::pages::{Column, Detail, Drawn, Room, Section};
+use crate::pages::{Column, Detail, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, scaled};
 use crate::widgets::stacks::{self, Bar, bars, cursor};
@@ -215,23 +215,9 @@ pub(in crate::pages::activity) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     vec![Section::new(Some("Each one".into()), true, columns)]
 }
 
-pub(in crate::pages::activity) fn cells(
-    cx: &Cx<'_>,
-    data: &Data,
-    at: usize,
-    drawn: Drawn<'_>,
-) -> Vec<Line<'static>> {
-    let t = cx.theme;
-    let Some(s) = slot(data, at) else {
-        return Vec::new();
-    };
-    let when = Line::raw(say::slot(cx, s.span));
-    if !s.held {
-        return vec![when, crate::pages::activity::say::missing(t)];
-    }
+pub(in crate::pages::activity) fn cell(t: &Theme, s: &Slot, name: &str) -> Line<'static> {
     let a = &s.all;
-    drawn.row(|name, _| match name {
-        "When" => when.clone(),
+    match name {
         "Runs" => Line::raw(fmt::number(a.runs)),
         "Red" => match a.red() {
             0 => Line::from(t.span(Role::Dim, "0")),
@@ -241,7 +227,7 @@ pub(in crate::pages::activity) fn cells(
         "Time" => Line::raw(fmt::took(a.whole_ms)),
         "Processor" => measured_cell(t, a, Measure::Cpu),
         _ => Line::raw(fmt::took(a.saved_ms)),
-    })
+    }
 }
 
 /// A measure in a cell: the amount, `+` when some runs are not counted, or `unknown`.
