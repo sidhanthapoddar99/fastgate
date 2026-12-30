@@ -80,7 +80,7 @@ pub fn text(results: &[UnitResult], verb: &str) -> String {
 
 /// Writes the text report, stopping immediately when its writer refuses more output.
 pub fn write_text(out: &mut impl Write, results: &[UnitResult], verb: &str) -> std::fmt::Result {
-    findings_text(out, results)?;
+    findings_text(out, results, usize::MAX)?;
     for r in results {
         writeln!(out, "{}", unit_line(r))?;
         if let Some(folder) = &r.waited_for_build_in {
@@ -111,15 +111,27 @@ fn capped_list(items: &[String], total: usize) -> String {
     }
 }
 
-fn findings_text(out: &mut impl Write, results: &[UnitResult]) -> std::fmt::Result {
+/// The compact report keeps the verdict over all units, even when only a few findings fit.
+pub fn write_agent(
+    out: &mut impl Write,
+    results: &[UnitResult],
+    verb: &str,
+    max: usize,
+) -> std::fmt::Result {
+    findings_text(out, results, max)?;
+    writeln!(out, "{}", verdict(&Summary::of(results), verb))
+}
+
+fn findings_text(out: &mut impl Write, results: &[UnitResult], max: usize) -> std::fmt::Result {
     let mut by_file: BTreeMap<&str, Vec<(&Finding, &str)>> = BTreeMap::new();
-    for r in results {
-        for f in r.findings() {
-            let file = f.file.as_deref().unwrap_or("(no file)");
-            by_file.entry(file).or_default().push((f, &r.name));
-        }
+    let mut findings = results
+        .iter()
+        .flat_map(|r| r.findings().iter().map(move |f| (f, r.name())));
+    for (finding, unit) in findings.by_ref().take(max) {
+        let file = finding.file.as_deref().unwrap_or("(no file)");
+        by_file.entry(file).or_default().push((finding, unit));
     }
-    if by_file.is_empty() {
+    if by_file.is_empty() && max > 0 {
         return Ok(());
     }
     for (file, mut found) in by_file {
@@ -142,6 +154,9 @@ fn findings_text(out: &mut impl Write, results: &[UnitResult]) -> std::fmt::Resu
                 f.message
             )?;
         }
+    }
+    if findings.next().is_some() {
+        writeln!(out, "More findings omitted. Use --json for the full report.")?;
     }
     writeln!(out)
 }
@@ -263,6 +278,16 @@ mod tests {
         assert!(text.contains("  1:1  error  early  (api-mypy)"), "{text}");
         assert!(text.contains("- web-tsc  tsc: not run"), "{text}");
         assert!(text.ends_with("lint could not run every check — 3 check(s): 0 passed, 2 failed, 1 not run; 2 error(s), 1 warning(s)\n"), "{text}");
+    }
+
+    #[test]
+    fn a_short_report_counts_every_finding_and_every_check_that_could_not_run() {
+        let mut text = String::new();
+        write_agent(&mut text, &results(), "lint", 1).unwrap();
+        assert!(text.contains("late") && !text.contains("early"), "{text}");
+        assert!(text.contains("More findings omitted"), "{text}");
+        assert!(text.contains("lint could not run every check"), "{text}");
+        assert!(text.contains("1 not run; 2 error(s), 1 warning(s)"), "{text}");
     }
 
     #[test]

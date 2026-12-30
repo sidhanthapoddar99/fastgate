@@ -23,7 +23,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Run one check on the files changed since the merge base with main",
             },
             Example {
-                run: "fastgate lint --no-cache",
+                run: "fastgate lint --no-cache --agent",
                 does: "Run the checks fresh, also Clippy or rustfmt when their last pass would answer",
             },
         ],

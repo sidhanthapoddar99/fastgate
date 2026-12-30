@@ -6,7 +6,7 @@ use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
 use super::schedule::shares::{Need, Shared};
 use super::unnamed::Makers;
-use super::{fault, recipes, schedule};
+use super::{Output, fault, recipes, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::events::{
     seen::{Ended, Seen},
@@ -67,7 +67,7 @@ pub(in crate::commands::native_check) enum Looked {
 /// check only when stored passes answer every unit.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::commands::native_check) fn check(
-    json: bool,
+    output: Output,
     reference: &str,
     loaded: &Loaded,
     repo: &Repo,
@@ -127,7 +127,7 @@ pub(in crate::commands::native_check) fn check(
         let green = units.iter().filter(|unit| unit.status() == Status::Passed);
         ends::keep((loaded, pick), scope, green.map(|unit| (unit, true)));
         let judged = outcome(
-            json,
+            output,
             reference,
             loaded,
             pick,

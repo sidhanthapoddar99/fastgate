@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `fastgate lint` and `fastgate typecheck` accept `--agent` for a compact report. As with `run`, `--json` takes precedence.
 - Run and gate estimates use the five newest complete checks with the same filter, so they follow a growing suite sooner. Check order and historical statistics are unchanged.
 - `fastgate run --filter player/pack` selects just the matching test files with Bun, Jest, Vitest and pytest. A name miss can suggest a file command and still fails with FG6030.
 - After a killed run, `fastgate resources gc` and a run with services no longer stop with FG8011 "systemd reports another owner" for a slice of fastgate's own that ends at that moment. A slice that belongs to somebody else is still refused.

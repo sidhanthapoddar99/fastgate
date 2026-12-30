@@ -4,7 +4,7 @@ mod clippy;
 pub(in crate::commands) use clippy::SharedClippy;
 use worker::Scoped;
 
-use super::{Kind, outcome, pick::Pick, probe, verify_receipt, worker};
+use super::{Kind, Output, outcome, pick::Pick, probe, verify_receipt, worker};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_base::started::Mark;
 use fastgate_lint::run::CommandBaseline;
@@ -39,7 +39,7 @@ pub(in crate::commands) fn borrowed_rung(
     borrowed.ahead = pick.kind == Kind::Lint;
     let (report, credited, proved) = if no_work {
         let judged = outcome(
-            false,
+            Output::Full,
             reference,
             loaded,
             pick,
@@ -50,7 +50,14 @@ pub(in crate::commands) fn borrowed_rung(
         (judged.outcome, judged.credited, None)
     } else {
         let looked = worker::check(
-            false, reference, loaded, repo, pick, &observed, scope, &borrowed,
+            Output::Full,
+            reference,
+            loaded,
+            repo,
+            pick,
+            &observed,
+            scope,
+            &borrowed,
         )?;
         let checked = match looked {
             worker::Looked::Done(checked) => checked,

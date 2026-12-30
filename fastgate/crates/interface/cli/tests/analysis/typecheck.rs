@@ -102,6 +102,22 @@ fn units(doc: &Value) -> Vec<&str> {
 }
 
 #[test]
+fn agent_output_keeps_the_typecheck_verdict_and_json_wins() {
+    let sample = fixture();
+    sample.write("app/pkg/a.py", "value = 'broken'\n");
+    let args = ["typecheck", "--agent"];
+    let out = sample.run(&args);
+    let text = stdout(&out);
+    assert_eq!(code(&out), 1, "{out:?}");
+    assert!(text.contains("typecheck failed"), "{text}");
+    assert!(text.contains("imported value has the wrong type"), "{text}");
+    assert!(!text.contains("✗ python.typecheck"), "{text}");
+    let (doc, out) = sample.json(&args);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["summary"]["failed"], 1, "{doc}");
+}
+
+#[test]
 fn a_committed_python_change_checks_the_unchanged_consumer_under_one_lease() {
     let sample = fixture();
     let root = sample.dir.path();
