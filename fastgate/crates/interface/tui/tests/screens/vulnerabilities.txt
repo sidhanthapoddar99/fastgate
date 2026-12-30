@@ -485,13 +485,13 @@
  │ Resources          │ │ List of Go        Never read here. The last try failed: the server answered 503.                                                    │
  │ Speed            5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Disk             6 │ ╭ About Vulnerabilities ─────────────────────────────────────────────────╮ ╭ Keys in the menu, then on every page ────────────────────╮
- │ Activity         7 │ │ The last check for leaked keys in each checkout and the exact versions │ │ ↑↓         go through the pages, also j and k, Tab and   │
- │ Remote CI        · │ │ in each project's lockfiles, held against the public lists of known    │ │            Shift+Tab                                     │
- │                    │ │ vulnerabilities on this machine.                                       │ │ Enter      go into the page, also →                      │
+ │ Activity         7 │ │ See each checkout's last key check. It finds keys with a shape of      │ │ ↑↓         go through the pages, also j and k, Tab and   │
+ │ Remote CI        · │ │ their own, not passwords. The package check compares exact versions    │ │            Shift+Tab                                     │
+ │                    │ │ with public vulnerability lists on this machine.                       │ │ Enter      go into the page, also →                      │
  │ Analytics          │ │                                                                        │ │ 1 to 9     go to a page                                  │
- │ Analytics        · │ │ Leaked keys       A gate checks for keys when the project turns it on. │ │ ↑↓         select a row, also j and k                    │
- │ Improve          8 │ │                   The view shows where a key was found and never shows │ │ PgUp PgDn  one screen up or down                         │
- │ Vulnerable    !2 · │ │                   the key itself.                                      │ │ Home End   the first or the last, also g and G           │
+ │ Analytics        · │ │ Leaked keys       Projects can turn on the gate's key check. It finds  │ │ ↑↓         select a row, also j and k                    │
+ │ Improve          8 │ │                   keys with a shape of their own, not passwords. You   │ │ PgUp PgDn  one screen up or down                         │
+ │ Vulnerable    !2 · │ │                   see the location. The key stays hidden.              │ │ Home End   the first or the last, also g and G           │
  │ AI slop guard    · │ │ Update            One update can end several findings in a lockfile if │ │ J K        scroll the details, also the wheel over them  │
  │ Code quality     · │ │                   the other packages allow it.                         │ │ Enter      open the selected project or row, if it has   │
  │                    │ │ Raise             The project may need to ask for a newer version of   │ │            more to show                                  │

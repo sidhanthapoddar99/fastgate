@@ -17,6 +17,12 @@ The Git reader asks for names first. Credential paths are excluded from both the
 line counts. A changed credential file makes the result unknown unless the project excluded it.
 The report also lists binary files and new files over 10 MB that were left out.
 
+fastgate compares the added bytes per name with the total Betterleaks read. If the count
+falls short, a fresh sample under each name must explain the gap exactly or the result is
+unknown. A second look under plain names recovers findings at their original locations.
+If that count still falls short, `left_out` lists every name in the second look. A matching
+count shows that the bytes reached the tool's rules. Individual rules can still skip names.
+
 The current files include the result of a merge. Historical patches cover non-merge commits
 only. Messages cover all commits on the branch, including merges, empty commits and changes
 outside the project folder.

@@ -9,11 +9,15 @@ fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{plural}")
 }
 
+fn skipped_files(report: &Report) -> bool {
+    !report.binary.is_empty() || !report.large.is_empty() || !report.left_out.is_empty()
+}
+
 fn summary(report: &Report) -> String {
     let others = report.less_sure.len() + report.accepted.len() + report.excluded;
     let mut out = match (report.findings.len(), &report.unknown, others) {
         (0, Some(_), _) => String::new(),
-        (0, None, 0) => "No leaked key in your change.".to_owned(),
+        (0, None, 0) if !skipped_files(report) => "No leaked key in your change.".to_owned(),
         (0, None, _) => "No finding counts against the gate.".to_owned(),
         (n, _, _) => format!("{}.", count(n, "possible leaked key")),
     };
@@ -42,13 +46,14 @@ fn summary(report: &Report) -> String {
 }
 
 fn coverage(out: &mut String, report: &Report) {
-    for (n, noun, size) in [
+    for (n, noun, detail) in [
         (report.binary.len(), "binary file", ""),
         (report.large.len(), "file", " over 10 MB"),
+        (report.left_out.len(), "file", " that Betterleaks left out"),
     ] {
         if n > 0 {
             let verb = if n == 1 { "was" } else { "were" };
-            let _ = write!(out, " {}{size} {verb} not looked at.", count(n, noun));
+            let _ = write!(out, " {}{detail} {verb} not looked at.", count(n, noun));
         }
     }
     if !report.less_sure.is_empty() {
@@ -62,30 +67,31 @@ pub(in crate::commands) fn line(report: &Report) -> String {
     if report.unknown.is_some()
         || !report.findings.is_empty()
         || !report.less_sure.is_empty()
-        || !report.binary.is_empty()
+        || skipped_files(report)
     {
         line.push_str(" See `fastgate secrets --all`.");
     }
     crate::runview::verdict::single_line(&line)
 }
 
+fn paths(out: &mut String, label: &str, files: &[String]) {
+    for file in files {
+        let _ = writeln!(out, "    {label}: {}", file.escape_debug());
+    }
+}
+
 pub(super) fn report(report: &Report, all: bool) -> String {
     let mut out = summary(report);
     out.push('\n');
-    for file in &report.closed {
-        let _ = writeln!(out, "    Not opened: {}", file.escape_debug());
-    }
+    paths(&mut out, "Not opened", &report.closed);
     if let Some(unknown) = &report.unknown {
         let _ = writeln!(out, "{}", unknown.way_out);
     }
     let entries = listed(&mut out, report, all);
-    for file in &report.large {
-        let _ = writeln!(out, "    Over 10 MB: {}", file.escape_debug());
-    }
+    paths(&mut out, "Over 10 MB", &report.large);
+    paths(&mut out, "Left out by Betterleaks", &report.left_out);
     if all {
-        for file in &report.binary {
-            let _ = writeln!(out, "    Binary: {}", file.escape_debug());
-        }
+        paths(&mut out, "Binary", &report.binary);
     } else if !report.binary.is_empty() || !report.less_sure.is_empty() {
         out.push_str("Use `fastgate secrets --all` for binary paths and less certain findings.\n");
     }

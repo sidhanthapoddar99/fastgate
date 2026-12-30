@@ -23,6 +23,7 @@ pub(super) fn judge(home: &Home, project: &ProjectId, loaded: &Loaded) -> Judged
         "excluded": report.excluded,
         "binary": report.binary.len(),
         "large": report.large.len(),
+        "left_out": report.left_out.len(),
         "closed": report.closed.len(),
         "unknown": report.unknown.is_some(),
         "line": line,

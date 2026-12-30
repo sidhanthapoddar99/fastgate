@@ -277,7 +277,7 @@ secrets:
 - Only the shared `.fastgate/fastgate.yaml` can set `secrets`. The home, `.fastgate/local/` and `--set` cannot override it.
 - `level` defaults to `off`, so the gate starts no check. A check by hand still runs. `hint` adds a line to the gate and leaves its exit alone. With `fail`, a finding exits 1 and an incomplete check exits 3. A gate for tests alone answers only for those tests. `fastgate run` never starts this check.
 - With `level: hint`, every gate also tells you when Betterleaks is missing.
-- `sure` sets the least confidence that counts. It takes `high` (the default), `medium` or `low`. Use `fastgate secrets --all` to read the less certain findings too.
+- `sure` sets the least confidence that counts. It takes `high` (the default), `medium` or `low`. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
 - `exclude` leaves out findings by path, using globs from the project root. Prefer a narrow `accept` for a false alarm. Use the reported `fingerprint` (64 lowercase hex digits) and a nonempty `reason`. Never paste a key into the file. An accepted finding stays visible. With an optional `until`, it counts again at midnight UTC at the start of that day.
 - Ask the user before accepting a finding or excluding a path. `03_commands.md` § `fastgate secrets` explains how to handle an exposed key.
 

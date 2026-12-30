@@ -28,7 +28,7 @@ pub(super) fn inspect(
         if let Some(path) = line.strip_prefix("-\t-\t") {
             let name = relative(change, path)?;
             if !rules.excludes(name) {
-                report.binary.push(clean(name.to_owned()));
+                report.binary.push(name.to_owned());
             }
         }
         Ok(())
@@ -98,12 +98,7 @@ fn leave_out(
     });
     if !closed.is_empty() {
         report.closed = closed.into_iter().map(clean).collect();
-        let mut unknown = reason(tracked);
-        if let Some(earlier) = report.unknown.take() {
-            unknown.why = format!("{} {}", earlier.why, unknown.why);
-            unknown.way_out = format!("{} {}", earlier.way_out, unknown.way_out);
-        }
-        report.unknown = Some(unknown);
+        report.also(reason(tracked));
     }
     Ok(())
 }

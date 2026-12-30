@@ -2,8 +2,10 @@
 
 mod answer;
 mod change;
+mod coverage;
 pub mod kept;
 mod place;
+mod scan;
 mod tool;
 
 use fastgate_workspace::config::{Level, Secrets, Sure};
@@ -40,6 +42,8 @@ pub struct Report {
     pub excluded: usize,
     pub binary: Vec<String>,
     pub large: Vec<String>,
+    /// All names sent for a second look when its byte count still fell short.
+    pub left_out: Vec<String>,
     /// Changed credential files known only by name. Their contents were never read.
     pub closed: Vec<String>,
     pub unknown: Option<Unknown>,
@@ -106,21 +110,33 @@ fn run(root: &Path, rules: &Secrets, base: Base<'_>, path: &OsStr, limit: Durati
         excluded: 0,
         binary: Vec::new(),
         large: Vec::new(),
+        left_out: Vec::new(),
         closed: Vec::new(),
         unknown: None,
     };
-    let result = tool::program(root, path).and_then(|cmd| {
-        let mut change = change::Change::open(root, base, &mut report)?;
-        let bytes = tool::scan(cmd, limit, |deadline, out| {
-            change.write(deadline, out, rules, &mut report)
-        })?;
-        answer::read(&bytes, &mut change, rules, &mut report)
-    });
-    if let Err(unknown) = result {
+    if let Err(unknown) = scan::check(root, rules, base, path, limit, &mut report) {
         report.unknown = Some(unknown);
+    }
+    for paths in [&mut report.binary, &mut report.large, &mut report.left_out] {
+        for path in &mut *paths {
+            *path = clean(std::mem::take(path));
+        }
+        paths.sort_unstable();
+        paths.dedup();
     }
     report.verdict = answer::verdict(&report);
     report
+}
+
+impl Report {
+    /// The tool answered, so an earlier gap still holds beside this one.
+    fn also(&mut self, mut unknown: Unknown) {
+        if let Some(earlier) = self.unknown.take() {
+            unknown.why = format!("{} {}", earlier.why, unknown.why);
+            unknown.way_out = format!("{} {}", earlier.way_out, unknown.way_out);
+        }
+        self.unknown = Some(unknown);
+    }
 }
 
 impl Unknown {

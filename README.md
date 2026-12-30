@@ -290,7 +290,7 @@ Every run and every gate compares the exact versions in your lockfiles with the 
 
 **What it downloads.** No package name, project name or path leaves your machine. fastgate copies whole lists from [OSV](https://osv.dev) (`osv-vulnerabilities.storage.googleapis.com`), only for the languages your projects use: 3 to 39 MB for each language the first time. After that it fetches what changed, at most once a day, in a process of its own after a run's answer, and never in CI. Under `vulnerabilities` in `~/.fastgate/fastgate.yaml`, `refresh-days: 0` turns the download off, and `enabled: false` the whole check. Not checked: Go's standard library, packages from Git or a private registry, and npm's long history of malicious packages, which `npm-malware: true` adds.
 
-Before you push, `fastgate secrets` uses Betterleaks 2 to check your change and commit messages for leaked keys on your machine, and [the gate can require it](plugins/fastgate/skills/fastgate/references/02_config.md#leaked-keys).
+Before you push, `fastgate secrets` uses Betterleaks 2 to check your change and commit messages for leaked keys on your machine, and [the gate can require it](plugins/fastgate/skills/fastgate/references/02_config.md#leaked-keys). By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
 
 ## One screen for the person watching over them
 

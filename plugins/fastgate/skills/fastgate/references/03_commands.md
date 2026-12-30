@@ -241,7 +241,9 @@ fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one 
 
 ## `fastgate secrets`
 
-Run `fastgate secrets` before pushing a change that might contain a key. It works without a project file and when the gate leaves the check off. It uses Betterleaks 2 locally. It never sends the change or a key elsewhere, tests a key, or prints the key. If the tool is missing, the check says so and exits 3. With the user's approval, install it with `mise use betterleaks@2`, `brew install --cask betterleaks/tap/betterleaks` or `pip install betterleaks-cli`.
+Run `fastgate secrets` before pushing a change that might contain a key. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
+
+It works without a project file and when the gate leaves the check off. It uses Betterleaks 2 locally. It never sends the change or a key elsewhere, tests a key, or prints the key. If the tool is missing, the check says so and exits 3. With the user's approval, install it with `mise use betterleaks@2`, `brew install --cask betterleaks/tap/betterleaks` or `pip install betterleaks-cli`.
 
 ```sh
 fastgate secrets                     # check the change against the landing branch
@@ -249,7 +251,9 @@ fastgate secrets --base main --all   # also list binary files and less certain f
 fastgate secrets --base main --json  # read the verdict and findings under secrets
 ```
 
-The check reads added lines in the working tree since the common commit, new files Git would add, and the branch's own commits and messages. A key taken out in a later commit can still be in history. Without `--base`, fastgate uses `merge.into` or the branch named by `origin/HEAD`, preferring the remote branch when available. Without either it checks only uncommitted changes, reports the missing history as unknown and tells you to choose a base.
+The check reads added lines in the working tree since the common commit, untracked files Git would add, and the branch's own commits and messages. A key taken out in a later commit can still be in history. Without `--base`, fastgate uses `merge.into` or the branch named by `origin/HEAD`, preferring the remote branch when available. Without either it checks only uncommitted changes, reports the missing history as unknown and tells you to choose a base.
+
+The command lists files Betterleaks could not read even under a plain name in `secrets.left_out`, with or without `--all`. Check those files separately. They do not change the verdict. If fastgate cannot account for the missing bytes, it reports an incomplete check.
 
 If Git would commit a private file such as `.env`, fastgate names the path under `secrets.closed` without opening it. The check is incomplete. Follow the advice in `secrets.unknown.way_out` and run the check again.
 

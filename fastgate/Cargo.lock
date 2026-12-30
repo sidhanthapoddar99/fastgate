@@ -1236,6 +1236,7 @@ dependencies = [
  "fastgate-diag",
  "fastgate-store",
  "fastgate-workspace",
+ "getrandom 0.4.3",
  "serde",
  "serde_json",
  "sha2",

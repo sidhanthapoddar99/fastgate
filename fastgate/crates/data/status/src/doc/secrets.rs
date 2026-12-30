@@ -22,6 +22,8 @@ pub struct CheckedKeys {
     pub excluded: usize,
     pub binary: usize,
     pub large: usize,
+    #[serde(default)]
+    pub left_out: usize,
     pub closed: usize,
     pub unknown: Option<KeyGap>,
 }
@@ -57,6 +59,7 @@ impl From<Kept> for CheckedKeys {
             excluded: report.excluded,
             binary: report.binary,
             large: report.large,
+            left_out: report.left_out,
             closed: report.closed,
             unknown: report.unknown.map(|gap| KeyGap {
                 why: gap.why,
@@ -84,8 +87,36 @@ impl From<KeptFinding> for LeakedKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_secrets::Place;
+    use fastgate_secrets::kept::Summary;
+    use fastgate_secrets::{Place, Verdict};
     use fastgate_workspace::config::Sure;
+
+    #[test]
+    fn status_counts_files_left_out_and_reads_older_checks_without_the_count() {
+        let kept = Kept {
+            project: "demo".into(),
+            root: "demo".into(),
+            at_ms: 1,
+            report: Summary {
+                verdict: Verdict::Passed,
+                level: Level::Hint,
+                findings: Vec::new(),
+                more: 0,
+                less_sure: 0,
+                excluded: 0,
+                binary: 0,
+                large: 0,
+                left_out: 2,
+                closed: 0,
+                unknown: None,
+            },
+        };
+        let mut value = serde_json::to_value(CheckedKeys::from(kept)).unwrap();
+        assert_eq!(value["left_out"], 2);
+        value.as_object_mut().unwrap().remove("left_out");
+        let older: CheckedKeys = serde_json::from_value(value).unwrap();
+        assert_eq!(older.left_out, 0);
+    }
 
     #[test]
     fn a_finding_keeps_its_places_location_and_advice() {

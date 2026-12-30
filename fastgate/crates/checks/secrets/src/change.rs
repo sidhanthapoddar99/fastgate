@@ -6,14 +6,28 @@ mod base;
 mod closed;
 mod files;
 mod messages;
+mod patch;
 mod stream;
 
+use crate::coverage::Sizes;
 use crate::{Base, Place, Report, Secrets, Unknown, clean};
 use fastgate_workspace::git::Repo;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::time::Instant;
+
+pub(super) type Names = BTreeMap<String, String>;
+
+pub(super) fn samples(out: impl Write, sizes: &Sizes, control: &str, line: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(out);
+    let text = format!("{line}\n");
+    files::added(&mut out, control, text.as_bytes())?;
+    for path in sizes.keys() {
+        files::added(&mut out, path, text.as_bytes())?;
+    }
+    out.flush()
+}
 
 pub(super) struct Change {
     repo: Repo,
@@ -59,27 +73,60 @@ impl Change {
         out: impl Write,
         rules: &Secrets,
         report: &mut Report,
-    ) -> io::Result<()> {
-        closed::inspect(self, rules, report, deadline)?;
-        let mut out = BufWriter::new(out);
-        for diff in self.range.diffs() {
-            stream::patch(self, &diff, deadline, &mut out)?;
+        only: Option<&Names>,
+    ) -> io::Result<Sizes> {
+        let (files, messages) = match only {
+            None => {
+                closed::inspect(self, rules, report, deadline)?;
+                (true, true)
+            }
+            Some(names) => self.narrow(names),
+        };
+        let mut patch = patch::Patch::new(BufWriter::new(out), only);
+        if files {
+            for diff in self.range.diffs() {
+                stream::patch(self, &diff, deadline, &mut patch)?;
+            }
+            let first = only.is_none().then_some(report);
+            files::untracked(self, &mut patch, first, rules, deadline)?;
         }
-        files::untracked(self, &mut out, report, rules, deadline)?;
-        report.binary.sort_unstable();
-        report.binary.dedup();
         if let Some(range) = &self.range.history {
-            let log = ["log", "-p", "--format=medium", "--no-abbrev-commit", range];
-            stream::patch(self, &log, deadline, &mut out)?;
-            let format = "--format=tformat:%H%x00%B";
-            let args = ["log", "--no-patch", format, "-z", range];
-            let mut commits = HashMap::new();
-            stream::read(self, &args, &[], deadline, |input| {
-                messages::write(input, &mut out, &mut commits)
-            })?;
-            self.commits = commits;
+            if files {
+                let log = ["log", "-p", "--format=medium", "--no-abbrev-commit", range];
+                stream::patch(self, &log, deadline, &mut patch)?;
+            }
+            if messages {
+                let args = [
+                    "log",
+                    "--no-patch",
+                    "--format=tformat:%H%x00%B",
+                    "-z",
+                    range,
+                ];
+                let mut commits = HashMap::new();
+                stream::read(self, &args, &[], deadline, |input| {
+                    messages::write(input, &mut patch, &mut commits)
+                })?;
+                self.commits = commits;
+            }
         }
-        out.flush()
+        patch.finish()
+    }
+
+    // Keep every credential exclusion. A file can have been a folder in an earlier commit.
+    fn narrow(&mut self, names: &Names) -> (bool, bool) {
+        let files = names
+            .keys()
+            .filter(|name| !name.starts_with(messages::PREFIX));
+        let count = files.clone().count();
+        if (1..=1000).contains(&count) {
+            self.paths
+                .splice(0..1, files.map(|path| format!(":(literal){path}")));
+        }
+        let prefix = &self.repo.prefix;
+        self.new
+            .retain(|name| names.contains_key(&format!("{prefix}{name}")));
+        (count != 0, count != names.len())
     }
 
     /// Match a report entry to the exact input. A synthetic message name takes precedence

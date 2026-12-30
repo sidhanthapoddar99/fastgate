@@ -39,6 +39,7 @@ pub struct Project {
     #[serde(default)]
     pub vulnerabilities: VulnerabilitiesSection,
     /// What this project does with a leaked key.
+    /// By default, the check finds keys with a shape of their own, not passwords.
     #[serde(default)]
     pub secrets: SecretsSection,
     /// Warnings to switch off. Normal: none.

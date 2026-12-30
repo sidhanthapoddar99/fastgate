@@ -47,7 +47,7 @@ set -eu
 dir=${{0%/*}}
 printf '%s\n' "$@" > "$dir/args"
 /usr/bin/env | /usr/bin/sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' > "$dir/names"
-/bin/cat > "$dir/input"
+LC_ALL=C /usr/bin/sed '/^+ghp_[a-zA-Z0-9]*$/d' > "$dir/input"
 {end}
 "#
         );
@@ -55,8 +55,30 @@ printf '%s\n' "$@" > "$dir/args"
     }
 
     pub(super) fn answer(&self, document: Value) {
-        self.tool("exec /bin/cat \"$dir/answer\"");
+        fs::write(self.bin.join("scan.awk"), include_str!("scan.awk")).unwrap();
+        self.tool(
+            r#"bytes=$(LC_ALL=C /usr/bin/awk -v fixed=1 -f "$dir/scan.awk" "$dir/input")
+/usr/bin/sed "s/\"scan\":{/\"scan\":{\"bytes_scanned\":$bytes,/" "$dir/answer""#,
+        );
         fs::write(self.bin.join("answer"), document.to_string()).unwrap();
+    }
+
+    pub(super) fn scanner(&self, mode: &str) {
+        fs::write(self.bin.join("scan.awk"), include_str!("scan.awk")).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+set -eu
+dir=${{0%/*}}
+printf x >> "$dir/calls"
+calls=$(/bin/cat "$dir/calls")
+case {mode}:"$calls" in
+    fail-probe:xx|fail-retry:xxx) /bin/cat >/dev/null; exit 1 ;;
+esac
+export LC_ALL=C
+exec /usr/bin/awk -v mode={mode} -v pass=${{#calls}} -f "$dir/scan.awk"
+"#
+        );
+        write_for_test(&self.bin.join("betterleaks"), &script, 0o700);
     }
 
     pub(super) fn check(&self, rules: &Secrets) -> Report {

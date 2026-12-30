@@ -23,6 +23,7 @@ pub(super) fn secrets() -> SecretChecks {
             excluded: 0,
             binary: 0,
             large: 0,
+            left_out: 0,
             closed: 0,
             unknown: None,
         }],

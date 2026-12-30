@@ -1,18 +1,19 @@
 //! What `?` says of the page, its lists and the selected row.
 
+use super::keys::skipped;
 use super::rows::Row;
 use crate::cx::Cx;
 use fastgate_status::Part;
 
-pub(super) const ABOUT: &str = "The last check for leaked keys in each checkout and the exact \
-                                versions in each project's lockfiles, held against the public \
-                                lists of known vulnerabilities on this machine.";
+pub(super) const ABOUT: &str = "See each checkout's last key check. It finds keys with a shape \
+                                of their own, not passwords. The package check compares exact \
+                                versions with public vulnerability lists on this machine.";
 
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Leaked keys",
-        "A gate checks for keys when the project turns it on. The view shows where a key was \
-         found and never shows the key itself.",
+        "Projects can turn on the gate's key check. It finds keys with a shape of their own, \
+         not passwords. You see the location. The key stays hidden.",
     ),
     (
         "Update",
@@ -62,16 +63,16 @@ fn key_checks(cx: &Cx<'_>, mut say: impl FnMut(&str, String)) {
         return;
     };
     for check in checks.checkouts.iter().filter(|c| cx.shows(&c.project)) {
-        let skipped = [check.binary, check.large, check.excluded, check.closed];
-        if skipped == [0; 4] && check.less_sure == 0 && check.more == 0 {
+        if skipped(check) == 0 && check.less_sure == 0 && check.more == 0 {
             continue;
         }
         let text = format!(
-            "Key check in {}. Skipped {} binary, {} too large, {} excluded and {} private. \
-             {} less sure and {} more findings left out.",
+            "Key check in {}. Skipped {} binary, {} too large, {} left out by Betterleaks, \
+             {} excluded and {} private. {} less sure and {} more findings not shown.",
             cx.facts.names.path(&check.root),
             check.binary,
             check.large,
+            check.left_out,
             check.excluded,
             check.closed,
             check.less_sure,

@@ -33,6 +33,8 @@ pub struct Summary {
     pub binary: usize,
     pub large: usize,
     #[serde(default)]
+    pub left_out: usize,
+    #[serde(default)]
     pub closed: usize,
     pub unknown: Option<Unknown>,
 }
@@ -75,6 +77,7 @@ impl From<&Report> for Summary {
             excluded: report.excluded,
             binary: report.binary.len(),
             large: report.large.len(),
+            left_out: report.left_out.len(),
             closed: report.closed.len(),
             unknown: report.unknown.clone(),
         }
@@ -218,6 +221,7 @@ mod tests {
             excluded: 0,
             binary: vec!["picture.bin".into()],
             large: Vec::new(),
+            left_out: vec!["unread.txt".into()],
             closed: Vec::new(),
             unknown: None,
         }
@@ -232,6 +236,7 @@ mod tests {
         note(&home, tree.path(), "demo", &report, 1);
         let first = read(&home).unwrap();
         assert_eq!(first[0].report.binary, 1);
+        assert_eq!(first[0].report.left_out, 1);
         assert_eq!(first[0].report.findings[0].line, None);
         assert_eq!(first[0].report.findings[1].line, Some(7));
         assert_eq!(first[0].report.findings[1].place, report.findings[1].place);
@@ -244,7 +249,15 @@ mod tests {
             assert!(!text.contains(&key));
             assert!(!text.contains("fingerprint"));
             assert!(!text.contains(&report.binary[0]));
+            assert!(!text.contains(&report.left_out[0]));
         }
+    }
+
+    #[test]
+    fn an_older_summary_has_no_names_left_out() {
+        let mut old = serde_json::to_value(Summary::from(&report(""))).unwrap();
+        old.as_object_mut().unwrap().remove("left_out");
+        assert_eq!(serde_json::from_value::<Summary>(old).unwrap().left_out, 0);
     }
 
     #[test]

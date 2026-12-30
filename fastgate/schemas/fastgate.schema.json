@@ -38,7 +38,7 @@
     },
     "secrets": {
       "$ref": "#/$defs/SecretsSection",
-      "description": "What this project does with a leaked key.",
+      "description": "What this project does with a leaked key.\nBy default, the check finds keys with a shape of their own, not passwords.",
       "default": {
         "level": "off",
         "sure": "high"

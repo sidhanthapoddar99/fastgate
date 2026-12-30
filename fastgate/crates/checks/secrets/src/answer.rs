@@ -1,15 +1,15 @@
-//! The matched value is private to path masking. A parser error can quote the input, so it
-//! never becomes part of a diagnostic.
+//! Matched text serves only to mask paths and recognize the sample. A parser error can
+//! quote the input, so it never becomes part of a diagnostic.
 
-use crate::change::{Change, Origin};
+use crate::change::{Change, Names, Origin};
 use crate::{Accepted, Finding, Level, Report, Secrets, Sure, Unknown, Verdict, clean};
 use fastgate_workspace::config::keys::secrets::valid_fingerprint;
 use serde::{Deserialize, Deserializer};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
-struct Output {
+pub(super) struct Output {
     schema_version: String,
     scan: Scan,
     findings: Vec<Hit>,
@@ -20,6 +20,7 @@ struct Scan {
     state: String,
     num_findings: usize,
     betterleaks_version: String,
+    bytes_scanned: u64,
 }
 
 #[derive(Deserialize)]
@@ -86,19 +87,60 @@ pub(super) fn verdict(report: &Report) -> Verdict {
     }
 }
 
-pub(super) fn read(
-    bytes: &[u8],
-    change: &mut Change,
-    rules: &Secrets,
-    report: &mut Report,
-) -> Result<(), Unknown> {
+pub(super) fn parse(bytes: &[u8]) -> Result<Output, Unknown> {
     let output: Output = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     if output.schema_version != "1"
         || output.scan.state != "complete"
         || output.scan.num_findings != output.findings.len()
+        || output
+            .findings
+            .iter()
+            .any(|hit| hit.location.start_line == Some(0) || hit.rule_id.is_empty())
     {
         return Err(invalid());
     }
+    Ok(output)
+}
+
+impl Output {
+    pub(super) fn bytes(&self) -> u64 {
+        self.scan.bytes_scanned
+    }
+
+    pub(super) fn seen(&self, sample: &str) -> BTreeSet<&str> {
+        self.findings
+            .iter()
+            .filter(|hit| hit.matched.value == sample)
+            .map(|hit| hit.location.path.as_str())
+            .collect()
+    }
+
+    pub(super) fn append(
+        &mut self,
+        mut next: Self,
+        names: &Names,
+        change: &Change,
+    ) -> Result<(), Unknown> {
+        if next.findings.is_empty() {
+            return Ok(());
+        }
+        let paths: BTreeMap<_, _> = names.iter().map(|(path, plain)| (plain, path)).collect();
+        for hit in &mut next.findings {
+            let path = paths.get(&hit.location.path).copied().ok_or_else(invalid)?;
+            change.origin(path, hit.commit()).ok_or_else(invalid)?;
+            hit.location.path.clone_from(path);
+        }
+        self.findings.extend(next.findings);
+        Ok(())
+    }
+}
+
+pub(super) fn read(
+    output: Output,
+    change: &mut Change,
+    rules: &Secrets,
+    report: &mut Report,
+) -> Result<(), Unknown> {
     report.tool = Some(clean(output.scan.betterleaks_version));
     let mut found = joined(&output.findings, change, rules, report)?;
     found.sort_by(|a, b| order(a).cmp(&order(b)));
@@ -128,9 +170,6 @@ fn joined(
             .origin(&hit.location.path, hit.commit())
             .ok_or_else(invalid)?;
         let fingerprint = &hit.matched.fingerprint;
-        if hit.location.start_line == Some(0) || hit.rule_id.is_empty() {
-            return Err(invalid());
-        }
         // Other findings on this file must show the same masked name, even path-only ones.
         let value = &hit.matched.value;
         if value.len() >= 16 && origin.path.contains(value) {
@@ -160,9 +199,14 @@ fn mask_coverage(report: &mut Report, masked: &BTreeMap<&str, String>) {
     if masked.is_empty() {
         return;
     }
-    for path in report.binary.iter_mut().chain(&mut report.large) {
+    for path in report
+        .binary
+        .iter_mut()
+        .chain(&mut report.large)
+        .chain(&mut report.left_out)
+    {
         if let Some(shown) = masked.get(path.as_str()) {
-            *path = clean(shown.clone());
+            path.clone_from(shown);
         }
     }
 }

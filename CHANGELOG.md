@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `fastgate secrets` checks your change for leaked keys with Betterleaks 2, including commit messages and keys removed in a later commit. It shows where a key appeared and what to do, without printing the key. Set `secrets: { level: hint }` for a line in the gate or `level: fail` to stop the gate on a finding or an incomplete check.
+- `fastgate secrets` checks your change for leaked keys with Betterleaks 2, including commit messages and keys removed in a later commit. By default, the check finds keys with a shape of their own, not passwords. It shows where a key appeared and what to do, without printing the key. Set `secrets: { level: hint }` for a line in the gate or `level: fail` to stop the gate on a finding or an incomplete check.
 - Native checks read coloured tool output in CI without treating colour codes as part of a filename.
 - A standalone `fastgate typecheck` reports the missing project file even when `init` left that check out of the gate.
 - The Rust doctest scan no longer warns about indented data in ordinary strings without file macros. It still tracks reads in examples that start with three minus signs.

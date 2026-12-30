@@ -1,6 +1,6 @@
 //! A private search path keeps these checks independent of tools installed on the computer.
 
-use crate::common::{Sample, code, commit, conforms, stderr, stdout, write_script};
+use crate::common::{Sample, code, commit, conforms, git, stderr, stdout, write_script};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -41,39 +41,58 @@ fn env(bin: &tempfile::TempDir) -> [(&str, &str); 1] {
     [("PATH", bin.path().to_str().unwrap())]
 }
 
-fn key() -> String {
-    format!("ghp_{}", "aB3d".repeat(9))
-}
-
 fn hit(sure: &str, line: u32, digit: &str) -> Value {
     json!({
         "rule_id": "github-pat",
         "description": "A sample key",
         "confidence": sure,
         "location": { "path": "src/lib.rs", "start_line": line },
-        "match": { "fingerprint": digit.repeat(64), "value": key(), "full": key() },
-        "context": key(), "captures": [key()]
+        "match": { "fingerprint": digit.repeat(64), "value": "$key", "full": "$key" },
+        "context": "$key", "captures": ["$key"]
     })
+}
+
+fn stand_in(bin: &tempfile::TempDir, body: &str) {
+    let counter = include_str!("../../../../checks/secrets/src/tool/tests/scan.awk");
+    fs::write(bin.path().join("betterleaks.awk"), counter).unwrap();
+    let script = format!("#!/bin/sh\nset -eu\nexport LC_ALL=C\nprintf x >> \"$0.ran\"\n{body}\n");
+    write_script(&bin.path().join("betterleaks"), &script);
 }
 
 fn answer(bin: &tempfile::TempDir, findings: &[Value]) {
     let output = json!({
         "schema_version": "1",
         "scan": {
-            "state": "complete", "num_findings": findings.len(), "betterleaks_version": "2.0.3"
+            "state": "complete", "num_findings": findings.len(), "betterleaks_version": "2.0.3",
+            "bytes_scanned": "$bytes"
         },
         "findings": findings
     });
-    let script = format!(
-        "#!/bin/sh\ncat >/dev/null\n: > \"$0.ran\"\necho '{}' >&2\necho '{output}'\n",
-        key()
+    let output = output.to_string().replace("\"$bytes\"", "$bytes");
+    let output = output.replace('"', "\\\"");
+    let tail = "aB3d".repeat(9);
+    let body = format!(
+        r#"bytes=$(/usr/bin/awk -v fixed=1 -f "$0.awk")
+key=ghp_'{tail}'
+echo "$key" >&2
+printf '%s\n' "{output}""#
     );
-    write_script(&bin.path().join("betterleaks"), &script);
+    stand_in(bin, &body);
+}
+
+fn scanner(mode: &str) -> tempfile::TempDir {
+    let bin = tools();
+    let body = format!(
+        r#"calls=$(cat "$0.ran")
+exec /usr/bin/awk -v mode={mode} -v pass=${{#calls}} -f "$0.awk""#
+    );
+    stand_in(&bin, &body);
+    bin
 }
 
 fn no_key(bytes: &[u8]) {
-    let key = key();
-    assert!(!bytes.windows(key.len()).any(|word| word == key.as_bytes()));
+    // Neither the fixture key nor a key used to check a name may reach the output.
+    assert!(!bytes.windows(4).any(|word| word == b"ghp_"));
 }
 
 fn private(folder: &Path) {
@@ -204,6 +223,49 @@ fn the_machine_status_names_the_place_and_never_the_key() {
     let found = &doc["status"]["secrets"]["checkouts"][0]["findings"][0];
     assert_eq!(found["location"], "src/lib.rs:8");
     assert_eq!(found["place"], "not committed");
+}
+
+#[test]
+fn a_file_left_out_under_both_names_is_listed_and_counted_in_the_gate() {
+    let sample = Sample::new();
+    settings(&sample, "hint", "");
+    commit(sample.dir.path(), "the shared gate settings");
+    sample.write("example.omit", "a sample\n");
+    let summary = "1 file that Betterleaks left out was not looked at.";
+    let text = checked(&sample.run_env(CHECK, &env(&scanner("plain"))), 0);
+    assert!(text.contains(summary), "{text}");
+    assert!(!text.contains("No leaked key"));
+    assert!(text.contains("    Left out by Betterleaks: example.omit"));
+    let (doc, out) = sample.json_env(CHECK, &env(&scanner("plain")));
+    checked(&out, 0);
+    conforms(&sample, CHECK, &doc);
+    assert_eq!(doc["secrets"]["verdict"], "passed");
+    assert_eq!(doc["secrets"]["left_out"], json!(["example.omit"]));
+    // Without a file on disk to test, the gate's exit depends on this check alone.
+    git(sample.dir.path(), &["checkout", "-qb", "topic"]);
+    commit(sample.dir.path(), "add the file");
+    git(sample.dir.path(), &["rm", "-q", "example.omit"]);
+    git(sample.dir.path(), &["commit", "-qm", "remove the file"]);
+    let (gate, out) = sample.json_env(&["gate"], &env(&scanner("plain")));
+    checked(&out, 0);
+    conforms(&sample, &["gate"], &gate);
+    let report = &gate["secrets"];
+    assert_eq!(report["verdict"], "passed");
+    assert_eq!(report["left_out"], 1);
+    let line = report["line"].as_str().unwrap();
+    assert!(line.contains(summary) && line.contains("fastgate secrets --all"));
+    assert!(!line.contains("No leaked key"));
+}
+
+#[test]
+fn missing_bytes_that_no_name_explains_make_the_check_incomplete() {
+    let sample = Sample::new();
+    settings(&sample, "hint", "");
+    sample.write("example.txt", "first\ndetect this line\n");
+    let out = sample.run_env(CHECK, &env(&scanner("content")));
+    let text = checked(&out, 3);
+    assert!(text.contains("Checked only in part."), "{text}");
+    assert!(!text.contains("No leaked key") && !stderr(&out).contains("No leaked key"));
 }
 
 #[test]

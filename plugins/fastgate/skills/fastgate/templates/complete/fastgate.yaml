@@ -40,6 +40,8 @@ vulnerabilities:
       until: 2027-03-01
 
 # ── LEAKED KEYS ──────────────────────────────────────────────
+# By default, the check finds keys with a shape of their own, not passwords.
+# fastgate secrets --all lists the less certain ones, among them some passwords.
 secrets:                            # shared project file only
   level: hint                       # off (normal), hint or fail
   sure: high                        # minimum confidence, high (normal), medium or low

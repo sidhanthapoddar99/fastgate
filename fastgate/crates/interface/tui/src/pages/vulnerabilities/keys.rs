@@ -113,6 +113,10 @@ impl Keys {
     }
 }
 
+pub(super) fn skipped(check: &CheckedKeys) -> usize {
+    check.excluded + check.binary + check.large + check.left_out + check.closed
+}
+
 #[derive(Default)]
 struct Totals {
     checked: usize,
@@ -126,7 +130,7 @@ impl Totals {
     fn add(&mut self, check: &CheckedKeys, rows: &mut Vec<Row>) {
         self.checked += 1;
         self.more += check.more;
-        self.skipped += check.excluded + check.binary + check.large + check.closed;
+        self.skipped += skipped(check);
         self.less_sure += check.less_sure;
         let row = |what| Key::row(Some(check), what);
         for key in &check.findings {

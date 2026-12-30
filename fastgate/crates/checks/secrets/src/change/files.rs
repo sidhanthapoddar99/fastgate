@@ -1,7 +1,7 @@
 //! Untracked regular files as one new-file hunk each.
 
 use super::Change;
-use crate::{Report, Secrets, Unknown, clean};
+use crate::{Report, Secrets, Unknown};
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_base::fs::{Beneath, inspect};
 use fastgate_workspace::git::Repo;
@@ -30,7 +30,7 @@ pub(super) fn names(repo: &Repo) -> Result<Vec<String>, Unknown> {
 pub(super) fn untracked(
     change: &Change,
     out: &mut impl Write,
-    report: &mut Report,
+    mut report: Option<&mut Report>,
     rules: &Secrets,
     deadline: Instant,
 ) -> io::Result<()> {
@@ -44,31 +44,31 @@ pub(super) fn untracked(
             return Err(io::ErrorKind::TimedOut.into());
         }
         let path = format!("{}{name}", repo.prefix);
-        let relative = Path::new(&path);
-        if fastgate_base::forbidden(relative) {
-            continue;
-        }
-        let Some(file) = open(&folder, &repo.top, relative)? else {
+        let Some(file) = open(&folder, &repo.top, Path::new(&path))? else {
             continue;
         };
-        let Some(bytes) = read(file)? else {
-            if !rules.excludes(name) {
-                report.large.push(clean(name.clone()));
+        let bytes = read(file)?;
+        if let Some(text) = &bytes
+            && !text[..text.len().min(8000)].contains(&0)
+        {
+            added(out, &path, text)?;
+        } else if let Some(report) = report.as_deref_mut()
+            && !rules.excludes(name)
+        {
+            if bytes.is_none() {
+                report.large.push(name.clone());
+            } else {
+                report.binary.push(name.clone());
             }
-            continue;
-        };
-        if bytes[..bytes.len().min(8000)].contains(&0) {
-            if !rules.excludes(name) {
-                report.binary.push(clean(name.clone()));
-            }
-            continue;
         }
-        added(out, &path, &bytes)?;
     }
     Ok(())
 }
 
 fn open(folder: &Beneath, top: &Path, path: &Path) -> io::Result<Option<std::fs::File>> {
+    if fastgate_base::forbidden(path) {
+        return Ok(None);
+    }
     match folder.open_regular(path) {
         Ok(file) => Ok(Some(file)),
         Err(e) => match inspect::metadata(top, path)? {

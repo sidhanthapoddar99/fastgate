@@ -1,5 +1,6 @@
 mod fixture;
 mod index;
+mod left_out;
 mod places;
 
 use super::*;
@@ -123,7 +124,8 @@ fn a_missing_failed_silent_or_late_tool_never_passes() {
 fn a_complete_answer_cannot_pass_when_the_writer_hits_a_closed_pipe() {
     let project = Project::new();
     fs::write(project.root.join("long"), vec![b'x'; 2 << 20]).unwrap();
-    let document = answer(vec![]);
+    let mut document = answer(vec![]);
+    document["scan"]["bytes_scanned"] = json!(2 << 20);
     let script = format!("#!/bin/sh\nprintf '%s' '{document}'\n");
     let path = project.bin.join("betterleaks");
     executable::write_for_test(&path, &script, 0o700);

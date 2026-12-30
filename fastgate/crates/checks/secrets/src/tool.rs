@@ -46,28 +46,41 @@ pub(super) fn program(root: &Path, path: &OsStr) -> Result<Command, Unknown> {
     Ok(cmd)
 }
 
-pub(super) fn scan(
-    mut cmd: Command,
-    limit: Duration,
-    write: impl FnOnce(Instant, io::PipeWriter) -> io::Result<()> + Send,
-) -> Result<Vec<u8>, Unknown> {
+pub(super) fn sample() -> Result<String, Unknown> {
+    const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let mut random = [0_u8; 36];
+    getrandom::fill(&mut random).map_err(|_| failed())?;
+    let mut line = String::from("ghp_");
+    for byte in random {
+        line.push(char::from(LETTERS[usize::from(byte) % LETTERS.len()]));
+    }
+    Ok(line)
+}
+
+pub(super) fn scan<T: Send>(
+    cmd: &mut Command,
+    deadline: Instant,
+    write: impl FnOnce(io::PipeWriter) -> io::Result<T> + Send,
+) -> Result<(Vec<u8>, T), Unknown> {
+    let limit = deadline.saturating_duration_since(Instant::now());
+    if limit.is_zero() {
+        return Err(unanswered(launch::Unanswered::Late));
+    }
     let (input, output) = launch::locked(io::pipe).map_err(|_| failed())?;
     cmd.stdin(input);
     std::thread::scope(|scope| {
-        let deadline = Instant::now() + limit;
         let writer = std::thread::Builder::new()
-            .spawn_scoped(scope, move || write(deadline, output))
+            .spawn_scoped(scope, move || write(output))
             .map_err(|_| failed())?;
-        let answer = started::asking(|| launch::bounded(&mut cmd, MAX, limit));
+        let answer = started::asking(|| launch::bounded(cmd, MAX, limit));
         // Command itself holds a read end. Release it before joining a blocked writer.
-        drop(cmd);
+        cmd.stdin(Stdio::null());
         let written = writer.join().map_err(|_| input_failed())?;
         let (status, bytes) = answer.map_err(unanswered)?;
         if !status.success() {
             return Err(failed());
         }
-        written.map_err(|_| input_failed())?;
-        Ok(bytes)
+        Ok((bytes, written.map_err(|_| input_failed())?))
     })
 }
 

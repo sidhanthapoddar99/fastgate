@@ -1,6 +1,6 @@
 //! The same page while the key check is on, unavailable or off.
 
-use super::{at, story};
+use super::{at, stage, story};
 use fastgate_status::{KeyGap, LeakedKey, Part, SecretChecks, Status};
 
 fn checks(doc: &mut Status) -> &mut SecretChecks {
@@ -89,6 +89,22 @@ fn the_keys_leave_room_for_the_first_step_and_unknown_never_says_clean() {
         let clean = page(story());
         assert!(clean.contains("No leaked keys"), "{clean}");
         assert!(disabled.contains("Key checks off"));
+    }
+}
+
+#[test]
+fn when_only_the_scanner_skips_files_the_page_and_help_say_so() {
+    for size in [(80, 24), (120, 40)] {
+        let mut doc = story();
+        checks(&mut doc).checkouts[0].left_out = 2;
+        let mut view = stage(doc, Some("harbor"), "", size);
+        let page = view.screen(size.0, size.1);
+        assert!(page.contains("2 skipped"), "{page}");
+        assert!(!page.contains("No leaked keys"), "{page}");
+        view.press("?");
+        let help = view.screen(size.0, size.1);
+        assert!(help.contains("2 left out"), "{help}");
+        assert!(help.contains("Betterleaks"), "{help}");
     }
 }
 

@@ -2118,7 +2118,7 @@
     },
     "checkout_secrets": {
       "type": "object",
-      "required": ["project", "root", "at_ms", "fail", "findings", "more", "less_sure", "excluded", "binary", "large", "closed", "unknown"],
+      "required": ["project", "root", "at_ms", "fail", "findings", "more", "less_sure", "excluded", "binary", "large", "left_out", "closed", "unknown"],
       "properties": {
         "project": {"type": "string"},
         "root": {"type": "string"},
@@ -2129,6 +2129,7 @@
         "excluded": {"$ref": "#/$defs/count"},
         "binary": {"$ref": "#/$defs/count"},
         "large": {"$ref": "#/$defs/count"},
+        "left_out": {"$ref": "#/$defs/count", "description": "Files Betterleaks skipped even when fastgate tried again under plain names."},
         "closed": {"$ref": "#/$defs/count", "description": "Credential files that fastgate did not open."},
         "unknown": {
           "type": ["object", "null"],

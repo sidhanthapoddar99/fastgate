@@ -58,7 +58,10 @@ fn command() -> Command {
     Command::new("secrets")
         .about("Check a change for leaked keys with Betterleaks")
         .long_about(
-            "Check added lines, new files, commits and their messages with Betterleaks 2. \
+            "Use Betterleaks 2 to check added lines, untracked files Git would add, \
+             commits and their messages. \
+             By default, the check finds keys with a shape of their own, not passwords. \
+             fastgate secrets --all lists the less certain ones, among them some passwords. \
              A check by hand runs even without a project file or when the gate leaves it off. \
              The key itself is never shown or tested.",
         )

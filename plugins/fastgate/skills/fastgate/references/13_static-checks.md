@@ -40,11 +40,13 @@ It says that a version is affected, never that the project calls the vulnerable 
 
 ## Leaked keys
 
-Use `fastgate secrets` to check a change before it leaves the computer. Nothing leaves the machine during the check. With Betterleaks 2 installed on every machine that runs the gate, set `secrets: { level: fail }` in the shared `.fastgate/fastgate.yaml` to require it. See `02_config.md` § Leaked keys for a trial with hints.
+Use `fastgate secrets` to check a change before it leaves the computer. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
 
-The check reads added lines, new files Git would add and the branch's own commits. It sees changes made by a merge commit itself only where they remain in the files today. The history check skips merge diffs. Commit messages include merges, empty commits and commits that changed only files outside the project folder.
+Nothing leaves the machine during the check. With Betterleaks 2 installed on every machine that runs the gate, set `secrets: { level: fail }` in the shared `.fastgate/fastgate.yaml` to require it. See `02_config.md` § Leaked keys for a trial with hints.
 
-The check leaves out binary files, new files over 10 MB and symbolic links to other files. Betterleaks also leaves out paths such as lockfiles and pictures under its own rules. A clean result says nothing about those files. `03_commands.md` § `fastgate secrets` says what to do with a finding.
+The check reads added lines, untracked files Git would add and the branch's own commits. It sees changes made by a merge commit itself only where they remain in the working tree. The history check skips merge diffs. Commit messages include merges, empty commits and commits that changed only files outside the project folder.
+
+The check skips binary files, untracked files over 10 MB and symbolic links to other files. fastgate compares how many bytes it sent with how many Betterleaks read. For each file Betterleaks left out, fastgate tries again under a plain name. It lists any files Betterleaks still could not read in `secrets.left_out`. If the missing bytes cannot be explained, the check is incomplete. `03_commands.md` § `fastgate secrets` says what to do with a finding.
 
 For a separate look through the whole history, the `repo.history` check in `templates/apps-stack/` runs `betterleaks git . --redact --no-banner`. Run it only when asked with `fastgate run repo.history`. It has `reuse: false` because Git history can change while the files stay the same.
 
