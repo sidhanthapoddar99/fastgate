@@ -105,7 +105,7 @@ fn input_failed() -> Unknown {
 fn failed() -> Unknown {
     Unknown {
         why: "Betterleaks could not check the change.".into(),
-        way_out: "Use Betterleaks version 2 or newer and try again.".into(),
+        way_out: "Use Betterleaks version 2.0.2 or newer and try again.".into(),
     }
 }
 

@@ -285,7 +285,7 @@ fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one 
 
 Run `fastgate secrets` before pushing a change that might contain a key. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` also lists less certain findings, including some passwords. A match that seems to hold no whole key, such as a placeholder or a certificate, doesn't count as a leak, but every answer names its place.
 
-It works without a project file and when the gate leaves the check off. It uses Betterleaks 2 locally. It never sends the change or a key elsewhere, tests a key, or prints the key. If the tool is missing, the check says so and exits 3. With the user's approval, install it with `mise use betterleaks@2`, `brew install --cask betterleaks/tap/betterleaks` or `pip install betterleaks-cli`.
+It works without a project file and when the gate leaves the check off. It uses Betterleaks 2.0.2 or newer locally. It never sends the change or a key elsewhere, tests a key, or prints the key. If the tool is missing, the check says so and exits 3. With the user's approval, install it with `mise use betterleaks@2`, `brew install --cask betterleaks/tap/betterleaks` or `pip install betterleaks-cli`.
 
 ```sh
 fastgate secrets                     # check the change against the landing branch
