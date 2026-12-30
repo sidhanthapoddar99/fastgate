@@ -9,6 +9,23 @@ import sys
 MISSING, TOO_OLD = 97, 98
 
 
+def collect_worker_modules(channel):
+    """Install the worker hooks before xdist configures a local worker."""
+    import importlib.util
+    import os
+    import sys
+
+    key = "_pytest_loaded_paths"
+    if key in sys.modules:
+        return
+    spec = importlib.util.spec_from_file_location(key, channel.receive())
+    plugin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plugin)
+    sys.modules[key] = plugin
+    plugin.previous = os.environ.get("PYTEST_PLUGINS")
+    os.environ["PYTEST_PLUGINS"] = ",".join(filter(None, [plugin.previous, key]))
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     with open(sys.argv[1], encoding="utf-8") as file:
@@ -31,7 +48,8 @@ def main():
     spec = importlib.util.spec_from_file_location("fastgate_plugin", os.path.join(here, "plugin.py"))
     plugin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plugin)
-    return pytest.main(args, plugins=[plugin.Plugin(os.environ.pop("FASTGATE_EVENTS"), job)])
+    reporter = plugin.Plugin(os.environ.pop("FASTGATE_EVENTS"), job, collect_worker_modules)
+    return pytest.main(args, plugins=[reporter])
 
 
 # A process that a test spawns runs this file again under another name.

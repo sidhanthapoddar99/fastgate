@@ -28,13 +28,10 @@ pub(super) fn filtered(root: &Path, filter: &Filter) -> Job {
             };
         }
         Filter::Files(selection) => {
-            return match selection.only() {
-                Some(files) => Job::only(files),
-                None => Job {
-                    whole_files: selection.files(),
-                    holds: Some(selection.names()),
-                    ..Job::default()
-                },
+            return Job {
+                whole_files: selection.files(),
+                holds: Some(selection.names()),
+                ..Job::default()
             };
         }
         Filter::Case(id) => id,

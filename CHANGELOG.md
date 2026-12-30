@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With pytest-xdist, each worker applies file and name filters after collection, before tests are scheduled.
 - Run and gate help no longer advertise a pytest preload variable that had no effect.
 - `fastgate lint` and `fastgate typecheck` accept `--agent` for a compact report. As with `run`, `--json` takes precedence.
 - Run and gate estimates use the five newest complete checks with the same filter, so they follow a growing suite sooner. Check order and historical statistics are unchanged.

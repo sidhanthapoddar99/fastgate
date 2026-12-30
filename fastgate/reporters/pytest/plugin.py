@@ -28,24 +28,61 @@ class Case:
         self.message, self.output, self.ended, self.took = "", "", False, 0.0
 
 
-class Plugin:
-    def __init__(self, events, job):
+class Selection:
+    """One rule for pytest's own collection and for each xdist worker's collection."""
+
+    def __init__(self, root, holds, files):
+        self.root, self.holds, self.whole_files = root, holds, set(files)
+        self.numbers = {}
+
+    def path(self, path):
+        """`path` relative to the root. A file behind a link keeps the name that pytest used."""
+        path = str(path)
+        if not path.startswith(self.root):
+            path = real(path)
+        return (path[len(self.root) :] if path.startswith(self.root) else path).replace(os.sep, "/")
+
+    def key(self, item):
+        """The file and the rest of the ID, from pytest's own nodes and never by a cut at `::`."""
+        module = item.getparent(pytest.File)
+        name = item.nodeid[len(module.nodeid) :] if module else item.nodeid
+        file = self.path(module.path if module else item.path)
+        return self.number(item, file, name[2:] if name.startswith("::") else name)
+
+    def number(self, node, file, name):
+        nodes = self.numbers.setdefault((file, name), [])
+        if not any(node is other for other in nodes):
+            nodes.append(node)
+        number = next(i for i, other in enumerate(nodes, 1) if node is other)
+        return file, name if number == 1 else "%s#%d" % (name, number)
+
+    def takes(self, key):
+        if key[0] in self.whole_files:
+            return True
+        name = ("%s %s" % key).partition(" ")[2]
+        return any(text in name for text in self.holds)
+
+
+class Plugin(Selection):
+    def __init__(self, events, job, worker_bootstrap):
+        super().__init__(real(job["root"]) + os.sep, job.get("holds"), job.get("whole_files") or ())
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
         self.fd, self.pid, self.lines = os.open(events, flags, 0o600), pid(), 0
-        self.root, self.prefix = real(job["root"]) + os.sep, real(sys.prefix) + os.sep
+        self.worker_bootstrap = worker_bootstrap
+        self.filter_args = (self.root, self.holds, job.get("whole_files") or [])
+        self.prefix = real(sys.prefix) + os.sep
         self.mine = None if job.get("mine") is None else set(job["mine"])
         self.others = set(job.get("others") or ())
         self.exact_filter = job.get("exact_filter")
-        self.whole_files = set(job.get("whole_files") or ())
         self.cases, self.worker = job.get("cases"), job.get("worker")
         self.skip = set(job.get("skip") or ())
-        self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
+        self.until, self.cap = set(job.get("until") or ()), job.get("cap")
         self.ends, self.told = job.get("ends"), None
         # Kept here, because a test may replace them for good. The files by their place in its order.
         self.claims, self.make, self.shut = job.get("claims"), os.open, os.close
         self.order, self.own = {}, set()
         self.stderr = os.dup(2)  # pytest puts a file in the place of the first one.
-        self.numbers, self.keys, self.open, self.origins = {}, {}, {}, set()
+        self.keys, self.open, self.origins = {}, {}, set()
         # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
         self.left, self.spent, self.uses = {}, {}, {}
         self.collected, self.file, self.session_fixtures = False, None, set()
@@ -65,13 +102,6 @@ class Plugin:
         if write(self.fd, line.encode()) != len(line):
             raise OSError("fastgate's event file took only a part of a line")
         self.lines += 1
-
-    def path(self, path):
-        """`path` relative to the root. A file behind a link keeps the name that pytest used."""
-        path = str(path)
-        if not path.startswith(self.root):
-            path = real(path)
-        return (path[len(self.root) :] if path.startswith(self.root) else path).replace(os.sep, "/")
 
     def pytest_plugin_registered(self, plugin):
         """pytest replays early registrations too, including plugins loaded with -p."""
@@ -95,6 +125,8 @@ class Plugin:
         self.send("plugin", path=self.path(path), digest=digest)
 
     def owns(self, file):
+        if self.whole_files and not self.holds and file not in self.whole_files:
+            return False
         # The group without a list takes all that no other group got, so no file is lost.
         return file not in self.others if self.mine is None else file in self.mine
 
@@ -174,12 +206,7 @@ class Plugin:
                 for case in sorted(asked - {"%s %s" % key for key, _ in mine}):
                     self.send("fault", message="pytest found no case %s" % case)
         if self.holds is not None:
-            # The name a filter reads is all after the first space of an ID; it holds one of the texts.
-            held = lambda name: any(text in name for text in self.holds)
-            mine = [
-                (key, item) for key, item in mine
-                if key[0] in self.whole_files or held(("%s %s" % key).partition(" ")[2])
-            ]
+            mine = [(key, item) for key, item in mine if self.takes(key)]
         if self.skip:
             out = [(key, item) for key, item in mine if "%s %s" % key in self.skip]
             config.hook.pytest_deselected(items=[item for _, item in out])
@@ -189,20 +216,6 @@ class Plugin:
         if self.until:
             mine = mine[: max((n for n, (key, _) in enumerate(mine, 1) if key[0] in self.until), default=0)]
         items[:] = [item for _, item in mine]
-
-    def key(self, item):
-        """The file and the rest of the ID, from pytest's own nodes and never by a cut at `::`."""
-        module = item.getparent(pytest.File)
-        name = item.nodeid[len(module.nodeid) :] if module else item.nodeid
-        file = self.path(module.path if module else item.path)
-        return self.number(item, file, name[2:] if name.startswith("::") else name)
-
-    def number(self, node, file, name):
-        nodes = self.numbers.setdefault((file, name), [])
-        if not any(node is other for other in nodes):
-            nodes.append(node)
-        number = next(i for i, other in enumerate(nodes, 1) if node is other)
-        return file, name if number == 1 else "%s#%d" % (name, number)
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_finish(self, session):
@@ -222,9 +235,11 @@ class Plugin:
     def pytest_configure_node(self, node):
         # Each local worker has its own interpreter. Only the controller writes
         # the event stream, so let xdist return their paths with the results.
+        if self.holds is not None:
+            node.workerinput["fastgate_filter"] = self.filter_args
         if node.gateway.spec.popen and not node.gateway.spec.chdir:
             try:
-                channel = node.gateway.remote_exec(collect_worker_modules)
+                channel = node.gateway.remote_exec(self.worker_bootstrap)
                 channel.send(__file__)
                 channel.waitclose()
             except (AttributeError, OSError, ValueError, RuntimeError):
@@ -234,6 +249,8 @@ class Plugin:
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node, error):
         output = getattr(node, "workeroutput", None) or {}
+        if self.holds is not None and not error and not output.get("fastgate_filtered"):
+            self.send("fault", message="a pytest-xdist worker did not confirm the test filter")
         self.report_modules(None, output.get("loaded_paths", ()))
 
     @pytest.hookimpl(optionalhook=True)
@@ -423,23 +440,6 @@ class Plugin:
         self.send("end", lines=self.lines, left=left)
 
 
-def collect_worker_modules(channel):
-    """Install just the two worker hooks before xdist configures a local worker."""
-    import importlib.util
-    import os
-    import sys
-
-    key = "_pytest_loaded_paths"
-    if key in sys.modules:
-        return
-    spec = importlib.util.spec_from_file_location(key, channel.receive())
-    plugin = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(plugin)
-    sys.modules[key] = plugin
-    plugin.previous = os.environ.get("PYTEST_PLUGINS")
-    os.environ["PYTEST_PLUGINS"] = ",".join(filter(None, [plugin.previous, key]))
-
-
 # Only xdist workers register this module. The controller registers a Plugin instance.
 previous = None
 
@@ -449,6 +449,16 @@ def pytest_configure(config):
         os.environ.pop("PYTEST_PLUGINS", None)
     else:
         os.environ["PYTEST_PLUGINS"] = previous
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    # xdist schedules from the identical list that each worker returns after collection.
+    selection = config.workerinput.get("fastgate_filter")
+    if selection is not None:
+        chosen = Selection(*selection)
+        items[:] = [item for item in items if chosen.takes(chosen.key(item))]
+        config.workeroutput["fastgate_filtered"] = True
 
 
 def pytest_sessionfinish(session):

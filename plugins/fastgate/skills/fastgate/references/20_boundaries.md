@@ -338,6 +338,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 - **fastgate has no format check for Python yet.** A `custom` runs it: `ruff-format: { type: format, run: [uv, run, --no-sync, ruff, format, --check, src, tests], reads: [] }`.
 - fastgate finds `.venv` from the code's root up. A folder named `.env` is never opened, so do not name a virtual environment so.
 - To load a pytest plugin early, give the group `flags: [-p, my_plugin]`. The module must be installed in the test environment.
+- With pytest-xdist, `fastgate run api.unit --filter tests/api` keeps the group's collection arguments. Each worker filters its list before scheduling, so other test files can still be imported during collection.
 - A pytest group starting on one thread can hand waiting files to another worker when another group finishes. This takes a previous run showing enough work for two workers. Files stay whole. A recorded dependency on file order keeps the lone worker on its own.
 - Each group of files keeps the project's order. A test that fails only beside others is run again with the files it passed with.
 - **`split: false` runs one test after another,** on one thread. For workers of pytest-xdist write `flags: [--numprocesses=auto]` in the group: it starts one for each thread that the check gets. A number, such as `--numprocesses=4`, starts four, on four threads. The same words count in `addopts` of the project's pytest settings and in `PYTEST_ADDOPTS` of the group's `env`, and `flags` win over both.

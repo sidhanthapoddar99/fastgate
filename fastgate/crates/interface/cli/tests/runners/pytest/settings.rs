@@ -32,6 +32,35 @@ fn a_project_with_its_own_xdist_gets_one_pytest_with_its_own_arguments() {
 
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn each_xdist_worker_keeps_only_the_filtered_files_and_names() {
+    let nested = r#"from pathlib import Path
+
+def test_nested(request, pytestconfig):
+    assert request.config.workerinput["workercount"] == 2
+    assert pytestconfig.rootpath == Path.cwd()
+    assert request.node.nodeid == "tests/api/test_a.py::test_nested"
+"#;
+    let other = "def test_also(): pass\ndef test_unwanted(): assert False\n";
+    let suite = Suite::with(
+        "split: false, flags: ['-n', '2']",
+        &[
+            ("tests/api/test_a.py", nested),
+            ("tests/api_old/test_b.py", other),
+        ],
+    );
+    let run = |args: &[&str]| suite.run(&[&["--no-cache"][..], args].concat());
+    run(&["--filter", "tests/api"]).is(0, 1).cases(1, &[]);
+    run(&["--filter", "test_also"]).is(0, 1).cases(1, &[]);
+    run(&["--filter", "tests/api", "--filter", "test_also"])
+        .is(0, 1)
+        .cases(2, &[]);
+    let miss = run(&["--filter", "tests/absent"]);
+    assert_eq!(miss.exit, 2, "{:#}\n{}", miss.doc, miss.log);
+    miss.says("FG6030");
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_controllers_hook_or_one_report_file_means_one_process() {
     let hook = "def pytest_testnodedown(node): pass\n";
     for (name, text) in [
