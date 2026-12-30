@@ -110,6 +110,7 @@ fn files(shelf: Shelf, name: &str) -> Option<Vec<File>> {
         Shelf::Recipes => vec![File::Recipe],
         Shelf::Resources => vec![File::Resource],
         Shelf::Boundaries => vec![File::Boundary],
+        Shelf::Rules => vec![File::Rules],
     })
 }
 

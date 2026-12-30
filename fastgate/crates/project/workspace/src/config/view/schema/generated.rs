@@ -4,7 +4,7 @@
 
 use super::File;
 use crate::config::form::keys::words::Language;
-use crate::config::form::keys::{boundary, home, language, project, recipe, resource, skip};
+use crate::config::form::keys::{boundary, home, language, project, recipe, resource, rules, skip};
 use crate::config::view::files::comment::{self, Normal};
 use regex::Regex;
 use schemars::schema_for;
@@ -19,6 +19,7 @@ fn name(file: File) -> String {
         File::Recipe => "recipe".to_owned(),
         File::Resource => "resource".to_owned(),
         File::Boundary => "boundary".to_owned(),
+        File::Rules => "rules".to_owned(),
         File::Skip => "skip".to_owned(),
         File::Home => "home".to_owned(),
         File::HomeRust => "home-rust".to_owned(),
@@ -39,6 +40,7 @@ fn generate(file: File) -> Value {
         File::Recipe => schema_for!(recipe::Recipe),
         File::Resource => schema_for!(resource::Resource),
         File::Boundary => schema_for!(boundary::Boundary),
+        File::Rules => schema_for!(rules::RuleFile),
         File::Skip => schema_for!(Vec<skip::Skip>),
         File::Home => schema_for!(home::Home),
         File::HomeRust => schema_for!(home::HomeRust),

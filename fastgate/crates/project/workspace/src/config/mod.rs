@@ -28,6 +28,7 @@ pub use build::before::{Prerequisite, PrerequisiteId};
 pub use build::checks::Check;
 pub use build::gate::WithoutPaths;
 pub use build::graph::{JobId, RunGraph};
+pub use build::inspect::ProjectRules;
 pub use build::join::Place;
 pub use build::recipes::{Block, Filled, Recipes, follows_scripts};
 pub use build::resolve::{Config, Log, RustBuilds};
@@ -43,6 +44,7 @@ pub use build::settings::{
 };
 pub use build::skips::{Skip, SkipEntry};
 pub use build::vulnerabilities::{Accepted, Vulnerabilities};
+pub use form::keys::rules::InspectLevel;
 pub use form::lower::{Absent, Lack};
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;

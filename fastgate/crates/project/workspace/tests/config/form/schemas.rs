@@ -78,7 +78,14 @@ type Samples = (File, Vec<Value>, Vec<Value>);
 
 /// Per kind of file, what is right and what is wrong.
 fn samples() -> Vec<Samples> {
-    let mut all = vec![of_project(), of_rust(), of_boundary(), of_skip(), of_home()];
+    let mut all = vec![
+        of_project(),
+        of_rust(),
+        of_boundary(),
+        of_skip(),
+        of_home(),
+        of_rules(),
+    ];
     all.push((
         File::Recipe,
         vec![
@@ -109,6 +116,46 @@ fn samples() -> Vec<Samples> {
     all
 }
 
+fn of_rules() -> Samples {
+    let folder = |fields: Value| {
+        let mut rule = json!({"why": "one layout", "folder": "src/"});
+        rule.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        json!({"layout": rule})
+    };
+    let each = |source: Value, need: &str| json!({"files": {"why": "keep files together", "for-each": source, "needs": [need]}});
+    (
+        File::Rules,
+        vec![
+            folder(json!({"holds-only": ["api/"]})),
+            folder(json!({"holds-never": ["tmp/"], "level": "hint"})),
+            each(json!({"file": "apps/**/Cargo.toml"}), "./clippy.toml"),
+            json!({"guide": {
+                "why": "each item needs a guide",
+                "level": "fail",
+                "for-each": {"file": "items/*.json", "value": "id", "reads": "<item>"},
+                "needs": ["docs/<item>.md", "./<item>.json"]
+            }}),
+        ],
+        vec![
+            folder(json!({"holds-never": []})),
+            folder(json!({"holds-only": ["api/"], "holds-never": ["tmp/"]})),
+            folder(json!({"needs": ["docs/"]})),
+            folder(json!({"holds-only": ["api/"], "level": "off"})),
+            folder(json!({"holds-only": ["api/"], "level": "warn"})),
+            folder(json!({"holds-only": ["./local"]})),
+            each(json!({"file": "a.json", "value": "id"}), "b"),
+            each(json!({"file": "a.json", "reads": "<id>"}), "b"),
+            each(json!({"file": "a.json"}), "../other"),
+            each(json!({"file": "a.json"}), "./sub/../../other"),
+            each(json!({"file": "./a.json"}), "b"),
+            json!({"word": {"why": "x", "files": "src/**", "never-says": ["debug"]}}),
+            json!({"use": {"why": "x", "files": "src/**", "never-uses": "db/**"}}),
+        ],
+    )
+}
+
 fn of_project() -> Samples {
     let variables = |held: Value| json!({"checks": {"variables": held}});
     let checks = |key: &str, held: Value| json!({"checks": {key: held}});
@@ -134,6 +181,7 @@ fn of_project() -> Samples {
             variables(json!({"remove": ["PATH"]})),
             json!({"min-version": 0.9}),
             json!({"gate": {"without": ["api.slow"]}}),
+            json!({"inspect": {}}),
             json!({"boundary": {}}),
         ],
     )

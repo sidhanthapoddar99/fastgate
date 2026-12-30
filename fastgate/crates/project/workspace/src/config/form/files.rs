@@ -24,14 +24,16 @@ pub(crate) enum Shelf {
     Recipes,
     Resources,
     Boundaries,
+    Rules,
 }
 
 impl Shelf {
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Languages,
         Self::Recipes,
         Self::Resources,
         Self::Boundaries,
+        Self::Rules,
     ];
 
     /// The folder's name, which is also the key of its files in the merged config.
@@ -41,6 +43,7 @@ impl Shelf {
             Self::Recipes => "recipes",
             Self::Resources => "resources",
             Self::Boundaries => "boundaries",
+            Self::Rules => "rules",
         }
     }
 }

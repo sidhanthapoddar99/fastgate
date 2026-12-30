@@ -1,5 +1,5 @@
 //! The config as people write it, in `.fastgate/`: one small file for the project, for each
-//! language, recipe, resource and boundary.
+//! language, recipe, resource, boundary and set of rules.
 //!
 //! [`keys`] holds the types of the files. [`files`] says which files there are, [`tree`] puts them
 //! into one tree, [`typed`] reads that tree, and [`lower`] makes the model from it, with what

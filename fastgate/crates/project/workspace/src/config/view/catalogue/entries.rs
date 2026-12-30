@@ -126,6 +126,7 @@ pub(super) const fn word(shelf: Shelf) -> &'static str {
         Shelf::Recipes => "recipe",
         Shelf::Resources => "resource",
         Shelf::Boundaries => "boundary",
+        Shelf::Rules => "rules",
     }
 }
 

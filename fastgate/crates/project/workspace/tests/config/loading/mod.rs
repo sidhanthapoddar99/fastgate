@@ -1,6 +1,7 @@
 mod other_languages;
 mod per_file;
 mod precedence;
+mod project_rules;
 mod release;
 mod retention;
 mod rewrites;

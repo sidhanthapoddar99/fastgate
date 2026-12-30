@@ -10,6 +10,7 @@ mod circle;
 pub mod duration;
 pub mod gate;
 pub mod graph;
+pub mod inspect;
 pub mod join;
 pub(in crate::config) mod names;
 mod paths;
