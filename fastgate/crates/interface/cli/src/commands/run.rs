@@ -798,10 +798,7 @@ fn run_targets(
     report.steps.splice(0..0, made);
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let mut finished = verdicts.map_or_else(Default::default, |verdicts| {
-        let clear = run
-            .machine
-            .memory_cap_clear()
-            .and_then(|()| no_memory_kill(&report));
+        let clear = cap_clear(run.machine.lease()).and_then(|()| no_memory_kill(&report));
         verdicts.finish(&report, clear)
     });
     diags.append(&mut finished.wrong);

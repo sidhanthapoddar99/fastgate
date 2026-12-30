@@ -119,7 +119,7 @@ impl Plan<'_> {
             .is_some_and(|plan| plan.of_gate() || plan.retryable())
         {
             let (place, lease) = ((self.home, work.project), machine.lease().run());
-            let clear = || machine.memory_cap_clear().is_ok();
+            let clear = || machine::cap_clear(machine.lease()).is_ok();
             progress.notes(failed::Notes::of(place, (lease.as_str(), run_id), clear));
         }
         machine.tells(progress.teller());
