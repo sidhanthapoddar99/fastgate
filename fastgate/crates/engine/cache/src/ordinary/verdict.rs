@@ -1,7 +1,7 @@
 //! A portable verdict uses one immutable selector per input state.
 
 use super::steady_names::steady_name;
-use super::{PassCounts, Results, checkout_id, feed, recipe};
+use super::{PassCounts, Results, checkout_id, facts, feed, recipe};
 use crate::Unkeyable;
 use crate::declared::Whole;
 use crate::graph::Role;
@@ -48,8 +48,7 @@ pub struct VerdictKey {
     pub parts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub environment: BTreeMap<String, String>,
-    /// Digests of each recipe, the wrapper and the remaining toolchain, when a recipe or
-    /// wrapper is present. A miss can name which changed without altering pass keys.
+    /// Digests by cause for the next note. Only `parts` enters the selector.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub facts: BTreeMap<String, String>,
 }
@@ -153,7 +152,7 @@ pub struct KeyedInputs<'a> {
     parts: BTreeMap<String, String>,
     /// The hash of each variable by itself, which a note compares.
     environment: BTreeMap<String, String>,
-    /// Per-recipe and plain-toolchain hashes carried beside `parts` for note diffs.
+    /// The same facts as in `parts`, grouped for the next explanation.
     facts: BTreeMap<String, String>,
 }
 
@@ -393,51 +392,44 @@ impl Results {
     }
 }
 
-/// Keep service changes visible by name without changing other targets' key bytes.
-/// Name each recipe and the wrapper beside the remaining toolchain without moving pass keys.
+/// Resources have their own key parts. Everything else feeds one digest in order. Only
+/// the note splits that digest by cause, so a more precise explanation costs no passes.
 fn fact_parts(
     parts: &mut BTreeMap<String, String>,
     keys: &CaseKeys,
     facts: &[(String, String)],
     root: &Path,
 ) -> BTreeMap<String, String> {
-    let mut tools = Sha256::new();
-    let mut any = false;
-    let separate = |name: &str| name.starts_with("recipe ") || name == super::WRAP_FACT;
-    let detailed = facts.iter().any(|(name, _)| separate(name));
-    let mut plain_tools = Sha256::new();
-    let mut any_plain = false;
-    let mut named = BTreeMap::new();
+    let mut all = Sha256::new();
+    let mut groups = BTreeMap::<&str, Sha256>::new();
     for (name, value) in facts {
-        if name.starts_with("resource ") {
+        if facts::resource_name(name).is_some() {
             parts.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
+            continue;
+        }
+        let add = |hash: &mut Sha256| {
+            feed(hash, b"fact", name.as_bytes());
+            recipe::value(hash, b"value", std::ffi::OsStr::new(value), root);
+        };
+        add(&mut all);
+        let group = facts::part(name);
+        let hash = groups.entry(group).or_default();
+        if facts::recipe_name(name).is_some() || name == facts::WRAP {
+            hash.update(value);
         } else {
-            any = true;
-            feed(&mut tools, b"fact", name.as_bytes());
-            recipe::value(&mut tools, b"value", std::ffi::OsStr::new(value), root);
-            if detailed {
-                if separate(name) {
-                    named.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
-                } else {
-                    any_plain = true;
-                    feed(&mut plain_tools, b"fact", name.as_bytes());
-                    recipe::value(
-                        &mut plain_tools,
-                        b"value",
-                        std::ffi::OsStr::new(value),
-                        root,
-                    );
-                }
-            }
+            add(hash);
         }
     }
-    if any {
-        parts.insert("toolchain".into(), part_hex(keys, tools));
+    if !groups.is_empty() {
+        parts.insert(facts::TOOLCHAIN.into(), part_hex(keys, all));
     }
-    if detailed && any_plain {
-        named.insert("toolchain".into(), part_hex(keys, plain_tools));
+    if groups.len() == 1 && groups.contains_key(facts::TOOLCHAIN) {
+        return BTreeMap::new();
     }
-    named
+    groups
+        .into_iter()
+        .map(|(name, hash)| (name.to_owned(), part_hex(keys, hash)))
+        .collect()
 }
 
 /// What an input of `kind` at `path` is to its target, where `configs` are the config files' paths as

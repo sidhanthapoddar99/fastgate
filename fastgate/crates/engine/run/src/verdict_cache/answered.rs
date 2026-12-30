@@ -10,7 +10,7 @@ use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
-use fastgate_cache::ordinary::{Told, VerdictNote, Why};
+use fastgate_cache::ordinary::{Told, VerdictNote, Why, facts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -357,7 +357,7 @@ impl Run<'_> {
             && let Some(recipe) = note
                 .changed
                 .iter()
-                .find_map(|part| part.strip_prefix("recipe "))
+                .find_map(|part| facts::recipe_name(part))
         {
             change.by = Some(format!("recipe `{recipe}`"));
         }

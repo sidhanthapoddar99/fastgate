@@ -10,6 +10,7 @@ mod told;
 
 pub use told::Told;
 
+use super::facts::{self, TOOLCHAIN};
 use super::verdict::CHOSEN;
 use super::{Results, VerdictKey, feed, read, write_ordinary};
 use crate::Unkeyable;
@@ -178,42 +179,37 @@ impl Retained {
     }
 }
 
-/// Replaces `"toolchain"` with the specific recipe or toolchain names that differed when per-fact
-/// hashes were recorded beside the key, preserving pass keys across versions.
+/// A note without details has only the combined digest. Name an added group only if the
+/// remaining toolchain matches that digest. Older notes can otherwise say only "toolchain".
 fn refine_toolchain(
     parts: &mut Vec<String>,
     previous: &BTreeMap<String, String>,
     was_facts: Option<&BTreeMap<String, String>>,
     key: &VerdictKey,
 ) {
-    let Some(pos) = parts.iter().position(|part| part == "toolchain") else {
+    let Some(pos) = parts.iter().position(|part| part == TOOLCHAIN) else {
         return;
     };
-    let moved = match (was_facts, key.facts.is_empty()) {
-        (Some(was), false) => differing(&key.facts, was),
-        (Some(was), true) => {
+    let moved = match was_facts {
+        Some(was) if !key.facts.is_empty() => differing(&key.facts, was),
+        Some(was) => {
             let mut now = BTreeMap::new();
-            if let Some(tc) = key.parts.get("toolchain") {
-                now.insert("toolchain".to_owned(), tc.clone());
+            if let Some(tc) = key.parts.get(TOOLCHAIN) {
+                now.insert(TOOLCHAIN.to_owned(), tc.clone());
             }
             differing(&now, was)
         }
-        (None, false) => {
-            if previous.get("toolchain") == key.facts.get("toolchain") {
-                key.facts
-                    .keys()
-                    .filter(|name| name.as_str() != "toolchain")
-                    .cloned()
-                    .collect()
-            } else {
-                return;
-            }
-        }
-        (None, true) => return,
+        None if previous.get(TOOLCHAIN) == key.facts.get(TOOLCHAIN) => key
+            .facts
+            .keys()
+            .filter(|name| name.as_str() != TOOLCHAIN)
+            .cloned()
+            .collect(),
+        None => return,
     };
     if !moved.is_empty() {
         parts.remove(pos);
-        parts.extend(moved);
+        parts.extend(moved.iter().map(|name| facts::word(name).into_owned()));
     }
 }
 
@@ -263,7 +259,7 @@ impl Results {
             .parts
     }
 
-    /// Per-recipe fact hashes recorded on the previous decision in this checkout, if any.
+    /// Fact hashes by cause recorded on the previous decision in this checkout, if any.
     pub fn previous_facts(&self, root: &Path, target: &str) -> Option<BTreeMap<String, String>> {
         read::<Retained>(&self.note_path(root, target))
             .hint()?

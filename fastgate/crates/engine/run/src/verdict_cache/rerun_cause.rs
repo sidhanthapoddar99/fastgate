@@ -13,6 +13,7 @@ use collect::{compiled_in_recipe, recipe_top_folders, service_reads_recipe, targ
 use fastgate_base::rerun_cause::{
     MAX_CHANGED_NAMES, RecipeCause, RerunCause, fold_dirs, fold_files, is_ancestor, parent_dir,
 };
+use fastgate_cache::ordinary::facts;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Inputs gathered for one recipe comparison before folding into [`RecipeCause`].
@@ -49,12 +50,12 @@ impl Run<'_> {
         let changed_recipes: Vec<String> = note
             .changed
             .iter()
-            .filter_map(|part| part.strip_prefix("recipe ").map(str::to_owned))
+            .filter_map(|part| facts::recipe_name(part).map(str::to_owned))
             .collect();
         if changed_recipes.is_empty() {
             return;
         }
-        let only_recipe_changed = note.changed.iter().all(|part| part.starts_with("recipe "));
+        let only_recipe_changed = changed_recipes.len() == note.changed.len();
         let prev_facts = self
             .store
             .previous_facts(&self.loaded.root, &target.name)
@@ -97,7 +98,7 @@ impl Run<'_> {
             let diff = blocks.last_diff(name, &self.recipes.moment);
             let diff_matches_prev = diff.as_ref().is_some_and(|d| {
                 d.to == current.content(&[])
-                    && prev_facts.get(&format!("recipe {name}"))
+                    && prev_facts.get(&facts::recipe(name))
                         == Some(&self.store.fact_part_hex(&d.from))
             });
             let top_folders = recipe_top_folders(&self.loaded.root, &block.writes);

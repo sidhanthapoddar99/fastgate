@@ -62,6 +62,59 @@ fn check_three_lines(text: &str, id: &str) {
 }
 
 #[test]
+fn repeated_mise_changes_get_toolchain_advice_but_commits_do_not() {
+    use fastgate_cache::ordinary::{KeyedRun, Results, VerdictNote, VerdictScope, facts};
+    use fastgate_store::{Home, ProjectId};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let home = Home::fixture(root.join("home"));
+    let project = ProjectId::explicit("advice").unwrap();
+    let store = Results::open_verdict(&home, &project).unwrap();
+    let scope = VerdictScope {
+        root,
+        common_git_dir: root,
+        project_prefix: "",
+    };
+    let key = |name: &str, value: &str| {
+        let run = KeyedRun {
+            action: &[],
+            settings: &[],
+            environment: &[],
+            configs: &[],
+            inputs: &[],
+            whole: None,
+            facts: &[(name.to_owned(), value.to_owned())],
+        };
+        store.verdict_key(scope, "t", run)
+    };
+    for (name, expected) in [(facts::MISE_TOOLS, 1), (facts::GIT, 0)] {
+        let before = key(name, "one");
+        store
+            .keep_verdict_note(root, "t", Some(before), VerdictNote::default())
+            .unwrap();
+        let after = key(name, "two");
+        let diff = store.verdict_changes(root, "t", &[&after]).unwrap();
+        let advice = repeated_changes(&diff.parts);
+        assert_eq!(advice.len(), expected, "{name}: {advice:?}");
+        if let Some(row) = advice.first() {
+            assert_eq!(row.input, "toolchain");
+        }
+    }
+}
+
+fn repeated_changes(parts: &[String]) -> Vec<fastgate_analyze::MissAdvice> {
+    let runs = [1, 2].map(|n| {
+        let mut run = cache_history("advice", n);
+        let why = run.targets[0].why_ran.as_mut().unwrap();
+        why.changed = parts.to_vec();
+        why.name = None;
+        run
+    });
+    fastgate_analyze::recurring_misses(&runs.each_ref())
+}
+
+#[test]
 fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_json() {
     let (sample, project) = tracked_sample();
     let runs: Vec<_> = (1..=5).map(|n| cache_history(&project, n)).collect();

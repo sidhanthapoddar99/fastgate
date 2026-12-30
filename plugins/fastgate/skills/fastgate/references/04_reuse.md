@@ -34,6 +34,9 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    | the check always runs, because `docker` has a state that no file shows | § Containers |
    | it always runs, because `ssh` or `kubectl` has a state that no file shows | leave it |
    | this check chooses work from Git | an edit anywhere, staging a file or moving a ref ends the pass |
+   | Git state changed | check for a new commit, tag or staged change, even if the files stayed the same |
+   | the image `db:1` changed | check whether the tag now points to a different image ID |
+   | the toolchain changed | compare the tools and variables selected in each checkout, including those set by mise. An older note can give this reason once before a more specific one appears |
    | asks for more than the local files and Git refs can show | a remote or a time range can change the answer even when all files match |
    | chooses its tests by an earlier run | run the whole suite to keep a pass |
    | the images in `container-images` are not all known | start Docker, or pull the image |

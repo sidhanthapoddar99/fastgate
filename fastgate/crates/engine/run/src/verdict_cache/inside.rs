@@ -74,9 +74,6 @@ const STEADY: [&str; 22] = [
     "VOLTA_HOME",
 ];
 
-/// The name of the fact that a key holds of what a `wrap` changes.
-pub(super) const FACT: &str = fastgate_cache::ordinary::WRAP_FACT;
-
 type Env = BTreeMap<String, String>;
 /// Each variable that a `wrap` changed, with its value, or `None` for one that it took away.
 type Changed = BTreeMap<String, Option<String>>;

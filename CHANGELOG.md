@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `fastgate why` names the container image or Git state that changed. FG6925 no longer counts a new commit as a toolchain change.
 - Native checks read coloured tool output in CI without treating colour codes as part of a filename.
 - A standalone `fastgate typecheck` reports the missing project file even when `init` left that check out of the gate.
 - The Rust doctest scan no longer warns about indented data in ordinary strings without file macros. It still tracks reads in examples that start with three minus signs.
