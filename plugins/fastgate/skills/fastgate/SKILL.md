@@ -13,6 +13,7 @@ The config is a folder of YAML files, `.fastgate/`:
 - a **language** file holds what is the same for all boundaries of that language;
 - a **recipe** makes files that a check needs, such as generated types;
 - a **resource** is a service that stays on while tests run, such as a database.
+- a **project rule** in `rules/*.yaml` checks folder contents or requires paths for each matching file.
 
 This skill is also the one home for testing practice: which checks and tests a project runs, where they live, how fast they must be, the review passes that a second party runs, and how hidden state machines are found. Pages 13 to 17 hold it.
 
@@ -28,6 +29,8 @@ Find your task in the table. Open its file before your first command or edit, be
 | Make files before a check reads them: generated types, a built program, a prepared corpus | `references/21_recipes.md` |
 | Give tests a service: a database, a container, a Compose stack, a local server, an account elsewhere | `references/18_resources.md`, then `templates/resources/` |
 | Settings of the whole project or of the computer, `{name}` in a text, limits, `.fastignore`, skipping a test, known vulnerabilities, `fastgate check` | `references/02_config.md` |
+| Turn an `AGENTS.md` convention into a project rule, such as requiring a `clippy.toml` beside each crate manifest | `references/02_config.md` § Project rules, then `templates/complete/rules/comprehensive.yaml` |
+| Check the project's rules or look them up for a path with `fastgate inspect` | `references/03_commands.md` § `fastgate inspect` |
 | See a whole config for several languages, generated code, databases or own commands | `references/12_worked-examples.md` |
 | Look up one option and its normal value | `templates/complete/` |
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
@@ -76,7 +79,7 @@ Single files to copy into `.fastgate/`: `templates/scripts/pg.sh` with `template
 When this skill and the installed program disagree, follow the program:
 
 - `fastgate <command> --help` gives the flags, defaults and exit codes, `fastgate help --json` all of them at once. Look a flag up there before you use one that this skill does not name.
-- `fastgate config schema` gives every key of `fastgate.yaml`; `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home` those of the other files. `fastgate config explain <key>` gives one key.
+- `fastgate config schema` gives every key of `fastgate.yaml`. Use `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--rules`, `--skip` and `--home` for the other files. `fastgate config explain <key>` gives one key.
 - `fastgate explain <code>` gives what an FG code means and its fix.
 - `fastgate why <check>` says why a check ran or was reused.
 

@@ -7,6 +7,7 @@ use super::around::Beside;
 use crate::recipes::{Blocks, Files, Moment};
 use fastgate_base::path::slashes;
 use fastgate_cache::Unkeyable;
+use fastgate_cache::ordinary::facts;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::Pattern;
 use fastgate_workspace::select::chosen::taken;
@@ -160,7 +161,7 @@ pub(super) fn append(
             None => Err(format!("the recipe `{name}` could not be looked at")),
         };
         let files = files.map_err(Unkeyable::new)?;
-        facts.push((format!("recipe {name}"), files.content(reads)));
+        facts.push((facts::recipe(name), files.content(reads)));
         beside
             .made
             .extend(taken(&recipes.blocks[name].writes).cloned());

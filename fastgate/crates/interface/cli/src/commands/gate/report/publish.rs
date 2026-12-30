@@ -107,7 +107,7 @@ impl Report {
     }
 
     /// The report of the gate, with what names its record in `costs`.
-    fn document(&self, exit: u8, costs: Option<&Costs>) -> Value {
+    fn document(&mut self, exit: u8, costs: Option<&Costs>) -> Value {
         let rungs: Vec<_> = (self.rungs.iter())
             .map(|rung| {
                 json!({
@@ -134,8 +134,20 @@ impl Report {
             document["exact"] = json!(exact);
         }
         document["rungs"] = json!(rungs);
-        if let Some(packages) = self.packages_document() {
-            document["vulnerabilities"] = packages.clone();
+        for (key, judged) in self.side_checks() {
+            document[key] = judged.document.clone();
+        }
+        if let Some(rules) = &mut self.inspection {
+            let diagnostics = rules.all_diagnostics(true);
+            let exit = rules.exit_code(true);
+            let mut doc = emit::diagnostics_envelope("inspect", &diagnostics, exit);
+            doc.as_object_mut().unwrap().extend(rules.take_fields());
+            doc["line"] = json!(rules.parts().0.trim_end());
+            // Keep the diagnostics in JSON. The text gate shows just the inspection line.
+            if let Some(all) = document["diagnostics"].as_array_mut() {
+                all.extend(doc["diagnostics"].as_array().into_iter().flatten().cloned());
+            }
+            document["inspect"] = doc;
         }
         if let Some(day_old) = &self.day_old {
             document["always_run_reused"] = day_old.document();
@@ -176,8 +188,11 @@ impl Report {
             text.push_str(&said_once(own, rung, &mut once));
         }
         text.push_str(&self.no_tool.text());
-        if let Some(line) = self.packages_line() {
+        for line in self.side_checks().filter_map(|(_, j)| j.line.as_deref()) {
             let _ = writeln!(text, "{line}");
+        }
+        if let Some(inspection) = &self.inspection {
+            text.push_str(inspection.parts().0);
         }
         if let Some(day_old) = &self.day_old {
             let _ = writeln!(text, "{}", day_old.text());

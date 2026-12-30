@@ -15,7 +15,6 @@ use fastgate_queue::run_table::Turns;
 use fastgate_queue::store::Cores;
 use fastgate_schedule::Limits;
 use fastgate_schedule::run_table::Busy;
-use fastgate_workspace::config::Config;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Instant;
 
@@ -23,6 +22,8 @@ use std::time::Instant;
 pub(super) struct Looks<'a> {
     cores: Cores,
     turns: Turns,
+    /// Confirmation can borrow memory for ordinary slots, but must never add a slot.
+    confirming: bool,
     /// `None` for a run whose lease is not its own to change.
     loan: Option<Loan<'a>>,
 }
@@ -40,7 +41,7 @@ impl Reserved {
         let turns = || turn::open(place, self.allowance?, self.width).ok();
         let growth = growth_limits(&self.lease, plan, self.limits);
         let limits = owns_grant(&self.lease, plan, work.run_id).then_some(&growth);
-        Looks::new((&self.lease, limits), &work.loaded.config, targets, turns).during(does)
+        Looks::new((&self.lease, limits), work, targets, turns).during(does)
     }
 }
 
@@ -49,17 +50,18 @@ impl<'a> Looks<'a> {
     /// their cases by the run's table. With `limits` the run may borrow memory.
     pub(super) fn new<'t>(
         (lease, limits): (&'a Lease, Option<&Limits>),
-        config: &Config,
+        work: &Work<'_>,
         mut targets: impl Iterator<Item = &'t str>,
         turns: impl FnOnce() -> Option<Turns>,
     ) -> Option<Self> {
-        if !targets.any(|target| is_rust(&config.runs[target].kind)) {
+        if !targets.any(|target| is_rust(&work.loaded.config.runs[target].kind)) {
             return None;
         }
         let events = limits.and_then(|limits| lease.loans(limits));
         Some(Self {
             turns: turns()?,
             cores: lease.cores()?,
+            confirming: work.answered.is_some_and(|a| a.confirming),
             loan: events.map(|events| Loan {
                 lease,
                 events,
@@ -81,12 +83,13 @@ impl<'a> Looks<'a> {
     /// Tells the run's table what each look finds, which counts until the next one, until `ended`.
     fn until(mut self, ended: &mpsc::Receiver<()>) {
         let runs = || ended.try_recv() == Err(mpsc::TryRecvError::Empty);
+        let extra = (!self.confirming).then_some(Cores::EVERY);
         // The first one only begins the first interval.
         self.look();
         while ended.recv_timeout(Cores::EVERY) == Err(RecvTimeoutError::Timeout) {
             let busy = self.look();
             // A table that cannot be written stops the run at its next launch.
-            let Ok(uses) = self.turns.look(busy, Cores::EVERY) else {
+            let Ok(uses) = self.turns.look(busy, extra) else {
                 break;
             };
             if let Some(loan) = &mut self.loan {

@@ -13,6 +13,7 @@ use super::words::Named;
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
 use fastgate_base::parallel::along;
+use fastgate_cache::ordinary::facts;
 use fastgate_cache::{
     Unkeyable,
     declared::{self, Around, Derived, Elsewhere, Listing, RunInputs, Sees},
@@ -32,9 +33,6 @@ use std::{
 
 /// Each fact's name and its value.
 type Facts = Vec<(String, String)>;
-/// The name of the fact that holds the state of Git, which each edit and each commit can move.
-const GIT: &str = "git";
-const SELECTION: &str = "Git refs, HEAD and index";
 type AskTool<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + 'a;
 
 /// How long one look at the inputs may take. The first one of a large checkout reads every file.
@@ -125,7 +123,7 @@ impl Snapshot {
     pub(super) fn beside_files(&self) -> Facts {
         self.facts
             .iter()
-            .filter(|(name, _)| name != GIT)
+            .filter(|(name, _)| name != facts::GIT)
             .cloned()
             .collect()
     }
@@ -189,45 +187,9 @@ impl Snapshot {
             &|path| redactor.visible_ignored(path),
             advice,
         )?;
-        if self.toolchain_digest() != after.toolchain_digest() {
-            return Err(Unkeyable::new(
-                "the toolchain changed during the command".into(),
-            ));
-        }
-        if let Some(image) = containers::changed(&self.facts, &after.facts) {
-            return Err(Unkeyable::new(format!(
-                "the image `{image}` changed during the command"
-            )));
-        }
-        if let Some((name, _)) = self
-            .facts
-            .iter()
-            .filter(|(name, _)| {
-                name == SELECTION || name.starts_with("resource ") || name.starts_with("recipe ")
-            })
-            .find(|fact| !after.facts.contains(fact))
-        {
-            return Err(Unkeyable::new(format!("{name} changed during the command")));
-        }
-        for around in [inside::FACT, mise::FACT, mise::TOOLS] {
-            let of = |facts: &Facts| -> Vec<_> {
-                let of = facts.iter().filter(|fact| fact.0.ends_with(around));
-                of.cloned().collect()
-            };
-            if of(&self.facts) != of(&after.facts) {
-                let why = format!("{around} changed during the command");
-                return Err(Unkeyable::new(why));
-            }
-        }
-        if let Some(name) = self.moved_fact(after) {
-            return Err(Unkeyable::new(format!(
-                "{name} counts for a target that always runs, and it changed during the command"
-            )));
-        }
         if self.facts != after.facts {
-            return Err(Unkeyable::new(
-                "the packages or their test targets changed during the command".into(),
-            ));
+            let what = facts::changed(&self.facts, &after.facts);
+            return Err(Unkeyable::new(format!("{what} changed during the command")));
         }
         Ok(())
     }
@@ -312,7 +274,7 @@ impl Snapshot {
 fn ignore_rules(loaded: &Loaded) -> Option<(String, String)> {
     let rules = &loaded.project.fastignore;
     let digest = || fastgate_base::hex::encode(rules.digest());
-    (!rules.is_empty()).then(|| (".fastignore".to_owned(), digest()))
+    (!rules.is_empty()).then(|| (facts::IGNORE.to_owned(), digest()))
 }
 
 /// The first two parts of a [`Snapshot::key`], without the folders' stamps, which move with any new
@@ -465,7 +427,7 @@ impl Reader<'_> {
         } = inputs;
         let mut facts: Facts = facts.into_iter().map(Into::into).collect();
         let leads_back = own.leads_back;
-        facts.extend(own.fact.map(|digest| (inside::FACT.to_owned(), digest)));
+        facts.extend(own.fact.map(|digest| (facts::WRAP.to_owned(), digest)));
         // The key of a target that may read any listed file in its reach needs the bytes of each.
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
@@ -490,7 +452,7 @@ impl Reader<'_> {
         facts.extend(settings.1.into_iter().map(Into::into));
         if let Some(branch) = behind.git() {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
-            facts.push(("git behind its services".to_owned(), state));
+            facts.push((facts::SERVICES.to_owned(), state));
         }
         let mut named =
             Named::of(listing.files().root(), loaded, (target, run)).files(&**listing.files());
@@ -516,7 +478,7 @@ impl Reader<'_> {
             reach
                 .declarations
                 .iter()
-                .map(|(source, name)| (format!("cache.data-names:{source}"), name.clone())),
+                .map(|(source, name)| (facts::data_names(source), name.clone())),
         );
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty() || !behind.computed.is_empty();
@@ -547,7 +509,6 @@ impl Reader<'_> {
             compiled: &loaded.compiled,
             targets: [target].into(),
             tools: &beside.required,
-            configs: &[],
             search: &declared::search(environment),
             project: &loaded.project,
             around: Around {
@@ -780,14 +741,14 @@ impl Reader<'_> {
         let mut facts = found_in(place, (required, reach), ask, python)?;
         if reach.git_selection {
             let state = listing.git_selection()?;
-            facts.push((SELECTION.into(), fastgate_base::hex::encode(state)));
+            facts.push((facts::SELECTION.into(), fastgate_base::hex::encode(state)));
             facts.push((
-                "Git comparison files".into(),
+                facts::COMPARISON.into(),
                 fastgate_base::hex::encode(listing.files().whole()),
             ));
         } else if reach.git || !reach.computed.is_empty() {
             let state = listing.git_state(reach.asks_branch() || !reach.computed.is_empty())?;
-            facts.push((GIT.into(), fastgate_base::hex::encode(state)));
+            facts.push((facts::GIT.into(), fastgate_base::hex::encode(state)));
         }
         Ok(facts)
     }
@@ -1048,7 +1009,7 @@ fn looks_fact(
     let lines = fastgate_reuse::reads::looked(root, &paths).ok_or_else(|| {
         Unkeyable::new("a path in `looks` cannot be inspected or crosses a symbolic link".into())
     })?;
-    Ok(Some(("looks".to_owned(), lines)))
+    Ok(Some((facts::LOOKS.to_owned(), lines)))
 }
 
 /// The listing with every file of the checkout for a target that may read `all` of them, or with

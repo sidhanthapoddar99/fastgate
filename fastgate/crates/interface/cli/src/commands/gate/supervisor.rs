@@ -10,7 +10,7 @@ use super::{
 };
 use crate::commands::cache::daily::make_room;
 use crate::commands::resources::funding;
-use crate::commands::{open_ends, queue, run};
+use crate::commands::{inspect, open_ends, queue, run};
 use crate::frame::events::worker::Relay;
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
@@ -125,8 +125,12 @@ fn selected(
     };
     warnings.extend(blind.into_iter().chain(local));
     // Under the lock and before the last look at the commit, so it is the tree the rungs saw.
-    report.judge_packages();
-    report.exact = super::exact::confirm(args, &selection.inputs.repo)?;
+    let Inputs { loaded, repo, .. } = &selection.inputs;
+    let check =
+        !mode.test_only() && !report.was_interrupted() && !loaded.config.project_rules.is_empty();
+    let inspection = check.then(|| Box::new(inspect::judge(args, loaded, repo)));
+    report.exact = super::exact::confirm(args, repo)?;
+    report.inspection = inspection;
     Ok(Round::Ended(warnings))
 }
 
@@ -286,11 +290,6 @@ fn supervise(
         ended: Default::default(),
         saved: runview::costs::LastSave::look(Some(&inputs.repo)),
     });
-    report.packages = Some(crate::commands::vulnerabilities::Project::of(
-        &home,
-        &inputs.loaded,
-        Some(&project),
-    ));
     let worktree = runview::canonical_worktree(&inputs.loaded.root)?;
     fastgate_store::logs::started::Started::now("gate").keep(&home, &project, &worktree);
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
@@ -329,6 +328,11 @@ fn supervise(
     };
     if let Some(earlier) = again {
         return Ok(Round::Again(Box::new(earlier)));
+    }
+    // Under the checkout lock and before the last look at the commit.
+    report.judge_change(&home, &project, &inputs.loaded);
+    if interrupt.requested() && report.exit() != 130 {
+        report.interrupted();
     }
     Ok(Round::Ended(warnings))
 }
@@ -389,6 +393,7 @@ impl Coordinator<'_, '_> {
             waited: &in_vain,
         };
         let mut answered = tests.look(queue, &BTreeSet::new());
+        answered.confirming = stopped.is_some();
         if let Some(check) = &report.confirmation {
             check.require_fresh(&mut answered);
         }

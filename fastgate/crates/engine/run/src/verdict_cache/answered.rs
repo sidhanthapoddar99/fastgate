@@ -10,7 +10,7 @@ use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
-use fastgate_cache::ordinary::{Told, VerdictNote, Why};
+use fastgate_cache::ordinary::{Told, VerdictNote, Why, facts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -34,6 +34,9 @@ pub struct Answered {
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sampled: BTreeSet<String>,
+    /// A confirming round needs ordinary slots even if its group note could not be saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirming: bool,
     /// What the look waited for in vain, so that no later look of the run waits for it again.
     #[serde(default, skip_serializing_if = "Waited::is_empty")]
     pub waited: Waited,
@@ -90,7 +93,10 @@ const TICK: Duration = Duration::from_millis(20);
 
 impl Answered {
     pub fn is_empty(&self) -> bool {
-        self.passes.is_empty() && self.sampled.is_empty() && self.waited.is_empty()
+        !self.confirming
+            && self.passes.is_empty()
+            && self.sampled.is_empty()
+            && self.waited.is_empty()
     }
 
     /// Those of `targets` that no stored pass answered, in their order.
@@ -155,6 +161,7 @@ impl Run<'_> {
             compilers,
             passes: passes.collect(),
             sampled: decided.sampled,
+            confirming: false,
             waited,
             glob_reads: decided.glob_reads,
             at,
@@ -357,7 +364,7 @@ impl Run<'_> {
             && let Some(recipe) = note
                 .changed
                 .iter()
-                .find_map(|part| part.strip_prefix("recipe "))
+                .find_map(|part| facts::recipe_name(part))
         {
             change.by = Some(format!("recipe `{recipe}`"));
         }
@@ -447,6 +454,7 @@ mod tests {
             compilers: BTreeMap::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
+            confirming: false,
             waited: Waited::default(),
             glob_reads: BTreeMap::new(),
             at: None,

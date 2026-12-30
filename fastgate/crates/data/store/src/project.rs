@@ -14,8 +14,6 @@ use std::path::Path;
 #[serde(transparent)]
 pub struct ProjectId(String);
 
-pub const MAX_LEN: usize = 64;
-
 /// How many characters the hash at the end of a derived ID has.
 const HASH: usize = 12;
 
@@ -36,12 +34,7 @@ fn name_and_hash(project: &str) -> Option<(&str, &str)> {
 impl ProjectId {
     /// The ID a config names. It must already be a safe folder name.
     pub fn explicit(id: &str) -> fastgate_diag::Result<Self> {
-        let valid = (1..=MAX_LEN).contains(&id.len())
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-            && id.as_bytes()[0].is_ascii_alphanumeric();
-        if valid {
+        if fastgate_base::valid_id(id) {
             Ok(Self(id.to_owned()))
         } else {
             Err(Diagnostic::error(

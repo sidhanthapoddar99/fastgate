@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn a_stop_plan_without_written_replays_only_in_a_sealed_copy() {
+    use fastgate_base::fs::inspect::Identity;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let checkout = Dir::open_unlinked(&root).unwrap().id().unwrap();
+    let parent = Claimed::claim(&home.path().join("resource")).unwrap();
+    let data = parent.claim_child("data").unwrap();
+    let copy = parent.claim_child("copy").unwrap();
+    let tool = fastgate_base::path::canonical("/bin/true").unwrap();
+    let file = std::fs::File::open(&tool).unwrap();
+    let stamp = Identity::from_file(&file).unwrap();
+    let record = serde_json::json!({
+        "root": root, "checkout": checkout, "private": null, "data": data.identity(),
+        "globs": [], "names": [], "inputs": digest(b""),
+        "steps": [{
+            "tool": tool, "args": [], "chain": BTreeMap::from([(&tool, stamp)]),
+            "env": { "PATH": "/usr/bin:/bin", "FASTGATE_DIR": data.path() }
+        }]
+    });
+    let bytes = serde_json::to_vec(&record).unwrap();
+    parent.write_once(RECORD, &bytes).unwrap();
+    let plan = sealed(&parent, &digest(&bytes)).unwrap();
+    let places = plan.places(&parent, None);
+    assert_eq!(places, [plan::Place::Sealed]);
+    let mut steps = plan.commands(places[0], &parent, &copy, None).unwrap();
+    let command = steps.next().unwrap().unwrap();
+    assert_eq!(command.get_program(), tool.as_os_str());
+    assert_eq!(command.get_current_dir(), Some(copy.path()));
+    assert!(steps.next().is_none());
+}
+
+#[test]
 fn a_pending_output_can_become_a_marker_during_recovery() {
     for remove in [false, true] {
         let temp = tempfile::tempdir().unwrap();

@@ -260,6 +260,7 @@ fn twice(levels: &Levels, found: &mut Found) {
         (files::Shelf::Boundaries, "boundary"),
         (files::Shelf::Resources, "resource file"),
         (files::Shelf::Recipes, "recipe"),
+        (files::Shelf::Rules, "rule file"),
     ] {
         let mut seen: Vec<(String, &Source, &String)> = Vec::new();
         for (name, node) in typed::named(&levels.project, shelf) {

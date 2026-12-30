@@ -7,6 +7,7 @@ mod ground;
 pub(super) mod limits;
 mod plan;
 mod report;
+pub(super) mod retirement;
 mod shown;
 mod supervisor;
 
@@ -72,12 +73,13 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Exit 3: the checkout is not exactly that commit, or holds uncommitted files",
             },
         ],
-        related: &["lint", "typecheck", "run", "check"],
+        related: &["lint", "typecheck", "run", "check", "inspect"],
         exit_codes: &[
             (0, "all requested checks passed"),
             (
                 1,
-                "a check failed and the gate stopped there, or a package has a vulnerability that `vulnerabilities.fail-on` calls red",
+                "a check failed, a package has a vulnerability that `vulnerabilities.fail-on` \
+                 calls red, or `fastgate inspect` failed",
             ),
             (
                 2,
@@ -85,7 +87,7 @@ pub(crate) const SPEC: Spec = Spec {
             ),
             (
                 3,
-                "one or more required checks could not run, or with `fail-on` a package could not be checked",
+                "a required check, package lookup or inspection could not finish",
             ),
             (130, "the gate was interrupted"),
         ],

@@ -4,6 +4,7 @@
 use super::Counts;
 use super::slots::Launch;
 use super::workers::Desk;
+use crate::builds::notes::SlotNote;
 use crate::jobs::CASE_BYTES;
 use crate::runner::harness::{Case, Completed};
 use crate::runner::{incomplete, remaining};
@@ -72,7 +73,7 @@ impl Counts {
 }
 
 /// A fresh run must never obscure another case's failure.
-pub(super) fn report(target: &str, counts: &Counts, run: &mut super::Run) {
+pub(super) fn report(target: &str, counts: &Counts, run: &mut super::Run, note: Option<&SlotNote>) {
     let cases = lock(&counts.passed_alone);
     if cases.is_empty() {
         return;
@@ -82,10 +83,17 @@ pub(super) fn report(target: &str, counts: &Counts, run: &mut super::Run) {
     if cases.len() > 3 {
         names.push_str(&format!(" and {} more", cases.len() - 3));
     }
-    let text = format!(
+    let mut text = format!(
         "In `{target}`, {names} failed beside extra tests and passed without them, so the group \
          runs without extra tests. Raise the limit of what they share, or set `at-once` in its service."
     );
+    if let Some(note) = note
+        && let Err(why) = note.save(fastgate_base::time::now_ms())
+    {
+        text.push_str(&format!(
+            " The next run starts extra tests again, because this could not be saved ({why})."
+        ));
+    }
     let failed = |r: &CaseResult| matches!(r.reported, Reported::Failed | Reported::TimedOut);
     if !run.rows.iter().any(failed) {
         run.faults.push(Diagnostic::error(&code::EXTRA_CASES, text));
@@ -102,7 +110,7 @@ fn a_large_recovery_names_only_the_first_three_cases() {
     let counts = Counts::default();
     lock(&counts.passed_alone).extend((0..13).map(|i| CaseId(format!("case_{i:02}"))));
     let mut run = super::Run::default();
-    report("suite", &counts, &mut run);
+    report("suite", &counts, &mut run, None);
     assert_eq!(run.faults[0].code.id, code::EXTRA_CASES.id);
     let said = &run.faults[0].cause;
     assert!(said.contains("`case_00`, `case_01`, `case_02` and 10 more"));
@@ -123,7 +131,7 @@ fn a_recovery_does_not_hide_a_different_failure() {
     let mut run = super::Run::default();
     run.rows.push(recovery.row.unwrap());
     run.rows.push(make("b", Reported::Failed));
-    report("suite", &counts, &mut run);
+    report("suite", &counts, &mut run, None);
     assert!(run.faults.is_empty());
     assert_eq!(run.warnings[0].code.id, code::FLAKY_CASE.id);
 }

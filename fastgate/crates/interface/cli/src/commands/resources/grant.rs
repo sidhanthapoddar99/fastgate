@@ -106,12 +106,10 @@ impl<'a> Grant<'a> {
             .unwrap_or((self.root, ""));
         if let Some(sharing) = super::funding::Sharing::of(self.loaded, name) {
             let lease = self.lease()?;
-            let start = sharing?.start(lease.store(), self.project.as_str(), (root, prefix))?;
-            let asked = &lease.record().ticket.ask.shared_memory;
-            let mut own = asked.iter().filter(|(id, _)| id.starts_with(&start));
-            let own = own.find(|(_, bytes)| **bytes == cost);
-            let own = own.map(|(id, _)| id.clone());
-            return own.ok_or_else(|| "unfunded prepared service".to_owned());
+            return sharing?
+                .reservation(lease, self.project.as_str(), (root, prefix), cost)?
+                .map(|(id, _)| id.to_owned())
+                .ok_or_else(|| "unfunded prepared service".to_owned());
         }
         super::funding::service_id(
             self.lease()?.store(),

@@ -12,10 +12,11 @@ use fastgate_workspace::config::{Find, load, load_global};
 use serde_json::Value;
 
 /// The kinds of file with a flag of their own.
-const KINDS: [(&str, File); 5] = [
+const KINDS: [(&str, File); 6] = [
     ("boundary", File::Boundary),
     ("recipe", File::Recipe),
     ("resource", File::Resource),
+    ("rules", File::Rules),
     ("skip", File::Skip),
     ("home", File::Home),
 ];

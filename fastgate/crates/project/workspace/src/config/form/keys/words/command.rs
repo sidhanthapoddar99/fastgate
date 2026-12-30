@@ -1,6 +1,7 @@
 //! What a file runs: one command, or a list of them.
 
 use crate::config::de::Sourced;
+use crate::config::form::lower::placed;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -59,15 +60,6 @@ pub struct Launch {
     pub words: Sourced<CommandLine>,
     /// It keeps running, and fastgate ends it.
     pub background: bool,
-}
-
-/// `value` at the place of `at`.
-fn placed<T, U>(at: &Sourced<T>, value: U) -> Sourced<U> {
-    Sourced {
-        value,
-        source: at.source.clone(),
-        key: at.key.clone(),
-    }
 }
 
 impl Sourced<Commands> {

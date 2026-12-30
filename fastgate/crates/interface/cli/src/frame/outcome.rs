@@ -198,6 +198,11 @@ impl Outcome {
         )
     }
 
+    /// Move the fields into a parent command's report while keeping the text for its log.
+    pub(crate) fn take_fields(&mut self) -> Map<String, Value> {
+        std::mem::take(&mut self.fields)
+    }
+
     pub(crate) fn parts(&self) -> (&str, &Map<String, Value>, &[String]) {
         let text = match &self.output {
             Output::Text(text) => text,

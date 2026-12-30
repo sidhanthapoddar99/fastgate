@@ -74,7 +74,6 @@ impl Plan {
     ) -> Result<Self, String> {
         let root = &loaded.root;
         let spec = &loaded.project.resource[name].value;
-        let is_service = spec.service.is_some();
         let mut env = env.clone();
         env.insert("TMPDIR".into(), vars.dir.ok_or(CHANGED)?.to_owned());
         let mut names = crate::verdict_cache::resource_names(root, spec, vars);
@@ -84,15 +83,13 @@ impl Plan {
             names.retain(|name| !name.starts_with(area));
         }
         let steps = Self::steps((loaded, name), &env, vars, (parent, kept), &mut names)?;
-        let mut globs = spec.input_patterns(root);
         // The file of a service says more than what its commands need.
-        if is_service {
-            names.extend(line::readable(root, &mut globs, private.as_deref()));
-            names.retain(|name| line::can_keep(root, name));
-        } else {
-            let file = loaded.resource_path(name);
-            names.push(file.strip_prefix(root).unwrap_or(file).to_owned());
-        }
+        names.extend(line::readable(
+            root,
+            &spec.input_patterns(root),
+            private.as_deref(),
+        ));
+        names.retain(|name| line::can_keep(root, name));
         // An idle service can outlive the checkout edit that invalidated it.
         // Seal the original release inputs before it starts.
         let snapshot = kept.then(|| parent.claim_child("release")).transpose()?;
@@ -101,7 +98,7 @@ impl Plan {
             checkout: checkout(root)?,
             private,
             data: dir.identity(),
-            globs: globs.into_iter().map(|glob| glob.glob).collect(),
+            globs: Vec::new(),
             names,
             inputs: String::new(),
             steps,
@@ -111,12 +108,12 @@ impl Plan {
         };
         let sealed = plan.digest(root, snapshot.as_ref().map(Claimed::path));
         plan.inputs = match sealed {
+            Ok(inputs) => inputs,
             // More files than can be kept in time. The commands then have only the project.
-            Err(_) if is_service => {
+            Err(_) => {
                 plan.names.clear();
                 plan.digest(root, None)?
             }
-            sealed => sealed?,
         };
         Ok(plan)
     }
@@ -144,10 +141,7 @@ impl Plan {
         // tool found through PATH may not be named by an input pattern.
         for cmd in commands.iter().chain(copy_stops) {
             let links = parent.path().join(format!("programs-{}", steps.len()));
-            steps.push(match &spec.service {
-                Some(_) => Step::line(root, cmd, env, vars, &links)?,
-                None => Step::pin(root, cmd, env, vars, (names, &links))?,
-            });
+            steps.push(Step::line(root, cmd, env, vars, &links)?);
         }
         if steps.is_empty() && spec.release.is_none() {
             return Err("missing resource stop command".into());
@@ -189,23 +183,6 @@ impl Plan {
                 .map(|id| Claimed::reopen_claim(&dir.path().join("release"), id))
                 .transpose(),
         }
-    }
-
-    /// A changed checkout or a damaged retained tree must fail while
-    /// the copy is still a staging claim, before any external effect.
-    pub(super) fn verify_generation(&self, generation: &Claimed) -> Result<(), String> {
-        // The lines of a service need no copy of its files, and `places` says when they get one.
-        if self.written.is_some() {
-            return Ok(());
-        }
-        let source = Claimed::open_private(&generation.path().join("release"))?;
-        if self.digest(source.path(), None)? != self.inputs {
-            return Err(CHANGED.into());
-        }
-        for step in &self.steps {
-            step.replay(&self.root, source.path(), &Env::new())?;
-        }
-        Ok(())
     }
 
     /// The commands as they run in `place`. `snapshot` is a new folder for a copy of the files.

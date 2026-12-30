@@ -46,6 +46,7 @@ const OF_A_PROJECT: &[&str] = &[
     "vulnerabilities.exclude",
     "vulnerabilities.development",
     "vulnerabilities.accept",
+    "secrets",
 ];
 
 /// The home's files: this computer's own settings, and the lowest values of every project, both in

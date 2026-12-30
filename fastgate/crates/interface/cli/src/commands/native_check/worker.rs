@@ -15,6 +15,7 @@ use super::super::queue;
 use super::probe::Observation;
 use super::{Kind, Output, header, history, pick::Pick};
 use crate::commands::cache::daily::{AfterAnswer, make_room};
+use crate::commands::gate::retirement;
 use crate::commands::run::{fault, queue_fault};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
@@ -43,7 +44,7 @@ pub(super) fn run(
     loaded: &Loaded,
     repo: &Repo,
     pick: &Pick,
-    observed: &Observation,
+    observed: &mut Observation,
     binding: &str,
 ) -> Result<Outcome, Failure> {
     let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
@@ -73,16 +74,32 @@ pub(super) fn run(
             if nested {
                 scope.open_ends().end_at_stop();
             }
-            let looked = check(
-                output,
-                reference,
-                loaded,
-                repo,
-                pick,
-                observed,
-                scope,
-                &check::Borrowed::default(),
-            )?;
+            observed.can_repeat = !nested;
+            let borrowed = Borrowed::default();
+            let attempt = |seen: &Observation, scope: Scoped<'_>| {
+                check(
+                    output, reference, loaded, repo, pick, seen, scope, &borrowed,
+                )
+            };
+            let mut looked = attempt(observed, scope)?;
+            if let Looked::Left(ref fresh) = looked {
+                let mut next = Observation::take(loaded, repo, pick, true)?;
+                if next.binding(loaded, pick, reference)? != binding {
+                    return Err(super::probe::drift(
+                        "native inputs changed before the retry",
+                    ));
+                }
+                next.seen = observed.seen.take();
+                next.repeated = true;
+                *observed = next;
+                looked = attempt(
+                    observed,
+                    Scoped {
+                        drawn: fresh,
+                        ..scope
+                    },
+                )?;
+            }
             let Looked::Done(checked) = looked else {
                 return Err(fault("a check under a grant left units to run"));
             };
@@ -325,23 +342,18 @@ fn start(
 }
 
 fn worker_exit(kind: Kind, ended: &Ended, left: usize) -> Result<u8, Failure> {
-    match ended {
-        Ended::Exited(status) if left == 0 => status
-            .code()
-            .and_then(|n| u8::try_from(n).ok())
-            .ok_or_else(|| fault(format!("the {} worker ended with {status}", kind.name()))),
-        Ended::Exited(_) => Err(fault(format!(
+    retirement::queued(ended, left).ok_or_else(|| match ended {
+        Ended::Exited(_) if left != 0 => fault(format!(
             "the {} worker left processes that had to be stopped",
             kind.name()
-        ))),
-        Ended::Cancelled(_) => Err(Diagnostic::error(
-            &code::CANCELLED,
-            format!("{} was cancelled", kind.name()),
-        )
-        .into()),
-        Ended::NotRun(why) => Err(fault(why)),
-        Ended::Retired(why) => Err(Diagnostic::error(retirement_code(why), why).into()),
-    }
+        )),
+        Ended::Exited(status) => fault(format!("the {} worker ended with {status}", kind.name())),
+        Ended::Cancelled(_) => {
+            Diagnostic::error(&code::CANCELLED, format!("{} was cancelled", kind.name())).into()
+        }
+        Ended::NotRun(why) => fault(why),
+        Ended::Retired(why) => Diagnostic::error(retirement_code(why), why).into(),
+    })
 }
 
 fn relay(

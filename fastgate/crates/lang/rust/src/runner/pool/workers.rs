@@ -258,6 +258,13 @@ impl<'e> Desk<'e> {
         if let Err(why) = ctx.launcher.room_for_case() {
             return unstarted(launch, *why);
         }
+        if launch.is_extra()
+            && let Some(extra) = pool.extra
+        {
+            self.counts
+                .first_extra
+                .call_once(|| extra(ctx.whole_target()));
+        }
         let when = (deadline, launch.is_guest());
         let run = || case.run(ctx, when);
         let (done, ended) = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {

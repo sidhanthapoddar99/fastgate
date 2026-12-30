@@ -41,6 +41,7 @@ pub(super) enum Part {
 const GROUPS: &[(&str, Part)] = &[
     ("checks", Part::Checks),
     ("vulnerabilities", Part::Checks),
+    ("rules", Part::Checks),
     ("gate", Part::Checks),
     ("merge", Part::Checks),
     ("reserve", Part::Resources),

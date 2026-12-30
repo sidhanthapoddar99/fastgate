@@ -15,7 +15,7 @@ use crate::ordinary::{CaseNames, Cases, PassCounts, VerdictKey, input_role, of_t
 use fastgate_graph::{Print, State};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -75,24 +75,14 @@ pub enum End {
 pub struct Things(pub(super) BTreeSet<(Role, Kind, Vec<u8>)>);
 
 impl Things {
-    /// What the work under `key` holds, whose `inputs` stand in it with the config files `configs`
-    /// and with `facts`.
-    pub fn held(
-        root: &Path,
-        key: &VerdictKey,
-        (inputs, configs): (&[InputStamp], &[PathBuf]),
-        facts: &Facts,
-    ) -> Self {
-        let configs: HashSet<&Path> = configs
-            .iter()
-            .map(|config| config.strip_prefix(root).unwrap_or(config))
-            .collect();
+    /// The files, groups and facts the work under `key` holds.
+    pub fn held(root: &Path, key: &VerdictKey, inputs: &[InputStamp], facts: &Facts) -> Self {
         let files = inputs
             .iter()
             .filter(|input| !input.absent_in_session(root))
             .map(|input| {
                 let (path, kind) = input.key();
-                (input_role(path, kind, &configs), Kind::File, bytes(path))
+                (input_role(path, kind), Kind::File, bytes(path))
             });
         let counted = |part: &&String| {
             matches!(

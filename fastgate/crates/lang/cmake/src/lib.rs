@@ -48,6 +48,18 @@ use std::path::{Path, PathBuf};
 
 use fastgate_run::language::Folder as Builds;
 
+/// A relative name as a directory walk sees it, even if CTest wrote repeated separators or `.`.
+fn slashed(path: &Path) -> Option<String> {
+    let mut name = String::with_capacity(path.as_os_str().len());
+    for part in path {
+        if !name.is_empty() {
+            name.push('/');
+        }
+        name.push_str(part.to_str()?);
+    }
+    Some(name)
+}
+
 /// The language of a C or C++ project's tests.
 pub struct Cmake<'a> {
     builds: Builds<'a>,

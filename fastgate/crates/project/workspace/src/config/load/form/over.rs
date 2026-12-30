@@ -22,6 +22,7 @@ const PROJECT: &[&str] = &[
     "gate",
     "merge",
     "vulnerabilities",
+    "secrets",
     "quiet",
     "strict",
 ];
@@ -109,6 +110,9 @@ impl Over {
 /// Where the parts of a name stand in the merged files.
 fn place(tree: &Node, parts: &[String]) -> Result<Vec<String>, String> {
     let first = parts[0].as_str();
+    if first == "secrets" {
+        return Err("set `secrets` in the shared .fastgate/fastgate.yaml".into());
+    }
     if PROJECT.contains(&first) || first == Shelf::Languages.name() {
         return Ok(parts.to_vec());
     }

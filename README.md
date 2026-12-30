@@ -290,6 +290,8 @@ Every run and every gate compares the exact versions in your lockfiles with the 
 
 **What it downloads.** No package name, project name or path leaves your machine. fastgate copies whole lists from [OSV](https://osv.dev) (`osv-vulnerabilities.storage.googleapis.com`), only for the languages your projects use: 3 to 39 MB for each language the first time. After that it fetches what changed, at most once a day, in a process of its own after a run's answer, and never in CI. Under `vulnerabilities` in `~/.fastgate/fastgate.yaml`, `refresh-days: 0` turns the download off, and `enabled: false` the whole check. Not checked: Go's standard library, packages from Git or a private registry, and npm's long history of malicious packages, which `npm-malware: true` adds.
 
+Before you push, `fastgate secrets` uses Betterleaks 2 to check your change and commit messages for leaked keys on your machine, and [the gate can require it](plugins/fastgate/skills/fastgate/references/02_config.md#leaked-keys). By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
+
 ## One screen for the person watching over them
 
 When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It changes nothing by itself: you can edit settings and remove old projects there, and it asks before it does. Its pages (Now, Recent, Runs, Errors, Speed, Disk, Activity, Analytics, Improve, Vulnerable and the settings) show what every agent runs now, what ended last, what failed and why, what is slow, how much each agent tests, where the time went, what to change first, and which projects have a package with a known vulnerability.
@@ -350,6 +352,8 @@ The commands you and your agents use most:
 | `fastgate run web api.unit` | Runs only the tests of the part `web`, and the group `unit` of `api` |
 | `fastgate run --changed main` | Runs only what your branch can affect |
 | `fastgate gate` | Lint, format, type checks, tests and your own commands, for your uncommitted changes |
+| `fastgate inspect` | Checks the project's file and folder rules and reports how many places each rule checked |
+| `fastgate inspect --rules <path>` | Shows which rules apply to a path before you write the file |
 | `fastgate run --dir <folder>` | Runs in another folder, as if you had gone there first. `--worktree <name>` does the same for a worktree. Both work on every command |
 | `fastgate why <check>` | Says why something ran or was skipped |
 | `fastgate queue why` | Says what a waiting run waits for |
@@ -408,11 +412,44 @@ custom:
 | `.fastgate/languages/<language>.yaml` | what is the same for every boundary of a language, such as the test tool |
 | `.fastgate/recipes/<name>.yaml` | how to make files that a check needs, such as generated types |
 | `.fastgate/resources/<name>.yaml` | a service that stays on while tests run, such as a database |
+| `.fastgate/rules/<name>.yaml` | [project rules](#project-rules) checked by `fastgate inspect` and the gate |
 | `.fastignore` | paths that no check reads |
 
 `~/.fastgate/fastgate.yaml` holds the settings of your machine, such as how much of it stays free. `fastgate check` finds mistakes in all of them, and `fastgate config explain <key>` says what a key does and which file won. [The config guide](plugins/fastgate/skills/fastgate/references/02_config.md) has the rest, and [the templates](plugins/fastgate/skills/fastgate/templates/) are whole configs for common shapes of project.
 
 **Name what fastgate can't see.** A pass counts every file of its boundary, what the compiler read, the tools and the settings. Caches, build output and documents such as Markdown and `docs/` don't count, unless `reads` names them: a test that opens `docs/guide.md` needs `reads: [docs/**]`. On Linux, fastgate also watches which ignored files a test opens. A file that a test opens somewhere else belongs in `reads`, and `fastgate check --reads <check>` finds it for you. See [reuse and its limits](plugins/fastgate/skills/fastgate/references/04_reuse.md).
+
+### Project rules
+
+Use a compiler or linter setting when it can enforce a requirement. Use
+`fastgate inspect` for file and folder conventions you write down. For
+example, Clippy enforces your limits. This rule checks that each matching
+crate manifest has a limits file beside it.
+
+```yaml
+# .fastgate/rules/crates.yaml
+limits-in-each-crate:
+  why: our crates use stricter limits than Clippy's defaults
+  for-each: { file: "apps/**/Cargo.toml" }
+  needs: [./clippy.toml]
+  except:
+    - path: apps/**/vendor/**
+      reason: outside code, kept as published
+```
+
+For `apps/ember/crates/tally/Cargo.toml`, the rule looks for
+`apps/ember/crates/tally/clippy.toml`. The `**` covers nested folders.
+The `./` in `needs` starts beside each matching file.
+
+Run `fastgate inspect` to see how many places each rule checked, how many
+it skipped by exception and what broke. A narrower pattern such as
+`apps/*/Cargo.toml` would miss the nested crate. The report points out
+other folders with a `Cargo.toml` so you can spot that gap.
+
+Violations give hints by default. Set `level: fail` to stop the gate on a
+violation. **A rule that matches nothing always fails.** With no rules the
+gate skips inspection. See the [rule examples](plugins/fastgate/skills/fastgate/references/02_config.md#project-rules)
+for folder contents and paths derived from data.
 
 ## Other ways to install
 

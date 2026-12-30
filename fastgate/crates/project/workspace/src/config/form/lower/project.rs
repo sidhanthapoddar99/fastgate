@@ -23,7 +23,7 @@ pub(crate) fn lower(model: &mut Model<'_>, merged: &Node) {
         out.word(&["warnings", &word(warning.value)], &place(warning), false);
     }
     // The model has the same sections, so their values keep the places that they have.
-    for section in ["gate", "merge", "vulnerabilities"] {
+    for section in ["gate", "merge", "vulnerabilities", "secrets"] {
         whole(out, merged, &[section], &[section]);
     }
     languages(out, form, merged);

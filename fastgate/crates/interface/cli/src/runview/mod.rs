@@ -73,33 +73,6 @@ pub(crate) struct Picked {
     pub(crate) seen: Option<unseen::Seen>,
 }
 
-impl Picked {
-    pub(crate) fn require_available_resources(&self, loaded: &Loaded) -> Result<(), Failure> {
-        if loaded.project.resource.is_empty() {
-            return Ok(());
-        }
-        for name in self
-            .targets
-            .iter()
-            .flat_map(|n| loaded.config.execution_names(n))
-        {
-            let Some(run) = loaded.config.runs.get(name) else {
-                continue;
-            };
-            if let Some(resource) = run.resources.first()
-                && let Err(reason) = loaded.resource_shape(run)
-            {
-                let resource = loaded.shown(resource);
-                let why = format!("target `{name}` needs resource `{resource}`, but {reason}.");
-                return Err(Diagnostic::error(&code::CANNOT_START, why)
-                    .next("fastgate config show --effective")
-                    .into());
-            }
-        }
-        Ok(())
-    }
-}
-
 /// Every automatic test target in a whole test rung.
 pub(crate) fn automatic_tests(loaded: &Loaded) -> impl Iterator<Item = &String> {
     automatic(loaded, fastgate_workspace::select::Rung::Test)

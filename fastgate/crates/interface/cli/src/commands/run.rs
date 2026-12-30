@@ -709,16 +709,17 @@ fn run_targets(
     let blocks = Blocks::open(work.loaded, store, languages);
     let looked = Moment::default();
     let slots = run.slots();
+    // A worker's ID names its job alone. Its coordinator's ID names the whole run.
+    let invocation = run
+        .job
+        .map_or(work.run_id, |job| job.coordinator.run.as_str());
     let lazy_reds = if verdicts.is_none() && reuse::audit(run.args).is_none() {
         work.checkout.repo().ok().and_then(|repo| {
             let common_git_dir = repo.common_dir().ok()?;
             let home = run.home.clone();
             let project = work.project.clone();
             let prefix = repo.prefix.clone();
-            let invocation = run
-                .job
-                .map_or(work.run_id, |job| job.coordinator.run.as_str())
-                .to_owned();
+            let invocation = invocation.to_owned();
             Some(move |target: &str| {
                 fastgate_run::verdict_cache::lazy_program_reds(
                     home.clone(),
@@ -734,22 +735,37 @@ fn run_targets(
         None
     };
     let req = Request {
+        root: &work.loaded.root,
         config,
         targets: &targets,
+        part: run.job.and_then(|job| job.part.as_ref()),
         file_cases: Some(&file_cases),
         scoped: &keyed.scoped,
+        languages,
+        dir: run.run_dir,
+        invocation_folder: run.invocation_folder,
+        run_id: work.run_id,
+        invocation,
+        filter,
+        redactor: session::run_redactor(&work.loaded.config, filter),
         priorities: &priorities,
+        changed: &picked.changed,
+        machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
-        shares_passes: leaf.is_some_and(|leaf| leaf.shares_passes),
+        scratch: run.scratch,
+        build_cache: &builds,
+        guard,
         fail_fast: work.fail_fast,
         close_on_failure: leaf.map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
-        slots: slots.as_ref().map(|slots| slots as &dyn Slots),
-        hears: &hears,
-        recipes: blocks.as_ref().map(|blocks| (blocks, &looked)),
+        mark: &mark,
         program_reds: lazy_reds
             .as_ref()
             .map(|f| f as &(dyn Fn(&str) -> fastgate_run::contract::ProgramReds + Sync)),
-        ..run.request(guard, languages, &builds, &mark)
+        queue_job: run.job.is_some(),
+        shares_passes: leaf.is_some_and(|leaf| leaf.shares_passes),
+        slots: slots.as_ref().map(|slots| slots as &dyn Slots),
+        hears: &hears,
+        recipes: blocks.as_ref().map(|blocks| (blocks, &looked)),
     };
     if let Some(verdicts) = &mut verdicts {
         verdicts.tells_tools(progress.borrow().tools());
@@ -782,10 +798,7 @@ fn run_targets(
     report.steps.splice(0..0, made);
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let mut finished = verdicts.map_or_else(Default::default, |verdicts| {
-        let clear = run
-            .machine
-            .memory_cap_clear()
-            .and_then(|()| no_memory_kill(&report));
+        let clear = cap_clear(run.machine.lease()).and_then(|()| no_memory_kill(&report));
         verdicts.finish(&report, clear)
     });
     diags.append(&mut finished.wrong);
@@ -899,51 +912,6 @@ impl Started<'_> {
             None => kitchen.make(targets, &tells)?,
         };
         Ok(made.steps)
-    }
-
-    /// What the engine is told of this process's work, with nothing yet of a leaf that it runs.
-    fn request<'a>(
-        &'a self,
-        guard: Guard,
-        languages: &'a fastgate_run::language::Languages<'a>,
-        build_cache: &'a fastgate_run::placement::Placement,
-        mark: &'a dyn Fn(&[&str], fastgate_run::verdict_cache::Mark),
-    ) -> Request<'a> {
-        let work = &self.work;
-        Request {
-            root: &work.loaded.root,
-            config: &work.loaded.config,
-            targets: &work.picked.targets,
-            part: self.job.and_then(|job| job.part.as_ref()),
-            file_cases: None,
-            scoped: const { &BTreeMap::new() },
-            languages,
-            dir: self.run_dir,
-            invocation_folder: self.invocation_folder,
-            run_id: work.run_id,
-            // A worker's own run ID names its job alone; its coordinator's names the whole run.
-            invocation: self
-                .job
-                .map_or(work.run_id, |job| job.coordinator.run.as_str()),
-            filter: work.filter,
-            redactor: session::run_redactor(&work.loaded.config, work.filter),
-            priorities: const { &BTreeMap::new() },
-            changed: &work.picked.changed,
-            machine: self.machine,
-            case_key: &|_| None,
-            scratch: self.scratch,
-            build_cache,
-            shares_passes: false,
-            queue_job: self.job.is_some(),
-            guard,
-            fail_fast: false,
-            close_on_failure: None,
-            slots: None,
-            hears: &|_| {},
-            recipes: None,
-            mark,
-            program_reds: None,
-        }
     }
 }
 

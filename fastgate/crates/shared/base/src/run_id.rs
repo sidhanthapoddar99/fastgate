@@ -10,17 +10,21 @@ use std::sync::atomic::{AtomicU32, Ordering};
 #[serde(try_from = "String", into = "String")]
 pub struct RunId(String);
 
-const MAX_LEN: usize = 64;
+pub const MAX_ID_LEN: usize = 64;
+
+/// Whether a run or project ID is one safe folder name.
+pub fn valid_id(id: &str) -> bool {
+    (1..=MAX_ID_LEN).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
 
 impl RunId {
     /// The ID a caller names, such as the runner's own run ID. It must already be a safe name.
     pub fn new(id: &str) -> fastgate_diag::Result<Self> {
-        let valid = (1..=MAX_LEN).contains(&id.len())
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-            && id.as_bytes()[0].is_ascii_alphanumeric();
-        if valid {
+        if valid_id(id) {
             Ok(Self(id.to_owned()))
         } else {
             Err(Box::new(Diagnostic::error(

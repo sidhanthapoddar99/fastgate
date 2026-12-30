@@ -1,4 +1,4 @@
-//! Deterministic checks for the ways a coding agent degrades code: tests weakened in a change, and
-//! folders that fix after fix keeps growing.
+//! The project's own rules and a separate check for drift in the Git history.
 
 pub mod drift;
+pub mod project_rules;

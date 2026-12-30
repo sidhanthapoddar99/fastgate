@@ -213,20 +213,6 @@ impl crate::config::Loaded {
             .unwrap_or(u32::MAX)
     }
 
-    /// Fail before cache lookup as well as before launch.
-    pub fn resource_shape(&self, run: &crate::config::Run) -> Result<(), &'static str> {
-        use super::service::Refresh;
-        // What a service gives a whole group is no more than variables, which any launch takes.
-        let mut names = run.resources.iter().map(|name| self.service(name));
-        if names.all(|service| service.is_some_and(|s| s.refresh != Refresh::EachTest)) {
-            return Ok(());
-        }
-        if run.kind.case_resources() || run.kind.whole_resource_launch() {
-            return Ok(());
-        }
-        Err("this launch is not yet supported")
-    }
-
     /// Every service in `names`, together with every service reached through `depends-on`.
     pub fn resource_closure(&self, names: &[String]) -> Vec<String> {
         self.project
@@ -249,7 +235,7 @@ impl crate::config::Loaded {
     /// number without one, raised when an earlier start of this service was killed for memory.
     pub fn resource_memory(&self, name: &str) -> u64 {
         let spec = &self.project.resource[name].value;
-        let set = self.set_container_memory();
+        let set = self.container_memory();
         let base = spec.service_memory(set).or(set).unwrap_or(1 << 30);
         if spec.service.is_some() && spec.prepare.is_empty() {
             return base;
@@ -262,12 +248,8 @@ impl crate::config::Loaded {
         base.max(remembered)
     }
 
-    pub fn container_memory(&self) -> u64 {
-        self.set_container_memory().unwrap_or(1 << 30)
-    }
-
-    /// The global layer has already rejected invalid amounts.
-    fn set_container_memory(&self) -> Option<u64> {
+    /// The machine's explicit setting. Without it the service determines its own default.
+    pub fn container_memory(&self) -> Option<u64> {
         self.layers
             .iter()
             .filter(|layer| layer.kind == crate::config::LayerKind::Global)

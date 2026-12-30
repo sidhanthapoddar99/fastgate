@@ -90,6 +90,10 @@ impl Grant {
         matches!(self.held, Held::Launch(room) if room.guest)
     }
 
+    pub fn is_extra(&self) -> bool {
+        matches!(self.held, Held::Launch(room) if room.extra)
+    }
+
     /// Hands it to the thread that will use it, which takes it with [`Self::taken`].
     pub fn pass(&mut self) {
         self.holds.pass();

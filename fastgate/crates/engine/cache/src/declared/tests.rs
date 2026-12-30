@@ -106,7 +106,6 @@ fn request_for_project<'a>(
         compiled: &project.compiled,
         targets: BTreeSet::from([name]),
         tools,
-        configs: std::slice::from_ref(&project.file),
         // A Unix search path reads as one bad folder name on Windows.
         search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
         project: &project.project,

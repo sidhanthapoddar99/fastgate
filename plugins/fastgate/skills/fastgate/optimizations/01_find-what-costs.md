@@ -28,7 +28,9 @@ Do the edit in a leaf, a file that little else uses. An edit in shared code is a
 
 | The reason | The line to look at | Page |
 |---|---|---|
-| a recipe, or `toolchain` changed and nobody touched a tool | `reads` of the recipe, and `recipes` of the group. A changed recipe is called `toolchain` in some answers | `02_recipes-that-copy-everything.md` |
+| a recipe | `reads` of the named recipe and `recipes` of the group | `02_recipes-that-copy-everything.md` |
+| Git state or a container image | which Git state the check reads or which image ID the tag points to | `../references/04_reuse.md` |
+| `toolchain` | the tools and variables the version manager selects. An older note can give this reason once without naming the specific change | `../references/04_reuse.md` |
 | a file in its `reads` | `reads` of the group, or at the top of the boundary, where it holds for all groups | `04_reads-too-wide-too-narrow.md` |
 | another boundary | `uses`. It counts at any distance | `06_boundaries-and-uses.md` |
 | a service | `reads` and `args` of the service | `07_services.md` |

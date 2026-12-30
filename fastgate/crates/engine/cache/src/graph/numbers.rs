@@ -32,7 +32,9 @@ pub(super) enum Kind {
 #[repr(u8)]
 pub(crate) enum Role {
     // What the work holds, so another content is another work.
-    Config = 1,
+    // Older graphs use 1 for configuration files. Only tests may write it.
+    #[cfg(test)]
+    LegacyConfig = 1,
     Tool = 2,
     InstallMarker = 3,
     ToolSettings = 4,
@@ -75,7 +77,6 @@ impl Role {
     /// The part of a pass's key that the inputs of this role make.
     pub(crate) const fn part(self) -> &'static str {
         match self {
-            Self::Config => "configuration",
             Self::Tool => "tools",
             Self::InstallMarker => "install marker",
             Self::ToolSettings => "lockfiles and tool settings",
@@ -177,7 +178,7 @@ fn a_number_keeps_its_meaning() {
     ];
     use Role as R;
     let roles = [
-        (R::Config, 1),
+        (R::LegacyConfig, 1),
         (R::Tool, 2),
         (R::InstallMarker, 3),
         (R::ToolSettings, 4),

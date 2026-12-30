@@ -115,18 +115,6 @@ impl RunKind {
         )
     }
 
-    /// One resource batch can live through a single test invocation.
-    pub fn whole_resource_launch(&self) -> bool {
-        matches!(
-            self,
-            Self::Command { .. }
-                | Self::Suite(Suite {
-                    tool: SuiteTool::Pytest { split: false, .. },
-                    ..
-                })
-        )
-    }
-
     /// Whether a leaf can use more than one thread at once: a test tool, unless its config says that
     /// its tests may not run side by side, and a command that reads its number of threads.
     pub fn parallel(&self) -> bool {
@@ -374,12 +362,11 @@ pub struct Step {
     pub timeout: Duration,
 }
 
-/// One filesystem pattern and the spelling by which Git can see its links change.
+/// One filesystem pattern of a step, resolved and as it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepPath {
     pub glob: String,
     pub declared: PathBuf,
-    pub(in crate::config) spelling: String,
     pub source: fastgate_diag::Location,
 }
 
@@ -621,7 +608,6 @@ fn step_paths(
             Some(StepPath {
                 glob: resolved(value, paths.glob(&value.value), faults)?,
                 declared: resolved(value, paths.written(value), faults)?,
-                spelling: value.value.clone(),
                 source: location(value, faults),
             })
         })

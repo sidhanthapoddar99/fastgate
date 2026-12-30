@@ -56,7 +56,7 @@ impl SlotNote {
         (from <= now && now < until).then_some((from, until))
     }
 
-    pub(crate) fn save(&self, now: u64) -> Result<(), String> {
+    pub fn save(&self, now: u64) -> Result<(), String> {
         let bytes = [&self.settings[..], &now.to_le_bytes()].concat();
         fastgate_base::fs::atomic::write_unflushed(&self.path, &bytes).map_err(|why| why.cause)
     }
@@ -67,6 +67,7 @@ impl SlotNote {
 pub struct Builds<'a> {
     share: Option<Folder<'a>>,
     pub(crate) slots: Option<Slots<'a>>,
+    pub(crate) extra: Option<&'a (dyn Fn(&str) + Sync)>,
     /// The notes of each build folder asked about, `None` for one with no token.
     known: Mutex<BTreeMap<PathBuf, Option<Arc<Notes>>>>,
 }
@@ -77,6 +78,7 @@ impl<'a> Builds<'a> {
         Self {
             share: None,
             slots: None,
+            extra: None,
             known: Mutex::new(BTreeMap::new()),
         }
     }

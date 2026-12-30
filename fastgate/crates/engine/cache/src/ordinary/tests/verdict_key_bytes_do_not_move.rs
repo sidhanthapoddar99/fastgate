@@ -10,24 +10,20 @@ use std::os::unix::fs::PermissionsExt;
 const CASE_KEY: [u8; 32] = *b"fastgate pinned verdict key 0001";
 
 /// The selector of [`pinned_key`] with its settings.
-const SELECTOR: &str = "ffa5b123aa742bd37cf2cb3ccbeca92757d894db99054b5ab631c26887b79413";
+const SELECTOR: &str = "88f256439fdce79b68ce9dce70988ed680e39cfff3e0e4123ea917253622ee16";
 
 /// The selector of [`pinned_key`] with empty settings.
-const PLAIN_SELECTOR: &str = "a1cbab785cf999210fedfb72e088e9ebd6ad40b0f7d2395da1ffdcc46ff22ebb";
+const PLAIN_SELECTOR: &str = "6b5771118e1d69916b027d20650071c5d4f879222c71f51688e044eb60c34e14";
 
 /// The parts of [`pinned_key`] with its settings.
-const PARTS: [(&str, &str); 11] = [
+const PARTS: [(&str, &str); 10] = [
     (
         "action",
         "367e432750545fb380692bfac381a225b40d9d68934597b105100f71fcbd8c6b",
     ),
     (
-        "configuration",
-        "9f06a47603fa76167b5343726b29203f7c7dd2f48b0ddc7dd1364cdaf56bb89f",
-    ),
-    (
         "declared inputs",
-        "835dd623b4d922fb35b5b79219af605767fbdf321331696fcfbb54db2736da3b",
+        "cbbf2188cf203c5e00725f01e3596409542e4afde52b125db746b14572605fa1",
     ),
     (
         "environment",
@@ -120,10 +116,9 @@ fn pinned_key(store: &Results, settings: &[u8]) -> VerdictKey {
             ("CARGO_TARGET_DIR".into(), "/pinned/checkout/target".into()),
             ("RUST_LOG".into(), "debug".into()),
         ],
-        configs: &[root.join(fastgate_base::config_files::PROJECT)],
         inputs: &inputs,
-        whole: None,
         facts: &[("sysroot".into(), "/pinned/checkout/toolchain".into())],
+        ..KeyedRun::default()
     };
     store.verdict_key(scope, "unit:core", run)
 }

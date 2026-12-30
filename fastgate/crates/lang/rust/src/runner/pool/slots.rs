@@ -7,7 +7,6 @@
 use crate::builds::notes::SlotNote;
 use crate::runner::clock;
 use fastgate_base::sync::lock;
-use fastgate_base::time::now_ms;
 use fastgate_queue::run_table::{Grant, Turns};
 use fastgate_schedule::run_table::Next;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -135,6 +134,10 @@ impl Launch {
         self.grant.as_ref().is_some_and(Grant::is_guest)
     }
 
+    pub(super) fn is_extra(&self) -> bool {
+        self.grant.as_ref().is_some_and(Grant::is_extra)
+    }
+
     /// Hands it to the thread that will run it, which takes it with [`Launch::taken`].
     pub(in crate::runner) fn pass(&mut self) {
         self.grant.iter_mut().for_each(Grant::pass);
@@ -197,9 +200,6 @@ impl Member {
     pub(in crate::runner) fn own_slots(&self) -> Result<(), String> {
         if let Some((turns, (member, _))) = &self.run {
             turns.own_slots(member)?;
-        }
-        if let Some(note) = &self.slot_note {
-            note.save(now_ms())?;
         }
         Ok(())
     }

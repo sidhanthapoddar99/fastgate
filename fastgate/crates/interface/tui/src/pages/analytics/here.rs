@@ -96,7 +96,7 @@ impl<'a> Here<'a> {
         Row {
             key: format!("ran:{}", run.run_id),
             cells,
-            name: say::command(run),
+            name: run.command(),
             facts: std::iter::once(of_run).chain(facts).collect(),
             parts: Vec::new(),
             more: self.of_run(run),

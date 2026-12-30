@@ -11,6 +11,7 @@ use crate::folder::HASHES;
 use crate::sharing::link::elf;
 use crate::sharing::paths::LINK;
 use crate::sharing::store::{clock, index::Index};
+use crate::slashed;
 use fastgate_base::path::canonical;
 use fastgate_reuse::program::{self, DataReads, Facts, Hash};
 use fastgate_run::CaseId;
@@ -130,7 +131,7 @@ pub(super) fn gather(
         .ok()?
         .with_extra(extra);
     attach_byte_names(
-        place, &hash_dir, counted, ctx, &hash, &started, &mut found, &mut reads,
+        &gathered, &hash_dir, counted, ctx, &started, &mut found, &mut reads,
     );
     for (id, facts) in &mut found {
         if let Ok(facts) = facts
@@ -207,17 +208,16 @@ fn attach_libraries(
     all_loaded
 }
 
-#[expect(clippy::too_many_arguments)]
 fn attach_byte_names(
-    place: &Place<'_>,
+    gathered: &Gathering<'_>,
     hash_dir: &Path,
     counted: &BTreeMap<String, Hash>,
     ctx: &Context,
-    hash: &dyn Fn(&Path) -> Option<Hash>,
     started: &[(CaseId, Start)],
     found: &mut Found,
     reads: &mut DataReads,
 ) {
+    let place = gathered.place;
     let checkout_candidates = ctx
         .generated
         .built
@@ -251,7 +251,7 @@ fn attach_byte_names(
         let mut missing = None;
         for rel in matched_exes {
             let full = place.built.dir.join(&rel);
-            match hash(&full) {
+            match (gathered.hash)(&full) {
                 Some(digest) => facts.named.push((format!("<build>/{rel}"), Some(digest))),
                 None => {
                     missing = Some(format!("{} cannot be read", full.display()));
@@ -500,9 +500,4 @@ pub(super) fn cmake_own(path: &str) -> bool {
     let mut parts = path.split('/');
     let last = path.rsplit('/').next().unwrap_or(path);
     parts.any(|part| CMAKE_FOLDERS.contains(&part)) || CMAKE_FILES.contains(&last)
-}
-
-fn slashed(path: &Path) -> Option<String> {
-    let parts: Option<Vec<&str>> = path.iter().map(|part| part.to_str()).collect();
-    parts.map(|parts| parts.join("/"))
 }

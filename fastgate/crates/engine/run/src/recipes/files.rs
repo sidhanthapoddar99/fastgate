@@ -3,6 +3,7 @@
 mod outputs;
 
 use super::record::Files;
+use fastgate_base::hash::feed;
 use fastgate_base::hex;
 use fastgate_base::ignored::{CACHE_TAG, NODE_CACHES, TOOL_CACHES, ctest_note};
 use fastgate_cache::outputs::{cache_name, tagged};
@@ -265,9 +266,4 @@ impl Files {
 fn holds(reads: &[Pattern]) -> impl Fn(&str) -> bool + use<> {
     let set = Chosen::new(reads, "reads", &mut Vec::new());
     move |path| set.as_ref().is_some_and(|set| set.holds(path))
-}
-
-fn feed(hash: &mut Sha256, part: &[u8]) {
-    hash.update((part.len() as u64).to_le_bytes());
-    hash.update(part);
 }

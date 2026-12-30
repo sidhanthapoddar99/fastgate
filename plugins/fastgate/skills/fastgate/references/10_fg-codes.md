@@ -81,6 +81,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG9004 | 3 | unverified file or unreadable line | Check the named path or the short, escaped line. Native checks strip ANSI colour codes even when a tool forces colour in CI. A finding on a real project file outside the batch, such as `.fastgate/fastgate.yaml`, fails the check with that file and earns no pass. A missing path, a link or a file outside the project still gives FG9004 |
 | FG9004 | 3 | any other cause | Run the tool by hand to see all that it says |
 | FG9013 | 3 | a file changed while the gate ran, so its parts did not check the same files | Stop the edits and run it again. When a test writes the file: `04_reuse.md` § Files that a run writes |
+| FG9013 | 3 | `Something is writing there` names a folder whose contents may have changed during a check | Let the writer finish, then rerun the same command. Standalone lint and type checks can retry once under the same grant if only folder times changed. A build, a recipe, a declared writer or a check keeping incremental state gets no retry. |
 | FG9013 | 3 | `permission denied at <path>` | Grant read access, or name the folder in `.fastignore`, such as `/pgdata/` |
 | FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no built-in check | For a `custom` run `fastgate gate`. If `init` disabled the check because there is no `tsconfig.json` here or above, name the project with `typecheck: { project: web/src/tsconfig.json }` and remove `typecheck` from `gate.without` |
 | FG9016, FG9017 | 3, warning | no tool looked at a changed source file | `03_commands.md` § `fastgate gate`. Add the tool that the message names. For a gap on purpose: `lint.except` or `typecheck.except` |
@@ -99,6 +100,8 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG1032 | 3 | the export could not be written | Name a folder that can be written to: `fastgate export --to <folder>` |
 | FG1033 | 2 | the run ID fits no run, or several | Give more of it. `short_id` in `fastgate last --json` has it whole. A run is kept for `retention.history-days` |
 | FG1034 to FG1036 | 2, 3 | `fastgate projects remove` found no such project, or one that is in use | `fastgate projects` lists them. Run the same command again after an interruption |
+| FG1037 | 1 | A [project rule](02_config.md#project-rules) matched nothing, or a rule with `level: fail` was broken | For zero places, check the pattern and exceptions even when the level is `hint`. Otherwise fix the violation |
+| FG1038 | 3 | A gap in the inspection could have changed the result | Check the reported paths and data, restore access or correct the format, then run `fastgate inspect` again |
 
 ## Warnings
 

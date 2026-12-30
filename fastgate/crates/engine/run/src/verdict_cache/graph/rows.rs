@@ -2,7 +2,6 @@
 //! ended.
 
 use super::super::compiled::Extras;
-use super::super::containers::is_image;
 use super::super::created::CreatedKeys;
 use super::super::filtered::places;
 use super::super::proof::Proved;
@@ -11,7 +10,7 @@ use crate::CaseResult;
 use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_cache::graph::{Built, End, Facts, Origin, Over, Row, RunFact, Things, Verdict};
-use fastgate_cache::ordinary::{CaseNames, VerdictKey};
+use fastgate_cache::ordinary::{CaseNames, VerdictKey, facts};
 use std::path::PathBuf;
 
 /// A target that ran, and the files that its end is told of.
@@ -92,7 +91,7 @@ impl Run<'_> {
         let root = &self.loaded.root;
         let facts = self.graph_facts(ran.files);
         let inputs = ran.files.inputs().stamps();
-        let held = Things::held(root, key, (inputs, &[]), &facts);
+        let held = Things::held(root, key, inputs, &facts);
         let found = found.and_programs(&target.binaries);
         let told = self.decisions.get(name).map(|(_, note)| &note.told);
         let numbers = told.map(|told| (told.work, told.evidence));
@@ -163,7 +162,7 @@ impl Run<'_> {
                     settings: &of.settings,
                     shared: of.shared,
                 },
-                None if is_image(name) => RunFact::Open(value),
+                None if facts::image_name(name).is_some() => RunFact::Open(value),
                 None => RunFact::Private(value),
             };
             (name.as_str(), known)

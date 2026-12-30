@@ -4,7 +4,7 @@ use super::{FINDINGS, LOCKFILE, WORST, cells, rows};
 use crate::clean;
 use crate::cx::{Cx, Width};
 use crate::fmt;
-use crate::pages::{Column, Copied, Detail, Item, Room, RowKey, Section, Val};
+use crate::pages::{Column, Copied, Detail, Item, Room, RowKey, Section};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::details::{Button, Part, Shown, fitted, heading, lead, pressed};
@@ -76,17 +76,11 @@ pub(super) fn item(at: usize, step: &WhatToDo) -> Item {
         find.push(' ');
         find.push_str(&package.version);
     }
-    // Every sort keeps the report's order, leaving the key free to follow a step across reads.
-    let rank = at as u64;
-    let vals = FINDINGS.iter().map(|sort| match sort.largest_first {
-        true => Val::Num(u64::MAX - rank),
-        false => Val::Num(rank),
-    });
     Item {
         key,
-        group: 0,
+        group: 1,
         find: find.to_lowercase(),
-        vals: vals.collect(),
+        vals: rows::ordered(at, FINDINGS),
     }
 }
 

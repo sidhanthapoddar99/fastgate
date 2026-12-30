@@ -29,6 +29,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         gate: section(top, "gate", sink),
         merge: section(top, "merge", sink),
         vulnerabilities: section(top, "vulnerabilities", sink),
+        secrets: section(top, "secrets", sink),
         selection: section(top, "selection", sink),
         cache: section(top, "cache", sink),
         log: section(top, "log", sink),

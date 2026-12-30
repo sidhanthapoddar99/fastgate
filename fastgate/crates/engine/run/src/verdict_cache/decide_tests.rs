@@ -383,7 +383,6 @@ fn keys_and_each_build(
             action: &action,
             settings: &settings(loaded, target, of),
             environment: &environment,
-            configs: &[],
             inputs: before.inputs().stamps(),
             whole: Some(before.inputs().whole()),
             facts: before.facts(),

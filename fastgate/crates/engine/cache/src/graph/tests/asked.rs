@@ -56,7 +56,17 @@ pub(super) fn unproved(why: &str) -> Reply {
 #[test]
 fn a_green_of_the_same_work_answers() {
     let case = Case::new();
-    case.keep(1, case.row("one", End::Green));
+    let mut row = case.row("one", End::Green);
+    // A file held in the key of an older run needs no new check beside the work.
+    row.holds.0.insert((
+        Role::LegacyConfig,
+        crate::graph::numbers::Kind::File,
+        b"config".to_vec(),
+    ));
+    case.keep(1, row);
+    let reads = case.answers("one")[0].outcome.reads;
+    let entries = Graph::open(&case.graph).unwrap().entries(reads).unwrap();
+    assert_eq!(entries[0].role, 1);
     let proved = proved(case.reply(case.question("one")));
     assert_eq!(
         (proved.run.as_str(), &proved.built),

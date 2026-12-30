@@ -2,6 +2,7 @@
 //! produced inside a CMake build folder.
 
 use crate::sharing::link::elf::{self, ElfKind};
+use crate::slashed;
 use fastgate_base::path::canonical;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -155,9 +156,4 @@ fn classify(path: &Path) -> Option<ElfKind> {
         Ok(kind) => kind,
         Err(_) => elf::kind(&fs::read(path).ok()?).ok().flatten(),
     }
-}
-
-fn slashed(path: &Path) -> Option<String> {
-    let parts: Option<Vec<&str>> = path.iter().map(|part| part.to_str()).collect();
-    parts.map(|parts| parts.join("/"))
 }

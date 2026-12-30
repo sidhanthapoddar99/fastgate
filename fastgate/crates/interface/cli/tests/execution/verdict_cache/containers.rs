@@ -109,6 +109,18 @@ fn an_engine_that_is_slow_or_lacks_an_image_makes_the_target_run_and_says_why() 
 }
 
 #[test]
+fn why_names_the_image_that_changed_between_runs() {
+    let engine = Engine::new("    container-images: ['db:1', api]\n");
+    engine.runs();
+    engine.holds("db:1 sha256:two\napi sha256:api\n");
+    engine.runs();
+    let out = engine.f.invoke(&["why", CHECK, "--json"], "one");
+    let doc = crate::common::assert_json_exit(&out, 0);
+    let why = doc["explanation"]["cache"]["why"].as_str().unwrap();
+    assert!(why.contains("(changed: the image `db:1`)"), "{why}");
+}
+
+#[test]
 fn an_image_that_changes_during_the_run_stores_no_pass() {
     let engine = Engine::new("    container-images: ['db:1']\n");
     let report = engine.f.run_held(|_| engine.holds("db:1 sha256:two\n"));

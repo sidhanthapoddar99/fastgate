@@ -75,14 +75,6 @@ pub fn changes_are_only_source(changes: &Changes) -> bool {
     paths.peek().is_some() && paths.all(source)
 }
 
-/// Whether `changes` hold Go source alone and no Go target in `config` has a recipe.
-pub fn changes_only_source(config: &Config, changes: &Changes) -> bool {
-    let stepped = |(name, run): (&String, &Run)| {
-        matches!(run.kind, RunKind::Go(_) | RunKind::Parts(_)) && config.has_prerequisites(name)
-    };
-    changes_are_only_source(changes) && !config.runs.iter().any(stepped)
-}
-
 impl Language for Go<'_> {
     fn runs(&self, run: &Run) -> bool {
         matches!(run.kind, RunKind::Go(_))
@@ -151,81 +143,26 @@ mod tests {
     /// The tests of the boundary that [`project`] has.
     pub(super) const TESTS: &str = "app.unit";
 
-    /// The project in `root`, whose one boundary has all files and these lines `more`.
-    pub(super) fn project(root: &Path, more: &str) -> Loaded {
-        let boundary = format!("language: go\npaths: ['**']\n{more}");
-        let server = "run: [go, build, -o, bin/server, ./server]\nreads: [server/**]\nwrites: [bin/server]\n";
-        test_project::write(
-            root,
-            &[
-                ("boundaries/app.yaml", &boundary),
-                ("recipes/server.yaml", server),
-            ],
-        );
+    pub(super) fn project(root: &Path) -> Loaded {
+        let boundary = "language: go\npaths: ['**']\n";
+        test_project::write(root, &[("boundaries/app.yaml", boundary)]);
         load(&LoadOptions::files_only(Find::Upward(root.into()))).expect("loads")
-    }
-
-    fn only_source(more: &str, inside: &[&str], outside: &[&str]) -> bool {
-        let dir = tempfile::tempdir().expect("project");
-        let loaded = project(dir.path(), more);
-        let owned = |paths: &[&str]| paths.iter().map(|&path| path.into()).collect();
-        let changes = Changes {
-            paths: owned(inside),
-            outside: owned(outside),
-            ..Changes::default()
-        };
-        changes_only_source(&loaded.config, &changes)
     }
 
     #[test]
     fn only_go_files_outside_testdata_are_source() {
-        let only = |inside: &[&str], outside: &[&str]| only_source("", inside, outside);
+        let owned = |paths: &[&str]| paths.iter().map(|&path| path.into()).collect();
+        let only = |inside: &[&str], outside: &[&str]| {
+            changes_are_only_source(&Changes {
+                paths: owned(inside),
+                outside: owned(outside),
+                ..Changes::default()
+            })
+        };
         assert!(only(&["a/b.go", "mytestdata/c.go"], &["other/d.go"]));
         assert!(!only(&["a/b.go", "a/data.txt"], &[]));
         assert!(!only(&["a/b.go"], &["go.mod"]));
         assert!(!only(&["a/b.go", "a/testdata/c.go"], &[]));
         assert!(!only(&[], &[]), "no change says nothing of what moved");
-    }
-
-    #[test]
-    fn a_recipe_of_the_tests_can_build_what_go_does_not_see() {
-        assert!(only_source("", &["a.go"], &[]));
-        let named = "recipes: [server]\n";
-        assert!(!only_source(named, &["a.go"], &[]));
-    }
-
-    #[test]
-    fn a_recipe_of_a_go_target_can_build_what_go_does_not_see() {
-        let dir = tempfile::tempdir().expect("project");
-        let root = dir.path();
-        let put = |rel: &str, text: &str| {
-            let path = root.join(rel);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        };
-        put(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
-        put(
-            ".fastgate/recipes/build.yaml",
-            "run: [go, build, ./server]\nreads: [server/**]\nwrites: [bin/server]\n",
-        );
-        put("go.mod", "module example.com/t\ngo 1.22\n");
-        let changes = Changes {
-            paths: vec!["a.go".into()],
-            ..Changes::default()
-        };
-        put(
-            ".fastgate/boundaries/go.yaml",
-            "paths: ['**']\nlanguage: go\nlint: false\nformat: false\ntypecheck: false\n\
-             test:\n  plain: { packages: ['./...'] }\n",
-        );
-        let plain = load(&LoadOptions::files_only(Find::Upward(root.into()))).expect("loads");
-        assert!(changes_only_source(&plain.config, &changes));
-        put(
-            ".fastgate/boundaries/go.yaml",
-            "paths: ['**']\nlanguage: go\nlint: false\nformat: false\ntypecheck: false\n\
-             test:\n  stepped: { packages: ['./...'], recipes: [build] }\n",
-        );
-        let stepped = load(&LoadOptions::files_only(Find::Upward(root.into()))).expect("loads");
-        assert!(!changes_only_source(&stepped.config, &changes));
     }
 }

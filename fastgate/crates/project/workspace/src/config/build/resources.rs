@@ -93,7 +93,7 @@ pub(in crate::config) fn surprises(file: &ProjectFile) -> Vec<Diagnostic> {
             service,
             copied.contains(&service.name),
         ));
-        if !used.contains(&service.name) {
+        if !used.contains(service.name.as_str()) {
             found.push(def.source.place(
                 Diagnostic::warning(
                     &code::UNUSED_RESOURCE,
@@ -108,25 +108,16 @@ pub(in crate::config) fn surprises(file: &ProjectFile) -> Vec<Diagnostic> {
 
 /// Every service name used directly by any target (including `when: asked` groups and `custom`)
 /// or reached transitively via `depends_on`.
-fn used_services(file: &ProjectFile) -> BTreeSet<String> {
-    let mut seen = BTreeSet::new();
-    let mut open: Vec<&str> = file
+fn used_services(file: &ProjectFile) -> BTreeSet<&str> {
+    let asked = file
         .target
         .values()
         .filter_map(|target| target.value.resources.as_ref())
         .flatten()
-        .map(|name| name.value.as_str())
-        .collect();
-    while let Some(key) = open.pop() {
-        let Some(def) = file.resource.get(key) else {
-            continue;
-        };
-        let Some(service) = &def.value.service else {
-            continue;
-        };
-        if seen.insert(service.name.clone()) {
-            open.extend(service.depends_on.iter().map(|dep| dep.value.as_str()));
-        }
-    }
-    seen
+        .map(|name| name.value.as_str());
+    file.service_closure(asked)
+        .into_iter()
+        .filter_map(|key| file.resource[key].value.service.as_ref())
+        .map(|service| service.name.as_str())
+        .collect()
 }

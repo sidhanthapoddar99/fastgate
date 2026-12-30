@@ -217,6 +217,46 @@ A person can do the same in the live view, so point them there when they want to
 
 Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
 
+## `fastgate inspect`
+
+In a configured project, `fastgate inspect` checks every [project rule](02_config.md#project-rules)
+against the current tracked and untracked files Git lists. It only checks the
+conventions in `.fastgate/rules/*.yaml`. Use a compiler or linter for code checks.
+
+```sh
+fastgate inspect --rules apps/ember/crates/tally/Cargo.toml
+fastgate inspect
+fastgate inspect --json
+```
+
+Use `--rules` to look up rules and exceptions for a project-relative path,
+even one you plan to create. It explains the rules without running them.
+Both forms accept `--json`.
+
+Read the counts in the text report or the JSON `counts` array. For example,
+`limits-in-each-crate: 18 places, 4 broken` means the rule checked 18 places
+and found four violations. With rules present, the gate prints one summary,
+such as `rules: 3 rules, 41 places, 1 broken`.
+
+When the `file` pattern ends in a literal name, check the folders the rule
+missed. For example, `apps/*/Cargo.toml` misses `apps/ember/crates/tally`.
+The report names up to three folders and counts any others. This is
+information only. Paths skipped by an exception count separately from
+missed paths. Use `apps/**/Cargo.toml` to cover nested crates.
+
+| Exit | Meaning |
+|---|---|
+| 0 | The checks passed or gave hints only. With no rules, the text report points to `.fastgate/rules/<name>.yaml`. |
+| 1 | A rule with `level: fail` was broken, or a rule matched no places at all, even at `hint`. |
+| 2 | Check the command arguments or the rule file. |
+| 3 | Required data was unreadable or a gap prevented a decision about a required path, and no rule had already failed. |
+
+A link to a regular file inside the project counts as a file name.
+`fastgate inspect` never reads data through a link. It reports relevant folder links and
+submodules without looking inside them. These notices are informational
+unless a required path could be hidden there. A completed check with zero
+places still fails.
+
 ## `fastgate vulnerabilities`
 
 `fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It never asks the network, and no package name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).
@@ -230,7 +270,7 @@ fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one 
 ```
 
 - The report starts with the most urgent steps (`vulnerabilities.steps` in `--json`). Each step says how many open findings it covers.
-- For `update`, run the command yourself in the lockfile's folder, for example `cargo update web@1.2.0` in the folder with `Cargo.lock`. fastgate never runs it. If there is no command, use the versions after the arrows. Run the project's tests, then `fastgate vulnerabilities` again, because another package's version range can hold back an update.
+- For `update`, run the command yourself in the lockfile's folder, for example `cargo update web@1.2.0` in the folder with `Cargo.lock`. fastgate never runs it. If there is no command, use the versions after the arrows. `bun update` also raises the range in `package.json` for a package that the project names itself. Run the project's tests, then `fastgate vulnerabilities` again, because another package's version range can hold back an update.
 - For `raise`, move the named dependency to a release that allows the version shown. If the lockfile gives no parent, find which dependency asks for the affected package.
 - For `wait`, no version without the finding is known. Replace the package or record why the project accepts the finding and when that acceptance ends.
 - For `remove`, remove the harmful package and treat every key on the machine as exposed.
@@ -238,6 +278,34 @@ fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one 
 - The lists refresh by themselves once a day, in a process of their own that starts after a run's answer, so nothing waits for it. CI never does this, so run `refresh` in a step there. Run it by hand on a new machine when you want an answer at once.
 - "Not known" is not "safe". Each line names what settles it. Never report a project as free of vulnerabilities while a line is left there.
 - `13_static-checks.md` § Known vulnerabilities says what the check does not see.
+
+## `fastgate secrets`
+
+Run `fastgate secrets` before pushing a change that might contain a key. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
+
+It works without a project file and when the gate leaves the check off. It uses Betterleaks 2 locally. It never sends the change or a key elsewhere, tests a key, or prints the key. If the tool is missing, the check says so and exits 3. With the user's approval, install it with `mise use betterleaks@2`, `brew install --cask betterleaks/tap/betterleaks` or `pip install betterleaks-cli`.
+
+```sh
+fastgate secrets                     # check the change against the landing branch
+fastgate secrets --base main --all   # also list binary files and less certain findings
+fastgate secrets --base main --json  # read the verdict and findings under secrets
+```
+
+The check reads added lines in the working tree since the common commit, untracked files Git would add, and the branch's own commits and messages. A key taken out in a later commit can still be in history. Without `--base`, fastgate uses `merge.into` or the branch named by `origin/HEAD`, preferring the remote branch when available. Without either it checks only uncommitted changes, reports the missing history as unknown and tells you to choose a base.
+
+The command lists files Betterleaks could not read even under a plain name in `secrets.left_out`, with or without `--all`. Check those files separately. They do not change the verdict. If fastgate cannot account for the missing bytes, it reports an incomplete check.
+
+If Git would commit a private file such as `.env`, fastgate names the path under `secrets.closed` without opening it. The check is incomplete. Follow the advice in `secrets.unknown.way_out` and run the check again.
+
+Read the path, line, rule and confidence. In JSON, `place.in` is `files`, `commit` or `message`. For a message the path is empty and the line counts from the start of the message. Act on where the key went.
+
+- **Not committed.** Remove it from the file. Read it from the environment or a secret store.
+- **Committed locally.** Correct the commit or its message too. Removing the line in a later commit leaves the key in Git's history.
+- **Pushed.** Replace the key and revoke the old one. Others may have it.
+
+The command exits 1 for a finding under `level: fail`, 2 for bad arguments or settings, and 3 for an incomplete check at any level. A finding that fails the check takes precedence. Read `secrets.unknown` even then. An exit of 0 can still include findings.
+
+`secrets.binary_count` and `secrets.less_sure_count` give the counts even without `--all`. A finding about a path alone has no line or fingerprint. The text ends with one settings block for the findings with fingerprints. Keep only confirmed false alarms and fill in each reason before using the block. See `02_config.md` § Leaked keys and `13_static-checks.md` § Leaked keys.
 
 ## Updating fastgate
 

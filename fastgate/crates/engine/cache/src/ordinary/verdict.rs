@@ -1,7 +1,7 @@
 //! A portable verdict uses one immutable selector per input state.
 
 use super::steady_names::steady_name;
-use super::{PassCounts, Results, checkout_id, feed, recipe};
+use super::{PassCounts, Results, checkout_id, facts, feed, recipe};
 use crate::Unkeyable;
 use crate::declared::Whole;
 use crate::graph::Role;
@@ -11,13 +11,7 @@ use fastgate_base::hex;
 use fastgate_store::{CaseKeys, Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, HashSet},
-    ffi::OsString,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{borrow::Cow, collections::BTreeMap, ffi::OsString, fs, path::Path};
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
@@ -48,8 +42,7 @@ pub struct VerdictKey {
     pub parts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub environment: BTreeMap<String, String>,
-    /// Digests of each recipe, the wrapper and the remaining toolchain, when a recipe or
-    /// wrapper is present. A miss can name which changed without altering pass keys.
+    /// Digests by cause for the next note. Only `parts` enters the selector.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub facts: BTreeMap<String, String>,
 }
@@ -124,7 +117,6 @@ pub struct KeyedRun<'a> {
     /// Canonical encoding of the target's effective settings, hashed as its own `settings` part.
     pub settings: &'a [u8],
     pub environment: &'a [(OsString, OsString)],
-    pub configs: &'a [PathBuf],
     pub inputs: &'a [InputStamp],
     /// The files of the checkout that the target counts.
     pub whole: Option<&'a Whole>,
@@ -137,7 +129,6 @@ pub struct KeyedRun<'a> {
 #[derive(Clone, Copy)]
 pub struct SharedParts<'a> {
     pub environment: &'a [(OsString, OsString)],
-    pub configs: &'a [PathBuf],
     pub inputs: &'a [InputStamp],
     /// The files of the checkout that the target counts.
     pub whole: Option<&'a Whole>,
@@ -153,7 +144,7 @@ pub struct KeyedInputs<'a> {
     parts: BTreeMap<String, String>,
     /// The hash of each variable by itself, which a note compares.
     environment: BTreeMap<String, String>,
-    /// Per-recipe and plain-toolchain hashes carried beside `parts` for note diffs.
+    /// The same facts as in `parts`, grouped for the next explanation.
     facts: BTreeMap<String, String>,
 }
 
@@ -218,14 +209,12 @@ impl Results {
             action,
             settings,
             environment,
-            configs,
             inputs,
             whole,
             facts,
         } = run;
         let shared = SharedParts {
             environment,
-            configs,
             inputs,
             whole,
             facts,
@@ -243,7 +232,6 @@ impl Results {
     ) -> KeyedInputs<'a> {
         let SharedParts {
             environment,
-            configs,
             inputs,
             whole,
             facts,
@@ -253,7 +241,7 @@ impl Results {
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
         parts.insert("repository scope".into(), repository_part(keys, scope));
         parts.insert("environment".into(), environment_part);
-        parts.extend(input_parts(keys, root, inputs, configs));
+        parts.extend(input_parts(keys, root, inputs));
         // A target that declares its inputs has none of these parts, so its pass never answers for
         // one that sees the whole checkout.
         for (name, digest) in whole.iter().flat_map(|whole| whole.parts()) {
@@ -359,22 +347,11 @@ fn environment_parts(
 }
 
 /// One part for each [`Role::part`] that holds any of `inputs`.
-fn input_parts(
-    keys: &CaseKeys,
-    root: &Path,
-    inputs: &[InputStamp],
-    configs: &[PathBuf],
-) -> Vec<(String, String)> {
-    // Each config's path as an input names it, worked out once for every input. A project can have
-    // a hundred of them, and each target counts them all.
-    let configs: HashSet<&Path> = configs
-        .iter()
-        .map(|config| config.strip_prefix(root).unwrap_or(config))
-        .collect();
+fn input_parts(keys: &CaseKeys, root: &Path, inputs: &[InputStamp]) -> Vec<(String, String)> {
     let mut stamps = BTreeMap::<_, Sha256>::new();
     for input in inputs.iter().filter(|input| !input.absent_in_session(root)) {
         let (path, kind) = input.key();
-        let part = input_role(path, kind, &configs).part();
+        let part = input_role(path, kind).part();
         let hash = stamps.entry(part).or_default();
         feed(hash, b"path", path.as_os_str().as_encoded_bytes());
         feed(hash, b"kind", kind.name().as_bytes());
@@ -393,59 +370,49 @@ impl Results {
     }
 }
 
-/// Keep service changes visible by name without changing other targets' key bytes.
-/// Name each recipe and the wrapper beside the remaining toolchain without moving pass keys.
+/// Resources have their own key parts. Everything else feeds one digest in order. Only
+/// the note splits that digest by cause, so a more precise explanation costs no passes.
 fn fact_parts(
     parts: &mut BTreeMap<String, String>,
     keys: &CaseKeys,
     facts: &[(String, String)],
     root: &Path,
 ) -> BTreeMap<String, String> {
-    let mut tools = Sha256::new();
-    let mut any = false;
-    let separate = |name: &str| name.starts_with("recipe ") || name == super::WRAP_FACT;
-    let detailed = facts.iter().any(|(name, _)| separate(name));
-    let mut plain_tools = Sha256::new();
-    let mut any_plain = false;
-    let mut named = BTreeMap::new();
+    let mut all = Sha256::new();
+    let mut groups = BTreeMap::<&str, Sha256>::new();
     for (name, value) in facts {
-        if name.starts_with("resource ") {
+        if facts::resource_name(name).is_some() {
             parts.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
+            continue;
+        }
+        let add = |hash: &mut Sha256| {
+            feed(hash, b"fact", name.as_bytes());
+            recipe::value(hash, b"value", std::ffi::OsStr::new(value), root);
+        };
+        add(&mut all);
+        let group = facts::part(name);
+        let hash = groups.entry(group).or_default();
+        if facts::recipe_name(name).is_some() || name == facts::WRAP {
+            hash.update(value);
         } else {
-            any = true;
-            feed(&mut tools, b"fact", name.as_bytes());
-            recipe::value(&mut tools, b"value", std::ffi::OsStr::new(value), root);
-            if detailed {
-                if separate(name) {
-                    named.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
-                } else {
-                    any_plain = true;
-                    feed(&mut plain_tools, b"fact", name.as_bytes());
-                    recipe::value(
-                        &mut plain_tools,
-                        b"value",
-                        std::ffi::OsStr::new(value),
-                        root,
-                    );
-                }
-            }
+            add(hash);
         }
     }
-    if any {
-        parts.insert("toolchain".into(), part_hex(keys, tools));
+    if !groups.is_empty() {
+        parts.insert(facts::TOOLCHAIN.into(), part_hex(keys, all));
     }
-    if detailed && any_plain {
-        named.insert("toolchain".into(), part_hex(keys, plain_tools));
+    if groups.len() == 1 && groups.contains_key(facts::TOOLCHAIN) {
+        return BTreeMap::new();
     }
-    named
+    groups
+        .into_iter()
+        .map(|(name, hash)| (name.to_owned(), part_hex(keys, hash)))
+        .collect()
 }
 
-/// What an input of `kind` at `path` is to its target, where `configs` are the config files' paths as
-/// an input names them. It says which part of the key the input joins.
-pub(crate) fn input_role(path: &Path, kind: InputKind, configs: &HashSet<&Path>) -> Role {
-    if configs.contains(path) {
-        Role::Config
-    } else if kind == InputKind::Named {
+/// The role of an input determines which part of the key it joins.
+pub(crate) fn input_role(path: &Path, kind: InputKind) -> Role {
+    if kind == InputKind::Named {
         Role::Named
     } else if matches!(kind, InputKind::Executable | InputKind::NativeContent) {
         Role::Tool

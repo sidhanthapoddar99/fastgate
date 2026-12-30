@@ -285,7 +285,6 @@ pub(super) fn prepare(
     if grant.cancelled() {
         return Err("resource acquisition cancelled".into());
     }
-    loaded.resource_shape(t.run)?;
     // A test that the run's memory never funds needs no service, so none starts for it.
     if let Some(why) = t.unfunded(req) {
         return Err(why.into());

@@ -22,6 +22,7 @@ fastgate-exec.workspace = true
 fastgate-projects.workspace = true
 fastgate-queue.workspace = true
 fastgate-schedule.workspace = true
+fastgate-secrets.workspace = true
 fastgate-vulnerabilities.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -137,6 +137,16 @@ The macOS and Windows backends are cross-checked from Linux. Native runtime
 verification remains open. A database is a service in `.fastgate/resources/`,
 as any other. Default binary builds bundle SQLite on each platform.
 
+### Project rules
+
+`fastgate inspect` checks the current checkout against the project's
+[file and folder rules](../README.md#project-rules). A rule can require
+`./clippy.toml` beside each matching `Cargo.toml` without reading the
+manifest. Give `value` and `reads` together to use data inside a file.
+The report counts the places each rule checked. A rule matching nothing
+fails even at `level: hint`. Use `fastgate inspect --rules <path>` to look
+up rules before editing a path.
+
 ### Drift
 
 `fastgate drift` checks tracked changes against `HEAD` by default. Use

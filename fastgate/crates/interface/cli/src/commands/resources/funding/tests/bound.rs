@@ -10,18 +10,35 @@ fn loaded(root: &Path, memory: &str) -> Loaded {
     project(root, memory, &[("web", WATCHED)], (COMMAND, &checks))
 }
 
+fn seal(project: &Loaded) -> crate::frame::worker::Recipe {
+    crate::frame::worker::Recipe::new(
+        project,
+        &fastgate_schedule::Limits::test_defaults(),
+        &Default::default(),
+    )
+}
+
 /// The coordinator and its workers must charge a service the same.
 #[test]
 fn the_seal_of_a_worker_binds_the_memory_of_a_service() {
     let dir = tempfile::tempdir().unwrap();
-    let seal = |memory| {
-        crate::frame::worker::Recipe::new(
-            &loaded(dir.path(), memory),
-            &fastgate_schedule::Limits::test_defaults(),
-            &Default::default(),
-        )
-    };
-    assert!(seal("3GiB") != seal("4GiB"));
+    let root = dir.path();
+    assert!(seal(&loaded(root, "3GiB")) != seal(&loaded(root, "4GiB")));
+}
+
+#[test]
+fn the_worker_seal_distinguishes_the_default_service_size_from_one_gib() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let explicit = loaded(root, "1GiB");
+    std::fs::write(root.join("home/fastgate.yaml"), "{}\n").unwrap();
+    let default = super::files::read(root);
+    assert_eq!(explicit.resource_memory("store.web"), 1 << 30);
+    assert_eq!(default.resource_memory("store.web"), 3 << 30);
+    assert!(
+        seal(&explicit) != seal(&default),
+        "the worker confused an unset size with 1 GiB"
+    );
 }
 
 #[test]
@@ -35,18 +52,18 @@ fn only_a_check_that_uses_a_service_claims_one() {
 
 #[test]
 fn a_target_that_may_not_start_says_what_its_service_lacks() {
-    let stop = |claim: Claim, memory| {
-        let jobs = vec![(job("a"), claim.clone()), (job("b"), claim)];
+    let stop = |a, b, memory| {
+        let jobs = vec![(job("a"), a), (job("b"), b)];
         let mut claims = Claims::new(jobs, memory, false).unwrap();
         let first = claims.ready()[0].clone();
         claims.begin(&first).unwrap();
         claims.stop()
     };
-    assert_eq!(stop(claim(&[], 1), 2), None);
-    assert_eq!(stop(claim(&[], 2), 3), Some(Stop::Memory));
+    assert_eq!(stop(claim(&["x"]), claim(&["y"]), 2), None);
+    assert_eq!(stop(claim(&["x"]), claim(&["y"]), 1), Some(Stop::Memory));
     let places = Claim {
         limited: [("kept".to_owned(), (2, 3))].into(),
         ..Default::default()
     };
-    assert_eq!(stop(places, 9), Some(Stop::Copies));
+    assert_eq!(stop(places.clone(), places, 9), Some(Stop::Copies));
 }

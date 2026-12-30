@@ -6,6 +6,7 @@ use crate::Unkeyable;
 use crate::declared::refusal;
 use crate::files::{Files, everything};
 use crate::key::feed;
+use crate::ordinary::facts;
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -100,11 +101,11 @@ impl Listing<'_> {
             // Times and file numbers never match between two checkouts, and neither may a pass.
             let place = Sha256::digest(files.root().as_os_str().as_encoded_bytes());
             let facts = [
-                ("every listed file", files.whole()),
-                ("every ignored file", ignored),
-                ("Git's own state", git),
-                ("the checkout's place", place.into()),
-                ("the fastgate program", program),
+                (facts::LISTED, files.whole()),
+                (facts::IGNORED, ignored),
+                (facts::GIT_STATE, git),
+                (facts::PLACE, place.into()),
+                (facts::PROGRAM, program),
             ];
             let named = |(name, digest): (&str, [u8; 32])| {
                 (name.to_owned(), fastgate_base::hex::encode(digest))

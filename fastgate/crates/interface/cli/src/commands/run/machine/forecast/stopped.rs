@@ -2,6 +2,7 @@
 //! runs in its place. Both follow one rule: more memory as long as there is more to have, and fewer
 //! threads only once the run had about all that its limits allow.
 
+use crate::commands::open_ends::Extras;
 use crate::frame::spec::Failure;
 use fastgate_base::format::bytes;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -97,6 +98,7 @@ impl Stopped<'_> {
         &self,
         finished: &Finished,
         limit: Duration,
+        extras: impl FnOnce() -> Extras,
     ) -> Option<String> {
         if !finished.stopped_at_cap() || self.queue.child_memory_budget().is_some() {
             return None;
@@ -105,11 +107,28 @@ impl Stopped<'_> {
         let lends = self.queue.limits.lends;
         // On one thread it cannot do less at once.
         let all = self.fewer().filter(|_| !more).map(|(had, _)| (had, most));
+        // Only replace a cut to the next run's threads. A retry still asks for more
+        // memory or fewer threads, even if the stop left a group note.
+        let extra = if all.is_some() && self.history.is_some() {
+            extras()
+        } else {
+            Extras::None
+        };
+        if extra == Extras::Saved {
+            let why = "extra tests ran, so the next run tries those groups without extra tests";
+            return Some(why.into());
+        }
         let recorded = self
             .history
             .is_some_and(|history| history.record_runner_stop(self.lease, lends, all).is_ok());
         if !more {
-            return Some(self.had_all(recorded));
+            let next = self.had_all(recorded);
+            return Some(match extra {
+                Extras::Unsaved => format!(
+                    "extra tests ran but the limit for those groups could not be saved. {next}"
+                ),
+                _ => next,
+            });
         }
         recorded.then(|| {
             // The next run goes by all that earlier ones showed, not by this stop alone.

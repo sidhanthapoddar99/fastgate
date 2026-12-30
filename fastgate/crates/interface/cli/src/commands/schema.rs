@@ -34,7 +34,7 @@ pub(crate) const ENVELOPE: &str = include_str!("../../../../../schemas/commands/
 
 pub(crate) const SPEC: Spec = Spec {
     name: "schema",
-    group: Group::Reference,
+    group: Group::Rare,
     project: crate::frame::spec::Project::Anywhere,
     command,
     run,
@@ -107,10 +107,12 @@ fn bundle_for(path: &str, schema: &str) -> Result<Value, Failure> {
     let mut schema = bundle(schema)?;
     let run = include_str!("../../../../../schemas/commands/run.json");
     let gate = include_str!("../../../../../schemas/commands/gate.json");
+    let inspect = include_str!("../../../../../schemas/commands/inspect.json");
     let inside: &[_] = match path {
         RUN_EVENTS => &[("run", run)],
-        "last" => &[("run", run), ("gate", gate)],
-        "merge" => &[("gate", gate)],
+        "gate" => &[("inspect", inspect)],
+        "last" => &[("run", run), ("gate", gate), ("inspect", inspect)],
+        "merge" => &[("gate", gate), ("inspect", inspect)],
         _ => &[],
     };
     for (name, text) in inside {

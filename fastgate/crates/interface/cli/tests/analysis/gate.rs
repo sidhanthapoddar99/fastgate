@@ -12,6 +12,7 @@ mod exact;
 mod follow_ups;
 mod git_target;
 mod ground;
+mod inspect;
 pub(crate) mod merge;
 pub(crate) mod packages;
 mod review;

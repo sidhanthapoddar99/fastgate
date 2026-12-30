@@ -1,14 +1,15 @@
 //! Each project's sum, or one project's steps, findings and what could not be checked in it.
 
-use super::steps;
+use super::{keys, steps};
 use crate::cx::Cx;
-use crate::pages::{Item, RowKey, Val};
+use crate::pages::{Item, RowKey, Sort, Val};
 use fastgate_status::{
     FindingKind, KnownVulnerability, NotKnown, PackageVerdict, ProjectVulnerabilities, Severity,
     Vulnerabilities, WhatToDo,
 };
 
 pub(super) enum Row {
+    Key(Box<keys::Key>),
     Project(Box<Project>),
     Step(Box<WhatToDo>),
     Finding(Box<KnownVulnerability>),
@@ -116,12 +117,12 @@ impl Project {
         (std::cmp::Reverse((red, bad)), self.name.clone())
     }
 
-    pub(super) fn item(&self) -> Item {
+    fn item(&self) -> Item {
         let first = self.first.as_deref().unwrap_or_default();
         let find = format!("{} {} {first}", self.name, self.open.words());
         Item {
             key: RowKey::opens(&self.id),
-            group: 0,
+            group: 1,
             find: find.to_lowercase(),
             vals: vec![
                 Val::Text(self.name.clone()),
@@ -156,8 +157,46 @@ pub(super) fn of(cx: &Cx<'_>, all: &Vulnerabilities) -> Vec<Row> {
     rows
 }
 
+/// The keys and the steps keep their order for every sort of the packages below.
+pub(super) fn ordered(at: usize, sorts: &[Sort]) -> Vec<Val> {
+    let rank = at as u64;
+    let value = |sort: &Sort| match sort.largest_first {
+        true => Val::Num(u64::MAX - rank),
+        false => Val::Num(rank),
+    };
+    sorts.iter().map(value).collect()
+}
+
+pub(super) fn item(at: usize, row: &Row, sorts: &[Sort]) -> Item {
+    let (key, find, vals) = match row {
+        Row::Key(key) => return key.item(at, sorts),
+        Row::Project(p) => return p.item(),
+        Row::Step(step) => return steps::item(at, step),
+        Row::Finding(f) => finding(f),
+        Row::Unknown(u) => (
+            format!("unknown:{at}"),
+            format!(
+                "unknown {} {}",
+                u.path.as_deref().unwrap_or_default(),
+                u.why
+            ),
+            vec![
+                Val::Missing,
+                Val::Missing,
+                u.path.clone().map_or(Val::Missing, Val::Text),
+            ],
+        ),
+    };
+    Item {
+        key: RowKey(key),
+        group: 2,
+        find: find.to_lowercase(),
+        vals,
+    }
+}
+
 /// The row's identity, searchable text and sort values.
-pub(super) fn finding(f: &KnownVulnerability) -> (String, String, Vec<Val>) {
+fn finding(f: &KnownVulnerability) -> (String, String, Vec<Val>) {
     // One lockfile can hold a package twice, in two versions.
     let key = format!(
         "finding:{}\u{1f}{}\u{1f}{}\u{1f}{}",

@@ -88,7 +88,6 @@ impl Checkout {
             action: &action,
             settings: &[],
             environment: &environment,
-            configs: std::slice::from_ref(&self.project.file),
             inputs: inputs.stamps(),
             whole: Some(inputs.whole()),
             facts: &facts,

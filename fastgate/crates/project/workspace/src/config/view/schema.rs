@@ -21,6 +21,7 @@ pub enum File {
     Recipe,
     Resource,
     Boundary,
+    Rules,
     Skip,
     /// `fastgate.yaml` in fastgate's home.
     Home,
@@ -40,7 +41,7 @@ macro_rules! schema {
 
 impl File {
     /// Every kind, with one for each language.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Project,
         Self::Language(Language::Rust),
         Self::Language(Language::Python),
@@ -52,6 +53,7 @@ impl File {
         Self::Recipe,
         Self::Resource,
         Self::Boundary,
+        Self::Rules,
         Self::Skip,
         Self::Home,
         Self::HomeRust,
@@ -73,6 +75,7 @@ impl File {
             Self::Recipe => ".fastgate/recipes/<name>.yaml",
             Self::Resource => ".fastgate/resources/<name>.yaml",
             Self::Boundary => ".fastgate/boundaries/<name>.yaml",
+            Self::Rules => ".fastgate/rules/<name>.yaml",
             Self::Skip => ".fastgate/skip.yaml",
             Self::Home => "~/.fastgate/fastgate.yaml",
             Self::HomeRust => "~/.fastgate/languages/rust.yaml",
@@ -94,6 +97,7 @@ impl File {
             Self::Recipe => schema!("recipe."),
             Self::Resource => schema!("resource."),
             Self::Boundary => schema!("boundary."),
+            Self::Rules => schema!("rules."),
             Self::Skip => schema!("skip."),
             Self::Home => schema!("home."),
             Self::HomeRust => schema!("home-rust."),

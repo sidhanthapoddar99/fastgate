@@ -24,12 +24,15 @@ use looked::Looked;
 use sources::Sources;
 use std::collections::{BTreeMap, BTreeSet};
 
+type WorkByCase = BTreeMap<CaseId, (ProgramWork, bool)>;
+type FactsByCase = BTreeMap<CaseId, Facts>;
+
 /// What one run decided for its programs before CTest ran.
 pub(super) struct Decided {
     /// The graph work of each test that runs, and whether it runs to check a kept pass.
-    works: BTreeMap<CaseId, (ProgramWork, bool)>,
+    works: WorkByCase,
     /// The facts of each looked-at test before CTest ran, and the files of their working folders.
-    before: BTreeMap<CaseId, Facts>,
+    before: FactsByCase,
     folders: BTreeMap<String, Files>,
     sources: Sources,
     /// Parsed custom commands, build-folder ELF artifacts, and unloaded shared libs (once per run).
@@ -124,17 +127,11 @@ pub(super) fn decide(
     (Some(decided), rows)
 }
 
-#[expect(clippy::type_complexity)]
 fn partition(
     chosen: &mut BTreeSet<&CaseId>,
     ready: Vec<(CaseId, Facts, Key)>,
     looked_up: Vec<(Look, Option<ProgramWork>)>,
-) -> (
-    BTreeMap<CaseId, (ProgramWork, bool)>,
-    Vec<CaseResult>,
-    BTreeMap<CaseId, Facts>,
-    Vec<ProgramWork>,
-) {
+) -> (WorkByCase, Vec<CaseResult>, FactsByCase, Vec<ProgramWork>) {
     let (mut works, mut rows, mut before, mut starts) =
         (BTreeMap::new(), Vec::new(), BTreeMap::new(), Vec::new());
     for ((id, facts, _), (look, work)) in ready.into_iter().zip(looked_up) {
@@ -226,8 +223,8 @@ fn say(place: &Place<'_>, lines: Vec<String>) {
 /// why the others keep none.
 fn store(
     place: &Place<'_>,
-    works: &BTreeMap<CaseId, (ProgramWork, bool)>,
-    old: &BTreeMap<CaseId, Facts>,
+    works: &WorkByCase,
+    old: &FactsByCase,
     folders: &BTreeMap<String, Files>,
     after: facts::Gathered,
 ) {

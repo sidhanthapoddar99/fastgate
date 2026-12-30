@@ -8,7 +8,7 @@ It is a binary, so it has no library API. Its interface is the command line: the
 
 | Module | What it holds |
 |---|---|
-| `commands` | One module per command, each exporting `SPEC`. `ALL` registers them and sets their order in `fastgate --help`: `plan`, `run`, `gate`, `times`, `status`, `last`, `tui`, `why`, `help`, `explain`, `schema`, `check`, `drift`, `lint`, `typecheck`, `init`, `config`, `doctor`, `home`, `cache`, `queue`. A command never prints; it returns an `Outcome` or a `Failure`, and lints in the module enforce that |
+| `commands` | One module per command, each exporting `SPEC`. `ALL` registers them and sets their order in `fastgate --help`: `plan`, `run`, `gate`, `times`, `status`, `last`, `tui`, `why`, `help`, `explain`, `schema`, `check`, `drift`, `inspect`, `lint`, `typecheck`, `init`, `config`, `doctor`, `home`, `cache`, `queue`. A command never prints; it returns an `Outcome` or a `Failure`, and lints in the module enforce that |
 | `frame` | What every command runs in: the parser built from each `Spec`, printing (`emit`, `render`), the exit codes (`exits`), the command catalog behind `--help` and `help --json`, the agent guide (`skill`), the run's events and live view (`events`), queue admission evidence, the worker replay of an admitted plan (`worker`), suggestions for a mistyped name, and the panic and crash handlers |
 | `selection` | What `plan` and `check` share: the config loaded and compiled, the tree check, and a plan as text and as JSON |
 | `runview` | What `run` and `times` share: which targets a run takes and which it leaves out, the slow-first order from history, the timings a run records, its failures, verdict and output |
@@ -35,13 +35,19 @@ The CLI may depend on any workspace crate. It takes these:
 - `fastgate-cache`, for cache maintenance, pass records and the inventory of what a check reads.
 - `fastgate-lint`, for the `lint` and `typecheck` engine.
 - `fastgate-lang-rust` and `fastgate-lang-go`, registered in `languages` so the run and lint reach each language through its hooks.
-- `fastgate-slop`, for the findings `drift` prints.
+- `fastgate-slop`, for `drift` and the project rules that `inspect` and `gate` check.
 - `fastgate-status`, for the status document behind `status` and the live view.
 - `fastgate-tui`, for the live view, the run's terminal lines and `tui.toml`.
 
 Outside the workspace: `clap` parses the command line; `serde` and `serde_json` write the JSON documents; `toml` writes the config `init` makes; `sha2` digests a worker's plan and a config for history; `strsim` finds the nearest name for a mistyped command; `tempfile` holds captured output on macOS and Windows; `rustix` (Unix) gives process groups, memfd reports and `openat2`.
 
 ## Tests
+
+`inspect` reports the places checked and violations for each rule in
+`.fastgate/rules/*.yaml` in text and JSON. A rule matching nothing fails
+even at `hint` level. The gate shows a summary when the project has rules.
+`inspect --rules PATH` explains the applicable rules and exceptions without
+running them. The command tests cover both modes and their JSON output.
 
 Unit tests sit beside the code in `src/`. The integration tests are one linked harness, `tests/main.rs`, with groups in `tests/analysis/`, `tests/commands/`, `tests/execution/`, `tests/queue/` and `tests/runners/`, and shared fixtures in `tests/common/`. They run the built binary in a sample Git project with its own `HOME`, `FASTGATE_HOME`, queue runtime and scratch. They run on Linux only; other systems run a few that check what differs there. The Go runner tests need Go from `.mise.toml`.
 

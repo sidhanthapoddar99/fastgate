@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- When fastgate can't save that a Rust group has to run without extra tests, the run keeps its result and the warning says so.
+- **Extra Rust tests no longer stop a run for memory again and again.** With 4 threads and 8 GiB, one extra test of 1.9 GiB was enough to stop a suite that fits without it. fastgate then halved the threads and still started extra tests. Now the next run leaves out the extra tests of these groups and keeps its threads. The threads are halved only when that is stopped too. A gate repeats without extra tests by itself.
+- When many Rust tests end at the same moment, fastgate now fills their places again at once. Before, a look at the cores in that moment could forget how many tests had run well, and the number grew back by one every 250 ms.
+- `fastgate inspect` checks the rules you write in `.fastgate/rules/*.yaml`, such as requiring `./clippy.toml` beside every matching `Cargo.toml`. Use `fastgate inspect --rules <path>` to see which rules apply before editing a file.
+- Each rule reports how many places it checked. Violations give hints unless you set `level: fail`. A rule that matches nothing always fails inspection and the gate.
+- `fastgate secrets` checks your change for leaked keys with Betterleaks 2, including commit messages and keys removed in a later commit. By default, the check finds keys with a shape of their own, not passwords. It shows where a key appeared and what to do, without printing the key. Set `secrets: { level: hint }` for a line in the gate or `level: fail` to stop the gate on a finding or an incomplete check.
+- A gate reserves again when the memory of a shared service changed while it waited. Its worker used to stop with "unfunded prepared service".
+- `fastgate why` names the container image or Git state that changed. FG6925 no longer counts a new commit as a toolchain change.
+- Standalone `fastgate lint` and `fastgate typecheck` can now finish while tests write beside them. A queued linter checks the latest contents of ignored files it selects. If a folder changed but its entries look the same, an eligible read-only check tries once more before reporting FG9013.
+
 ## 0.10.7
 
 - **A green Rust suite no longer turns red because fastgate ran too many tests at once.** While cores are idle, fastgate starts more Rust tests than the run has threads. When the tests share something with a limit, such as the connections of a database, a range of ports or a lock file, some could fail that pass with `cargo test`. This was so since 0.7.1, on Linux.

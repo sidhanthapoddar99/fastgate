@@ -152,10 +152,10 @@ fn settings_enter_their_own_part() {
 /// The run graph answers by the work alone, so a part that is left out there is a wrong green.
 #[test]
 fn each_part_of_a_key_makes_another_work_in_the_run_graph() {
+    use crate::input::InputStamp;
+
     let fixture = Fixture::new();
     let (store, root) = (&fixture.store, fixture.root.path());
-    let config = root.join("config");
-    std::fs::write(&config, "a").unwrap();
     let scope = VerdictScope {
         root,
         common_git_dir: root,
@@ -165,7 +165,7 @@ fn each_part_of_a_key_makes_another_work_in_the_run_graph() {
         action: &["test:rust".into()],
         settings: b"{}",
         environment: &[("A".into(), "1".into())],
-        configs: &[config],
+        inputs: &[InputStamp::of_content("lib.rs".into(), [1; 32])],
         facts: &[("image".into(), "sha256:abc".into())],
         ..Default::default()
     };

@@ -1,5 +1,7 @@
 //! Vulnerabilities as a person sees it.
 
+mod keys;
+
 use crate::app::{Effect, Work};
 use crate::pages::Page;
 use crate::testing::{Stage, blank, committed, fits, fresh, story};
@@ -57,7 +59,7 @@ fn a_project_nobody_checked_has_no_numbers() {
 #[test]
 fn the_committed_screens() {
     let one = Some("harbor");
-    let mut off = story();
+    let mut off = keys::off();
     seen(&mut off).projects.clear();
     off.vulnerabilities = Part::None {
         why: "this machine checks no project, because `enabled = false`".into(),
@@ -66,7 +68,7 @@ fn the_committed_screens() {
     for list in &mut seen(&mut never).lists {
         (list.refreshed_ms, list.error) = (None, None);
     }
-    let screens = [
+    let mut screens = vec![
         ("every project at 80 by 24", at(story(), None, "", (80, 24))),
         (
             "every project at 120 by 40",
@@ -90,10 +92,11 @@ fn the_committed_screens() {
         ),
         ("the help", at(story(), None, "?", WIDE)),
     ];
-    committed(
-        "vulnerabilities",
-        &screens.map(|(name, screen)| (name.to_owned(), screen)),
-    );
+    screens.extend(keys::screens());
+    let names = screens
+        .into_iter()
+        .map(|(name, text)| (name.to_owned(), text));
+    committed("vulnerabilities", &names.collect::<Vec<_>>());
 }
 
 #[test]

@@ -10,7 +10,6 @@ use fastgate_cache::{
     Unkeyable,
     declared::{self, Which},
 };
-use fastgate_workspace::config::keys::resource::ResourceCommand;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -138,15 +137,6 @@ impl Look {
 /// Whether `path` leads from the checkout to a file outside it.
 fn leads_out(root: &Path, path: &Path) -> bool {
     resolve_guarded(path).is_some_and(|real| !real.starts_with(root))
-}
-
-/// Why a step's program cannot be told, with the way out.
-pub(super) fn untold(step: &ResourceCommand, name: &str, why: &str) -> String {
-    format!(
-        "cannot tell which program `{name}` starts at {}: {why}. Write the program's full path \
-         there, or choose its version in the version manager",
-        step.run.source
-    )
 }
 
 /// Asks the version managers for the stop plans of a run's copies. A suite can start a resource for

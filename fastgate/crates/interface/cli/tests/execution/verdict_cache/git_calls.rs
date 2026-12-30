@@ -81,6 +81,33 @@ exec GIT "$@"
     (bin, log)
 }
 
+fn reads_head() -> Fixture {
+    let f = Fixture::new();
+    let reporter = REPORTER.replace("set -eu", "set -eu\ngit rev-parse HEAD >/dev/null");
+    write_script(&f.root().join("reporter"), &reporter);
+    f
+}
+
+#[test]
+fn why_names_git_after_an_empty_commit_between_runs() {
+    let f = reads_head();
+    f.run("one");
+    f.git(&["commit", "--allow-empty", "-qm", "Move HEAD"]);
+    f.run("one");
+    let out = f.invoke(&["why", CHECK, "--json"], "one");
+    let doc = crate::common::assert_json_exit(&out, 0);
+    let why = doc["explanation"]["cache"]["why"].as_str().unwrap();
+    assert!(why.contains("Git") && !why.contains("toolchain"), "{why}");
+}
+
+#[test]
+fn a_new_tag_during_a_command_that_reads_head_names_git() {
+    let f = reads_head();
+    let report = f.run_held(|f| f.git(&["tag", "new-tag"]));
+    let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
+    assert!(why.contains("Git") && !stored(&report), "{why}");
+}
+
 #[test]
 fn a_cached_run_opens_its_checkout_once_per_process_and_decision() {
     let mut f = Fixture::new();

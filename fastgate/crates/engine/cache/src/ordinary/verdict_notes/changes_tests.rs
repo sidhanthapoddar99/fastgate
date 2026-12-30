@@ -1,9 +1,82 @@
 //! Which earlier decision a target's key is compared with, and with which of its keys.
 
 use super::*;
-use crate::ordinary::{SharedParts, VerdictScope, tests::Fixture};
+use crate::ordinary::{KeyedRun, SharedParts, VerdictScope, facts, tests::Fixture};
 use std::ffi::OsString;
 use std::time::{Duration, SystemTime};
+
+#[test]
+fn every_fact_names_the_change_during_a_command_and_between_runs() {
+    let store = &Fixture::new().store;
+    let check = |name: &str, word: &str| check_fact(store, name, word, word);
+    for &(name, word) in facts::NAMED {
+        assert!(!word.is_empty() && word != "toolchain", "{name}");
+        check(name, word);
+    }
+    check(&facts::recipe("copy"), "recipe copy");
+    check(&facts::resource("db"), "resource db");
+    check(&facts::image("docker", "db:1"), "the image `db:1`");
+    check(&facts::data_names("src"), "the names in `data-names`");
+    for name in [facts::MISE, facts::MISE_TOOLS] {
+        check_fact(store, name, name, "toolchain");
+    }
+    for name in ["build targets", "group targets"] {
+        let during = "the packages or their test targets";
+        check_fact(store, name, during, "toolchain");
+    }
+    for name in [
+        "rustc",
+        "cargo",
+        "container clients",
+        "fresh runner results",
+        "command GOFLAGS",
+        "packages of the system's Python",
+        "installed packages",
+        "version manager bin",
+        "settings in cfg",
+        "packages of venv",
+        "go",
+        "node_modules",
+        "unknown /private/path",
+    ] {
+        check_fact(store, name, "the toolchain", "toolchain");
+    }
+}
+
+fn check_fact(store: &Results, name: &str, during: &str, between: &str) {
+    let [old, new] = ["one", "two"].map(|value| {
+        let mut list = vec![(name.to_owned(), value.to_owned())];
+        if name == facts::ABSENT || name == facts::data_names("src") {
+            list.push((name.to_owned(), "unchanged".to_owned()));
+        }
+        list
+    });
+    assert_eq!(facts::changed(&old, &new), during, "{name}");
+    let root = Path::new("/repo");
+    let scope = VerdictScope {
+        root,
+        common_git_dir: root,
+        project_prefix: "",
+    };
+    let key = |facts| {
+        store.verdict_key(
+            scope,
+            "t",
+            KeyedRun {
+                facts,
+                ..Default::default()
+            },
+        )
+    };
+    let first = key(&old);
+    let prior = Retained {
+        parts: Some(first.parts),
+        facts: (!first.facts.is_empty()).then_some(first.facts),
+        ..Default::default()
+    };
+    let diff = prior.changes(&[&key(&new)]);
+    assert_eq!(diff.parts, [between], "{name}");
+}
 
 /// The keys of `t` in an environment with one `VAR`, one for each of `builds`.
 fn keys<const N: usize>(store: &Results, value: &str, builds: [&str; N]) -> [VerdictKey; N] {
@@ -16,7 +89,6 @@ fn keys<const N: usize>(store: &Results, value: &str, builds: [&str; N]) -> [Ver
     };
     let shared = SharedParts {
         environment: &environment,
-        configs: &[],
         inputs: &[],
         whole: None,
         facts: &[],
@@ -37,7 +109,6 @@ fn another_filter_has_passes_of_its_own_and_is_no_change() {
     };
     let shared = SharedParts {
         environment: &[],
-        configs: &[],
         inputs: &[],
         whole: None,
         facts: &[],

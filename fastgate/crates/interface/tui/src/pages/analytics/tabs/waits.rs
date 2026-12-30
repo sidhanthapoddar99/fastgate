@@ -2,7 +2,7 @@
 //! once, and how much of their memory they held.
 
 use super::super::here::Here;
-use super::super::say::{self, Unit, count, runs, share, short, time};
+use super::super::say::{Unit, count, runs, share, short, time};
 use super::super::table::{Bar, Bars, Tab};
 use super::summary::{three_numbers, waited};
 use crate::fmt;
@@ -132,7 +132,7 @@ fn longest(here: &Here<'_>, several: bool, longest: &[Waited]) -> List {
         let took = |ms: Option<u64>| ms.map_or_else(|| fmt::UNKNOWN.into(), fmt::took);
         let then = run.waited_ms.map(|ms| run.whole_ms.saturating_sub(ms));
         let mut cells = vec![
-            Cell::new(say::command(run)),
+            Cell::new(run.command()),
             Cell::dim(here.when(run.started_ms)),
             Cell::new(&why),
             Cell::new(took(then)),

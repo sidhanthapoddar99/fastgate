@@ -56,6 +56,7 @@ fastgate fills only its own names into a command, so read the variable in a shel
 | The message says | Do this |
 |---|---|
 | the next run waits up to `<time>` for `<size>`, and gets `<more>` when that is free | run the same command again. A gate does this by itself (FG8038) |
+| extra tests ran, so the next run tries those groups without extra tests | run the same command again. It keeps its threads (`07_flaky-and-slow.md`). A gate repeats by itself (FG8038) |
 | the run already had about the most that it may have, so the next one gets fewer threads (FG8039) | run the same command again |
 | the same, without a number of threads | it ran on one thread. Let the tests use less memory, or tell the user about `reserve.memory` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |

@@ -2,7 +2,7 @@
 //! Only verified Git watch destinations have a different spelling in another checkout.
 
 use super::{Kind, Session};
-use fastgate_base::{fs::regular, path::canonical};
+use fastgate_base::{fs::regular, hash::feed, path::canonical};
 use fastgate_reuse::compiled::Scripts;
 use fastgate_workspace::git::routing::{Routing, Watch};
 use sha2::{Digest, Sha256};
@@ -94,11 +94,6 @@ fn can_compare(
         return false;
     }
     true
-}
-
-fn feed(hash: &mut Sha256, bytes: &[u8]) {
-    hash.update((bytes.len() as u64).to_le_bytes());
-    hash.update(bytes);
 }
 
 fn output(

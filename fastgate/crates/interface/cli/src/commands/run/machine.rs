@@ -62,9 +62,6 @@ pub(super) struct Reserved {
     lease: Lease,
     /// The lease's slice and the worker's subtree inside it.
     slice: Option<(PathBuf, PathBuf)>,
-    /// The run's unit when its launcher holds it for life with a kernel memory cap, whose own
-    /// counts say whether the cap acted.
-    held_cap: Option<fastgate_exec::isolation::handle::Handle>,
     builds: BuildFolder,
     claimed: Option<fastgate_queue::builds::Cache>,
     /// The threads this process may use as it starts.
@@ -142,16 +139,14 @@ impl Reserved {
     ) -> Result<Self, Failure> {
         use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Kind, Probed, plan};
         let slice = worker_dirs(&lease)?;
-        let mut held_cap = None;
-        let held = match (&slice, lease.held_unit_handle()?) {
+        let held = match (&slice, lease.held_unit()?) {
             (Some(_), _) => Declared::lease(Kind::Systemd, Probed::Known(Enforcement::Kernel)),
             // The launcher's own unit holds what this host's backend declares.
-            (None, Some(unit)) => {
+            (None, true) => {
                 let host = fastgate_exec::isolation::host::declared(false);
-                held_cap = kernel_cap(&host).then_some(unit);
                 Declared::lease(host.backend, host.memory_cap)
             }
-            (None, None) => Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent)),
+            (None, false) => Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent)),
         };
         if let Err(refusal) = plan(&held, &Asked::memory(), guard) {
             return Err(
@@ -168,7 +163,6 @@ impl Reserved {
         Ok(Self {
             lease,
             slice,
-            held_cap,
             builds,
             claimed: None,
             width,
@@ -178,20 +172,6 @@ impl Reserved {
             gate_run_began_ms,
             tells: OnceLock::new(),
         })
-    }
-
-    /// Whether the run's unit kept clear of its hard memory cap until now, read after this
-    /// process's targets have ended: the slice's own memory events, which its launcher reads at
-    /// the run's end, and any process below it killed for memory. A hit the launcher counts later
-    /// comes from work still running, not from these targets. `Err` says why no pass may be
-    /// stored: the kernel ran out of memory under the cap, a process was killed for memory, a count
-    /// could not be read, or the unit's backend counts no hits. A unit with no hard cap, or one
-    /// whose cap only made the kernel reclaim, is clear.
-    pub(super) fn memory_cap_clear(&self) -> Result<(), String> {
-        if let Some((slice, _)) = &self.slice {
-            return slice_clear(slice);
-        }
-        held_clear(self.held_cap.as_ref())
     }
 
     /// The threads this process may use as it starts.
@@ -262,7 +242,8 @@ pub(in crate::commands) fn worker_unit(
     Ok(worker_dirs(lease)?.and_then(|(root, dir)| lease_unit(lease, &root, dir)))
 }
 
-/// What [`Reserved::memory_cap_clear`] says, for a check that holds `lease` and no reservation.
+/// Whether a check may store its pass. A kill anywhere under the run's cap, an allocation
+/// failure or unreadable counts rule it out. Reclaim alone leaves the pass valid.
 pub(in crate::commands) fn cap_clear(lease: &Lease) -> Result<(), String> {
     let unread = |why: Box<Diagnostic>| {
         let why = why.cause;

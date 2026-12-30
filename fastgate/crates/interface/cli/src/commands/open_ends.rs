@@ -10,7 +10,9 @@
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::graph::withdraw_everywhere;
 use fastgate_exec::process::owned;
+use fastgate_lang_rust::builds::notes::SlotNote;
 use fastgate_store::{Area, Home, ProjectId};
+use fastgate_workspace::config::Loaded;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -21,6 +23,68 @@ pub(crate) mod failed;
 const FOLDER: &str = "open-ends";
 /// The most bytes of a note, which holds the names of what runs.
 const LONGEST: usize = 1 << 20;
+
+/// The worker can die along with its in-memory table. Leave one receipt per group in the
+/// lease's log folder, where the supervisor can still read it after the worker is gone.
+pub(crate) fn extra(home: &Home, project: &ProjectId, lease: &fastgate_base::RunId, group: &str) {
+    use sha2::{Digest, Sha256};
+    let Ok((logs, _)) = home.project_dir(Area::Logs, project) else {
+        return;
+    };
+    let dir = logs.join(lease.as_str());
+    let folder = Folder::open_private(&dir)
+        .or_else(|_| Folder::claim(&dir))
+        .or_else(|_| Folder::open_private(&dir));
+    if let Ok(folder) = folder {
+        let key = fastgate_base::hex::encode(Sha256::digest(group));
+        let _ = folder.write_once(&format!(".extra-{key}"), group.as_bytes());
+    }
+}
+
+/// What a verified memory stop leaves for the next command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::commands) enum Extras {
+    None,
+    Saved,
+    Unsaved,
+}
+
+/// Only a stop at this lease's own limit can turn receipts into scheduling hints.
+pub(in crate::commands) fn stopped_extras(
+    (home, project, loaded): (&Home, &ProjectId, &Loaded),
+    lease: &fastgate_base::RunId,
+) -> Extras {
+    let Ok((logs, _)) = home.project_dir(Area::Logs, project) else {
+        return Extras::None;
+    };
+    let Ok(folder) = Folder::open_private(&logs.join(lease.as_str())) else {
+        return Extras::None;
+    };
+    let receipts = names(&folder, ".extra-");
+    let mut groups = receipts
+        .iter()
+        .filter_map(|name| {
+            let bytes = folder.read_bounded(name, LONGEST).ok()??;
+            let group = String::from_utf8(bytes).ok()?;
+            let known = loaded.config.model.targets.contains_key(&group);
+            known.then_some(group)
+        })
+        .peekable();
+    if groups.peek().is_none() {
+        return Extras::None;
+    }
+    let Ok((dir, _)) = home.cache_dir(fastgate_store::CacheShare::Builds, project) else {
+        return Extras::Unsaved;
+    };
+    let now = fastgate_base::time::now_ms();
+    let mut result = Extras::Saved;
+    for group in groups {
+        if SlotNote::new(&dir, loaded, &group).save(now).is_err() {
+            result = Extras::Unsaved;
+        }
+    }
+    result
+}
 
 /// What a note says of each leaf that still ran: whether a case of it had failed.
 type Ran = BTreeMap<String, bool>;

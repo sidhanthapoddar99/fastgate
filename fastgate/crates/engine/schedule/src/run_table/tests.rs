@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 mod grow;
 mod idle;
 mod order;
+mod refill;
 mod retry;
 mod suite;
 
@@ -105,6 +106,7 @@ const CASE_ENDED: Ask<'static> = Ask::CaseEnded {
         jobs: 0,
         again: 0,
         guest: false,
+        extra: false,
         saving: None,
         before: None,
         overlapped: false,
@@ -118,7 +120,7 @@ const IDLE: Ask<'static> = Ask::Look {
         machine: 0,
         usual: 0,
     }),
-    until: 0,
+    until: Some(0),
 };
 
 /// Asks once and keeps the table that comes back.

@@ -1,0 +1,265 @@
+{
+  "type": "object",
+  "additionalProperties": {
+    "$ref": "#/$defs/Rule"
+  },
+  "title": ".fastgate/rules/<name>.yaml",
+  "description": "Project rules, each with a name unique across all rule files.",
+  "propertyNames": {
+    "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "why": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "Why the project needs this rule.",
+          "minLength": 1
+        },
+        "level": {
+          "$ref": "#/$defs/InspectLevel",
+          "description": "Set `fail` to stop the gate on a finding. A rule matching nothing always fails. Normal: `hint`.",
+          "default": "hint"
+        },
+        "instead": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "What to do when the rule finds a problem.",
+          "minLength": 1
+        },
+        "except": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Exception"
+          },
+          "description": "Paths the rule leaves out, each with a reason."
+        },
+        "folder": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The folders whose immediate contents the rule checks.",
+          "not": {
+            "type": "string",
+            "pattern": "(^|/)[.]{1,2}(/|$)"
+          }
+        },
+        "holds-only": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "The only names allowed in each folder. End a folder name with a slash.",
+          "minItems": 1,
+          "not": {
+            "contains": {
+              "type": "string",
+              "pattern": "(^|/)[.]{1,2}(/|$)"
+            }
+          }
+        },
+        "holds-never": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Names forbidden in each folder.",
+          "minItems": 1,
+          "not": {
+            "contains": {
+              "type": "string",
+              "pattern": "(^|/)[.]{1,2}(/|$)"
+            }
+          }
+        },
+        "for-each": {
+          "$ref": "#/$defs/ForEach",
+          "description": "Check each matching file, or each value read from it."
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Required paths start at the project root or, with `./`, beside the matched file.",
+          "minItems": 1,
+          "not": {
+            "contains": {
+              "type": "string",
+              "pattern": "(^|/)[.][.](/|$)|/[.](/|$)|^[.]/?$"
+            }
+          }
+        }
+      },
+      "required": [
+        "why"
+      ],
+      "description": "One rule about folder contents or paths required for each matching file.",
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "folder"
+              ]
+            },
+            {
+              "required": [
+                "for-each"
+              ]
+            }
+          ]
+        },
+        {
+          "oneOf": [
+            {
+              "required": [
+                "holds-only"
+              ]
+            },
+            {
+              "required": [
+                "holds-never"
+              ]
+            },
+            {
+              "required": [
+                "needs"
+              ]
+            }
+          ]
+        }
+      ],
+      "dependentRequired": {
+        "holds-only": [
+          "folder"
+        ],
+        "holds-never": [
+          "folder"
+        ],
+        "needs": [
+          "for-each"
+        ]
+      }
+    },
+    "InspectLevel": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "hint",
+          "description": "Show the finding."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "Show the finding and fail the gate."
+        }
+      ],
+      "description": "What happens when a rule finds something."
+    },
+    "Exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "A project-relative path or glob.",
+          "not": {
+            "type": "string",
+            "pattern": "(^|/)[.]{1,2}(/|$)"
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "Why the rule may skip this path.",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path",
+        "reason"
+      ],
+      "description": "A place where a rule does not apply."
+    },
+    "ForEach": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "A project-relative glob for the files to check.",
+          "not": {
+            "type": "string",
+            "pattern": "(^|/)[.]{1,2}(/|$)"
+          }
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "A dotted key inside each file.",
+          "minLength": 1
+        },
+        "reads": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "How the value spells the names, such as `<group>.<item>`.",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "description": "Give `value` and `reads` together or omit both to check each file once.",
+      "dependentRequired": {
+        "value": [
+          "reads"
+        ],
+        "reads": [
+          "value"
+        ]
+      }
+    }
+  }
+}

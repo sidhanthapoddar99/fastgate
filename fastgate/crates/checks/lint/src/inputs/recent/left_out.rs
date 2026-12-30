@@ -35,6 +35,8 @@ pub(super) struct PassedBy(Mutex<Folders>);
 
 #[derive(Debug, Default)]
 struct Folders {
+    /// Defer this uncertainty until every file and link has been checked.
+    touched: Option<PathBuf>,
     /// Cargo's build folders. A test run beside the check writes there.
     builds: BTreeSet<PathBuf>,
     /// The folders that Git ignores and that were made during the check.
@@ -119,9 +121,9 @@ impl LeftOut {
         true
     }
 
-    /// Whether `folder`, whose own times moved, holds `names` now and differs from its state before
-    /// the check by what came and was passed by. What came besides has times of its own.
-    pub(super) fn only_grew(
+    /// A known addition can explain a change. An unchanged listing cannot: an entry
+    /// could have come and gone. Report that only if nothing more specific failed.
+    pub(super) fn accounted(
         &self,
         folder: &Path,
         names: &HashSet<PathBuf>,
@@ -130,9 +132,17 @@ impl LeftOut {
         let (Some(stood), Ok(relative)) = (&self.stood, folder.strip_prefix(&self.root)) else {
             return false;
         };
-        let new = passed.lock().grown.get(folder).copied();
+        let mut passed = passed.lock();
         let stands = |path: &Path| names.contains(&self.root.join(path));
-        new.is_some_and(|new| stood.grew_by(relative, (new, names.len()), stands))
+        if let Some(&new) = passed.grown.get(folder) {
+            return stood.grew_by(relative, (new, names.len()), stands);
+        }
+        let count = names.len() - usize::from(names.contains(&folder.join(".git")));
+        let same = stood.grew_by(relative, (0, count), stands);
+        if same {
+            passed.touched.get_or_insert_with(|| folder.to_owned());
+        }
+        same
     }
 
     /// The part of `inputs` that the scan did not see, because it `passed` by.
@@ -188,6 +198,16 @@ fn ignored(folder: &Path) -> bool {
 }
 
 impl PassedBy {
+    pub(super) fn finish(&self, fifo: bool) -> io::Result<bool> {
+        if let Some(path) = self.lock().touched.take() {
+            let why = super::changed("a folder changed during the check");
+            let retry = true;
+            let error = super::At { path, why, retry };
+            return Err(io::Error::new(error.why.kind(), error));
+        }
+        Ok(fifo)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Folders> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

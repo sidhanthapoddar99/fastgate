@@ -18,6 +18,7 @@ use super::tools::{ManagerCheck, env_digest, is_manager_which, manager_answer_di
 use super::{CheckoutIdentity, Choice, Pending, Run, boundary};
 use fastgate_base::bounded_io::{BoundedWriter, ByteCounter};
 use fastgate_base::fs::file::FileId;
+use fastgate_base::hash::feed;
 use fastgate_cache::{
     files::Files,
     ordinary::{VerdictNote, ignored},
@@ -489,29 +490,24 @@ impl Run<'_> {
         let own_action = action(self.loaded, (target, effective_run), Built::Alone)?;
         let own_settings = settings(self.loaded, target, effective_run);
         let mut h = Sha256::new_with_prefix(b"fastgate-before-handoff-v1\0");
-        feed_bytes(&mut h, target.as_bytes());
+        feed(&mut h, target.as_bytes());
         h.update([u8::from(part.is_some()), u8::from(Built::either(run))]);
         h.update((own_action.len() as u64).to_le_bytes());
         for word in &own_action {
-            feed_bytes(&mut h, word.as_encoded_bytes());
+            feed(&mut h, word.as_encoded_bytes());
         }
-        feed_bytes(&mut h, &own_settings);
-        feed_bytes(&mut h, &self.filters.key(target));
+        feed(&mut h, &own_settings);
+        feed(&mut h, &self.filters.key(target));
         h.update((effective.len() as u64).to_le_bytes());
         for (k, v) in effective {
-            feed_bytes(&mut h, k.as_encoded_bytes());
-            feed_bytes(&mut h, v.as_encoded_bytes());
+            feed(&mut h, k.as_encoded_bytes());
+            feed(&mut h, v.as_encoded_bytes());
         }
         let inner: [u8; 32] = h.finalize().into();
         Some(fastgate_base::hex::encode(
             self.answers.keys().for_result(&inner),
         ))
     }
-}
-
-fn feed_bytes(hash: &mut Sha256, bytes: &[u8]) {
-    hash.update((bytes.len() as u64).to_le_bytes());
-    hash.update(bytes);
 }
 
 #[cfg(test)]

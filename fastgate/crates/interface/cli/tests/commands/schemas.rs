@@ -204,11 +204,13 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     schema: "schema";
     check: "check";
     drift: "drift";
+    inspect: "inspect";
     lint: "lint";
     typecheck: "typecheck";
     vulnerabilities: "vulnerabilities";
     vulnerabilities_refresh: "vulnerabilities refresh";
     vulnerabilities_show: "vulnerabilities show";
+    secrets: "secrets";
     init: "init";
     config: "config";
     config_show: "config show";
