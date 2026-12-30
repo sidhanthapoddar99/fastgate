@@ -138,7 +138,7 @@ No web frontend. The terminal view's palettes live in `fastgate/crates/interface
 | Config | `.env` from `.env.template` |
 | Terminal view | ratatui 0.30.2 with crossterm 0.29 through its `crossterm_0_29` feature |
 | Settings writer | toml_edit 0.25.21, which saves the view's theme in `tui.toml` and keeps the file's comments |
-| Dev | mise, jq 1.8.2 and Go 1.27.4 for native runner fixtures |
+| Dev | mise, jq 1.8.2 and Go 1.27.5 for native runner fixtures |
 
 Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stack additions.
 
