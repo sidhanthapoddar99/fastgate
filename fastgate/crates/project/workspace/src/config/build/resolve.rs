@@ -130,14 +130,6 @@ impl Config {
         }
         names
     }
-
-    /// Refuse any step input or output whose path started leading to a different location.
-    pub fn verify_step_paths(&self, root: &Path, step: &Step) -> fastgate_diag::Result<()> {
-        if step.inputs.is_empty() && step.outputs.is_empty() {
-            return Ok(());
-        }
-        super::paths::verify_step(root, step)
-    }
 }
 
 /// `[merge]` resolved: plain words, with their places dropped.

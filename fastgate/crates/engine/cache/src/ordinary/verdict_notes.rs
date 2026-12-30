@@ -15,7 +15,6 @@ use super::{Results, VerdictKey, feed, read, write_ordinary};
 use crate::Unkeyable;
 use crate::graph::NAMED;
 use fastgate_base::hex;
-use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::{
@@ -240,16 +239,6 @@ fn differing(now: &BTreeMap<String, String>, was: &BTreeMap<String, String>) -> 
 }
 
 impl Results {
-    pub fn read_verdict_note(
-        home: &Home,
-        project: &ProjectId,
-        root: &Path,
-        target: &str,
-    ) -> Option<VerdictNote> {
-        let results = Self::open_read_only(home, project).ok()?;
-        results.verdict_note(root, target)
-    }
-
     /// Read several targets from one already opened project, as a configuration check does.
     pub fn verdict_note(&self, root: &Path, target: &str) -> Option<VerdictNote> {
         let note = read::<Retained>(&self.note_path(root, target)).hint()?;

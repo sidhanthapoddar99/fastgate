@@ -2,7 +2,7 @@
 
 use crate::config::de::Sourced;
 use crate::config::load::path::{expand, is_glob};
-use fastgate_diag::{Diagnostic, codes, findings::finding::lexical};
+use fastgate_diag::findings::finding::lexical;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -127,41 +127,6 @@ impl<'a> Paths<'a> {
             Err("a link leads outside the project".into())
         }
     }
-}
-
-/// Re-resolve a step path at the moment of use. A generated directory can appear, but
-/// another canonical destination means the checked declaration no longer owns that path.
-pub(super) fn verify_step(root: &Path, step: &super::runs::Step) -> fastgate_diag::Result<()> {
-    let home = std::env::home_dir();
-    let paths = Paths {
-        root: fastgate_base::path::canonical(root).map_err(|error| {
-            Diagnostic::error(
-                &codes::config::UNREADABLE,
-                format!("the project root could not be verified: {error}"),
-            )
-        })?,
-        home: home.as_deref(),
-    };
-    for configured in step.inputs.iter().chain(&step.outputs) {
-        let fault = |why: String| {
-            Diagnostic::error(
-                &codes::config::BAD_VALUE,
-                format!(
-                    "step path `{}` could not be verified: {why}",
-                    configured.spelling,
-                ),
-            )
-            .at(configured.source.clone())
-        };
-        let now = paths.glob(&configured.spelling).map_err(fault)?;
-        if now != configured.glob {
-            return Err(fault(
-                "it resolves to a different location than when the run was planned".into(),
-            )
-            .into());
-        }
-    }
-    Ok(())
 }
 
 /// A file or build directory need not exist yet. Resolve its existing prefix and keep the suffix,
