@@ -7,7 +7,7 @@ use crate::fault;
 use crate::first_use;
 use crate::layout::{Area, CacheShare, Kind, VERSION_FILE};
 use crate::locate::Located;
-use crate::project::{self, ProjectId};
+use crate::project::ProjectId;
 use crate::version::{self, Version};
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_base::fs::io_fault;
@@ -223,7 +223,7 @@ fn claim(dir: &Path, project: &ProjectId) -> fastgate_diag::Result<Written> {
 /// The claim's bytes, or none when no claim exists yet. A claim too long to be any project's ID
 /// reads as empty, so it never matches.
 fn read_claim(file: &Path) -> fastgate_diag::Result<Option<Vec<u8>>> {
-    match regular::read(file, project::MAX_LEN + 1) {
+    match regular::read(file, fastgate_base::MAX_ID_LEN + 1) {
         Ok(found) => Ok(found),
         Err(regular::Refused::NotRegular(what)) => Err(fault::wrong_kind(file, what)),
         Err(regular::Refused::TooLong) => Ok(Some(Vec::new())),

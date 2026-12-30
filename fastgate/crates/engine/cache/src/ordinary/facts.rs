@@ -19,6 +19,7 @@ pub const MISE: &str = "the variables that mise sets";
 pub const MISE_TOOLS: &str = "the tools that mise uses";
 pub(super) const TOOLCHAIN: &str = "toolchain";
 
+const TARGETS: &str = "the packages or their test targets";
 const RECIPE: &str = "recipe ";
 const RESOURCE: &str = "resource ";
 const IMAGE: &str = "image of ";
@@ -77,6 +78,15 @@ pub(super) const NAMED: &[(&str, &str)] = &[
     (LOOKS, "the paths in `looks`"),
 ];
 
+/// Facts with an exact word only while a command runs. Between two runs they count as the toolchain,
+/// as in the notes of the passes that are stored already.
+const DURING: &[(&str, &str)] = &[
+    (MISE, MISE),
+    (MISE_TOOLS, MISE_TOOLS),
+    ("build targets", TARGETS),
+    ("group targets", TARGETS),
+];
+
 /// The name to keep beside the key. A source path and the names it declares stay private.
 pub(super) fn part(name: &str) -> &str {
     if name.starts_with(DATA) {
@@ -105,7 +115,6 @@ pub(super) fn word(name: &str) -> Cow<'_, str> {
 }
 
 /// For unequal lists, name the first change on the longer side so an insertion names the new fact.
-/// While a command runs we can say exactly which of mise's answers moved.
 pub fn changed<'a>(before: &'a [(String, String)], after: &'a [(String, String)]) -> Cow<'a, str> {
     let at = before.iter().zip(after).take_while(|(a, b)| a == b).count();
     let longer = if after.len() > before.len() {
@@ -114,12 +123,11 @@ pub fn changed<'a>(before: &'a [(String, String)], after: &'a [(String, String)]
         before
     };
     let name = longer.get(at).map_or(TOOLCHAIN, |(name, _)| name.as_str());
-    if matches!(name, MISE | MISE_TOOLS) {
-        return name.into();
+    if let Some(&(_, word)) = DURING.iter().find(|&&(key, _)| name == key) {
+        return word.into();
     }
     match part(name) {
-        // Every fact without a name of its own lands here, a build tool's target list too.
-        TOOLCHAIN => "the toolchain, the packages or their test targets".into(),
+        TOOLCHAIN => "the toolchain".into(),
         group => word(group),
     }
 }

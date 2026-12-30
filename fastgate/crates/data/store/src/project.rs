@@ -14,8 +14,6 @@ use std::path::Path;
 #[serde(transparent)]
 pub struct ProjectId(String);
 
-pub const MAX_LEN: usize = fastgate_base::MAX_ID_LEN;
-
 /// How many characters the hash at the end of a derived ID has.
 const HASH: usize = 12;
 

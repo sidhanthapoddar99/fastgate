@@ -31,7 +31,7 @@ impl Home {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             result => drop(result?),
         }
-        let owner = regular::read(&root.join(OWNER), crate::MAX_PROJECT_ID_LEN)
+        let owner = regular::read(&root.join(OWNER), fastgate_base::MAX_ID_LEN)
             .map_err(|why| io::Error::other(format!("cannot read Go folder owner: {why:?}")))?;
         Ok(owner.as_deref() == Some(project.as_str().as_bytes()))
     }
@@ -47,7 +47,7 @@ impl Home {
         let root = self.go_temp_root(project);
         let short = private(&root)?;
         if let Err(why) = short.write_once(OWNER, project.as_str().as_bytes()) {
-            let owner = short.read_bounded(OWNER, crate::MAX_PROJECT_ID_LEN);
+            let owner = short.read_bounded(OWNER, fastgate_base::MAX_ID_LEN);
             if matches!(owner, Ok(Some(ref id)) if id != project.as_str().as_bytes()) {
                 private(&legacy)?;
                 return Ok((legacy, None));
