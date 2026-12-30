@@ -7,7 +7,6 @@
 use crate::builds::notes::SlotNote;
 use crate::runner::clock;
 use fastgate_base::sync::lock;
-use fastgate_base::time::now_ms;
 use fastgate_queue::run_table::{Grant, Turns};
 use fastgate_schedule::run_table::Next;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -197,9 +196,6 @@ impl Member {
     pub(in crate::runner) fn own_slots(&self) -> Result<(), String> {
         if let Some((turns, (member, _))) = &self.run {
             turns.own_slots(member)?;
-        }
-        if let Some(note) = &self.slot_note {
-            note.save(now_ms())?;
         }
         Ok(())
     }

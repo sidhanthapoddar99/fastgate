@@ -155,7 +155,7 @@ impl Table {
     /// machine of those that all runs share, which are fewer than a run that is alone can borrow.
     /// Otherwise, and when a look measured nothing, no more start beyond the slots, and those that
     /// did run on. Answers whether the cores are idle.
-    pub(super) fn looked(&mut self, busy: Option<Busy>, until: u64) -> bool {
+    pub(super) fn looked(&mut self, busy: Option<Busy>, until: Option<u64>) -> bool {
         let one_of =
             |threads: u32, busy: u32| busy.saturating_add(CORE) <= threads.saturating_mul(CORE);
         let idle = busy.is_some_and(|busy| {
@@ -164,7 +164,7 @@ impl Table {
         });
         let held = self.held(true).slots;
         let waits = held >= self.slots && !self.waiting.is_empty() && self.has_room_beyond();
-        self.more = (idle && waits).then_some(More {
+        self.more = until.filter(|_| idle && waits).map(|until| More {
             slots: held + 1,
             until,
         });

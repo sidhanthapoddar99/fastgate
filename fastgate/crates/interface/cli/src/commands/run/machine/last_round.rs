@@ -54,6 +54,7 @@ impl Confirmation {
     }
 
     pub(in crate::commands) fn require_fresh(&self, answered: &mut Answered) {
+        answered.confirming = true;
         answered.passes.retain(|name, _| !self.fresh.contains(name));
         answered.sampled.extend(self.fresh.iter().cloned());
     }

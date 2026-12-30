@@ -90,7 +90,12 @@ pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn 
     if counts.ran.load(Ordering::Acquire) > 0 {
         retire(pool, &mut run, &counts, began);
     }
-    guests::report(pool.ctx.target, &counts, &mut run);
+    guests::report(
+        pool.ctx.target,
+        &counts,
+        &mut run,
+        pool.member.slot_note.as_ref(),
+    );
     run
 }
 

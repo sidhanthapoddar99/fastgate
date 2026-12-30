@@ -118,7 +118,7 @@ const IDLE: Ask<'static> = Ask::Look {
         machine: 0,
         usual: 0,
     }),
-    until: 0,
+    until: Some(0),
 };
 
 /// Asks once and keeps the table that comes back.

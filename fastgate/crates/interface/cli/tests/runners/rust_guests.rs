@@ -155,12 +155,23 @@ fn warns_about_picky(doc: &Value) {
 /// fail again on either the probe or the fresh run. Count the calls outside the checkout.
 fn overlap(command: [&str; 2], fail_on: &[u8], exit: i32, attempts: usize, rounds: usize) {
     let marks = tempfile::tempdir().unwrap();
+    let sample = overlapping_cases(marks.path(), fail_on, 0);
+    let doc = run_fresh(&sample, command, exit);
+    let calls = |name| std::fs::read(marks.path().join(name)).unwrap()[0] as usize;
+    assert_eq!((calls("a"), calls("e")), (attempts, rounds), "{doc}");
+    if rounds == 2 {
+        assert!(doc["diagnostics"].to_string().contains("FG6016"), "{doc}");
+    }
+}
+
+fn overlapping_cases(marks: &std::path::Path, fail_on: &[u8], wait_ms: u64) -> Sample {
     let cases = format!(
         r#"
 fn run(name: &str) -> u8 {{
     marks::mark_and_wait(name, 5);
     let path = std::path::Path::new({:?}).join(name);
     let count = std::fs::read(&path).map_or(1, |v| v[0] + 1);
+    if count > 1 {{ std::thread::sleep(std::time::Duration::from_millis({wait_ms})); }}
     std::fs::write(path, [count]).unwrap();
     count
 }}
@@ -170,15 +181,9 @@ fn run(name: &str) -> u8 {{
 #[test] fn d() {{ run("d"); }}
 #[test] fn e() {{ run("e"); }}
 "#,
-        marks.path()
+        marks
     );
-    let sample = super::rust_pool::workspace("cases: { packages: [cases] }", &[("cases", &cases)]);
-    let doc = run_fresh(&sample, command, exit);
-    let calls = |name| std::fs::read(marks.path().join(name)).unwrap()[0] as usize;
-    assert_eq!((calls("a"), calls("e")), (attempts, rounds), "{doc}");
-    if rounds == 2 {
-        assert!(doc["diagnostics"].to_string().contains("FG6016"), "{doc}");
-    }
+    super::rust_pool::workspace("cases: { packages: [cases] }", &[("cases", &cases)])
 }
 
 fn run_fresh(sample: &Sample, command: [&str; 2], exit: i32) -> Value {
@@ -207,6 +212,45 @@ fn an_ordinary_failure_beside_extra_cases_needs_a_fresh_run_after_recovery() {
 #[test]
 fn a_second_failure_stands_without_another_round() {
     overlap(["run", "rust.cases"], &[1, 2], 1, 2, 1);
+}
+
+/// Leave enough idle time in the repeat to admit a fifth case if the restriction was lost.
+#[test]
+fn a_read_only_cache_cannot_break_or_widen_the_confirming_round() {
+    use fastgate_store::{CacheShare, Home, Located, ProjectId, Source};
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    for command in [["run", "rust.cases"], ["gate", "--all"]] {
+        let marks = tempfile::tempdir().unwrap();
+        let sample = overlapping_cases(marks.path(), &[1], 750);
+        let git = sample.dir.path().join(".git").canonicalize().unwrap();
+        let project = ProjectId::from_git_common_dir(&git);
+        let home = Home::open(&Located {
+            path: sample.home.path().join("fastgate"),
+            source: Source::Variable,
+        })
+        .unwrap();
+        let (cache, _) = home.cache_dir(CacheShare::Builds, &project).unwrap();
+        fs::set_permissions(&cache, Permissions::from_mode(0o500)).unwrap();
+        let doc = run_fresh(&sample, command, 0);
+        fs::set_permissions(&cache, Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            doc["diagnostics"]
+                .to_string()
+                .contains("could not be saved"),
+            "{doc}"
+        );
+        let tests = if command[0] == "gate" {
+            &doc["rungs"][2]["details"]
+        } else {
+            &doc
+        };
+        let text = log(target(tests, "rust.cases"));
+        assert!(text.contains("5 cases with 4 workers"), "{text}");
+        assert_eq!(fs::read(marks.path().join("a")).unwrap(), [3]);
+        assert_eq!(fs::read(marks.path().join("e")).unwrap(), [2]);
+    }
 }
 
 #[test]

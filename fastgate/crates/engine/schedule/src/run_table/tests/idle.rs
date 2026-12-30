@@ -20,7 +20,8 @@ fn look(table: &mut Table, (run, machine, usual): (u32, u32, u32)) {
         machine,
         usual,
     });
-    assert!(starts(table, "run", Ask::Look { busy, until: 100 }));
+    let until = Some(100);
+    assert!(starts(table, "run", Ask::Look { busy, until }));
 }
 
 fn failed_before(place: u32) -> Ask<'static> {
@@ -89,7 +90,7 @@ fn a_look_that_measured_nothing_takes_back_the_one_before() {
     look(&mut table, (0, 0, 2));
     let nothing = Ask::Look {
         busy: None,
-        until: 100,
+        until: Some(100),
     };
     assert!(starts(&mut table, "run", nothing));
     assert!(!starts(&mut table, "b", case(2)));
@@ -351,7 +352,8 @@ fn a_case_beyond_the_runs_memory_starts_on_a_loan() {
         machine: 0,
         usual: 2,
     });
-    let look = granted(&mut table, "run", Ask::Look { busy, until: 100 });
+    let until = Some(100);
+    let look = granted(&mut table, "run", Ask::Look { busy, until });
     assert_eq!(look.expect("an answer").bytes, 0, "no core is idle");
     assert_eq!(uses(&mut table), 1);
     assert!(!starts(&mut table, "b", case(2)), "it is not lent yet");
@@ -365,6 +367,26 @@ fn a_case_beyond_the_runs_memory_starts_on_a_loan() {
     granted(&mut table, "a", CASE_ENDED);
     assert_eq!(lend(&mut table, 0), 0);
     assert!(!starts(&mut table, "b", case(2)), "its own memory is used");
+}
+
+#[test]
+fn a_look_for_loans_only_can_fill_an_ordinary_slot_but_never_add_one() {
+    let mut table = table(CASE, 2);
+    let busy = Some(Busy {
+        run: 0,
+        machine: 0,
+        usual: 2,
+    });
+    let loans = Ask::Look { busy, until: None };
+    assert!(starts(&mut table, "a", case(1)));
+    assert!(!starts(&mut table, "b", case(2)));
+    assert_eq!(granted(&mut table, "run", loans).unwrap().bytes, CASE);
+    lend(&mut table, 2);
+    assert!(starts(&mut table, "b", case(2)));
+    assert!(!starts(&mut table, "c", case(3)));
+    assert_eq!(uses(&mut table), 2, "a normal look allows a third case");
+    assert_eq!(granted(&mut table, "run", loans).unwrap().bytes, CASE);
+    assert!(!starts(&mut table, "c", case(3)));
 }
 
 /// A build starts on the run's own memory, because it keeps what it takes for minutes. A case beside
