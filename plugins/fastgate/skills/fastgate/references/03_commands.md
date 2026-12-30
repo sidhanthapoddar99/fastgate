@@ -73,6 +73,7 @@ Runs tests, and judges each one against its time limit. A test with no result is
 - After a failure fastgate starts nothing new, apart from the other tests in the failing one's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing.
 - Every run writes a log, and `--agent` and `--json` name it. `--max-output <lines>` sets the most lines of failures shown, 30 by default; the log holds the rest.
+- The estimate on `fastgate run web.unit --agent` and in the gate uses the median of each check's latest five complete passes or failures. A filter has its own history. Queue and setup time can make the total longer. The historical figures in `fastgate plan` cover more runs.
 - A run and a gate that took over 5 seconds say what set their end: `types 3.0s, then the build of api and web 16s, then api.live 9.0s set the end of the run`. When a run is too slow, look at these first.
 - On Linux, `--write-cap <bytes>` stops the run once it wrote more than that to the disk.
 
