@@ -1,55 +1,14 @@
 //! A gate that started narrow takes the cores and memory that come free while its tests run,
 //! after any run that already waits for room.
 
-use crate::common::busy::piped;
+use crate::common::busy::{Running, piped, until_beside, until_beside_all};
 use crate::common::{Sample, assert_json_exit, commit, document, fixture, guard_off};
-use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Child;
 
 const COLD: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "256");
 const PER_THREAD: (&str, &str) = ("FG_TEST_THREAD_MEMORY_MIB", "512");
 const NAMES: [&str; 4] = ["a", "b", "c", "d"];
-
-struct Running(Option<Child>);
-
-impl Running {
-    fn new(child: Child) -> Self {
-        Self(Some(child))
-    }
-
-    fn wait(mut self) -> std::process::Output {
-        self.0
-            .take()
-            .expect("child")
-            .wait_with_output()
-            .expect("child ends")
-    }
-
-    fn assert_alive(&mut self, label: &str) {
-        let Some(child) = self.0.as_mut() else {
-            return;
-        };
-        if let Some(status) = child.try_wait().expect("poll child") {
-            let out = self.0.take().unwrap().wait_with_output().expect("output");
-            panic!(
-                "{label} exited early ({status})\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr),
-            );
-        }
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
 
 fn parallel_project(machine: &str) -> Sample {
     let mut custom = String::new();
@@ -112,7 +71,7 @@ fn hold(name: &str) {{
 
 fn hold_threads(sample: &Sample, threads: &str, prefix: &str) -> Running {
     let script = format!("touch {prefix}-up; while [ ! -e {prefix}-done ]; do sleep 0.02; done");
-    Running::new(piped(
+    piped(
         sample
             .kept_command()
             .args([
@@ -128,7 +87,7 @@ fn hold_threads(sample: &Sample, threads: &str, prefix: &str) -> Running {
                 &script,
             ])
             .envs([COLD, PER_THREAD]),
-    ))
+    )
 }
 
 fn started_count(root: &Path) -> usize {
@@ -178,32 +137,36 @@ fn a_gate_grows_in_cores_and_memory_when_other_work_ends() {
     let sample = parallel_project("cpu=8 memory=8192MiB");
     let root = sample.dir.path();
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut gate = Running::new(piped(
+    let mut gate = piped(
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
             .envs([COLD, PER_THREAD]),
-    ));
-    until("first target runs on one thread", || {
-        gate.assert_alive("gate");
+    );
+    until_beside(&mut gate, "first target runs on one thread", || {
         started_count(root) == 1
     });
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("gate grows to run all four targets side by side", || {
-        gate.assert_alive("gate");
-        started_count(root) == 4
-    });
+    until_beside(
+        &mut gate,
+        "gate grows to run all four targets side by side",
+        || started_count(root) == 4,
+    );
     sample.write("go", "");
 
-    let (doc, exit) = document(&gate.wait());
+    let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     let entries = widths(&doc);
     let (first_threads, first_memory) = started_width(&entries);
@@ -228,33 +191,37 @@ fn a_gate_with_one_rust_target_grows_while_its_cases_run() {
     let rust_cold = ("FG_TEST_COLD_MEMORY_MIB", "2048");
     let rust_each = ("FG_TEST_THREAD_MEMORY_MIB", "2048");
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut gate = Running::new(piped(
+    let mut gate = piped(
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
             .envs(fixture::tool_homes())
             .envs([rust_cold, rust_each]),
-    ));
-    until("first Rust case runs on one thread", || {
-        gate.assert_alive("gate");
+    );
+    until_beside(&mut gate, "first Rust case runs on one thread", || {
         started_count(root) == 1
     });
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("gate grows to run all four Rust cases at once", || {
-        gate.assert_alive("gate");
-        started_count(root) == 4
-    });
+    until_beside(
+        &mut gate,
+        "gate grows to run all four Rust cases at once",
+        || started_count(root) == 4,
+    );
     sample.write("go", "");
 
-    let (doc, exit) = document(&gate.wait());
+    let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     let entries = widths(&doc);
     let (first_threads, first_memory) = started_width(&entries);
@@ -277,37 +244,40 @@ fn a_waiting_run_gets_its_place_before_a_gate_grows() {
     let sample = parallel_project("cpu=8 memory=8192MiB");
     let root = sample.dir.path();
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut gate = Running::new(piped(
+    let mut gate = piped(
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
             .envs([COLD, PER_THREAD]),
-    ));
-    until("first target runs on one thread", || {
-        gate.assert_alive("gate");
+    );
+    until_beside(&mut gate, "first target runs on one thread", || {
         started_count(root) == 1
     });
 
     let mut waiter = hold_threads(&sample, "7", "waiter");
-    until("second run waits in the queue", || {
-        waiter.assert_alive("waiter");
+    until_beside(&mut waiter, "second run waits in the queue", || {
         queue_doc(&sample)["queue"]["waiting"]
             .as_array()
             .is_some_and(|rows| !rows.is_empty())
     });
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("waiting run gets its seven threads first", || {
-        waiter.assert_alive("waiter");
-        root.join("waiter-up").exists()
-    });
+    until_beside(
+        &mut waiter,
+        "waiting run gets its seven threads first",
+        || root.join("waiter-up").exists(),
+    );
     assert_eq!(
         started_count(root),
         1,
@@ -315,15 +285,20 @@ fn a_waiting_run_gets_its_place_before_a_gate_grows() {
     );
 
     sample.write("waiter-done", "");
-    assert!(waiter.wait().status.success());
+    assert!(
+        waiter
+            .wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("gate grows once the waiting run ends", || {
-        gate.assert_alive("gate");
+    until_beside(&mut gate, "gate grows once the waiting run ends", || {
         started_count(root) == 4
     });
     sample.write("go", "");
 
-    let (doc, exit) = document(&gate.wait());
+    let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     let entries = widths(&doc);
     let (first_threads, first_memory) = started_width(&entries);
@@ -365,32 +340,36 @@ fn a_later_gate_rung_keeps_the_growth_of_an_earlier_one() {
     let root = sample.dir.path();
 
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut gate = Running::new(piped(
+    let mut gate = piped(
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
             .envs([COLD, PER_THREAD]),
-    ));
-    until("first target runs on one thread", || {
-        gate.assert_alive("gate");
+    );
+    until_beside(&mut gate, "first target runs on one thread", || {
         started_count(root) == 1
     });
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("gate grows to run all four targets side by side", || {
-        gate.assert_alive("gate");
-        started_count(root) == 4
-    });
+    until_beside(
+        &mut gate,
+        "gate grows to run all four targets side by side",
+        || started_count(root) == 4,
+    );
     sample.write("go", "");
 
-    let (doc, exit) = document(&gate.wait());
+    let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     let after = std::fs::read_to_string(root.join("after-grant")).expect("check rung ran");
     let (threads, memory) = after.trim().split_once(' ').expect("threads and memory");
@@ -436,50 +415,59 @@ fn a_waiting_run_starts_between_gate_steps_when_the_first_step_grew() {
     let root = sample.dir.path();
 
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut gate = Running::new(piped(
+    let mut gate = piped(
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
             .envs([COLD, PER_THREAD]),
-    ));
-    until("first target runs on one thread", || {
-        gate.assert_alive("gate");
+    );
+    until_beside(&mut gate, "first target runs on one thread", || {
         started_count(root) == 1
     });
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("gate grows to run all four targets side by side", || {
-        gate.assert_alive("gate");
-        started_count(root) == 4
-    });
+    until_beside(
+        &mut gate,
+        "gate grows to run all four targets side by side",
+        || started_count(root) == 4,
+    );
 
     // While step 1 holds 4 threads, a 7-thread run waits; when step 1 ends, the gate returns its
     // growth so the waiting run starts before step 2 runs.
     let mut waiter = hold_threads(&sample, "7", "waiter");
-    until("waiter is in the queue", || {
-        waiter.assert_alive("waiter");
+    until_beside(&mut waiter, "waiter is in the queue", || {
         queue_doc(&sample)["queue"]["waiting"]
             .as_array()
             .is_some_and(|rows| !rows.is_empty())
     });
 
     sample.write("go", "");
-    until("waiting run starts once step 1 ends", || {
-        waiter.assert_alive("waiter");
-        gate.assert_alive("gate");
-        root.join("waiter-up").exists()
-    });
+    until_beside_all(
+        &mut [&mut *waiter, &mut *gate],
+        "waiting run starts once step 1 ends",
+        || root.join("waiter-up").exists(),
+    );
     sample.write("waiter-done", "");
-    assert!(waiter.wait().status.success());
+    assert!(
+        waiter
+            .wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    let (doc, exit) = document(&gate.wait());
+    let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     let after = std::fs::read_to_string(root.join("after-threads")).expect("check rung ran");
     assert_eq!(after.trim(), "1", "second step returned to initial grant");
@@ -581,38 +569,43 @@ fn a_gate_lint_and_typecheck_grow_in_cores_and_memory() {
     let cold = ("FG_TEST_COLD_MEMORY_MIB", "4096");
     let each = ("FG_TEST_THREAD_MEMORY_MIB", "4096");
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut gate = Running::new(piped(
+    let mut gate = piped(
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
             .envs([cold, each]),
-    ));
-    until("first lint unit runs on one thread", || {
-        gate.assert_alive("gate");
+    );
+    until_beside(&mut gate, "first lint unit runs on one thread", || {
         prefixed_started_count(root, "lint") == 1
     });
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("lint rung grows to start another unit side by side", || {
-        gate.assert_alive("gate");
-        prefixed_started_count(root, "lint") >= 2
-    });
+    until_beside(
+        &mut gate,
+        "lint rung grows to start another unit side by side",
+        || prefixed_started_count(root, "lint") >= 2,
+    );
     sample.write("lint-go", "");
 
-    until("typecheck rung runs all four units side by side", || {
-        gate.assert_alive("gate");
-        prefixed_started_count(root, "tc") == 4
-    });
+    until_beside(
+        &mut gate,
+        "typecheck rung runs all four units side by side",
+        || prefixed_started_count(root, "tc") == 4,
+    );
     sample.write("tc-go", "");
 
-    let (doc, exit) = document(&gate.wait());
+    let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     let entries = widths(&doc);
     let (first_threads, first_memory) = started_width(&entries);
@@ -638,34 +631,40 @@ fn a_standalone_typecheck_grows_in_cores_and_memory() {
     }
     let root = sample.dir.path();
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut check = Running::new(piped(
+    let mut check = piped(
         sample
             .kept_command()
             // A smaller outer cgroup would give four of eight threads less than 16 GiB.
             .envs([crate::common::FIXED_QUEUE])
             .env_remove("FG_TEST_NATIVE_MEMORY_MIB")
             .args(["typecheck", "--json"]),
-    ));
-    until("first typecheck unit runs on one thread", || {
-        check.assert_alive("typecheck");
-        prefixed_started_count(root, "tc") == 1
-    });
+    );
+    until_beside(
+        &mut check,
+        "first typecheck unit runs on one thread",
+        || prefixed_started_count(root, "tc") == 1,
+    );
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("typecheck grows to run all four units side by side", || {
-        check.assert_alive("typecheck");
-        prefixed_started_count(root, "tc") == 4
-    });
+    until_beside(
+        &mut check,
+        "typecheck grows to run all four units side by side",
+        || prefixed_started_count(root, "tc") == 4,
+    );
     sample.write("tc-go", "");
 
-    let (doc, exit) = document(&check.wait());
+    let (doc, exit) = document(&check.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["outcome"], "checked", "{doc}");
     assert_eq!(doc["threads"], 4, "{doc}");
@@ -706,35 +705,36 @@ fn a_gate_rung_commands_grow_in_cores_and_memory() {
     let root = sample.dir.path();
 
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut gate = Running::new(piped(
+    let mut gate = piped(
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
             .envs([COLD, PER_THREAD]),
-    ));
-    until("first check command runs on one thread", || {
-        gate.assert_alive("gate");
+    );
+    until_beside(&mut gate, "first check command runs on one thread", || {
         started_count(root) == 1
     });
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until(
+    until_beside(
+        &mut gate,
         "check rung grows to run all four commands side by side",
-        || {
-            gate.assert_alive("gate");
-            started_count(root) == 4
-        },
+        || started_count(root) == 4,
     );
     sample.write("go", "");
 
-    let (doc, exit) = document(&gate.wait());
+    let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     let entries = widths(&doc);
     let (first_threads, first_memory) = started_width(&entries);
@@ -764,19 +764,17 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
     let sample = parallel_project("cpu=8 memory=8192MiB");
     let root = sample.dir.path();
     let mut peer = hold_threads(&sample, "7", "peer");
-    until("peer holds seven threads", || {
-        peer.assert_alive("peer");
+    until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
     });
 
-    let mut gate = Running::new(piped(
+    let mut gate = piped(
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
             .envs([COLD, PER_THREAD]),
-    ));
-    until("first target runs on one thread", || {
-        gate.assert_alive("gate");
+    );
+    until_beside(&mut gate, "first target runs on one thread", || {
         started_count(root) == 1
     });
 
@@ -796,12 +794,18 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
     assert_eq!(before_threads, 1, "{before}");
 
     sample.write("peer-done", "");
-    assert!(peer.wait().status.success());
+    assert!(
+        peer.wait_with_output()
+            .expect("child ends")
+            .status
+            .success()
+    );
 
-    until("gate grows to run all four targets side by side", || {
-        gate.assert_alive("gate");
-        started_count(root) == 4
-    });
+    until_beside(
+        &mut gate,
+        "gate grows to run all four targets side by side",
+        || started_count(root) == 4,
+    );
 
     let after = queue_doc(&sample);
     let grown = gate_row(&after);
@@ -846,7 +850,7 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
     );
 
     sample.write("go", "");
-    let (doc, exit) = document(&gate.wait());
+    let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
     let width = rung(&doc, "test")["details"]["width"]
         .as_u64()

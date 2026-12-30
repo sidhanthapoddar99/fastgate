@@ -10,12 +10,11 @@ mod scripts;
 pub(super) use hints::assert_hint;
 
 use super::rust::project_of;
-use crate::common::busy::until_beside;
+use crate::common::busy::{Running, piped, until_beside};
 use crate::common::{Sample, commit, document, git, target};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 /// A boundary whose only check is `unit`, a command. A line that is added at the end belongs to it.
@@ -207,21 +206,40 @@ impl Project {
 
     /// One run whose test is held until `change` is made, its report and its exit.
     pub(super) fn held(&self, change: impl FnOnce(&Self)) -> (Value, i32) {
+        self.held_beside(|_| {
+            change(self);
+            self.write(".git/release", "");
+        })
+    }
+
+    /// Show the test B for its second read, then restore A before the run ends.
+    pub(super) fn swap_during_read(&self, file: &str) -> Value {
+        let (report, exit) = self.held_beside(|child| {
+            self.write(file, "B");
+            self.write(".git/release", "");
+            until_beside(child, "the second read", || self.git.join("read").is_file());
+            self.write(file, "A");
+            self.write(".git/restored", "");
+        });
+        assert_eq!(exit, 0, "{report}");
+        for mark in ["read", "restored"] {
+            fs::remove_file(self.git.join(mark)).expect("removed");
+        }
+        report
+    }
+
+    fn held_beside(&self, change: impl FnOnce(&mut Running)) -> (Value, i32) {
         self.write(".git/hold", "");
-        let child = self
-            .sample
-            .kept_command()
-            .envs(self.capacity)
-            .args(["run", "--json", self.check])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
-        let mut child = child.expect("the binary starts");
+        let mut child = piped(
+            self.sample
+                .kept_command()
+                .envs(self.capacity)
+                .args(["run", "--json", self.check]),
+        );
         until_beside(&mut child, "the test ran", || {
             self.git.join("ready").is_file()
         });
-        change(self);
-        self.write(".git/release", "");
+        change(&mut child);
         let out = child.wait_with_output().expect("its end");
         for mark in ["hold", "ready", "release"] {
             fs::remove_file(self.git.join(mark)).expect("removed");

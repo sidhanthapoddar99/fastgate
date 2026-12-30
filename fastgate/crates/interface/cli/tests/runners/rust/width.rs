@@ -1,12 +1,13 @@
 //! A Rust target's report counts its cases' CPU and says where its time went.
 
-use super::{burning, project, run};
-use fastgate_base::test_wait::HUNG;
+use super::{burning, command, project, run};
+use crate::common::assert_json_exit;
+use crate::common::busy::{piped, until_beside};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn measured(target: &Value) -> bool {
     target["peak_scope"] == "cgroup slice"
@@ -59,16 +60,12 @@ fn a_held_cargo_lock_is_reported_as_lock_wait() {
     let lock = File::create(dir.join(".cargo-lock")).expect("Cargo's artifact lock");
     lock.lock().expect("hold the lock");
     let inode = lock.metadata().expect("lock metadata").ino();
-    let releaser = std::thread::spawn(move || {
-        let deadline = Instant::now() + HUNG;
-        while !waited_on(inode) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        std::thread::sleep(Duration::from_millis(800));
-        drop(lock);
-    });
-    let report = run(&sample, 0);
-    releaser.join().expect("the lock was released");
+    let (mut command, _runtime) = command(&sample);
+    let mut child = piped(&mut command);
+    until_beside(&mut child, "Cargo waits for the lock", || waited_on(inode));
+    std::thread::sleep(Duration::from_millis(800));
+    drop(lock);
+    let report = assert_json_exit(&child.wait_with_output().expect("the run exits"), 0);
     let phases = &report["targets"][0]["phases"];
     let waited = phases["lock_wait_ms"].as_u64().expect("Cargo was watched");
     assert!(waited >= 700, "Cargo waited on the held lock: {report}");

@@ -1,8 +1,9 @@
 //! A refused or lost systemd slice launch must not hold the machine's threads.
 
 use super::*;
+use crate::common::busy::{Running, piped, until_beside};
 use crate::common::{assert_json_exit, code, conforms, guard_off, stderr, stdout};
-use fastgate_base::test_wait::{HUNG, once};
+use fastgate_base::test_wait::once;
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Gate, Rule};
 
 /// `fastgate queue exec` of `run` on every thread the machine has.
@@ -55,12 +56,8 @@ fn first_call(bus: &FakeSystemd, member: &str) -> Option<Call> {
 }
 
 /// Starts `cmd` with no streams of the test's own, so nothing it leaves behind holds them.
-fn start(cmd: &mut Command) -> std::process::Child {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn fastgate")
+fn start(cmd: &mut Command) -> Running {
+    piped(cmd.stdin(Stdio::null()))
 }
 
 /// What `read` gives once it gives anything.
@@ -261,8 +258,8 @@ fn a_starter_killed_between_claim_and_request_frees_threads() {
     let s = sample();
     let bus = every_request(&s, Answer::Hang);
     let mut starter = start(&mut exec_on(&s, "killed-mid-submit", &bus));
-    eventually("the start was never asked for", || {
-        first_call(&bus, "StartTransientUnit")
+    until_beside(&mut starter, "the start request", || {
+        first_call(&bus, "StartTransientUnit").is_some()
     });
 
     // The bus keeps the request, so it never reaches systemd.
@@ -296,9 +293,12 @@ fn a_starter_killed_between_its_request_and_the_answer_leaves_no_slice() {
     let question = Rule::on("GetUnit").before(move |_| before.wait());
     let bus = bus(&s, vec![start_rule, question]);
     let mut starter = start(&mut exec_on(&s, "late", &bus));
-    let unit = eventually("the start was never asked for", || {
-        first_call(&bus, "StartTransientUnit").and_then(|call| call.first)
+    let mut unit = None;
+    until_beside(&mut starter, "the start request", || {
+        unit = first_call(&bus, "StartTransientUnit").and_then(|call| call.first);
+        unit.is_some()
     });
+    let unit = unit.expect("the requested unit");
     let _ = starter.kill();
     let _ = starter.wait();
     eventually("the lost launch is never named", || {
@@ -309,8 +309,8 @@ fn a_starter_killed_between_its_request_and_the_answer_leaves_no_slice() {
     nothing_settles_while_the_lease_is_locked(&s, "late");
 
     let mut next = start(&mut exec_on(&s, "after-late", &bus));
-    eventually("nobody asked what became of the start", || {
-        first_call(&bus, "GetUnit")
+    until_beside(&mut next, "the query about the start", || {
+        first_call(&bus, "GetUnit").is_some()
     });
     let early = next.try_wait().expect("next run");
     busy.open();
@@ -434,7 +434,9 @@ fn a_login_with_another_manager_settles_an_accepted_start_through_the_accounts_o
     })])
     .expect("the account's bus");
     let mut starter = start(&mut exec_on(&s, "accepted", &own));
-    assert!(accepted.wait_for(HUNG), "no start came");
+    until_beside(&mut starter, "the start request", || {
+        accepted.wait_for(Duration::ZERO)
+    });
     let call = first_call(&own, "StartTransientUnit").expect("the start");
     let unit = call.first.expect("the unit's name");
     let _ = starter.kill();
@@ -483,7 +485,12 @@ exec sleep 60"#;
         .env("FG_BUS_RUNTIME", lost.runtime())
         .env("FG_BIN", s.command().get_program());
     let mut starter = start(&mut parent);
-    assert_eq!(eventually("no nested run", || written(&nested)), "3");
+    let mut result = None;
+    until_beside(&mut starter, "the nested run to finish", || {
+        result = written(&nested);
+        result.is_some()
+    });
+    assert_eq!(result.as_deref(), Some("3"));
     assert!(
         !lost.calls_to("StartTransientUnit").is_empty(),
         "the nested run's start got the lost answer"

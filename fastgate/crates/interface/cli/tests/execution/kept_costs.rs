@@ -357,7 +357,7 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
 /// write brings the times of the tests in the gate too.
 #[test]
 fn a_gate_says_its_verdict_while_another_program_holds_the_history() {
-    use std::io::BufRead as _;
+    use crate::common::busy::{piped, until_output};
     if crate::common::guard_off() {
         return;
     }
@@ -371,23 +371,21 @@ fn a_gate_says_its_verdict_while_another_program_holds_the_history() {
     let home = fastgate_store::Home::open(&located).expect("the home");
     let mut store = fastgate_analytics::Store::open(&home).expect("the history");
     let mut command = sample.kept_command();
-    command
-        .args(["gate", "--all", "--no-cache"])
-        .stdout(std::process::Stdio::piped());
+    command.args(["gate", "--all", "--no-cache"]);
     // The lock is let go when the verdict was read. A gate that writes first gives up on it before,
     // and its row is missing then.
-    let (mut gate, output) = store
+    let gate = store
         .batch(|_| {
-            let mut gate = command.spawn().expect("the gate");
-            let output = gate.stdout.take().expect("its output");
-            let mut lines = std::io::BufReader::new(output).lines();
-            let verdict = lines.find_map(|line| line.ok().filter(|l| l.contains("gate passed")));
-            assert!(verdict.is_some(), "the gate ended without a verdict");
-            Ok((gate, lines))
+            let mut gate = piped(&mut command);
+            let mut output = gate.stdout.take().expect("its output");
+            until_output(&mut gate, &mut output, "the verdict", |bytes| {
+                String::from_utf8_lossy(bytes).contains("gate passed")
+            });
+            gate.stdout = Some(output);
+            Ok(gate)
         })
         .expect("the lock");
-    assert!(gate.wait().expect("its end").success());
-    drop(output);
+    assert!(gate.wait_with_output().expect("its end").status.success());
     let kept = "SELECT (SELECT count(*) FROM command_run) || '|' || count(*) FROM target_run
         WHERE target = 'app.tests'";
     assert_eq!(rows(&sample, kept), ["2|2"], "both gates and their tests");

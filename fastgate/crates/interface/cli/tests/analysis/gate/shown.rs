@@ -4,8 +4,8 @@
 
 use super::command_units::command_at;
 use super::{Sample, code, fifo, fixture, guard_off};
+use crate::common::busy::until_beside;
 use crate::common::{LIGHT_JOBS, commit, conforms, interrupt, stderr, stdout};
-use fastgate_base::test_wait::until;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -42,9 +42,9 @@ fn rows(sample: &Sample) -> Value {
 }
 
 /// Waits until the queue shows `row`, because the news of a unit's start goes through two processes.
-fn shows(sample: &Sample, row: &Value) -> Value {
+fn shows(gate: &mut std::process::Child, sample: &Sample, row: &Value) -> Value {
     let mut seen = Value::Null;
-    until("the queue shows the unit", || {
+    until_beside(gate, "the queue shows the unit", || {
         seen = rows(sample);
         seen.as_array().is_some_and(|rows| rows.contains(row))
     });
@@ -63,21 +63,24 @@ fn the_queue_shows_the_unit_that_a_gate_runs_and_a_stop_names_it() {
         .env(LIGHT_JOBS.0, LIGHT_JOBS.1);
     let tests = json!(["app.tests", null, "queued"]);
     let types = |state: &str| json!(["app.typecheck", "typecheck", state]);
-    let out =
-        interrupt::interrupt_after_inspecting_barrier(&mut gate, &git.join("lint.ready"), || {
-            let seen = shows(&sample, &json!(["style.ok", "lint", "running"]));
+    let out = interrupt::interrupt_after_inspecting_barrier(
+        &mut gate,
+        &git.join("lint.ready"),
+        |child| {
+            let seen = shows(child, &sample, &json!(["style.ok", "lint", "running"]));
             let seen = seen.as_array().unwrap();
             assert!(seen.contains(&tests), "{seen:?}");
             assert!(!seen.contains(&types("running")), "{seen:?}");
             fs::write(git.join("lint.release"), []).unwrap();
-            let seen = shows(&sample, &types("running"));
+            let seen = shows(child, &sample, &types("running"));
             let ended = [
                 json!(["style.ok", "lint", "passed"]),
                 json!(["scripts.lint", "lint", "passed"]),
             ];
             let seen = seen.as_array().unwrap();
             assert!(ended.iter().all(|row| seen.contains(row)), "{seen:?}");
-        });
+        },
+    );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 130, "{doc:#}");
     conforms(&sample, &["gate"], &doc);

@@ -3,9 +3,8 @@
 
 mod borrowed;
 
-use crate::common::busy::piped;
+use crate::common::busy::{piped, until_beside};
 use crate::common::{Sample, assert_json_exit, guard_off, stdout};
-use fastgate_base::test_wait::until;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -198,19 +197,23 @@ fn a_gate_that_asks_once_more_says_why_and_counts_what_had_passed() {
     let home = sample.home.path().join("fastgate");
     let stored = || crate::common::graph_answers(&home);
     let args = ["gate", "--all"];
-    let gate = piped(sample.kept_command().args(args).envs([COLD]));
-    until("both tests run", || {
+    let mut gate = piped(sample.kept_command().args(args).envs([COLD]));
+    until_beside(&mut gate, "both tests run", || {
         let rows = tests();
         rows.len() == 2 && rows.iter().all(|(_, started)| *started)
     });
     let before = stored();
     free("held-early");
-    until("the pass of `api.early` is stored", || stored() > before);
+    until_beside(&mut gate, "the pass of `api.early` is stored", || {
+        stored() > before
+    });
     free("held");
     let tried = || fs::read_to_string(sample.dir.path().join("tried")).unwrap_or_default();
-    until("the test runs again", || tried().lines().count() == 2);
+    until_beside(&mut gate, "the test runs again", || {
+        tried().lines().count() == 2
+    });
     let passed = (json!(["api.early", "passed"]), false);
-    until("the queue shows it", || {
+    until_beside(&mut gate, "the queue shows it", || {
         let rows = tests();
         rows.contains(&passed) && rows.iter().any(|(row, on)| row[0] == "api.work" && *on)
     });
@@ -324,8 +327,10 @@ fn a_gate_that_is_stopped_after_a_test_failed_is_red_and_asks_for_no_more() {
     // The test that takes the memory waits until fastgate knows that the other one failed.
     sample.write("held", "");
     let args = ["gate", "--all", "--json", "--set", "checks.fail-fast=false"];
-    let run = piped(sample.kept_command().args(args).envs([COLD]));
-    until("the failure is noted", || !notes(&sample).is_empty());
+    let mut run = piped(sample.kept_command().args(args).envs([COLD]));
+    until_beside(&mut run, "the failure is noted", || {
+        !notes(&sample).is_empty()
+    });
     fs::remove_file(sample.dir.path().join("held")).expect("the test goes on");
     let (doc, exit) = crate::common::document(&run.wait_with_output().expect("the gate ends"));
     assert_eq!(exit, 1, "{doc}");

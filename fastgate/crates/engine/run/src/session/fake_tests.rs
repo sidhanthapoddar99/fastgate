@@ -27,10 +27,7 @@ const PROFILES: [&str; 4] = [
 /// anywhere else and the checkout's fixture runtime is on disk.
 fn each(name: &str, selections: &[&str]) {
     for selection in selections {
-        let runtime = tempfile::Builder::new()
-            .prefix("fg-fake-runtime-")
-            .tempdir_in("/dev/shm")
-            .expect("a private fixture runtime on /dev/shm, which these scenarios need");
+        let runtime = fastgate_exec::scratch::fixture_runtime();
         let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
         command
             .args(["--exact", name, "--nocapture", "--test-threads", "1"])

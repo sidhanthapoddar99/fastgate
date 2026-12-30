@@ -5,7 +5,6 @@
 
 use super::whole::{CHECK, Project, why};
 use crate::common::{commit, document, target};
-use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::fs;
 
@@ -46,13 +45,6 @@ fn said<'a>(report: &'a Value, code: &str) -> Vec<&'a str> {
     found.filter_map(|item| item["cause"].as_str()).collect()
 }
 
-/// Waits until the test made the mark `name`, a state, while the run holds.
-fn mark(project: &Project, name: &str) {
-    until(&format!("the test makes `{name}`"), || {
-        project.git.join(name).is_file()
-    });
-}
-
 fn clear(project: &Project, marks: &[&str]) {
     for name in marks {
         fs::remove_file(project.git.join(name)).expect("removed");
@@ -75,14 +67,7 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
         project.fresh_once("the first run");
         project.write("data/input.txt", "two");
         let before = project.ran();
-        let report = project.run_held(|project| {
-            project.write(file, "B");
-            project.write(".git/release", "");
-            mark(project, "read");
-            project.write(file, "A");
-            project.write(".git/restored", "");
-        });
-        clear(&project, &["read", "restored"]);
+        let report = project.swap_during_read(file);
         assert_eq!(project.ran(), before + 1, "{report}");
         assert!(why(&report).contains(file), "{file}: {report}");
         assert!(!why(&report).contains("was stored"), "{file}: {report}");
@@ -365,14 +350,7 @@ fn a_cache_folder_marked_by_its_tag_is_never_watched() {
         project.write("data/dist/CACHEDIR.TAG", tag);
         project.fresh_once("the first run");
         project.write("data/input.txt", "two");
-        let report = project.run_held(|project| {
-            project.write("data/dist/fixture.json", "B");
-            project.write(".git/release", "");
-            mark(project, "read");
-            project.write("data/dist/fixture.json", "A");
-            project.write(".git/restored", "");
-        });
-        clear(&project, &["read", "restored"]);
+        let report = project.swap_during_read("data/dist/fixture.json");
         assert_eq!(
             why(&report).contains("was stored"),
             keeps,
@@ -415,14 +393,7 @@ fn only_what_cargo_keeps_for_itself_may_change_in_a_build_folder() {
         );
         commit(project.root(), "a used boundary with its own build folder");
         project.config(&config);
-        let report = project.run_held(|project| {
-            project.write(&file, "B");
-            project.write(".git/release", "");
-            mark(project, "read");
-            project.write(&file, "A");
-            project.write(".git/restored", "");
-        });
-        clear(&project, &["read", "restored"]);
+        let report = project.swap_during_read(&file);
         assert_eq!(
             why(&report).contains("was stored"),
             keeps,

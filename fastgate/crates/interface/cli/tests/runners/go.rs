@@ -67,26 +67,30 @@ fn run_with_cache(
     env: &[(&str, &str)],
     cache: Option<&Path>,
 ) -> (Value, i32) {
-    let command = ["run", "go.unit", "--json", "--why"]
-        .into_iter()
-        .chain(args.iter().copied())
-        .collect::<Vec<_>>();
-    let (mut fastgate, _runtime) = fixture::command(dir, &sample.home.path().join("fastgate"));
+    let (mut fastgate, _runtime) = command(sample, dir, cache);
+    let out = fastgate
+        .args(args)
+        .envs(env.iter().copied())
+        .output()
+        .expect("run fastgate");
+    crate::common::document(&out)
+}
+
+fn command(
+    sample: &Sample,
+    dir: &Path,
+    cache: Option<&Path>,
+) -> (std::process::Command, tempfile::TempDir) {
+    let (mut fastgate, runtime) = fixture::command(dir, &sample.home.path().join("fastgate"));
     fastgate
+        .args(["run", "go.unit", "--json", "--why"])
         .env_remove("GOCACHE")
         .env_remove("GOCACHEPROG")
         .env_remove("GOFLAGS");
     if let Some(cache) = cache {
         fastgate.env("GOCACHE", cache);
     }
-    let out = fastgate
-        .args(&command)
-        .envs(env.iter().copied())
-        .output()
-        .expect("run fastgate");
-    let doc = serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|error| panic!("{error}: {}", stdout(&out)));
-    (doc, code(&out))
+    (fastgate, runtime)
 }
 
 #[test]

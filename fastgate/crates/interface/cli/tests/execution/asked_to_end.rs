@@ -2,7 +2,7 @@
 //! is asked to end once, and its clean-up can finish, whatever runs between it and whoever stops the
 //! run. Nothing is left when one of those in between is gone or does not answer.
 
-use crate::common::busy::until_beside;
+use crate::common::busy::{self, until_beside};
 use crate::common::interrupt::{STOPS, output_within};
 use crate::common::{
     EXEC_FIXTURE_MEMORY, FIXED_QUEUE, LIGHT_JOBS, SHORT_RETIREMENT, Sample, alive, code, commit,
@@ -10,7 +10,7 @@ use crate::common::{
 };
 use rustix::process::{Pid, Signal, kill_process};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// Notes each `SIGTERM` that it gets, and cleans up with a program of its own for `$2` seconds.
@@ -37,7 +37,7 @@ enum How {
 /// A started run, with a suite of each name in `suites` under way.
 struct Running {
     sample: Sample,
-    child: Option<Child>,
+    child: Option<busy::Running>,
     suites: &'static [&'static str],
 }
 
@@ -60,15 +60,14 @@ impl Running {
         sample.write("suite.sh", SUITE);
         sample.write("helper.sh", HELPER);
         commit(sample.dir.path(), "suites that clean up");
-        let child = sample
-            .command()
-            .args(args)
-            .envs([LIGHT_JOBS, FIXED_QUEUE])
-            .envs(env.iter().copied())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start fastgate");
+        let child = busy::piped(
+            sample
+                .command()
+                .args(args)
+                .envs([LIGHT_JOBS, FIXED_QUEUE])
+                .envs(env.iter().copied())
+                .stdin(Stdio::null()),
+        );
         let mut run = Self {
             sample,
             child: Some(child),

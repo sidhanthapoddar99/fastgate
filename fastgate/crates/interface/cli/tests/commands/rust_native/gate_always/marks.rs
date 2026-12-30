@@ -1,10 +1,10 @@
 //! The pass of a unit that always runs answers only for the unit's last start, whatever ended it.
 
 use super::{Always, Beside, PROBE, SCAN, fs, kept};
-use crate::common::busy::{Busy, piped, tickets};
+use crate::common::busy::{Busy, piped, tickets, until_beside};
 use crate::common::interrupt::{interrupt_when, output_within};
 use crate::common::{assert_json_exit, git};
-use fastgate_base::test_wait::{HUNG, until};
+use fastgate_base::test_wait::HUNG;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -111,15 +111,17 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
     let root = held.0.sample.dir.path();
     let (_beside, other) = worktree(root);
     // The first run holds the queue, so the other one gets a queue of its own.
-    let queue = tempfile::tempdir().unwrap();
+    let queue = crate::common::fixture::runtime();
     // What a gate starts for its units.
     let run = ["run", SCAN, PROBE, "--no-fail-fast", "--json"];
     let gates = [&run[..], &["--keeps-always"]].concat();
     let beside: [Option<(&Path, i32)>; 3] = [None, Some((&other, 1)), Some((root, 0))];
     for between in beside {
         fs::write(held.mark("hold"), "").unwrap();
-        let gate = piped(&mut kept(&held.0.sample, &gates));
-        until("a unit of the gate runs", || held.mark("held").exists());
+        let mut gate = piped(&mut kept(&held.0.sample, &gates));
+        until_beside(&mut gate, "a unit of the gate runs", || {
+            held.mark("held").exists()
+        });
         if let Some((at, exit)) = between {
             // The first run's other unit may still be running, so only this checkout is red.
             let red = at.join("private/red");

@@ -3,13 +3,12 @@
 
 mod works;
 
-use crate::common::{Sample, code, conforms, git, stderr, stdout, write};
+use crate::common::{Sample, busy, code, conforms, git, stderr, stdout, write};
 use fastgate_base::config_files::PROJECT;
 use rustix::fs::{CWD, Mode, mkfifoat};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
-use std::process::Stdio;
 
 const WEB: &str = r#"{"packageManager": "pnpm@11.0.0", "scripts": {"test": "touch ran && mocha"}}"#;
 
@@ -234,14 +233,7 @@ fn what_init_makes_ignores_the_private_folder() {
 #[test]
 fn two_init_invocations_allow_exactly_one_writer() {
     let sample = shop();
-    let spawn = || {
-        let mut command = sample.command();
-        command
-            .arg("init")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command.spawn().unwrap()
-    };
+    let spawn = || busy::piped(sample.command().arg("init"));
     let (one, two) = (spawn(), spawn());
     let mut codes = [one, two].map(|child| code(&child.wait_with_output().unwrap()));
     codes.sort_unstable();

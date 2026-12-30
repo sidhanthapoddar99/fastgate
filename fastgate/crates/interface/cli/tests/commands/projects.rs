@@ -2,10 +2,9 @@
 //! removal takes and leaves is tested in `fastgate-projects`.
 
 use super::analyze::run;
-use crate::common::{Sample, code, conforms, stderr, stdout};
+use crate::common::{Sample, busy, code, conforms, stderr, stdout};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::process::Stdio;
 
 mod careful;
 mod days;
@@ -174,14 +173,7 @@ fn a_project_with_a_live_run_is_refused_by_name_and_stays_with_a_filter() {
     let m = Machine::new();
     let slow = UNIT.replace("['true']", "[sleep, '600']");
     configure(&m.sample, &slow);
-    let mut child = m
-        .sample
-        .command()
-        .args(["run", "api.unit"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("a run");
+    let mut child = busy::piped(m.sample.command().args(["run", "api.unit"]));
     m.sample.await_admission(&mut child);
     let by_name = m.ask(&["projects", "remove", "ours", "--apply"]);
     // Every project here has a use before tomorrow, so the filter fits all of them.

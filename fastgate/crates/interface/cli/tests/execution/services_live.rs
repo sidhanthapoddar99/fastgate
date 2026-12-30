@@ -2,13 +2,14 @@
 //! `fastgate run` uses it, and in `words` each word of its script by itself. Docker is required, and
 //! a test fails without it. Docker fetches the image that the script names by itself.
 
+use crate::common::busy::{piped, until_beside};
 use crate::common::{LIGHT_JOBS, assert_reused, commit, fixture, stderr, write};
 use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 mod words;
 
@@ -263,13 +264,8 @@ fn each_test_has_a_copy_and_a_server_stays_until_a_migration_changes() {
 fn the_run_after_a_killed_one_ends_what_was_left() {
     let shop = Shop::new();
     fs::write(shop.log("hold"), "").unwrap();
-    let mut killed = shop.command(&["run", "api.store"]);
-    let killed = killed.stdout(Stdio::null()).stderr(Stdio::null());
-    let mut killed = killed.spawn().unwrap();
-    until("both tests hold a copy", || {
-        assert!(killed.try_wait().unwrap().is_none(), "the run ended early");
-        shop.seen() == 2
-    });
+    let mut killed = piped(&mut shop.command(&["run", "api.store"]));
+    until_beside(&mut killed, "both tests hold a copy", || shop.seen() == 2);
     killed.kill().unwrap();
     killed.wait().unwrap();
     fs::remove_file(shop.log("hold")).unwrap();

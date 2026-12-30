@@ -1,16 +1,11 @@
 mod review;
 mod stopped_output;
 
+use crate::common::busy::{Running, piped, until_output};
 use crate::common::{self, LIGHT_JOBS, PORTABLE_LINK, Sample, code, fixture, stdout};
-use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
-use std::{
-    fs,
-    io::{BufRead, BufReader},
-    path::Path,
-    process::{Child, Stdio},
-    sync::mpsc,
-};
+use std::fs;
+use std::path::Path;
 
 /// A boundary of these paths with one check, `unit`, which passes.
 fn unit(paths: &str) -> String {
@@ -33,28 +28,21 @@ fn first_failure_crosses_the_pipe(link: Option<(&str, &str)>) {
     write_held_runners(&sample);
     let (mut cmd, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
     cmd.envs(link);
-    let mut child = cmd
-        .args(["run", "--events", "--no-fail-fast"])
-        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start a guarded run");
-    let messages = pipe(&mut child);
-    let records = until_failure(&messages);
-    let emitted_first = records
-        .last()
-        .is_some_and(|event| event["event"] == "first_failure");
+    let mut child = piped(
+        cmd.args(["run", "--events", "--no-fail-fast"])
+            .env(LIGHT_JOBS.0, LIGHT_JOBS.1),
+    );
+    let prefix = until_event(&mut child, "first_failure");
     let was_live = child.try_wait().expect("coordinator status").is_none();
     let sibling_was_held =
         root.join("peer-ready").is_file() && !root.join("peer-finished").exists();
     let own_worker_was_held = !root.join("rust-finished").exists();
     // Release the test fixture even if the live assertion fails.
     fs::write(root.join("release"), "").expect("release the workers");
-    let out = child.wait_with_output().expect("settled run");
-    let records: Vec<_> = records.into_iter().chain(messages).collect();
+    let out = finish(child, prefix);
+    let records = records(&out);
     assert!(
-        was_live && sibling_was_held && own_worker_was_held && emitted_first,
+        was_live && sibling_was_held && own_worker_was_held,
         "the event must arrive before either held workload retires: {records:?}, {:?}",
         out.stderr
     );
@@ -151,36 +139,32 @@ mod tests {
     .expect("native Rust tests");
 }
 
-fn pipe(child: &mut Child) -> mpsc::Receiver<Value> {
-    let (send, receive) = mpsc::channel();
-    let stdout = child.stdout.take().expect("real stdout pipe");
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let line = line.expect("read from the pipe");
-            if send
-                .send(serde_json::from_str(&line).expect("one JSON event per line"))
-                .is_err()
-            {
+/// Retain the prefix, including a possible partial line after the event.
+fn until_event(child: &mut Running, event: &str) -> Vec<u8> {
+    let mut pipe = child.stdout.take().expect("real stdout pipe");
+    let mut parsed = 0;
+    let prefix = until_output(child, &mut pipe, event, |bytes| {
+        for line in bytes[parsed..].split_inclusive(|b| *b == b'\n') {
+            if !line.ends_with(b"\n") {
                 break;
             }
+            parsed += line.len();
+            let row: Value = serde_json::from_slice(line).expect("one JSON event per line");
+            if row["event"] == event {
+                return true;
+            }
         }
+        false
     });
-    receive
+    child.stdout = Some(pipe);
+    prefix
 }
 
-fn until_failure(pipe: &mpsc::Receiver<Value>) -> Vec<Value> {
-    let cutoff = std::time::Instant::now() + HUNG;
-    let mut records = Vec::new();
-    while let Ok(event) =
-        pipe.recv_timeout(cutoff.saturating_duration_since(std::time::Instant::now()))
-    {
-        let stop = matches!(event["event"].as_str(), Some("first_failure" | "summary"));
-        records.push(event);
-        if stop {
-            break;
-        }
-    }
-    records
+fn finish(child: Running, mut prefix: Vec<u8>) -> std::process::Output {
+    let mut out = child.wait_with_output().expect("the job settled");
+    prefix.append(&mut out.stdout);
+    out.stdout = prefix;
+    out
 }
 
 fn verify_stream<'a>(sample: &Sample, events: &'a [Value]) -> &'a Value {
@@ -278,21 +262,14 @@ fn closing_stdout_after_start_does_not_change_the_verified_exit() {
     let api = "paths: ['**']\n\
                custom: { unit: { type: test, run: [sh, -c, touch ran; exit 1], reads: [] } }\n";
     let sample = Sample::with_config(&[("boundaries/api.yaml", api)]);
-    let mut child = sample
-        .command()
-        .args(["run", "api.unit", "--events"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start");
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let mut first = String::new();
-    stdout.read_line(&mut first).unwrap();
+    let mut child = piped(sample.command().args(["run", "api.unit", "--events"]));
+    let prefix = until_event(&mut child, "start");
+    drop(child.stdout.take());
+    let first = prefix.split(|b| *b == b'\n').next().unwrap();
     assert_eq!(
-        serde_json::from_str::<Value>(&first).unwrap()["event"],
+        serde_json::from_slice::<Value>(first).unwrap()["event"],
         "start"
     );
-    drop(stdout);
     let out = child.wait_with_output().unwrap();
     assert_eq!(code(&out), 1, "{:?}", out.stderr);
     assert!(sample.dir.path().join("ran").is_file());
@@ -339,22 +316,15 @@ fn a_wait_is_provisional_and_the_admission_reason_survives_into_why() {
     let sample = crate::queue::sample();
     sample.config(&[("boundaries/api.yaml", &unit("**"))]);
     let mut full = crate::queue::fill(&sample);
-    let mut child = sample
-        .command()
-        .args(["run", "--events", "api.unit"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run while the queue is full");
-    let reader = pipe(&mut child);
-    let start = reader.recv_timeout(HUNG);
-    let waiting = reader.recv_timeout(HUNG);
+    let mut child = piped(sample.command().args(["run", "--events", "api.unit"]));
+    let prefix = until_event(&mut child, "wait");
     let cancelled = sample.run(&["queue", "cancel", "full"]);
     assert_eq!(code(&cancelled), 0, "{}", stdout(&cancelled));
     assert_eq!(full.ends(), Some(3));
-    let out = child.wait_with_output().expect("the job settled");
+    let out = finish(child, prefix);
     assert_eq!(code(&out), 0);
-    let waiting = waiting.expect("observed the wait over stdout");
+    let events = records(&out);
+    let waiting = &events[1];
     assert_eq!(waiting["event"], "wait", "{waiting}");
     assert_eq!(waiting["next_action"]["kind"], "wait", "{waiting}");
     assert!(
@@ -364,10 +334,6 @@ fn a_wait_is_provisional_and_the_admission_reason_survives_into_why() {
             .contains("needs 1 thread "),
         "{waiting}"
     );
-    let events: Vec<_> = [start.expect("start"), waiting]
-        .into_iter()
-        .chain(reader)
-        .collect();
     let terminal = verify_stream(&sample, &events);
     let (why, _) = sample.json(&[
         "why",

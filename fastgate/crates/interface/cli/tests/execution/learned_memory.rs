@@ -5,7 +5,6 @@ use crate::common::fixture::lock;
 use crate::common::{Sample, code, document, guard_off};
 use serde_json::Value;
 use std::fs;
-use std::process::Stdio;
 
 const MIB: u64 = 1 << 20;
 const THREAD_MEMORY: (&str, &str) = ("FG_TEST_THREAD_MEMORY_MIB", "512");
@@ -152,19 +151,17 @@ fn two_first_runs_at_once_both_start_on_a_small_share() {
          test $n -lt 100 || exit 1; sleep 0.1; done\n",
     );
     let runs = ["left", "right"].map(|name| {
-        sample
-            .command()
-            .envs([THREAD_MEMORY, crate::common::FIXED_QUEUE])
-            .args([
-                "run",
-                &format!("api.{name}"),
-                &format!("api.{name}-too"),
-                "--json",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
+        crate::common::busy::piped(
+            sample
+                .command()
+                .envs([THREAD_MEMORY, crate::common::FIXED_QUEUE])
+                .args([
+                    "run",
+                    &format!("api.{name}"),
+                    &format!("api.{name}-too"),
+                    "--json",
+                ]),
+        )
     });
     for run in runs {
         let (doc, exit) = document(&run.wait_with_output().unwrap());

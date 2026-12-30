@@ -3,8 +3,7 @@
 //! issue or the link.
 
 use super::{PINNED, WHAT, draft, fake_gh, gh_calls, read, running};
-use crate::common::{Sample, code, git, stdout};
-use fastgate_base::test_wait::until;
+use crate::common::{Sample, busy, code, git, stdout};
 use std::fs;
 
 /// Another checkout on this machine, under the account's home, whose run holds a lease while the
@@ -34,31 +33,15 @@ fn the_doctor_part_names_no_other_checkout_and_no_disk() {
         ],
     );
     let at = other.display().to_string();
-    let mut running = s.command();
-    running.args(["run", "--dir", &at]).env("PATH", &path);
-    let mut running = Running(running.spawn().expect("a run in the other checkout"));
-    until("the other run starts", || other.join("started").exists());
+    let mut running = busy::piped(s.command().args(["run", "--dir", &at]).env("PATH", &path));
+    busy::until_beside(&mut running, "the other run starts", || {
+        other.join("started").exists()
+    });
     let (_, file) = draft(&s, &path, WHAT, &[]);
-    running.stop();
+    drop(running);
     let text = read(&file);
     assert!(!text.contains("fgfixture-acme-client"), "{text}");
     assert!(!text.contains("Disk space"), "{text}");
-}
-
-/// A child that is stopped when the test ends, even when it fails.
-struct Running(std::process::Child);
-
-impl Running {
-    fn stop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.stop();
-    }
 }
 
 /// A test's own failure message holds what the test read; only fastgate's words go in.

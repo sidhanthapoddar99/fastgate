@@ -55,7 +55,7 @@ fn a_block_past_its_limit_is_stopped_and_cleaned_up() {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{cleaned_up, project};
-    use crate::common::busy::until_beside;
+    use crate::common::busy::{piped, until_beside};
     use rustix::process::{Pid, Signal, kill_process};
     use std::process::Stdio;
 
@@ -65,11 +65,10 @@ mod linux {
         let project = project("[ -e NOTES/again ] || sleep 120", "");
         let mut command = project.sample.kept_command();
         let command = command.args(["run", "api.t"]).stdin(Stdio::null());
-        let mut run = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        let run = run.as_mut().expect("the binary runs");
-        until_beside(run, "the block", || project.notes.join("log").exists());
-        kill_process(Pid::from_child(run), Signal::INT).expect("Ctrl-C");
-        assert!(!run.wait().expect("its end").success());
+        let mut run = piped(command);
+        until_beside(&mut run, "the block", || project.notes.join("log").exists());
+        kill_process(Pid::from_child(&run), Signal::INT).expect("Ctrl-C");
+        assert!(!run.wait_with_output().expect("its end").status.success());
         cleaned_up(&project, 1, &serde_json::Value::Null);
         project.write(".git/notes/again", "");
         let (report, exit) = project.ask(&["run", "api.t"]);

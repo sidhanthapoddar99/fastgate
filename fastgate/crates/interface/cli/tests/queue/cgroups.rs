@@ -2,10 +2,11 @@
 //! lowered below a waiting run's ask ends the wait.
 
 use super::*;
+use crate::common::busy::{piped, until_beside};
 use crate::common::{Sample, stderr};
 use fastgate_base::test_wait::HUNG;
 use fastgate_fake_systemd::{Call, FakeSystemd, Gate, Rule};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A transient user scope with a memory limit, stopped on drop.
@@ -186,11 +187,8 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
         "true",
     ];
     let mut waiter = cap.command(&s, "4G", &args);
-    waiter
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
-    let child = waiter.spawn().expect("starts");
-    settles(&s, 1, 1);
+    let mut child = piped(&mut waiter);
+    settles(&s, 1, 1, &mut [&mut child]);
     cap.set("1G");
     let output = crate::common::interrupt::output_within(
         child,
@@ -200,19 +198,6 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
     let err = stderr(&output);
     assert!(!output.status.success());
     assert!(err.contains("FG8006"), "{err}");
-}
-
-/// Both the CLI starter and the wrapper are owned until the early-launch check ends.
-/// A started client, ended when the test fails before it takes the client back.
-struct Pending(Option<Child>);
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
 }
 
 fn scope(call: &Call) -> bool {
@@ -252,17 +237,12 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
         "-c",
         r#"d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); cat "${d%/*}/memory.max""#,
     ];
-    let mut pending = Pending(Some(
-        cap.with_env(&s, "infinity", &args, &bus.env())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("runs"),
-    ));
-    assert!(asked.wait_for(HUNG), "no scope was asked for");
+    let mut child = piped(&mut cap.with_env(&s, "infinity", &args, &bus.env()));
+    until_beside(&mut child, "the scope request", || {
+        asked.wait_for(Duration::ZERO)
+    });
     cap.set("2G");
     limited.open();
-    let child = pending.0.take().expect("starter");
     let out = child.wait_with_output().expect("finished");
     assert!(out.status.success(), "{}", stderr(&out));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");

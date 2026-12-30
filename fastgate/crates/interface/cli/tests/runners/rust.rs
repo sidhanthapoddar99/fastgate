@@ -83,17 +83,21 @@ fn run(sample: &Sample, expected: i32) -> Value {
     run_with(sample, expected, &[])
 }
 
+fn command(sample: &Sample) -> (std::process::Command, tempfile::TempDir) {
+    let (mut command, runtime) =
+        fixture::command(sample.dir.path(), &sample.home.path().join("fastgate"));
+    command
+        .args(["run", "--no-fail-fast", "rust.unit", "--json"])
+        .envs([common::LIGHT_JOBS]);
+    (command, runtime)
+}
+
 fn run_output(sample: &Sample, extra: &[(&str, &str)]) -> std::process::Output {
-    let vars: Vec<_> = [common::LIGHT_JOBS]
-        .into_iter()
-        .chain(extra.iter().copied())
-        .collect();
-    fixture::run(
-        sample.dir.path(),
-        &sample.home.path().join("fastgate"),
-        &["run", "--no-fail-fast", "rust.unit", "--json"],
-        &vars,
-    )
+    let (mut command, _runtime) = command(sample);
+    command
+        .envs(extra.iter().copied())
+        .output()
+        .expect("the binary runs")
 }
 
 fn run_with(sample: &Sample, expected: i32, extra: &[(&str, &str)]) -> Value {

@@ -5,10 +5,10 @@ use super::{
     FAILING_LIB, LEAF, PASSING_LIB, commit_workspace, rust_tests, workspace,
     write_with_restored_mtime,
 };
+use crate::common::busy::{piped, until_beside};
 use crate::common::cargo::{write_crate, write_workspace};
 use crate::common::{Sample, document, fixture, target, write};
 use crate::execution::verdict_cache::rust::run_targets;
-use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::fs;
 
@@ -68,14 +68,13 @@ fi
         );
         let path = fixture::cargo_shim(tools.path(), &hold);
         write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), FAILING_LIB);
-        let held = project
-            .kept_command()
-            .args(["run", "--json", name, "all.quick"])
-            .env("PATH", path)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("the held run starts");
-        until("Cargo runs", || at("judged").exists());
+        let mut held = piped(
+            project
+                .kept_command()
+                .args(["run", "--json", name, "all.quick"])
+                .env("PATH", path),
+        );
+        until_beside(&mut held, "Cargo runs", || at("judged").exists());
         let (exit, report) = run_targets(&project, &["--no-cache"], &["all.peer"], &[]);
         assert_eq!(exit, 0, "{report}");
         fs::write(at("go"), "").expect("go");

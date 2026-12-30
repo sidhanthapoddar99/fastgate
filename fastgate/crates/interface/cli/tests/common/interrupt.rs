@@ -1,7 +1,7 @@
 //! Fixtures that interrupt only a child this integration test spawned.
 
 use super::Sample;
-use super::busy::until_beside;
+use super::busy::{Running, until_beside};
 use fastgate_base::test_wait::HUNG;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
@@ -48,12 +48,12 @@ pub(crate) fn interrupt_until_the_end(command: &mut Command, ready: &Path) -> Ou
             }
         });
     };
-    interrupt_with(command, || ready.exists(), || {}, press)
+    interrupt_with(command, || ready.exists(), |_| {}, press)
 }
 
 /// Interrupts once `ready` holds, such as when the run's log shows a state.
 pub(crate) fn interrupt_when(command: &mut Command, ready: impl FnMut() -> bool) -> Output {
-    interrupt_with(command, ready, || {}, drop)
+    interrupt_with(command, ready, |_| {}, drop)
 }
 
 pub(crate) fn interrupt_at_barrier(
@@ -61,13 +61,13 @@ pub(crate) fn interrupt_at_barrier(
     ready: &Path,
     release: impl FnOnce(),
 ) -> Output {
-    interrupt_with_hooks(command, ready, || {}, release)
+    interrupt_with_hooks(command, ready, |_| {}, release)
 }
 
 pub(crate) fn interrupt_after_inspecting_barrier(
     command: &mut Command,
     ready: &Path,
-    inspect: impl FnOnce(),
+    inspect: impl FnOnce(&mut Child),
 ) -> Output {
     interrupt_with_hooks(command, ready, inspect, || {})
 }
@@ -75,7 +75,7 @@ pub(crate) fn interrupt_after_inspecting_barrier(
 fn interrupt_with_hooks(
     command: &mut Command,
     ready: &Path,
-    inspect: impl FnOnce(),
+    inspect: impl FnOnce(&mut Child),
     release: impl FnOnce(),
 ) -> Output {
     interrupt_with(command, || ready.exists(), inspect, |_| release())
@@ -84,16 +84,19 @@ fn interrupt_with_hooks(
 fn interrupt_with(
     command: &mut Command,
     mut ready: impl FnMut() -> bool,
-    inspect: impl FnOnce(),
+    inspect: impl FnOnce(&mut Child),
     release: impl FnOnce(OwnedFd),
 ) -> Output {
-    let mut child = command
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("start fastgate");
+    // Some probes read their signal from a file on stderr.
+    let mut child = Running::new(
+        command
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start fastgate"),
+    );
     let pin = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
     until_beside(&mut child, "the producer started", &mut ready);
-    inspect();
+    inspect(&mut child);
     pidfd_send_signal(&pin, Signal::INT).expect("interrupt fixture");
     release(pin);
     output_within(child, STOPS, "fastgate did not finish after interrupt")
@@ -103,7 +106,8 @@ fn interrupt_with(
 /// exceed the pipe capacity under load. Pin the child before another thread
 /// can reap it, so a last-resort timeout can never signal a reused PID.
 #[track_caller]
-pub(crate) fn output_within(child: Child, limit: Duration, timeout: &str) -> Output {
+pub(crate) fn output_within(child: impl Into<Running>, limit: Duration, timeout: &str) -> Output {
+    let child = child.into();
     let pin = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {

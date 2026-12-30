@@ -5,6 +5,7 @@
 
 use super::{OK_AND_BAD, checks};
 use crate::common::Sample;
+use crate::common::busy::Running;
 use crate::common::terminal::{pair, read_screen};
 
 /// Runs `fastgate` with stdout and stderr on one pseudo-terminal, `columns` wide when given and
@@ -23,7 +24,7 @@ fn on_a_terminal(
         .stdin(std::process::Stdio::null())
         .stdout(terminal.try_clone().expect("a second handle"))
         .stderr(terminal);
-    let mut child = cmd.spawn().expect("the binary starts");
+    let mut child = Running::new(cmd.spawn().expect("the binary starts"));
     // The child now holds the only handles to the terminal, so the reader ends when it exits.
     drop(cmd);
     let reader = read_screen(master);

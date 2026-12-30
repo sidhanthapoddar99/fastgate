@@ -3,8 +3,7 @@
 //! gate's failure clears the pass checked with state.
 
 use super::Project;
-use crate::common::{commit, document, guard_off, stdout};
-use fastgate_base::test_wait::once;
+use crate::common::{busy, commit, document, guard_off, stdout};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -183,15 +182,9 @@ fn a_failure_while_another_run_holds_the_state_clears_the_gates_pass() {
     for (name, value) in &project.env {
         command.env(name, value);
     }
-    let child = command.args(["typecheck", UNIT, "--json"]);
-    let child = child
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .expect("it starts");
-    once(|| {
-        let calls = calls(&project);
-        let missing = format!("the calls of Bun: {calls:?}");
-        (calls.len() >= 3).then_some(()).ok_or(missing)
+    let mut child = busy::piped(command.args(["typecheck", UNIT, "--json"]));
+    busy::until_beside(&mut child, "the third call of Bun", || {
+        calls(&project).len() >= 3
     });
     assert_eq!(
         calls(&project),

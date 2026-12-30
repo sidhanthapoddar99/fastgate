@@ -1,6 +1,6 @@
 //! How long a service and its copies live, over several runs and after a crash.
 use super::*;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// A fastgate that the test can end at any time. Its own tests outlive it for a moment, so their
 /// marks lie apart from those of the next run.
@@ -11,14 +11,13 @@ pub(super) fn apart(p: &Project, env: &[(&str, &str)], args: &[&str]) -> Command
     command.env_remove("FASTGATE_HOME");
     command.envs(env.iter().copied()).env("MARKS", "-killed");
     command.args(args);
-    command.stdout(Stdio::null()).stderr(Stdio::null());
     command
 }
 
 /// Starts `command` and kills it as soon as `when` holds.
 #[track_caller]
 pub(super) fn kill_when(command: &mut Command, what: &str, when: impl FnMut() -> bool) {
-    let mut child = command.spawn().unwrap();
+    let mut child = common::busy::piped(command);
     common::busy::until_beside(&mut child, what, when);
     child.kill().unwrap();
     child.wait().unwrap();

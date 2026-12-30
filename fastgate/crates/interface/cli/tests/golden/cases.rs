@@ -1,9 +1,9 @@
 //! The corpus cases: one test per command family, each over a fixture project.
 
 use super::{Recorder, check, compare};
+use crate::common::busy::{Running, piped, until_beside_all};
 use crate::common::io_host::{IoHost, State};
 use crate::common::{LIGHT_JOBS, Sample, commit};
-use fastgate_base::test_wait::once;
 use std::fs;
 use std::process::Stdio;
 
@@ -136,7 +136,7 @@ fn lint_and_typecheck() {
 }
 
 /// Starts `queue exec` for `run` with `threads` in the background on the fixed machine.
-fn exec(sample: &Sample, run: &str, threads: &str, command: &[&str]) -> std::process::Child {
+fn exec(sample: &Sample, run: &str, threads: &str, command: &[&str]) -> Running {
     let mut args = vec![
         "queue",
         "exec",
@@ -150,21 +150,19 @@ fn exec(sample: &Sample, run: &str, threads: &str, command: &[&str]) -> std::pro
         "--",
     ];
     args.extend_from_slice(command);
-    sample
-        .command()
-        .args(&args)
-        .env(super::FIXED.0, super::FIXED.1)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("fastgate starts")
+    piped(
+        sample
+            .command()
+            .args(&args)
+            .env(super::FIXED.0, super::FIXED.1)
+            .stdin(Stdio::null()),
+    )
 }
 
 /// Waits until the fixed queue shows `running` runs and `waiting` waiters, and the holder's
 /// command runs.
-fn settled(sample: &Sample, running: usize, waiting: usize) {
-    once(|| {
+fn settled(sample: &Sample, children: &mut [&mut std::process::Child], waiting: usize) {
+    until_beside_all(children, "the queue to settle", || {
         let out = sample.run_env(&["queue", "--json"], &[super::FIXED]);
         let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
         let n = |k: &str| doc["queue"][k].as_array().map_or(0, Vec::len);
@@ -173,9 +171,7 @@ fn settled(sample: &Sample, running: usize, waiting: usize) {
             .ok()
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
             .is_some_and(|r| r["stage"] == "running");
-        let settled = n("running") == running && n("waiting") == waiting && started;
-        let missing = format!("the queue to settle: {doc:#}");
-        settled.then_some(()).ok_or(missing)
+        n("running") == 1 && n("waiting") == waiting && started
     });
 }
 
@@ -186,10 +182,10 @@ fn queue() {
     r.both(&["queue"], &[]);
     r.both(&["queue", "why", "absent"], &[]);
     r.both(&["queue", "cancel", "absent"], &[]);
-    let full = exec(&sample, "full", "16", &["sleep", "60"]);
-    settled(&sample, 1, 0);
-    let next = exec(&sample, "next", "2", &["true"]);
-    settled(&sample, 1, 1);
+    let mut full = exec(&sample, "full", "16", &["sleep", "60"]);
+    settled(&sample, &mut [&mut full], 0);
+    let mut next = exec(&sample, "next", "2", &["true"]);
+    settled(&sample, &mut [&mut full, &mut next], 1);
     r.both(&["queue"], &[]);
     r.both(&["queue", "why", "next"], &[]);
     r.both(&["queue", "why", "full"], &[]);

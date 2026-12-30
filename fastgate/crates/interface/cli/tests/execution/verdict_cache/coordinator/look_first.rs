@@ -8,19 +8,18 @@ mod metadata;
 
 use super::super::{CHECK, Fixture};
 use super::{CRATES, NAMES, counted, executions, run_all, workspace, workspace_with};
-use crate::common::busy::{Busy, piped, tickets};
+use crate::common::busy::{Busy, Running, piped, tickets};
 use crate::common::{Sample, assert_json_exit, assert_reused, commit, target, write};
 use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Child;
 
 const RUN: [&str; 5] = ["run", "--json", NAMES[0], NAMES[1], NAMES[2]];
 
 /// Ends `run`, which must need no grant: the machine stays held while it runs.
 #[track_caller]
-fn at_once(run: Child) -> Value {
+fn at_once(run: Running) -> Value {
     let output = crate::common::interrupt::output_within(
         run,
         HUNG,
