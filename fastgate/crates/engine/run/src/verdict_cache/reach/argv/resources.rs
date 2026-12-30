@@ -2,7 +2,7 @@
 use super::super::{argv, shell};
 use std::collections::BTreeSet;
 
-pub(crate) fn shell_source(words: &[String]) -> Option<&str> {
+fn shell_source(words: &[String]) -> Option<&str> {
     match argv::action(argv::program(words)) {
         argv::Action::Shell(body) => Some(body),
         _ => None,
