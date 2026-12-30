@@ -61,7 +61,7 @@ fn check_selected(
         let checked = check_native(unit, ctx, argv, batch, |_| Ok(warnings))?;
         verify_count(unit, batch, &checked.report)?;
         findings_fit(batch, batch.len(), &checked.report.findings)
-            .map_err(|why| invoke::unreadable(unit, why))?;
+            .map_err(|why| invoke::bad_batch(unit, why))?;
         // A batch's warning-limit finding is derived from its own findings. Apply the limit
         // once to the combined native findings after every batch has supplied evidence.
         report
@@ -119,7 +119,7 @@ pub(crate) fn verified(
             dependencies,
             findings: report.findings,
         })
-        .map_err(|why| invoke::unreadable(unit, why))?;
+        .map_err(|why| invoke::bad_batch(unit, why))?;
     Ok(evidence)
 }
 

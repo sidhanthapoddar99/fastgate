@@ -184,7 +184,7 @@ fn record(
             dependencies: &[],
             findings: checked.report.findings,
         })
-        .map_err(|why| invoke::unreadable(unit, why))
+        .map_err(|why| invoke::bad_batch(unit, why))
 }
 
 fn config_scope<'a>(unit: &Unit, root: &Path, scope: Scope<'a>) -> Result<Scope<'a>, String> {

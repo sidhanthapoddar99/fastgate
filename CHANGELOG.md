@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- FG9004 names the unexpected file or shows a short, escaped excerpt of the line a tool reported.
 - On Windows, `install.ps1` and `fastgate update` wait up to 5 s when something, such as a virus scanner, still holds the new program. Before, they gave up at once.
 
 ## 0.10.6

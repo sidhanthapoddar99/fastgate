@@ -469,6 +469,6 @@ fn record(
             dependencies: &dependencies,
             findings,
         })
-        .map_err(|why| invoke::unreadable(unit, why))?;
+        .map_err(|why| invoke::bad_batch(unit, why))?;
     Ok(evidence)
 }

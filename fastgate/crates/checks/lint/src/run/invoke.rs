@@ -1,5 +1,4 @@
-//! Invoke pinned tools and report structured failures. A failure echoes at most the last line a
-//! tool wrote to stderr, never its whole output.
+//! Invoke pinned tools and report structured failures. Echo only a bounded, masked excerpt.
 
 use super::launch::Inputs;
 use super::{Bound, Ctx};
@@ -8,7 +7,7 @@ use crate::parse::{self, Report, Warnings};
 use crate::process;
 use crate::tool::{Argv, Exit, meaning, version_in};
 use fastgate_diag::findings::finding::Place;
-use fastgate_diag::findings::result::InvocationExit;
+use fastgate_diag::findings::result::{BatchError, InvocationExit};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::{Failed, Output};
 use fastgate_workspace::check::Unit;
@@ -349,12 +348,45 @@ fn decode_with_policy(
     Ok(Checked { report, exit })
 }
 
+/// Name the file without putting arbitrary tool output into the diagnostic.
+pub fn bad_batch(unit: &Unit, why: BatchError) -> Box<Diagnostic> {
+    match why {
+        BatchError::Invalid(why) => unreadable(unit, why),
+        BatchError::Outside(file) => unreadable(
+            unit,
+            &format!(
+                "a finding names a file outside the supplied batch: {}",
+                excerpt(&file)
+            ),
+        ),
+    }
+}
+
+/// Keep room for the tool, cause and exit code. Mask before escaping or shortening.
+pub fn excerpt(text: &str) -> String {
+    let masked = environment_secrets().mask(text);
+    let mut shown = String::new();
+    for c in masked.chars() {
+        let escaped = c.escape_debug();
+        if shown.len() + escaped.clone().count() > 99 {
+            shown.push('…');
+            break;
+        }
+        shown.extend(escaped);
+    }
+    shown
+}
+
 /// An unexplained report is unusable. Its bytes can include project secrets.
 pub fn unreadable(unit: &Unit, why: &str) -> Box<Diagnostic> {
-    error(
-        &code::TOOL_OUTPUT,
-        format!("{}: {} {why}", unit.name, unit.tool.name()),
-    )
+    let mut cause = format!("{}: {} {why}", unit.name, unit.tool.name());
+    if let Some((end, _)) = cause.char_indices().nth(199)
+        && cause[end..].chars().nth(1).is_some()
+    {
+        cause.truncate(end);
+        cause.push('…');
+    }
+    error(&code::TOOL_OUTPUT, cause)
 }
 
 /// The most of a tool's own words a cause carries, in bytes.
@@ -371,9 +403,8 @@ pub fn unreadable_said(unit: &Unit, why: &str, stderr: &str) -> Box<Diagnostic> 
     }
 }
 
-/// [`said`] with the secrets of this process's environment, which the tool inherited. Only a
-/// failure reads them.
-fn last_said(stderr: &str) -> Option<String> {
+/// Only a failure reads the secrets of the environment the tool inherited.
+fn environment_secrets() -> Secrets {
     let vars: Vec<(String, String)> = std::env::vars_os()
         .map(|(name, value)| {
             let text = |os: std::ffi::OsString| os.to_string_lossy().into_owned();
@@ -381,14 +412,18 @@ fn last_said(stderr: &str) -> Option<String> {
         })
         .collect();
     let secrets = fastgate_base::secret::values(vars.iter().map(|(n, v)| (n.as_str(), v.as_str())));
-    said(stderr, &secrets)
+    Secrets::default().with(secrets)
+}
+
+fn last_said(stderr: &str) -> Option<String> {
+    said(stderr, &environment_secrets())
 }
 
 /// The last line of `stderr` that holds text once its escape codes and control characters are
 /// gone, with `secrets` and URL passwords masked, then cut to [`SAID_LIMIT`] bytes on a character
 /// boundary and marked with `…` when cut. The mask comes first, so a cut never shows the start of
 /// a secret.
-fn said(stderr: &str, secrets: &[&str]) -> Option<String> {
+fn said(stderr: &str, secrets: &Secrets) -> Option<String> {
     let mut plain = String::new();
     let line = stderr.lines().rev().find_map(|raw| {
         plain.clear();
@@ -396,7 +431,6 @@ fn said(stderr: &str, secrets: &[&str]) -> Option<String> {
         let text = plain.trim();
         (!text.is_empty()).then(|| text.to_owned())
     })?;
-    let secrets = Secrets::default().with(secrets.iter().copied());
     let masked = secrets.mask(&line);
     let mut said = String::new();
     for c in masked.chars() {
@@ -442,7 +476,7 @@ fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SAID_LIMIT, last_said, launcher_words, runs_tasks, said};
+    use super::{SAID_LIMIT, Secrets, last_said, launcher_words, runs_tasks, said};
 
     #[test]
     fn only_a_bun_that_runs_package_tasks_takes_the_tool_by_its_file() {
@@ -617,7 +651,7 @@ mod tests {
     fn a_secret_of_the_environment_is_masked() {
         let stderr = "error: rejected sekret-value-1 for sekret-value-1-and-more\n";
         assert_eq!(
-            said(stderr, &["sekret-value-1"]).as_deref(),
+            said(stderr, &Secrets::default().with(["sekret-value-1"])).as_deref(),
             Some("error: rejected [redacted] for [redacted]-and-more")
         );
     }

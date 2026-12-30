@@ -51,8 +51,14 @@ impl Phase {
 pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Report, String> {
     let mut report = Report::default();
     let mut phase = Phase::Start;
-    for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
-        phase = phase.advance(record(line, place)?, &mut report)?;
+    for (index, line) in stdout.lines().enumerate() {
+        if !line.trim().is_empty() {
+            phase = record(line, place)
+                .and_then(|item| phase.advance(item, &mut report))
+                .map_err(|why| {
+                    crate::parse::bad_line(&format!("{why} at line {}", index + 1), line)
+                })?;
+        }
     }
     Ok(report)
 }

@@ -191,6 +191,13 @@ pub struct Invocation<'a> {
     pub findings: Vec<Finding>,
 }
 
+/// Why the tool's evidence cannot be used. Keep a reported name separate until it is masked.
+#[derive(Debug)]
+pub enum BatchError {
+    Invalid(&'static str),
+    Outside(String),
+}
+
 /// Evidence is owned by the unit it measures. Each requested input needs a check or exclusion.
 pub struct Evidence {
     unit: UnitResult,
@@ -257,15 +264,19 @@ impl Evidence {
     }
 
     /// A tool batch needs checked operands and a native exit that agrees with its findings.
-    pub fn record_invocation(&mut self, invocation: Invocation<'_>) -> Result<(), &'static str> {
+    pub fn record_invocation(&mut self, invocation: Invocation<'_>) -> Result<(), BatchError> {
         if invocation.unit != (self.unit.name(), self.unit.tool()) {
-            return Err("the invocation belongs to another unit");
+            return Err(BatchError::Invalid(
+                "the invocation belongs to another unit",
+            ));
         }
         let errors = invocation.findings.iter().any(|f| f.level == Level::Error);
         if self.kind != EvidenceKind::NativeSources
             || errors != (invocation.exit == InvocationExit::Findings)
         {
-            return Err("the invocation exit disagrees with the unit or findings");
+            return Err(BatchError::Invalid(
+                "the invocation exit disagrees with the unit or findings",
+            ));
         }
         self.observe(
             invocation.supplied,
@@ -283,7 +294,7 @@ impl Evidence {
         excluded: &[String],
         dependencies: &[String],
         findings: Vec<Finding>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), BatchError> {
         let batch: BTreeSet<_> = files.iter().map(String::as_str).collect();
         let observed: BTreeSet<_> = checked.iter().chain(excluded).map(String::as_str).collect();
         if batch.len() != files.len()
@@ -293,19 +304,21 @@ impl Evidence {
             || observed.len() != checked.len() + excluded.len()
             || observed != batch
         {
-            return Err("a batch contains an unexpected, repeated, or unaccounted input");
+            return Err(BatchError::Invalid(
+                "a batch contains an unexpected, repeated, or unaccounted input",
+            ));
         }
         let visible: BTreeSet<_> = checked
             .iter()
             .chain(dependencies)
             .map(String::as_str)
             .collect();
-        if findings
+        if let Some(file) = findings
             .iter()
             .filter_map(|f| f.file.as_deref())
-            .any(|p| !visible.contains(p))
+            .find(|p| !visible.contains(p))
         {
-            return Err("a finding names a file outside the verified inputs");
+            return Err(BatchError::Outside(file.to_owned()));
         }
         self.answered.extend(files.iter().cloned());
         self.checked.extend(checked.iter().cloned());
@@ -363,14 +376,16 @@ pub fn findings_fit(
     files: &[String],
     checked: usize,
     found: &[Finding],
-) -> Result<(), &'static str> {
+) -> Result<(), BatchError> {
     let paths: BTreeSet<&str> = files.iter().map(String::as_str).collect();
     let named: BTreeSet<&str> = found.iter().filter_map(|f| f.file.as_deref()).collect();
-    if !named.is_subset(&paths) {
-        return Err("a finding names a file outside the supplied batch");
+    if let Some(file) = named.difference(&paths).next() {
+        return Err(BatchError::Outside((*file).to_owned()));
     }
     if checked < named.len() || checked > paths.len() {
-        return Err("the reported count disagrees with the supplied files or findings");
+        return Err(BatchError::Invalid(
+            "the reported count disagrees with the supplied files or findings",
+        ));
     }
     Ok(())
 }

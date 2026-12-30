@@ -77,6 +77,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG9002 | 3 | a tool is not there, such as `the Rust toolchain … has no clippy` | Install the project's tools. For Rust the message has the command |
 | FG9004 | 3 | `tool output passed its limit` (FG9015: its limit of findings) | One check found too much. Fix a part of it first, or cut the boundary |
 | FG9004 | 3 | `could not read the locked Cargo workspace` | Run `cargo metadata --locked --offline --no-deps --manifest-path <manifest>` to see why. A vendored crate often needs its own `[workspace]` table, or an `exclude` in the workspace |
+| FG9004 | 3 | unexpected file or unreadable line | Check the named path or the short, escaped line. For example, a compiler help banner can mean there is no `tsconfig.json` where the check runs |
 | FG9004 | 3 | any other cause | Run the tool by hand to see all that it says |
 | FG9013 | 3 | a file changed while the gate ran, so its parts did not check the same files | Stop the edits and run it again. When a test writes the file: `04_reuse.md` § Files that a run writes |
 | FG9013 | 3 | `permission denied at <path>` | Grant read access, or name the folder in `.fastignore`, such as `/pgdata/` |

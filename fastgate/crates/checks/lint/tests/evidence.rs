@@ -359,6 +359,27 @@ exit 1
     let result = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
     assert_eq!(result.status(), Status::NotRun);
     assert_eq!(codes(&result), ["FG9004"]);
+    assert!(result.problems()[0].cause.contains("app/other/a.ts"));
+}
+
+#[test]
+fn an_unreadable_type_check_shows_only_the_escaped_line_that_failed() {
+    let p = Project::new(Tool::Tsc, &[("app/a.ts", "")]);
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
+printf 'tsc\tHELP\033 https://user:private@host/%.300d\nnext line\n' 0
+exit 1
+"#,
+    );
+    let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+    assert_eq!(codes(&result), ["FG9004"]);
+    let cause = &result.problems()[0].cause;
+    assert!(cause.contains(r"tsc\tHELP\u{1b}"), "{cause}");
+    assert!(!cause.contains("private") && !cause.contains("next line"));
+    assert!(!cause.contains(char::is_control));
+    assert!(cause.chars().count() <= 200);
 }
 
 #[test]

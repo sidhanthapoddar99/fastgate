@@ -71,7 +71,7 @@ pub fn run(
             dependencies: &[],
             findings: observed.findings,
         })
-        .map_err(|why| invoke::unreadable(unit, why))?;
+        .map_err(|why| invoke::bad_batch(unit, why))?;
     Ok(Some(evidence))
 }
 
@@ -132,7 +132,7 @@ fn observe(
             .collect::<std::collections::BTreeSet<_>>()
             .len()
     });
-    findings_fit(chunk, count, &report.findings).map_err(|why| invoke::unreadable(unit, why))?;
+    findings_fit(chunk, count, &report.findings).map_err(|why| invoke::bad_batch(unit, why))?;
     if count == 0 || count == chunk.len() {
         let files = if count == 0 {
             Vec::new()
