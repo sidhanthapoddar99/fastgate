@@ -7,7 +7,10 @@ use std::io::{self, Read, Write};
 use std::process::Stdio;
 use std::time::Instant;
 
+/// With a path, Git drops a merged branch that changed nothing in the end, but a push hands out each
+/// of its commits. So every query asks for the full history.
 const HISTORY: &[&str] = &[
+    "--full-history",
     "--topo-order",
     "--no-show-signature",
     "--no-notes",

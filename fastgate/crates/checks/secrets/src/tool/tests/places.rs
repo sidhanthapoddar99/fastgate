@@ -136,6 +136,24 @@ fn an_unignored_or_tracked_credential_file_is_named_but_never_in_the_patch() {
 }
 
 #[test]
+fn a_credential_file_of_a_merged_branch_is_named_even_when_it_is_gone() {
+    let project = Project::new();
+    let top = &project.top;
+    git(top, &["checkout", "-qb", "side"]);
+    fs::write(project.root.join(".env"), "private\n").unwrap();
+    git(top, &["add", "-A"]);
+    git(top, &["commit", "-qm", "add"]);
+    fs::remove_file(project.root.join(".env")).unwrap();
+    git(top, &["commit", "-qam", "remove"]);
+    git(top, &["checkout", "-q", "topic"]);
+    git(top, &["merge", "--no-ff", "-qm", "merge", "side"]);
+    project.answer(answer(vec![]));
+    let report = project.check(&Secrets::default());
+    assert_eq!(report.closed, [".env"]);
+    assert_eq!(report.verdict, Verdict::Unknown);
+}
+
+#[test]
 fn ignored_and_excluded_credential_files_stay_out_of_the_report_and_patch() {
     let project = Project::new();
     fs::write(project.top.join(".gitignore"), ".env\n").unwrap();
