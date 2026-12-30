@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::common::{conforms, stderr};
-use fastgate_queue::disk::Space;
 use std::path::{Path, PathBuf};
 
 /// A project whose lint built once in its own checkout, and once in a second one.
@@ -148,31 +147,25 @@ fn a_lint_in_json_and_a_prune_remove_them_too() {
     assert_eq!(case.folders().len(), 2, "it was used today: {pruned}");
 }
 
-/// A floor above what is free where the checkout is, and below what can be free there.
-fn floor(case: &Case) -> String {
-    let none = fastgate_base::amount::Amount::Count(1);
-    let space = Space::read(case.sample.dir.path(), none)
-        .expect("a disk")
-        .expect("its space");
-    format!(
-        "reserve: {{ disk-floor: '{}%' }}\n",
-        (space.available * 100 / space.total + 3).min(100)
-    )
-}
-
 #[test]
 fn a_run_or_a_lint_below_the_disk_floor_removes_them_and_names_the_prune() {
-    let case = Case::new(Sample::in_target_dir());
+    let case = Case::new(Sample::new());
     let root = case.sample.dir.path();
     let short = MAIN.replace("15s", "1s");
     fs::write(root.join(".fastgate/fastgate.yaml"), short).expect("a short wait");
-    let low = floor(&case);
+    // The checkout's disk has 1 MiB free, however full the real one is. The builds lie on another.
+    let free = case.sample.home.path().join("free");
+    let disk = root.canonicalize().expect("the checkout");
+    fs::write(&free, format!("1048576 {}", disk.display())).expect("a disk");
+    let free = free.to_str().expect("a path");
+    let env = [crate::common::LIGHT_JOBS, ("FG_TEST_DISK_LEFT", free)];
+    let low = "reserve: { disk-floor: 2MiB }\n";
     let off = "retention: { old-builds-after-days: 0 }\n";
     for (words, config, left) in [
         (&["lint"][..], format!("{low}{off}"), 2),
-        (&["lint"], low.clone(), 1),
-        (&["run", "app.unit", "--no-cache"], low.clone(), 1),
-        (&["gate", "--no-cache"], low.clone(), 1),
+        (&["lint"], low.to_owned(), 1),
+        (&["run", "app.unit", "--no-cache"], low.to_owned(), 1),
+        (&["gate", "--no-cache"], low.to_owned(), 1),
     ] {
         case.set("reserve: { disk-floor: 0KiB }\n");
         if !case.other.exists() {
@@ -182,7 +175,7 @@ fn a_run_or_a_lint_below_the_disk_floor_removes_them_and_names_the_prune() {
         assert_eq!(case.folders().len(), 2);
         // It was cleaned today, and that does not matter here.
         case.set(&config);
-        let out = case.sample.run_env(words, &[crate::common::LIGHT_JOBS]);
+        let out = case.sample.run_env(words, &env);
         let said = format!("{}{}", crate::common::stdout(&out), stderr(&out));
         assert_eq!(code(&out), 3, "{words:?}: {said}");
         assert!(said.contains("below the disk floor"), "{words:?}: {said}");
