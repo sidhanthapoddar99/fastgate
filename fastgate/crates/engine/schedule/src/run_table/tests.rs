@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 mod grow;
 mod idle;
 mod order;
+mod refill;
 mod retry;
 mod suite;
 

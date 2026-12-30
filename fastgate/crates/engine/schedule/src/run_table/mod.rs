@@ -21,8 +21,8 @@
 //!   goes first ([`Next`]), then the target with fewer cases running. A target
 //!   whose launch does not fit now, such as a doctest call beside its last case, holds back nobody.
 //! - A case that waits for a timer or a server holds a slot and uses no core. So while the cores are
-//!   seen idle, one case at a time starts beyond the slots. It is charged its whole memory, so the
-//!   memory says how many there can be. It never starts beside a case that failed the last time,
+//!   seen idle, the width grows one case at a time and can refill after a burst of exits.
+//!   Each extra case pays its full memory charge and never starts beside a case that failed last time,
 //!   because that one should meet less load, not more.
 //! - Beside a suite, which may hold its slots and sleep, such a case is a guest: the suite can wake at
 //!   any time and has time limits of its own. So there are few guests at once, each runs at a low
@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Another version's table is a fault, never an empty one.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 /// What one run's work holds and waits for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -92,8 +92,10 @@ pub struct Table {
     /// The targets that have a launch waiting, by their place, with what it is and the most bytes
     /// that it takes.
     waiting: BTreeMap<u32, (String, Next, u64)>,
-    /// The room for one more case than ran at the last look, which found a core idle.
+    /// Permission to start extra cases until the current look expires.
     more: Option<More>,
+    /// The most slots held after an extra start. Expiry pauses refills until the next look.
+    reached: u32,
     /// The cases that run beyond the run's slots, on the cores that the others leave idle.
     beyond: u32,
     /// Cases started beyond a plain run's slots, in arrival order. Each saves
@@ -159,6 +161,7 @@ impl Table {
             retries: 0,
             waiting: BTreeMap::new(),
             more: None,
+            reached: 0,
             beyond: 0,
             extras: Vec::new(),
             refused: None,
