@@ -26,7 +26,7 @@ impl App {
             // The menu's arrows turn the page; nothing in the page moves.
             Mode::Menu => {}
             Mode::Setting(page) => match page {
-                SettingPage::Words => {}
+                SettingPage::Words => self.shift_words(by),
                 SettingPage::Choice(choice) => super::setting::pick_by(choice, by),
                 SettingPage::Editor(editor) => super::setting::edit_by(editor, by),
                 SettingPage::File(file) => {
@@ -51,6 +51,17 @@ impl App {
                     }
                 },
             },
+        }
+    }
+
+    fn shift_words(&mut self, by: By) {
+        let read = self
+            .cx()
+            .and_then(|cx| crate::shell::over::setting::reading(self, &cx));
+        if let Some(read) = read {
+            let last = read.detail.lines.len().saturating_sub(read.rows);
+            let top = moved(read.top, last + 1, read.rows, by);
+            self.state_mut().read = Some((read.key, top));
         }
     }
 

@@ -115,7 +115,7 @@ fn nothing_that_a_run_holds_writes_to_the_terminal() {
 }
 
 /// A run of the project with this ID.
-fn run(project: &str) -> Command {
+pub(super) fn run(project: &str) -> Command {
     Command {
         id: "1-1".into(),
         short_id: None,
@@ -228,6 +228,7 @@ fn the_live_view_is_told_what_the_command_says_with_the_same_words() {
             Says::Machine { machine, .. } => ("machine", json(to_value(machine))),
             Says::Reuse { reuse, .. } => ("reuse", json(to_value(reuse))),
             Says::Failures { failures, .. } => ("failures", json(to_value(failures))),
+            Says::Code { .. } => panic!("an export has no checkout"),
         };
         assert_eq!(printed.get(name), Some(&found), "{words:?}");
         assert_eq!(told.others.export.as_deref(), Some(zip.as_path()));

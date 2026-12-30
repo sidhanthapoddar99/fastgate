@@ -5,13 +5,13 @@
  │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
  │ 3     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
  │ 4 ✗2  │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
- │ 6     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
- │ 7     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
- │ · !2  │ │                                   WHY IT WAITS          EARLIEST │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
+ │ 7     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
+ │ ·     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ ·     │ │                                   WHY IT WAITS          EARLIEST │
  │ 9     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
  │ · !1  │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -30,13 +30,13 @@
  │ 2     │ ╭ The selected row ────────────────────────────────────────────────╮
  │ 3     │ │ Its usual time    not known yet: it needs 3 listed runs that     │
  │ 4 ✗2  │ │                   passed with the same checks.                   │
- │       │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                │
- │ 5     │ │ Stopped runs      3 runs were stopped by someone. The key number │
- │ 6     │ │                   counts only runs that came to a result.        │
- │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
- │ 8     │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
- │ · !2  │ │ Enter      go into the page, also →                              │
+ │ 5     │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                │
+ │ 6     │ │ Stopped runs      3 runs were stopped by someone. The key number │
+ │ 7     │ │                   counts only runs that came to a result.        │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
+ │ · !2  │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
+ │ ·     │ │ Enter      go into the page, also →                              │
  │ 9     │ │ 1 to 9     go to a page                                          │
  │ · !1  │ │ ↑↓         select a row, also j and k                            │
  │ ·     │ │ PgUp PgDn  one screen up or down                                 │
@@ -96,13 +96,13 @@
  │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │▌3     │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
  │ 4 ✗2  │ │ ✓ 2m 41s       │ │ 138, 81% ok  │ │ 2m 12s       │ │ 902 GB+     │
- │       │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
- │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
- │ ·     │ │▌14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
- │ 8     │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
- │ · !2  │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
+ │ 5     │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
+ │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 7     │ ╭ Runs ────────────────────────────────────────────────────────────╮
+ │ ·     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
+ │ 8     │ │▌14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
+ │ · !2  │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
+ │ ·     │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
  │ 9     │ │ Fri 16:48  ✗ failed !  gate        slot-3     3m 26s   ·░▓▓██▒ ✗ │
  │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
@@ -121,13 +121,13 @@
  │ 2     │   ‹ Projects     t  Today  [7 days]  30 days
  │▌3     │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
  │ 4 ✗2  │ │ ✓ 2m 41s       │ │ 138, 81% ok  │ │ 2m 12s       │ │ 902 GB+     │
- │       │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
- │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 6     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
- │ 7     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
- │ ·     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
- │ 8     │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
- │ · !2  │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
+ │ 5     │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
+ │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 7     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
+ │ ·     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
+ │ 8     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
+ │ · !2  │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
+ │ ·     │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
  │ 9     │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░▒▒ │
  │ · !1  │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -146,13 +146,13 @@
  │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
  │ 3     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
  │ 4 ✗2  │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
- │       │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 5     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
- │ 6     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
- │ 7     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
- │ · !2  │ │                                   WHY IT WAITS          EARLIEST │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
+ │ 7     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
+ │ ·     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ ·     │ │                                   WHY IT WAITS          EARLIEST │
  │ 9     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
  │ · !1  │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -171,12 +171,12 @@
  │ 2     │
  │ 3     │    Still reading after 6s. The first look at the machine is slow.
  │ 4     │
- │       │
  │ 5     │
  │ 6     │
  │ 7     │
  │ ·     │
  │ 8     │
+ │ ·     │
  │ ·     │
  │ 9     │
  │ ·     │

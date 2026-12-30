@@ -195,6 +195,7 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     analyze_time: "analyze time";
     analyze_machine: "analyze machine";
     analyze_failures: "analyze failures";
+    analyze_code: "analyze code";
     tui: "tui";
     tui_theme: "tui theme";
     why: "why";
@@ -323,6 +324,12 @@ fn sample_of(path: &str) -> Sample {
         "run" => Sample::of_the_run_examples(),
         "init" => init_sample(),
         "improve set" => insights::tracked_sample().0,
+        "analyze code" => {
+            let sample = Sample::new();
+            common::write(sample.dir.path(), "src/sum.rs", "fn sum() {}\n");
+            common::commit(sample.dir.path(), "add code");
+            sample
+        }
         path if path.starts_with("analyze") => super::analyze::shop_and_its_export(),
         _ => Sample::of_the_examples(),
     }

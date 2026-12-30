@@ -359,6 +359,87 @@ exit 1
     let result = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
     assert_eq!(result.status(), Status::NotRun);
     assert_eq!(codes(&result), ["FG9004"]);
+    assert!(result.problems()[0].cause.contains("app/other/a.ts"));
+}
+
+#[test]
+fn a_project_finding_outside_the_batch_fails_without_claiming_coverage() {
+    let p = Project::new(Tool::Oxfmt, &[("app/src/a.ts", "let x = 1;\n")]);
+    // The formatter walked the folder, including a file outside the input list.
+    p.set("other.yaml", "paths: []\n");
+    p.set("fake.sh", r#"
+if [ "$1" = --version ]; then echo 'Version: 0.80.0'; exit 0; fi
+printf 'Checking formatting...\n\nother.yaml (0ms)\nFormat issues found in above 1 files. Run without `--check` to fix.\nFinished in 0ms on 2 files using 1 threads.\n'
+exit 1
+"#);
+    let unit = p.unit(Tool::Oxfmt, &["src"], &[]);
+    let result = p.run(&unit);
+    assert_eq!(result.status(), Status::Failed, "{:?}", result.problems());
+    assert_eq!(result.findings()[0].file.as_deref(), Some("app/other.yaml"));
+    assert!(result.covered_paths().is_empty());
+
+    let link = p.root().join("app/other.yaml");
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("src/a.ts", link).unwrap();
+    assert_eq!(codes(&p.run(&unit)), ["FG9004"]);
+}
+
+#[test]
+fn a_ruff_finding_outside_the_batch_must_name_a_project_file() {
+    let p = ruff_project();
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
+case "$*" in *--show-files*) echo pkg/a.py; exit 0 ;; esac
+echo '[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: pkg/a.py' >&2
+echo '[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms' >&2
+cat report
+if grep -q warning report; then exit 0; fi
+exit 1
+"#,
+    );
+    let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
+    let item = r#"{"filename":"pkg/b.py","message":"bad"}"#;
+    p.set("report", &format!("[{item}]"));
+    let result = p.run(&unit);
+    assert_eq!(result.status(), Status::Failed, "{:?}", result.problems());
+    assert_eq!(result.findings()[0].file.as_deref(), Some("app/pkg/b.py"));
+
+    p.set(
+        "report",
+        r#"[{"filename":"pkg/b.py","message":"bad","severity":"warning"}]"#,
+    );
+    let warning = p.run(&unit);
+    assert_eq!(warning.status(), Status::Failed, "{:?}", warning.problems());
+    assert_eq!(warning.errors(), 0, "keep the tool's severity");
+    assert!(warning.covered_paths().is_empty());
+
+    let other = r#"{"filename":"../../gone.py","message":"bad"}"#;
+    p.set("report", &format!("[{item},{other}]"));
+    let result = p.run(&unit);
+    assert_eq!(codes(&result), ["FG9004"]);
+    assert!(result.problems()[0].cause.contains("gone.py"));
+}
+
+#[test]
+fn an_unreadable_type_check_shows_only_the_escaped_line_that_failed() {
+    let p = Project::new(Tool::Tsc, &[("app/a.ts", "")]);
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
+printf 'tsc\tHELP\033 https://user:private@host/%.300d\nnext line\n' 0
+exit 1
+"#,
+    );
+    let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+    assert_eq!(codes(&result), ["FG9004"]);
+    let cause = &result.problems()[0].cause;
+    assert!(cause.contains(r"tsc\tHELP\u{1b}"), "{cause}");
+    assert!(!cause.contains("private") && !cause.contains("next line"));
+    assert!(!cause.contains(char::is_control));
+    assert!(cause.chars().count() <= 200);
 }
 
 #[test]

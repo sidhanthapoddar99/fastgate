@@ -1,9 +1,9 @@
-//! `fastgate analyze`: what the kept runs say. Alone it adds up many runs, and `analyze run` tells
-//! everything about one. All of them read this machine's store, or an export from any machine, and work
-//! out nothing here: `fastgate-analyze` does, over the records alone.
+//! `fastgate analyze` adds up kept runs, and `analyze run` tells everything about one.
+//! `analyze code` reads the project's files and Git history.
 
 mod args;
 mod change;
+mod code;
 mod elsewhere;
 mod failures;
 mod findings;
@@ -69,6 +69,7 @@ pub(crate) const SPEC: Spec = Spec {
                 "analyze time",
                 "analyze compare",
                 "analyze reuse",
+                "analyze code",
                 "last",
                 "times",
                 "export",
@@ -114,13 +115,14 @@ pub(crate) const SPEC: Spec = Spec {
         hours::DOC,
         machine::DOC,
         failures::DOC,
+        code::DOC,
     ],
     env: &[HOME_VAR, CONFIG_VAR],
 };
 
 fn command() -> Command {
     Command::new("analyze")
-        .about("Show where the time of the kept runs went, or everything about one run")
+        .about("Show where runs spent time or which files are hard to change")
         .long_about(
             "Add up the kept runs, of this machine or of an export from another one: the processor \
              time their checks used (core time), the time from each command to its verdict, and \
@@ -130,7 +132,8 @@ fn command() -> Command {
              something got faster, `fastgate analyze trend <CHECK>` since when, and `fastgate \
              analyze reuse` why checks ran again. `fastgate analyze time` splits the time by day, \
              check, worktree or starter, `machine` tells whether the machine held the runs back, \
-             `failures` what went red. It reads the records only, never a log, and changes nothing. A \
+             `failures` what went red. `fastgate analyze code` reads Git to show where large files \
+             change often and how code and tests grew. No view changes anything. A \
              number that nobody measured reads unknown, never 0, and a sum says how many of its \
              parts are unknown; with less than half of them recorded it reads unknown too. The \
              store keeps the newest days with runs, 90 unless `retention.history-days` in \
@@ -156,6 +159,7 @@ fn command() -> Command {
         .subcommand(hours::command())
         .subcommand(machine::command())
         .subcommand(failures::command())
+        .subcommand(code::command())
         .subcommands(elsewhere::commands())
 }
 
@@ -172,6 +176,7 @@ fn answered(m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(("time", sub)) => hours::run(sub),
         Some(("machine", sub)) => machine::run(sub),
         Some(("failures", sub)) => failures::run(sub),
+        Some(("code", sub)) => code::run(sub),
         Some((word, _)) => Err(elsewhere::named(word)),
         None => many(m),
     }

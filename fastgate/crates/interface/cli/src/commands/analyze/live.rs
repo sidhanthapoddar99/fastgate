@@ -5,7 +5,7 @@ use super::change::compare::{self, Told as OneSide};
 use super::findings::{Told as Findings, View};
 use super::many::Many;
 use super::source::{Kind, Source};
-use super::{failures, machine, reuse, summed};
+use super::{code, failures, machine, reuse, summed};
 use crate::commands::export::Place;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
@@ -13,11 +13,40 @@ use fastgate_analytics::commands::{Command, projects, versions};
 use fastgate_diag::{Diagnostic, codes::cli::USAGE};
 use fastgate_tui::analysis::{Analyzed, Improved, Others, Period, Says, Side, Temporary, Worth};
 use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Read a selected checkout without changing the folder of the other threads.
+pub(in crate::commands) fn code_in(words: &[String], folder: &Path) -> Result<Analyzed, Failure> {
+    let parsed = parsed(words)?;
+    let m = parsed
+        .subcommand_matches("code")
+        .ok_or_else(|| Diagnostic::error(&USAGE, "Code quality needs `fastgate analyze code`"))?;
+    Ok(quality(code::read_in(m, folder)?))
+}
+
+fn quality(told: code::Told) -> Analyzed {
+    let code::Told {
+        period,
+        code,
+        waits,
+        ..
+    } = told;
+    Analyzed {
+        says: Says::Code {
+            period,
+            code,
+            waits,
+        },
+        skipped: Vec::new(),
+        others: Others::default(),
+    }
+}
 
 /// What `fastgate analyze` says with these `words` after it.
 pub(in crate::commands) fn answer(words: &[String]) -> Result<Analyzed, Failure> {
     let m = parsed(words)?;
     let (source, says) = match m.subcommand() {
+        Some(("code", m)) => return Ok(quality(code::read(m)?)),
         None => {
             let (many, findings) = summed(&m, View::Summary)?;
             let says = Says::Summary {

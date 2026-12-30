@@ -1,10 +1,10 @@
 //! The calls of a type check that takes its files from a project file: one for each project that it
 //! has to look at.
 
-use super::paths::reads_project;
+use super::absent::Lack;
 use super::tools::Chosen;
 use super::word_of;
-use crate::config::form::facts::TSCONFIG;
+use crate::config::form::facts::project_name;
 use crate::config::form::keys::words::Text;
 use crate::config::form::lower::Model;
 use crate::config::form::lower::out::placed;
@@ -34,29 +34,33 @@ pub(super) fn calls(
     model: &mut Model<'_>,
     (root, runner, tool): (&Text, Runner, Chosen),
     named: &[Text],
-) -> Vec<Call> {
+) -> Result<Vec<Call>, Lack> {
     let whole = |project: Option<&Text>| Call {
         root: root.clone(),
         project: project.cloned(),
         tool: tool.clone(),
         part: Part::default(),
     };
-    if !reads_project(runner) {
-        return vec![whole(named.first())];
-    }
+    let Some(usual) = project_name(runner) else {
+        return Ok(vec![whole(named.first())]);
+    };
     let mut files: Vec<String> = named.iter().map(|at| main(model, root, at)).collect();
     if files.is_empty() {
-        files.extend(model.facts.tsconfig(&root.value));
+        match model.facts.check_project(runner, &root.value) {
+            Ok(file) => files.extend(file),
+            Err(name) if tool.implicit => return Err(Lack::Project(name)),
+            Err(_) => return Ok(vec![whole(None)]),
+        }
     }
     let projects = model.facts.projects(&files);
     let alone = projects == files && files.len() < 2;
     if alone && named.is_empty() {
-        return vec![whole(None)];
+        return Ok(vec![whole(None)]);
     }
     let call = |file: &String| Call {
         root: placed(root, folder(file).to_owned()),
         // The tool finds this one itself, and then the call is the same as for the code there.
-        project: (name(file) != TSCONFIG || !model.facts.is_file(file))
+        project: (name(file) != usual || !model.facts.is_file(file))
             .then(|| placed(named.first().unwrap_or(root), name(file).to_owned())),
         tool: tool.clone().moved(&root.value, folder(file)),
         part: match alone {
@@ -64,7 +68,7 @@ pub(super) fn calls(
             false => Part::of(file, &root.value),
         },
     };
-    projects.iter().map(call).collect()
+    Ok(projects.iter().map(call).collect())
 }
 
 /// The file that the config names, from the main folder.

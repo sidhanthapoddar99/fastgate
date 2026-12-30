@@ -41,14 +41,6 @@ pub(super) fn plan(page: Page) -> Option<&'static [&'static str]> {
              the same fix tried again and again, copied code, and code that nothing uses.",
             "Each finding names the file and the change that caused it.",
         ],
-        Page::CodeQuality => &[
-            "Where the code is hard to read or to change, whoever wrote it: functions and files \
-             that grew too long or too complex, state hidden in flags, and comments that do not \
-             help.",
-            "Whether the modules, crates and packages are well divided, and which of them use \
-             each other in a circle.",
-            "Each finding names its place and one way out.",
-        ],
         _ => return None,
     })
 }

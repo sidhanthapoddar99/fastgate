@@ -94,7 +94,8 @@ fn in_turn(runner: &str, modules: &str, import: &str, config: (&str, &str)) {
     let near = |name: &str| note(&log, import, name, 0) + "require('./shop.js');\n" + &pad;
     let (a, b, c) = (near("a"), near("b"), near("c"));
     let other = note(&log, import, "other", 0) + &pad;
-    let long = note(&log, import, "long", 600);
+    // Far longer than a busy machine needs to load one of the others.
+    let long = note(&log, import, "long", 3000);
     let files = [
         ("a.test.js", a.as_str()),
         ("b.test.js", &b),

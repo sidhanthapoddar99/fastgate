@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze code --json",
+  "description": "Current file sizes, net growth and changes in this checkout's Git history. Merges are left out.",
+  "allOf": [
+    { "$ref": "envelope.json" },
+    {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string" },
+        "period": { "$ref": "envelope.json#/$defs/analyzed_period" },
+        "commits": {
+          "$ref": "#/$defs/count",
+          "description": "Commits that changed code or tests in the period."
+        },
+        "history_since_ms": {
+          "type": ["integer", "null"],
+          "description": "Earliest available commit in milliseconds since the Unix epoch when a shallow clone cuts the period. Otherwise null."
+        },
+        "unread": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Files whose contents or line changes could not be read. Totals exclude changes Git could not count. A readable file with unknown growth can still rank."
+        },
+        "code": { "$ref": "#/$defs/amount" },
+        "tests": { "$ref": "#/$defs/amount" },
+        "line_share": {
+          "$ref": "#/$defs/share",
+          "description": "Fraction of current code lines in the listed places."
+        },
+        "change_share": {
+          "$ref": "#/$defs/share",
+          "description": "Fraction of all code file changes in the listed places. A commit touching two files counts once for each file."
+        },
+        "places": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/place" },
+          "description": "At most --top files in order of current lines times changes, largest product first."
+        },
+        "pairs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/pair" },
+          "description": "At most --top pairs of files in different parts that often change together."
+        }
+      },
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": {
+        "required": [
+          "project", "period", "commits", "history_since_ms", "unread", "code", "tests",
+          "line_share", "change_share", "places", "pairs"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "share": { "type": "number", "minimum": 0, "maximum": 1 },
+    "weeks": {
+      "type": "array",
+      "description": "Seven-day intervals counted back from the end of the period, oldest first. The first may be shorter.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["start_ms", "added", "removed"],
+        "properties": {
+          "start_ms": { "type": "integer", "description": "Milliseconds since the Unix epoch." },
+          "added": { "$ref": "#/$defs/count" },
+          "removed": { "$ref": "#/$defs/count" }
+        }
+      }
+    },
+    "amount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "lines", "weeks", "grew", "last_week"],
+      "properties": {
+        "files": { "$ref": "#/$defs/count" },
+        "lines": { "$ref": "#/$defs/count" },
+        "weeks": { "$ref": "#/$defs/weeks" },
+        "grew": { "type": "integer", "description": "Lines added less lines removed over the period." },
+        "last_week": { "type": "integer", "description": "Net growth in the final seven days or the whole period if shorter." }
+      }
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "part", "lines", "changes", "grew", "weeks", "wait_ms"],
+      "properties": {
+        "path": { "type": "string" },
+        "part": { "type": "string", "description": "Nearest package folder, or . for the root." },
+        "lines": { "$ref": "#/$defs/count" },
+        "changes": { "$ref": "#/$defs/count", "description": "Commits that changed the file." },
+        "grew": { "type": ["integer", "null"], "description": "Net growth, or null with empty weeks when Git could not count line changes." },
+        "weeks": { "$ref": "#/$defs/weeks" },
+        "wait_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Middle time to a verdict after editing only this part, without queue time. Null below five qualifying commands."
+        }
+      }
+    },
+    "pair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paths", "together", "changes"],
+      "properties": {
+        "paths": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": { "type": "string" }
+        },
+        "together": { "$ref": "#/$defs/count", "description": "Commits that changed both files." },
+        "changes": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": { "$ref": "#/$defs/count" },
+          "description": "Commits for each file in path order. The smaller count is the denominator."
+        }
+      }
+    }
+  }
+}

@@ -12,6 +12,7 @@ use crate::model::scope::Depth;
 use crate::model::shape::Shows;
 use crate::model::study::Study;
 use crate::model::totals::Range;
+use crate::pages::quality::Tab as CodeTab;
 use crate::pages::{Page, RowKey};
 use crate::updates::Upgrade;
 use std::collections::BTreeMap;
@@ -71,6 +72,8 @@ impl App {
             ("page", self.page.handed_name().to_owned()),
             ("days", range(scope.range).to_owned()),
             ("graph-days", look.days.short().to_owned()),
+            ("code-days", scope.code_days.short().to_owned()),
+            ("code-tab", scope.code_tab.name().to_owned()),
             ("tab", look.tab.handed_name().to_owned()),
             ("measure", look.measure.name().to_owned()),
             ("colour", look.colour.name().to_owned()),
@@ -158,6 +161,8 @@ impl App {
         scope.temporary = said("temporary") == Some("shown");
         scope.range = known(&RANGES, range, said("days")).unwrap_or(scope.range);
         scope.study = Study::of_handed(said);
+        scope.code_days = known(&DAYS, Days::short, said("code-days")).unwrap_or(scope.code_days);
+        scope.code_tab = known(&CodeTab::ALL, CodeTab::name, said("code-tab")).unwrap_or_default();
         let shape = &mut scope.shape;
         shape.shows =
             known(&Shows::ALL, Shows::handed_name, said("run-shown-as")).unwrap_or(shape.shows);

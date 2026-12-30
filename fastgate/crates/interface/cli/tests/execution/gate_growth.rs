@@ -646,6 +646,8 @@ fn a_standalone_typecheck_grows_in_cores_and_memory() {
     let mut check = Running::new(piped(
         sample
             .kept_command()
+            // A smaller outer cgroup would give four of eight threads less than 16 GiB.
+            .envs([crate::common::FIXED_QUEUE])
             .env_remove("FG_TEST_NATIVE_MEMORY_MIB")
             .args(["typecheck", "--json"]),
     ));

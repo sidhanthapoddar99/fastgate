@@ -5,13 +5,13 @@
  │ 2     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 3     │ │ 5              │ │ 2              │ │ 2           │ │ 1 not read │
  │ 4 ✗2  │ │ 3 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │       │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 5     │ ╭ Projects ──────── 5 projects · No leaked keys · on in 1 project ─╮
- │ 6     │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST         GATE     │
- │ 7     │ │ ● harbor     critical      4        1  Update, ends 2   ✗ red    │
- │ ·     │ │ ● notebook   medium        1        —  Update, ends 1   warns    │
- │ 8     │ │ ● lumen      unknown       0        1  —                ! stops  │
- │▌· !2  │ │ ● docs-site  none          0        —  —                warns    │
+ │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 6     │ ╭ Projects ──────── 5 projects · No leaked keys · on in 1 project ─╮
+ │ 7     │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST         GATE     │
+ │ ·     │ │ ● harbor     critical      4        1  Update, ends 2   ✗ red    │
+ │ 8     │ │ ● notebook   medium        1        —  Update, ends 1   warns    │
+ │▌· !2  │ │ ● lumen      unknown       0        1  —                ! stops  │
+ │ ·     │ │ ● docs-site  none          0        —  —                warns    │
  │ 9     │ │▌● fastgate   none          0        —  —                ✓ passes │
  │ · !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ────────────────────────────────────────────── ✓ passes ─╮
@@ -120,13 +120,13 @@
  │ 2     │   ‹ Projects     By the lists as they are now
  │ 3     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 4 ✗2  │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
- │       │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 6     │ ╭ What to do ────────── 1 of 3 · No leaked keys · on in 1 project ─╮
- │ 7     │ │ WHAT TO DO                 WORST      ENDS  LOCKFILE             │
- │ ·     │ │▌Update 2 packages          critical      2  web/bun.lock         │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │▌· !2  │ ╭ Findings ─────────────────────────────────────────────── 1 of 7 ─╮
+ │ 5     │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 7     │ ╭ What to do ────────── 1 of 3 · No leaked keys · on in 1 project ─╮
+ │ ·     │ │ WHAT TO DO                 WORST      ENDS  LOCKFILE             │
+ │ 8     │ │▌Update 2 packages          critical      2  web/bun.lock         │
+ │▌· !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Findings ─────────────────────────────────────────────── 1 of 7 ─╮
  │ 9     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
  │ · !1  │ │ critical  tinyxml-reader              2.4.1         2.4.3        │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -530,13 +530,13 @@
  │ 2     │   ‹ Projects     By the lists as they are now
  │ 3     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 4 ✗2  │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
- │       │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 6     │ ╭ Leaked keys ─────────────────────────────────── On in 1 project ─╮
- │ 7     │ │ PROJECT    LOCATION             RULE        SURE  WHERE          │
- │ ·     │ │▌● harbor   web/settings.ts:8    github-pat  high  not committed  │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │▌· !2  │ ╭ What to do ────────────────────────────── 1 of 3 · ↓ Findings 7 ─╮
+ │ 5     │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 7     │ ╭ Leaked keys ─────────────────────────────────── On in 1 project ─╮
+ │ ·     │ │ PROJECT    LOCATION             RULE        SURE  WHERE          │
+ │ 8     │ │▌● harbor   web/settings.ts:8    github-pat  high  not committed  │
+ │▌· !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ What to do ────────────────────────────── 1 of 3 · ↓ Findings 7 ─╮
  │ 9     │ │ WHAT TO DO                 WORST      ENDS  LOCKFILE             │
  │ · !1  │ │ Update 2 packages          critical      2  web/bun.lock         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -555,13 +555,13 @@
  │ 2     │   ‹ Projects     By the lists as they are now
  │ 3     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 4 ✗2  │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
- │       │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 6     │ ╭ Leaked keys ─────────────────────────────────── On in 1 project ─╮
- │ 7     │ │ LOCATION             RULE        SURE  WHERE                     │
- │ ·     │ │▌commit message:3     github-pat  high  message of 1a2b3c4 pushed │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │▌· !2  │ ╭ What to do ────────────────────────────── 1 of 3 · ↓ Findings 7 ─╮
+ │ 5     │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 7     │ ╭ Leaked keys ─────────────────────────────────── On in 1 project ─╮
+ │ ·     │ │ LOCATION             RULE        SURE  WHERE                     │
+ │ 8     │ │▌commit message:3     github-pat  high  message of 1a2b3c4 pushed │
+ │▌· !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ What to do ────────────────────────────── 1 of 3 · ↓ Findings 7 ─╮
  │ 9     │ │ WHAT TO DO                 WORST      ENDS  LOCKFILE             │
  │ · !1  │ │ Update 2 packages          critical      2  web/bun.lock         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -580,13 +580,13 @@
  │ 2     │   ‹ Projects     By the lists as they are now
  │ 3     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 4 ✗2  │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
- │       │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 6     │ ╭ Leaked keys ─────────────────────────────────── On in 1 project ─╮
- │ 7     │ │ PROJECT    LOCATION             RULE        SURE  WHERE          │
- │ ·     │ │▌● harbor   Betterleaks is not…  —           —     not checked    │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │▌· !2  │ ╭ What to do ────────────────────────────── 1 of 3 · ↓ Findings 7 ─╮
+ │ 5     │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 7     │ ╭ Leaked keys ─────────────────────────────────── On in 1 project ─╮
+ │ ·     │ │ PROJECT    LOCATION             RULE        SURE  WHERE          │
+ │ 8     │ │▌● harbor   Betterleaks is not…  —           —     not checked    │
+ │▌· !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ What to do ────────────────────────────── 1 of 3 · ↓ Findings 7 ─╮
  │ 9     │ │ WHAT TO DO                 WORST      ENDS  LOCKFILE             │
  │ · !1  │ │ Update 2 packages          critical      2  web/bun.lock         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -605,13 +605,13 @@
  │ 2     │   ‹ Projects     By the lists as they are now
  │ 3     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 4 ✗2  │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
- │       │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
- │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 6     │ ╭ What to do ─────────────── 1 of 3 · Key checks off · 0 projects ─╮
- │ 7     │ │ WHAT TO DO                 WORST      ENDS  LOCKFILE             │
- │ ·     │ │▌Update 2 packages          critical      2  web/bun.lock         │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │▌· !2  │ ╭ Findings ─────────────────────────────────────────────── 1 of 7 ─╮
+ │ 5     │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │ 6     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
+ │ 7     │ ╭ What to do ─────────────── 1 of 3 · Key checks off · 0 projects ─╮
+ │ ·     │ │ WHAT TO DO                 WORST      ENDS  LOCKFILE             │
+ │ 8     │ │▌Update 2 packages          critical      2  web/bun.lock         │
+ │▌· !2  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Findings ─────────────────────────────────────────────── 1 of 7 ─╮
  │ 9     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
  │ · !1  │ │ critical  tinyxml-reader              2.4.1         2.4.3        │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯

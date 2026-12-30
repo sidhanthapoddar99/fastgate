@@ -8,6 +8,7 @@ use fastgate_diag::{Diagnostic, codes::cli::USAGE};
 use serde::Serialize;
 
 pub(super) const FORMS: &str = "so long ago (30m, 24h, 7d), a day (2026-12-19), or a release (0.7.0, whose first run here counts)";
+pub(super) const CALENDAR: &str = "a length (30m, 24h, 7d, 2w) or a local day (2026-12-19)";
 
 /// From the first of these moments on, and before the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -17,6 +18,19 @@ pub(super) struct Period {
 }
 
 impl Period {
+    /// A period in a checkout, where no run dates a release.
+    pub(super) fn calendar(now_ms: i64, since: &str, until: Option<&str>) -> Result<Self, Failure> {
+        let at = |word: &str| {
+            date_or_length(now_ms, word)?.ok_or_else(|| {
+                let why = format!("give {CALENDAR} in place of `{word}`");
+                Failure::from(Diagnostic::error(&USAGE, why))
+            })
+        };
+        let since_ms = at(since)?.0;
+        let until_ms = until.map(at).transpose()?.map_or(now_ms, |day| day.1);
+        Self::checked(since_ms, until_ms, until)
+    }
+
     pub(super) fn of(source: &Source, since: &str, until: Option<&str>) -> Result<Self, Failure> {
         let (since_ms, _) = moment(source, since)?;
         Self::from(source, since_ms, until)
@@ -33,6 +47,10 @@ impl Period {
             // The last run can have started in this very millisecond.
             None => source.now_ms.saturating_add(1),
         };
+        Self::checked(since_ms, until_ms, until)
+    }
+
+    fn checked(since_ms: i64, until_ms: i64, until: Option<&str>) -> Result<Self, Failure> {
         if since_ms >= until_ms {
             let since = page::moment(since_ms);
             let until = until.unwrap_or("now");
@@ -62,12 +80,16 @@ impl Period {
 
 /// The moment `asked` names, once as the start of a period and once as its end. The two differ for
 /// a day, which belongs to the period whole.
-fn moment(source: &Source, asked: &str) -> Result<(i64, i64), Failure> {
+fn date_or_length(now_ms: i64, asked: &str) -> Result<Option<(i64, i64)>, Failure> {
     if let Some(ms) = length(asked) {
-        let at = source.now_ms.saturating_sub(ms);
-        return Ok((at, at));
+        let at = now_ms.saturating_sub(ms);
+        return Ok(Some((at, at)));
     }
-    if let Some(day) = local_time::day(asked)? {
+    Ok(local_time::day(asked)?)
+}
+
+fn moment(source: &Source, asked: &str) -> Result<(i64, i64), Failure> {
+    if let Some(day) = date_or_length(source.now_ms, asked)? {
         return Ok(day);
     }
     let release = asked.strip_prefix('v').unwrap_or(asked);

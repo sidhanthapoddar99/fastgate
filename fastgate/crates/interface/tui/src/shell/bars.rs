@@ -212,6 +212,8 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let asked = crate::pages::asks(app.page, cx).map(|ask| cx.analyses.find(&ask));
     let newer = asked.is_some_and(|found| found.reading && found.read.is_some());
     let said = match (app.page, stale(cx)) {
+        (Page::CodeQuality, _) if newer => Some(t.span(Role::Dim, "reading Git…")),
+        (Page::CodeQuality, _) => None,
         _ if newer => Some(t.span(Role::Dim, "reading newer runs…")),
         (Page::Now, Some(old)) => Some(t.span(Role::Warn, format!("read {} ago", fmt::took(old)))),
         // These have no days: they say what is so now, or ran last.

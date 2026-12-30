@@ -24,7 +24,7 @@
 //! Every line on stdout must be one of these kinds, and every error block must name its place, or the
 //! report is unreadable. Any other line on stderr is a remark.
 
-use crate::parse::Report;
+use crate::parse::{Report, bad_line};
 use crate::tool::Exit;
 use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use fastgate_exec::process::capture::Output;
@@ -48,8 +48,9 @@ pub(super) fn read(
     place: Place<'_>,
 ) -> Result<Report, String> {
     let mut lines = out.stdout.lines().filter(|line| !line.is_empty());
-    if lines.next() != Some(HEADER) {
-        return Err("missing check header".into());
+    let header = lines.next().ok_or("missing check header")?;
+    if header != HEADER {
+        return Err(bad_line("missing check header", header));
     }
     let errors = errors(&out.stderr, place)?;
     let lines: Vec<_> = lines.collect();
@@ -79,7 +80,7 @@ fn report(findings: Vec<Finding>, checked: Option<usize>) -> Report {
 
 fn finished(exit: Exit, lines: &[&str], place: Place<'_>) -> Result<Report, String> {
     let (&summary, lines) = lines.split_last().ok_or("missing file count")?;
-    let checked = finished_count(summary).ok_or("invalid file count")?;
+    let checked = finished_count(summary).ok_or_else(|| bad_line("invalid file count", summary))?;
     let found = match (exit, lines) {
         (Exit::Clean, [ALL_GOOD]) => Vec::new(),
         (Exit::Findings, [items @ .., summary]) => {
@@ -120,12 +121,11 @@ fn changed(lines: &[&str], place: Place<'_>) -> Result<Vec<Finding>, String> {
     lines
         .iter()
         .map(|line| {
-            let (path, time) = line.rsplit_once(" (").ok_or("invalid formatting finding")?;
-            let ms = time
-                .strip_suffix("ms)")
-                .ok_or("invalid time in formatting finding")?;
+            let invalid = || bad_line("invalid formatting finding", line);
+            let (path, time) = line.rsplit_once(" (").ok_or_else(invalid)?;
+            let ms = time.strip_suffix("ms)").ok_or_else(invalid)?;
             if path.is_empty() || ms.parse::<u64>().is_err() {
-                return Err("invalid formatting finding".into());
+                return Err(invalid());
             }
 
             let found = unformatted(path, place);

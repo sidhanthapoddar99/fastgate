@@ -76,7 +76,7 @@ pub(crate) fn run(
             ))
         })
         .collect();
-    let mut evidence = verified(unit, &result, files, report, &deps)?;
+    let mut evidence = verified(unit, ctx, &result, files, report, &deps)?;
     evidence.witness(witness);
     Ok(evidence)
 }

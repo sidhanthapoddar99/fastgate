@@ -191,6 +191,12 @@ impl Repo {
         Ok(self.git(args, &[])?.stdout)
     }
 
+    /// Read Git objects in a batch at the top level. The command takes its
+    /// object names on standard input and must not depend on the index.
+    pub fn read_input(&self, args: &[&str], input: &[u8]) -> fastgate_diag::Result<Vec<u8>> {
+        Ok(run::git_input(&self.top, args, &[], input)?.stdout)
+    }
+
     fn resolve_commit(&self, reference: &str) -> fastgate_diag::Result<String> {
         let spec = format!("{reference}^{{commit}}");
         let args = [
