@@ -25,6 +25,10 @@ pub struct Room {
     /// The extra launches before a native case got its slot. Only its worker keeps this.
     #[serde(skip)]
     pub before: Option<u64>,
+    /// The member's launches that hold a slot, with this one, as it got its own. Only its worker
+    /// keeps this.
+    #[serde(skip)]
+    pub at_once: u32,
     /// A failed case gave its slot back after an extra launch.
     #[serde(skip)]
     pub overlapped: bool,

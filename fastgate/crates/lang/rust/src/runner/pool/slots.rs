@@ -71,6 +71,7 @@ impl Drop for Listing<'_> {
 pub(in crate::runner) struct Launch {
     grant: Option<Grant>,
     job: bool,
+    at_once: u32,
     counted: Counted,
 }
 
@@ -132,6 +133,11 @@ impl Launch {
     /// Whether it runs on a core that other work holds and leaves idle, so at a low priority.
     pub(in crate::runner) fn is_guest(&self) -> bool {
         self.grant.as_ref().is_some_and(Grant::is_guest)
+    }
+
+    /// How many launches of its target held a slot when it got its own, with itself.
+    pub(super) fn at_once(&self) -> u32 {
+        self.at_once
     }
 
     pub(super) fn is_extra(&self) -> bool {
@@ -264,9 +270,11 @@ impl Asker<'_> {
                 return Ok(None);
             }
         }
-        target.launches.fetch_add(1, Ordering::AcqRel);
+        let counted = target.launches.fetch_add(1, Ordering::AcqRel) + 1;
         Ok(Some(Launch {
             job: grant.as_ref().map_or(job.is_some(), Grant::is_job),
+            // A launch leaves `launches` only after its slot went back, so ask the table.
+            at_once: grant.as_ref().map_or(counted, Grant::at_once),
             grant,
             counted: Counted {
                 launches: Arc::clone(&target.launches),
