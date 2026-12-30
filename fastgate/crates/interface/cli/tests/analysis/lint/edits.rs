@@ -1,9 +1,82 @@
 //! Files that change while a lint runs.
 
 use super::{LINTED, PYTHON, RUFF, fixture};
-use crate::common::{code, git, guard_off, write};
+use crate::common::busy::Busy;
+use crate::common::{assert_json_exit, code, commit, git, guard_off, write};
 use fastgate_fake_systemd::{FakeSystemd, Rule};
 use std::fs;
+
+/// This tool lists a nonstandard input because of its config. The cache beside it
+/// has the same Git status but is absent from the tool's list.
+fn listing_custom_input() -> String {
+    let change = r#"if [ "$file" = generated/item.custom ] && [ -f ../.git/race ]; then
+                echo other > "$file"
+                cat "$file" > ../.git/read-it
+                echo new > "$file"
+            fi
+            if grep -q bad"#;
+    RUFF.replace("a.py b.py;", "a.py b.py generated/item.custom;")
+        .replace("b.py|./b.py)", "b.py|./b.py|generated/item.custom)")
+        .replace("if grep -q bad", change)
+}
+
+fn two_linters() -> crate::common::Sample {
+    let sample = fixture();
+    sample.write(PYTHON, &LINTED.replace("app/a.py, app/b.py", "app/**"));
+    sample.write(".gitignore", "app/generated/\n");
+    sample.write("app/b.py", "clean\n");
+    sample.write("app/ruff", &listing_custom_input());
+    sample.write("app/generated/item.pyc", "old\n");
+    sample.write("app/generated/item.custom", "good\n");
+    let side = LINTED.replace("app", "side");
+    sample.write(".fastgate/boundaries/side.yaml", &side);
+    sample.write("side/ruff", RUFF);
+    sample.write("side/ruff.toml", "");
+    sample.write("side/a.py", "clean\n");
+    sample.write("side/b.py", "clean\n");
+    commit(sample.dir.path(), "two linters with their own inputs");
+    // A config edit selects the entire unit, so a stored pass can answer.
+    let select = "respect-gitignore = false\nextend-include = ['*.custom']\n";
+    sample.write("app/ruff.toml", select);
+    sample.write("side/ruff.toml", "# check the full unit\n");
+    sample
+}
+
+#[test]
+fn an_ignored_candidate_can_change_in_the_queue_but_a_listed_input_must_hold() {
+    let sample = two_linters();
+    let args = ["lint", "python.lint", "--json"];
+    let check = || sample.kept_command().args(args).output().unwrap();
+    let busy = Busy::new(&sample);
+    let (run, _) = busy.waiting(&args, &[]);
+    sample.write("app/generated/item.pyc", "new\n");
+    busy.free();
+    let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+    assert_eq!(doc["units"][0]["checked"], 3, "{doc}");
+    let warm = assert_json_exit(&check(), 0);
+    assert!(!warm["units"][0]["reused"].is_null(), "{warm}");
+
+    // Only the second unit needs a grant. The first loses its pass during the wait.
+    let busy = Busy::new(&sample);
+    let (run, _) = busy.waiting(&["lint", "--json"], &[]);
+    sample.write("app/generated/item.custom", "bad\n");
+    busy.free();
+    let red = assert_json_exit(&run.wait_with_output().unwrap(), 1);
+    assert!(red.to_string().contains("generated/item.custom"), "{red}");
+    assert_json_exit(&check(), 1);
+
+    // The tool now reads a different value and restores the file before it exits.
+    sample.write("app/generated/item.custom", "new\n");
+    sample.write(".git/race", "");
+    let doc = assert_json_exit(&check(), 3);
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    let root = sample.dir.path();
+    assert_eq!(fs::read(root.join(".git/read-it")).unwrap(), b"other\n");
+    fs::remove_file(root.join(".git/race")).unwrap();
+    let next = assert_json_exit(&check(), 0);
+    assert_eq!(next["units"][0]["checked"], 3, "{next}");
+    assert!(next["units"][0]["reused"].is_null(), "{next}");
+}
 
 #[test]
 fn an_edit_between_worker_selection_and_capture_setup_refuses_the_report() {

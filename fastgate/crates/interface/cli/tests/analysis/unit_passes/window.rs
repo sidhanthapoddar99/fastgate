@@ -18,6 +18,46 @@ fn refused(project: &Project, cause: &str) {
     assert!(said.contains(cause), "{cause}: {doc}");
 }
 
+/// A temporary root entry invalidates the attempt. A changed input rules out a retry.
+#[test]
+fn a_folder_change_alone_gets_one_fresh_check_under_the_same_grant() {
+    let project = Project::new();
+    let touch = "echo data > ../scratch.txt && rm ../scratch.txt";
+    let once = format!(
+        "echo \"$FASTGATE_LEASE\" >> ../.git/grants\n\
+         if [ ! -f ../.git/once ]; then touch ../.git/once; {touch}; fi\n"
+    );
+    project.write(".git/during", &once);
+    let (doc, exit) = project.check("py");
+    assert_eq!(exit, 0, "{doc}");
+    let grants = fs::read_to_string(project.root().join(".git/grants")).unwrap();
+    let lease = doc["lease"].as_str().unwrap();
+    assert_eq!(grants.lines().collect::<Vec<_>>(), [lease, lease]);
+    project.reused("py", "the second attempt was quiet");
+
+    let noisy = Project::new();
+    noisy.write(".git/during", touch);
+    let (doc, exit) = noisy.check("py");
+    assert_eq!(exit, 3, "{doc}");
+    let error = &doc["diagnostics"][0];
+    assert_eq!(error["code"], "FG9013", "{doc}");
+    let why = error["cause"].as_str().unwrap();
+    assert!(why.contains(noisy.root().to_str().unwrap()), "{why}");
+    assert!(why.contains("writing"), "{why}");
+    assert_eq!(noisy.checks("py"), 2);
+    noisy.write(".git/during", "true\n");
+    noisy.settled("py", "neither uncertain attempt saved a pass");
+
+    let edited = Project::new();
+    let restore = "echo 'a = 3' > a.py; cat a.py > ../.git/read-it; echo 'a = 2' > a.py";
+    edited.write(".git/during", &format!("{touch}\n{restore}\n"));
+    refused(&edited, "changed");
+    assert_eq!(edited.checks("py"), 1);
+    assert_eq!(fs::read(edited.root().join(".git/read-it")).unwrap(), b"a = 3\n");
+    edited.write(".git/during", "true\n");
+    edited.settled("py", "a restored input left no pass");
+}
+
 #[test]
 fn a_check_that_ends_fg9013_leaves_no_pass_for_the_next_one() {
     let project = Project::new();
