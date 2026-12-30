@@ -106,6 +106,26 @@ try {
     Assert-Equal ([System.IO.File]::ReadAllText($dest)) 'new-exe' 'dest restored after failed move'
     Assert-Equal (@(Get-ChildItem -LiteralPath $bin -Filter '.fastgate-old-*' -Force).Count) 0 'aside restored after rollback'
 
+    # A move that Windows refuses for a moment is tried again. A file in the way gives the same kind of
+    # error on every system, and the first wait takes it away.
+    $script:Waits = 0
+    $inWay = Join-Path -Path $bin -ChildPath 'in-the-way.exe'
+    [System.IO.File]::WriteAllText($staged, 'late-exe')
+    [System.IO.File]::WriteAllText($inWay, 'held')
+    function Start-Sleep {
+        param([int]$Milliseconds)
+        $script:Waits++
+        if ($script:Waits -eq 1) { Remove-Item -LiteralPath $inWay -Force }
+    }
+    Move-Program -From $staged -To $inWay
+    Assert-Equal ([System.IO.File]::ReadAllText($inWay)) 'late-exe' 'a held file is moved at the second try'
+    Assert-Equal $script:Waits 1 'one wait was enough'
+    [System.IO.File]::WriteAllText($staged, 'never')
+    Assert-Error { Move-Program -From $staged -To $inWay } '.' 'a file that stays held ends with the error'
+    Assert-Equal $script:Waits 20 'and with a limit'
+    Remove-Item -LiteralPath $staged, $inWay -Force
+    Remove-Item -LiteralPath Function:\Start-Sleep
+
     # 6. Aside path avoids collision
     $a1 = Get-AsidePath -Dir $bin
     [System.IO.File]::WriteAllText($a1, 'held')
