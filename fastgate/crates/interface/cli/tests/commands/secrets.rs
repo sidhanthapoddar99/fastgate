@@ -20,7 +20,15 @@ fn tools() -> tempfile::TempDir {
     let cwd = std::env::current_dir().unwrap();
     let path = std::env::var_os("PATH").unwrap();
     // A gate without `busctl` takes the computer for one without systemd and refuses.
-    let needed = ["git", "true", "sh", "cat", "busctl", "systemctl", "systemd-run"];
+    let needed = [
+        "git",
+        "true",
+        "sh",
+        "cat",
+        "busctl",
+        "systemctl",
+        "systemd-run",
+    ];
     for name in needed {
         if let Some(file) = fastgate_base::executable::which(&cwd, &path, name) {
             std::os::unix::fs::symlink(file, bin.path().join(name)).unwrap();
