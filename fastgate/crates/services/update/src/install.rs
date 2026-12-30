@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The folder an update works in, beside the program.
 const WORK: &str = ".fastgate-update";
@@ -261,7 +261,33 @@ pub(crate) fn answer(program: &Path) -> Result<String, String> {
 /// locked new file fails before `program` is touched, and `aside` comes back when `new` cannot
 /// take `program`'s place.
 fn swap(new: &Path, program: &Path, aside: Option<&Path>) -> io::Result<()> {
-    swap_with(new, program, aside, |from, to| std::fs::rename(from, to))
+    swap_with(new, program, aside, |from, to| {
+        patient(HELD_FOR, || std::fs::rename(from, to))
+    })
+}
+
+/// How long a move waits for a program that something else holds, such as a virus scanner that reads
+/// it just after it was written or started.
+const HELD_FOR: Duration = Duration::from_secs(5);
+
+/// Windows' answer for a file that another process holds. No other system gives it for a move.
+const HELD: i32 = 32;
+
+/// Tries `step` again until `limit` has passed while the file is held. Any other error ends it.
+fn patient(limit: Duration, mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match step() {
+            Err(error)
+                if cfg!(any(windows, test))
+                    && error.raw_os_error() == Some(HELD)
+                    && start.elapsed() < limit =>
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
 }
 
 fn swap_with(
