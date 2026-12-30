@@ -42,9 +42,8 @@ pub(super) fn in_parts(
         .map(|i| &commits[split(i)..split(i + 1)])
         .collect();
     let args = options(shallow, paths);
-    let results = fastgate_base::parallel::ordered(&groups, parts, |ids| {
-        repo.read_input(&args, ids)
-    });
+    let results =
+        fastgate_base::parallel::ordered(&groups, parts, |ids| repo.read_input(&args, ids));
     join(results)
 }
 

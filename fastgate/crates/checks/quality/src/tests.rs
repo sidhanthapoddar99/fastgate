@@ -379,7 +379,10 @@ fn a_shallow_root_stays_a_snapshot_in_the_last_part() {
     let dir = project();
     let root = dir.path();
     moved(root, root);
-    git(root, &["clone", "-q", "--no-local", "--depth=3", ".", "copy"]);
+    git(
+        root,
+        &["clone", "-q", "--no-local", "--depth=3", ".", "copy"],
+    );
     let code = same_in_parts(&root.join("copy"));
     assert_eq!(code.history_since_ms, Some(START + DAY));
     assert_eq!(code.commits, 1);
