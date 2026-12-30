@@ -1,6 +1,7 @@
-//! What a person reads: the findings by package, what is unknown and how to settle it, and how old
-//! the lists are.
+//! What a person reads: what to do first, the findings by package, what is unknown and how to
+//! settle it, and how old the lists are.
 
+use super::steps;
 use fastgate_diag::{
     Code, Diagnostic,
     codes::home::{VULNERABILITIES_UNKNOWN, VULNERABLE},
@@ -20,7 +21,7 @@ pub(super) fn word(severity: Option<Severity>) -> &'static str {
     severity.map_or("unknown", Severity::word)
 }
 
-fn count(n: usize, one: &str) -> String {
+pub(super) fn count(n: usize, one: &str) -> String {
     match n {
         1 => format!("1 {one}"),
         n if one.ends_with('y') => format!("{n} {}ies", one.trim_end_matches('y')),
@@ -44,8 +45,7 @@ pub(super) fn findings(report: &Report) -> String {
     }
 }
 
-pub(super) fn report(report: &Report, all: bool, now: u64) -> String {
-    let mut out = String::new();
+fn checked(out: &mut String, report: &Report) {
     let packages: usize = report
         .lockfiles
         .iter()
@@ -66,6 +66,15 @@ pub(super) fn report(report: &Report, all: bool, now: u64) -> String {
         true => writeln!(out, "Nothing was checked{unknown}."),
         false => writeln!(out, "Checked {looked}: {}{unknown}.", findings(report)),
     };
+}
+
+pub(super) fn report(report: &Report, all: bool, now: u64) -> String {
+    let mut out = String::new();
+    checked(&mut out, report);
+    if !report.steps.is_empty() {
+        steps::list(&mut out, &report.steps);
+        out.push_str("\nFindings:\n");
+    }
     listed(&mut out, report, all);
     if !report.not_checked.is_empty() {
         out.push_str("\nNot checked:\n");
@@ -99,15 +108,7 @@ pub(super) fn line(report: &Report) -> Option<String> {
     let mut said = Vec::new();
     let mut listed = report.open().next().is_some();
     if listed {
-        let red: Vec<&Finding> = report.open().filter(|finding| finding.red).collect();
-        let mut found = findings(report);
-        if let ([first, more @ ..], Some(least)) = (&red[..], report.fail_on) {
-            let _ = write!(found, "; red from {least} on: {}", brief(first));
-            if !more.is_empty() {
-                let _ = write!(found, " and {} more", more.len());
-            }
-        }
-        said.push(found);
+        said.push(summary(report));
     }
     let stops = report.fail_on.is_some();
     let mut unknown = (report.unknown.iter()).filter(|unknown| {
@@ -133,7 +134,23 @@ pub(super) fn line(report: &Report) -> Option<String> {
         ""
     };
     let line = format!("vulnerabilities: {}{list}", said.join("; "));
-    Some(crate::runview::verdict::single_line(&line).to_string())
+    Some(crate::runview::verdict::single_line(&line))
+}
+
+fn summary(report: &Report) -> String {
+    let mut found = findings(report);
+    steps::updates(&mut found, &report.steps);
+    let mut red = report.open().filter(|finding| finding.red);
+    if let Some(least) = report.fail_on
+        && let Some(first) = red.next()
+    {
+        let _ = write!(found, "; red from {least} on: {}", brief(first));
+        let more = red.count();
+        if more > 0 {
+            let _ = write!(found, " and {more} more");
+        }
+    }
+    found
 }
 
 /// `web 1.2.0 (GHSA-web1) → 1.2.3`.

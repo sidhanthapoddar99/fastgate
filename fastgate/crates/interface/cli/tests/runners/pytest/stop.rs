@@ -208,6 +208,14 @@ fn a_process_that_ends_itself_is_no_pass() {
     assert_ne!(ran.exit, 0, "{:#}\n{}", ran.doc, ran.log);
 }
 
+/// Ten cases that start with the second failure and take a second each, so a busy machine cannot
+/// finish them before the stop. The wait ends by itself when that failure never comes.
+fn after_the_second_failure() -> String {
+    let wait = "import os\nimport time\ndef take():\n    end = time.monotonic() + 30\n    while not os.path.exists('failed') and time.monotonic() < end:\n        time.sleep(0.01)\n    time.sleep(1)\n";
+    let cases = (0..10).map(|n| format!("def test_{n}():\n    take()\n"));
+    heavy(3, &format!("{wait}{}", cases.collect::<String>()))
+}
+
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_project_that_stops_after_two_failures_still_does() {
@@ -215,10 +223,11 @@ fn a_project_that_stops_after_two_failures_still_does() {
     suite.write("tests/test_a.py", RED);
     let ran = suite.quick(&[]);
     ran_every_case(&ran);
-    suite.write(
-        "tests/test_a.py",
-        &format!("{RED}def test_2():\n    assert 3 == 4\n"),
-    );
+    let second = "def test_2():\n    open('failed', 'w').close()\n    assert 3 == 4\n";
+    suite.write("tests/test_a.py", &format!("{RED}{second}"));
+    for file in ["tests/test_b.py", "tests/test_c.py"] {
+        suite.write(file, &after_the_second_failure());
+    }
     let ran = suite.quick(&[]);
     assert_eq!(ran.exit, 1);
     let left = left(&ran).expect("what did not run");

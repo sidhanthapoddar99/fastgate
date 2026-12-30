@@ -126,7 +126,7 @@ fn none() -> Part<Vulnerabilities> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PackageVerdict;
+    use crate::{PackageAction, PackageVerdict, Severity};
     use fastgate_vulnerabilities::testing::{Osv, record};
     use fastgate_vulnerabilities::{Language, Policy, When, check, note, refresh};
     use std::path::Path;
@@ -140,6 +140,39 @@ mod tests {
         let now = fastgate_base::time::now_ms();
         let name = || Some("demo".to_owned());
         note(home, root, name, &checked, &Policy::default(), now);
+    }
+
+    fn read_list(home: &Home) {
+        let osv = Osv::new();
+        osv.put(
+            Language::Rust,
+            record("GHSA-1", Language::Rust, "web", "1.2.0", 1),
+        );
+        refresh(
+            home,
+            &found::Source::at(&osv.serve()),
+            &[],
+            false,
+            When::Now,
+        )
+        .unwrap();
+    }
+
+    fn update(project: &ProjectVulnerabilities) {
+        let [step] = project.steps.as_slice() else {
+            panic!("expected one step, got {:?}", project.steps);
+        };
+        assert_eq!(step.act, PackageAction::Update);
+        assert_eq!(step.lockfile, "Cargo.lock");
+        assert_eq!(step.command.as_deref(), Some("cargo update web@1.0.0"));
+        assert_eq!(step.packages[0].to.as_deref(), Some("1.2.0"));
+        assert_eq!((step.findings, step.severity), (1, Some(Severity::High)));
+
+        let mut old = serde_json::to_value(project).unwrap();
+        old.as_object_mut().unwrap().remove("steps");
+        let read: ProjectVulnerabilities = serde_json::from_value(old).unwrap();
+        assert!(read.steps.is_empty());
+        assert_eq!(read.findings, project.findings);
     }
 
     #[test]
@@ -163,24 +196,14 @@ mod tests {
         let first = after(1);
         let project = &first.read().expect("read").projects[0];
         assert_eq!(project.verdict, PackageVerdict::Unknown, "no list yet");
+        assert!(project.steps.is_empty());
         assert_eq!(after(2), first, "nothing wrote, so nothing is read");
-        let osv = Osv::new();
-        osv.put(
-            Language::Rust,
-            record("GHSA-1", Language::Rust, "web", "1.2.0", 1),
-        );
-        refresh(
-            &home,
-            &found::Source::at(&osv.serve()),
-            &[],
-            false,
-            When::Now,
-        )
-        .unwrap();
+        read_list(&home);
         let part = after(3);
         let project = &part.read().expect("read").projects[0];
         assert_eq!(project.verdict, PackageVerdict::Passed);
         assert_eq!(project.open().next().expect("a finding").ids, ["GHSA-1"]);
+        update(project);
         let off = Ok(GlobalVulnerabilitiesSection {
             enabled: false,
             ..on.clone().unwrap()
