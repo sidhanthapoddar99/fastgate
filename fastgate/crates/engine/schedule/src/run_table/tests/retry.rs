@@ -47,6 +47,8 @@ fn an_ordinary_case_remembers_an_extra_even_after_another_worker_returned_it() {
     assert!(!starts(&mut table, "c", case(3)));
     assert!(starts(&mut table, "run", IDLE));
     let extra = granted(&mut table, "c", case(3)).unwrap();
+    assert!(extra.extra && !extra.guest);
+    assert!(!a.extra && !b.extra);
     let mut other: Table = serde_json::from_slice(&serde_json::to_vec(&table).unwrap()).unwrap();
     granted(&mut other, "c", Ask::CaseEnded { room: extra });
     assert!(missed(&mut other, "a", a));
@@ -97,6 +99,7 @@ fn an_ordinary_case_can_fail_beside_a_guest() {
     assert!(starts(&mut table, "run", IDLE));
     let guest = granted(&mut table, "b", case(2)).unwrap();
     assert!(guest.guest);
+    assert!(guest.extra);
     assert!(missed(&mut table, "a", ordinary));
     assert!(missed(&mut table, "b", guest));
 }

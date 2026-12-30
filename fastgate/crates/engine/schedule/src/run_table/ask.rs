@@ -15,6 +15,9 @@ pub struct Room {
     pub jobs: u32,
     pub again: u32,
     pub guest: bool,
+    /// This grant went beyond the ordinary slots, including when it was a guest.
+    #[serde(skip)]
+    pub extra: bool,
     /// For an extra case, how much less it costs on a slot. Its grant still
     /// returns the original bytes, whichever case finishes first.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -101,12 +101,17 @@ pub(crate) fn of_project_placed<T>(
         };
         let end = fastgate_analytics::local_time::minute(end as i64)?;
         ctx.launcher.note(&format!(
-            "{group} runs without extra tests until {end} because tests failed beside them. See `fastgate why {group}`."
+            "{group} runs without extra tests until {end} because tests failed or the run hit its memory limit beside them. See `fastgate why {group}`."
         ));
         Ok(None)
     };
+    let extra = |group: &str| {
+        if let Some(lease) = lease {
+            crate::commands::open_ends::extra(home, project, lease.run(), group);
+        }
+    };
     let rust = Rust::with_funding(funding)
-        .with_notes(&notes, &slots)
+        .with_notes(&notes, &slots, &extra)
         .with_placement(placement);
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest);

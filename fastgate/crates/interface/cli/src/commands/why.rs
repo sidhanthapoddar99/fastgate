@@ -142,7 +142,7 @@ fn slot_note(loaded: &Loaded, name: &str) -> Option<String> {
     let (from, end) = note.active(fastgate_base::time::now_ms())?;
     let (from, end) = (minute(from as i64).ok()?, minute(end as i64).ok()?);
     Some(format!(
-        "No extra tests after a retry on {from}. This ends on {end} or when the group settings change."
+        "No extra tests since {from}. This ends on {end} or when the group settings change."
     ))
 }
 

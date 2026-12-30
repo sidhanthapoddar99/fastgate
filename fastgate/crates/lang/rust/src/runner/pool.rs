@@ -35,6 +35,7 @@ pub(super) struct Run {
 /// What every worker of one target's pool shares.
 pub(super) struct Pool<'p, 'c> {
     pub ctx: &'p RunCtx<'c>,
+    pub extra: Option<&'p (dyn Fn(&str) + Sync)>,
     pub deadline: Instant,
     pub fail_fast: bool,
     pub member: &'p Member,
@@ -123,6 +124,8 @@ fn outlast_doctests(
 /// What the pool's workers count while they run.
 #[derive(Default)]
 struct Counts {
+    /// The worker can be killed before the pool reports its results.
+    first_extra: std::sync::Once,
     /// Workers now, and the most there were at once, for the target's note.
     working: AtomicUsize,
     most: AtomicUsize,

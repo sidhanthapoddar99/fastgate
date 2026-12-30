@@ -23,6 +23,8 @@ Tests can share something that carries only so many of them: the connections of 
 2. If it passes, that alone proves nothing, because the first try can have changed a service. So the same `run` or `gate` runs the whole group once more without extra tests, and only that result counts. The warning FG6016 names the tests. A service that is kept between runs and has no `refresh` still holds what the first try left there. If only the first use of such a service can fail, look at the named test, because the second run can't show it.
 3. The group then runs without extra tests for 7 days, or until its settings change. `fastgate why api.unit` says until when. If fastgate can't save that, for example on a read-only cache folder, the result still counts. The warning then says so, and the next run starts extra tests again.
 
+Extra tests can also use up the memory of a run. It is then stopped with exit 3 and FG8024. When fastgate can't give it more memory, the message says that extra tests ran, and the group goes without them from the next run on, as in step 3. So run the same command again. A gate repeats once by itself. Only a run that is stopped without extra tests too gets fewer threads.
+
 Repair the cause, because without extra tests a group whose tests wait a lot can take almost twice as long: raise the limit of what they share, or set `at-once` in the service (`18_resources.md`) to what it can carry. `parallel: false` in the group is the last way out, because its tests then run one after another.
 
 FG6052 with exit 3 means that fastgate could not run the group once more by itself. Run it again.

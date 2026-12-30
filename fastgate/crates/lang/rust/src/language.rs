@@ -44,9 +44,11 @@ impl<'a> Rust<'a> {
         mut self,
         share: fastgate_run::language::Folder<'a>,
         slots: builds::notes::Slots<'a>,
+        extra: &'a (dyn Fn(&str) + Sync),
     ) -> Self {
         self.builds = crate::builds::notes::Builds::new(share);
         self.builds.slots = Some(slots);
+        self.builds.extra = Some(extra);
         self
     }
 

@@ -80,7 +80,12 @@ pub(super) struct Stop {
 impl Learns<'_> {
     /// Records a stop at the gate's own limit, and settles whether it asks once more. It does so
     /// once, and only when it can have more memory or do less at once.
-    pub(super) fn stop(&mut self, lease: &Lease, finished: &Finished) -> Option<Stop> {
+    pub(super) fn stop(
+        &mut self,
+        lease: &Lease,
+        finished: &Finished,
+        place: (&super::Home, &super::ProjectId, &super::Loaded),
+    ) -> Option<Stop> {
         let Ended::Retired(why) = &finished.ended else {
             return None;
         };
@@ -95,7 +100,9 @@ impl Learns<'_> {
             history: self.history.as_ref(),
             width: self.width,
         };
-        let (raise, next) = (stopped.again(), stopped.teach(finished, *timeout));
+        let raise = stopped.again();
+        let extra = || super::open_ends::stopped_extras(place, lease.run());
+        let next = stopped.teach(finished, *timeout, extra);
         Some(Stop {
             why: why.clone(),
             had: lease.most_memory(),

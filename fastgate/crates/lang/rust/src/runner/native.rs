@@ -60,6 +60,7 @@ impl RustRunner<'_> {
         cargo::measure_programs(&mut built, &binaries, package);
         let pool = pool::Pool {
             ctx,
+            extra: self.builds.and_then(|builds| builds.extra),
             deadline,
             fail_fast: matches!(self.schedule, Schedule::FailFast),
             member,

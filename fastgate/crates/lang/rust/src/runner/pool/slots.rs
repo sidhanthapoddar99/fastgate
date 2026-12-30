@@ -134,6 +134,10 @@ impl Launch {
         self.grant.as_ref().is_some_and(Grant::is_guest)
     }
 
+    pub(super) fn is_extra(&self) -> bool {
+        self.grant.as_ref().is_some_and(Grant::is_extra)
+    }
+
     /// Hands it to the thread that will run it, which takes it with [`Launch::taken`].
     pub(in crate::runner) fn pass(&mut self) {
         self.grant.iter_mut().for_each(Grant::pass);

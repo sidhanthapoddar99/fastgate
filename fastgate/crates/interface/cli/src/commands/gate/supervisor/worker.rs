@@ -66,7 +66,8 @@ impl Coordinator<'_, '_> {
         }
         report.await_stages();
         let finished = launched.as_ref().ok().and_then(Option::as_ref);
-        let mut stop = finished.and_then(|finished| learns.stop(lease, finished));
+        let place = (self.home, self.project, &self.inputs.loaded);
+        let mut stop = finished.and_then(|finished| learns.stop(lease, finished, place));
         let green = finished.and_then(|finished| MeasuredRun::judged(finished, 0));
         let capture = (capture, known.len() as u64);
         // The worker's verdicts settle from its report before its servers retire, so neither a slow
@@ -79,7 +80,6 @@ impl Coordinator<'_, '_> {
         if settled.is_err() {
             report.tell_failed(&failed);
         }
-        let place = (self.home, self.project, &self.inputs.loaded);
         let stopped = stop.is_some() || interrupt.requested();
         let cleanup = crate::commands::resources::recovery::finish(lease, place, stopped);
         if stop.is_some() && !report.is_red() && failed.is_empty() {

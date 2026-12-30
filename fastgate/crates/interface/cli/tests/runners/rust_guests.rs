@@ -214,6 +214,29 @@ fn a_second_failure_stands_without_another_round() {
     overlap(["run", "rust.cases"], &[1, 2], 1, 2, 1);
 }
 
+#[test]
+fn an_extra_case_leaves_one_group_receipt_but_a_pass_does_not_restrict_the_next_run() {
+    let marks = tempfile::tempdir().unwrap();
+    let sample = overlapping_cases(marks.path(), &[], 0);
+    let doc = run_fresh(&sample, ["run", "rust.cases"], 0);
+    let dir = doc["run_dir"].as_str().unwrap();
+    let receipts: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".extra-"))
+        .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
+        .collect();
+    assert_eq!(receipts, ["rust.cases"]);
+    let why = sample
+        .kept_command()
+        .args(["why", "rust.cases", "--json"])
+        .output()
+        .unwrap();
+    let (doc, status) = document(&why);
+    assert_eq!(status, 0, "{doc}");
+    assert_eq!(doc["own_slots"], Value::Null);
+}
+
 /// Leave enough idle time in the repeat to admit a fifth case if the restriction was lost.
 #[test]
 fn a_read_only_cache_cannot_break_or_widen_the_confirming_round() {

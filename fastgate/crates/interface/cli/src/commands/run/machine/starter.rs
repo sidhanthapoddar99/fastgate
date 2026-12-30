@@ -403,7 +403,10 @@ impl Starter<'_> {
             history: history.as_ref(),
             width: super::width(self.work.loaded, &self.work.picked.targets),
         };
-        let next_ask = stopped.teach(&finished.0, limit);
+        let next_ask = stopped.teach(&finished.0, limit, || {
+            let place = (self.home, self.work.project, self.work.loaded);
+            crate::commands::open_ends::stopped_extras(place, grant.lease.run())
+        });
         if grant.lease.unsplit.is_some()
             && finished.0.stopped_at_cap()
             && let Some(raise) = stopped.again()
@@ -455,6 +458,9 @@ impl Starter<'_> {
         let mut answered = work.look(self.home, self.queue, |_| {});
         if let Turn::Confirm(check) = &turn {
             check.require_fresh(&mut answered);
+        }
+        if let Turn::Repeat(_) = turn {
+            answered.confirming = true;
         }
         super::super::show_run(self.ctx, work.stream(self.home), true);
         let paired = (self.home, self.queue);
