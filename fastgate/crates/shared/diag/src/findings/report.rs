@@ -178,7 +178,10 @@ fn findings_text(out: &mut impl Write, results: &[UnitResult], max: usize) -> st
         }
     }
     if findings.next().is_some() {
-        writeln!(out, "More findings omitted. Use --json for the full report.")?;
+        writeln!(
+            out,
+            "More findings omitted. Use --json for the full report."
+        )?;
     }
     writeln!(out)
 }
@@ -312,7 +315,10 @@ mod tests {
         assert!(text.contains("soft"), "{text}");
         assert!(text.contains("More findings omitted"), "{text}");
         assert!(text.contains("lint could not run every check"), "{text}");
-        assert!(text.contains("1 not run; 2 error(s), 1 warning(s)"), "{text}");
+        assert!(
+            text.contains("1 not run; 2 error(s), 1 warning(s)"),
+            "{text}"
+        );
     }
 
     #[test]

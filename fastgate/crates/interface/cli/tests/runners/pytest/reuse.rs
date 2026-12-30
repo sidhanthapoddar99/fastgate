@@ -278,7 +278,10 @@ def test_nested(answer, pytestconfig, request):
         .cases(1, &[]);
 
     // The other file must not even be imported when the path is selected.
-    suite.write("tests/test_other.py", "raise AssertionError('not selected')\n");
+    suite.write(
+        "tests/test_other.py",
+        "raise AssertionError('not selected')\n",
+    );
     suite
         .run(&["--filter", "test_a.py", "--no-cache"])
         .is(0, 1)

@@ -74,7 +74,10 @@ impl FileSelection {
 
 /// A slash distinguishes a folder from a bare name. A filename can stand alone.
 fn operand(text: &str) -> Option<&str> {
-    let path = text.strip_prefix("./").unwrap_or(text).trim_end_matches('/');
+    let path = text
+        .strip_prefix("./")
+        .unwrap_or(text)
+        .trim_end_matches('/');
     (!path.is_empty() && text.contains(['/', '.'])).then_some(path)
 }
 
