@@ -34,7 +34,7 @@ pub(crate) const ENVELOPE: &str = include_str!("../../../../../schemas/commands/
 
 pub(crate) const SPEC: Spec = Spec {
     name: "schema",
-    group: Group::Reference,
+    group: Group::Rare,
     project: crate::frame::spec::Project::Anywhere,
     command,
     run,

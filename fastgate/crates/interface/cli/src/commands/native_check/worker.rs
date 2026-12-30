@@ -332,11 +332,9 @@ fn worker_exit(kind: Kind, ended: &Ended, left: usize) -> Result<u8, Failure> {
             kind.name()
         )),
         Ended::Exited(status) => fault(format!("the {} worker ended with {status}", kind.name())),
-        Ended::Cancelled(_) => Diagnostic::error(
-            &code::CANCELLED,
-            format!("{} was cancelled", kind.name()),
-        )
-        .into(),
+        Ended::Cancelled(_) => {
+            Diagnostic::error(&code::CANCELLED, format!("{} was cancelled", kind.name())).into()
+        }
         Ended::NotRun(why) => fault(why),
         Ended::Retired(why) => Diagnostic::error(retirement_code(why), why).into(),
     })
