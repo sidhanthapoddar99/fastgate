@@ -11,7 +11,9 @@ use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_analytics::{commands, timings};
 use fastgate_base::{format::duration, path::slashes_cow, time::now_ms};
+use fastgate_diag::codes::config::NOT_FOUND;
 use fastgate_quality::{Amount, Code, Pair, Place};
+use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use fastgate_workspace::git::Repo;
 use serde::Serialize;
@@ -37,7 +39,7 @@ pub(super) const DOC: Doc = Doc {
     related: &["analyze", "analyze time", "drift"],
     exit_codes: &[
         (0, "the checkout was read, even if no file changed"),
-        (2, "a wrong period or count, or no project or Git checkout"),
+        (2, "a wrong period, count or config, or no Git checkout"),
         (3, "Git history or the kept runs could not be read"),
     ],
     schema: Some(include_str!(
@@ -58,7 +60,8 @@ pub(super) fn command() -> Command {
             "Rank code files by lines now times commits that changed them. Count tests separately \
              and leave out merges, generated files and vendored code. Show pairs in different \
              parts of the project that often change together. The ranking comes from this \
-             checkout, so it takes no export or run filters. The wait after an edit is the \
+             checkout, so it takes no export or run filters. Without a fastgate config, it \
+             reads the whole Git checkout and leaves waits unknown. The wait after an edit is the \
              middle time to a verdict, without queue time, for at least five runs that changed \
              only that part. It never changes a file.",
         )
@@ -74,6 +77,7 @@ pub(super) struct Told {
     pub code: Code,
     pub waits: BTreeMap<String, u64>,
     project: String,
+    configured: bool,
 }
 
 pub(super) fn read(m: &ArgMatches) -> Result<Told, Failure> {
@@ -90,18 +94,47 @@ fn from_options(m: &ArgMatches, options: LoadOptions) -> Result<Told, Failure> {
     let since = m.get_one::<String>("since").expect("a default period");
     let until = m.get_one::<String>("until").map(String::as_str);
     let Period { since_ms, until_ms } = Period::calendar(now, since, until)?;
-    let loaded = load(&options).map_err(Failure)?;
-    let repo = Repo::open(&loaded.root)?;
-    let project = crate::runview::project_id_with(&loaded, || Ok(repo.common_dir()?))?;
+    let (repo, id) = checkout(&options)?;
     let code = fastgate_quality::read(&repo, fastgate_quality::Period { since_ms, until_ms })?;
     let period = (since_ms, until_ms);
-    let waits = waits(&code, &repo.prefix, project.as_str(), period, options.home)?;
+    let (project, waits) = match &id {
+        Some(id) => (
+            id.to_string(),
+            waits(&code, &repo.prefix, id.as_str(), period, options.home)?,
+        ),
+        None => {
+            let name = repo.top.file_name().unwrap_or(repo.top.as_os_str());
+            (name.to_string_lossy().into_owned(), BTreeMap::new())
+        }
+    };
     Ok(Told {
         period,
         code,
         waits,
-        project: project.to_string(),
+        project,
+        configured: id.is_some(),
     })
+}
+
+fn checkout(options: &LoadOptions) -> Result<(Repo, Option<ProjectId>), Failure> {
+    match load(options) {
+        Ok(loaded) => {
+            let repo = Repo::open(&loaded.root)?;
+            let id = crate::runview::project_id_with(&loaded, || Ok(repo.common_dir()?))?;
+            Ok((repo, Some(id)))
+        }
+        Err(faults) => {
+            if let (Find::Upward(start), [fault]) = (&options.find, faults.as_slice())
+                && fault.code.id == NOT_FOUND.id
+            {
+                let mut repo = Repo::open(start)?;
+                // Git already gave the checkout root. Drop the subfolder restriction.
+                repo.prefix.clear();
+                return Ok((repo, None));
+            }
+            Err(Failure(faults))
+        }
+    }
 }
 
 fn waits(
@@ -211,6 +244,9 @@ fn heading(told: &Told) -> Page {
     ));
     if let Some(start) = told.code.history_since_ms.map(moment) {
         page.line(format!("Shallow clone. History starts at {start}."));
+    }
+    if !told.configured {
+        page.line("Edit waits need recorded fastgate runs. Start with `fastgate init`.");
     }
     if told.code.commits < 10 {
         let days = (to - from) / 86_400_000;

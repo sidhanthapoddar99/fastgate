@@ -169,7 +169,7 @@ When a recipe made a check run again, `fastgate why api.unit` shows the modified
 | `fastgate analyze time` | where the time went by day, or with `--by` by project, check, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
 | `fastgate analyze machine` | what the runs waited for, how many were at work at once, and how much of their memory their checks held |
 | `fastgate analyze failures` | what went red, each cause once, and the checks that were red and green in one state |
-| `fastgate analyze code` | large files that change often, growth of code and tests, and pairs of files in different packages that change together. Reads this checkout over 30 days by default (`19_analyze.md` § Where code is hard to change) |
+| `fastgate analyze code` | large files that change often, growth of code and tests, and pairs of files in different packages that change together over 30 days by default. Without a fastgate config it reads the whole Git checkout and leaves edit waits unknown (`19_analyze.md` § Where code is hard to change) |
 | `fastgate times` | the slowest cases and how their time changed |
 | `fastgate improve` | what to change in the project, worked out from its newest runs and followed over time: each suggestion's id, its status and the time it can win at most. `--all` also lists what the newest runs no longer show |
 | `fastgate improve set <id> <status>` | saves where one suggestion stands: `not-started`, `in-progress`, `fixed` or `dropped` |

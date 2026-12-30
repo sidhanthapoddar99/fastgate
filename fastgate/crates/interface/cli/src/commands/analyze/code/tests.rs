@@ -162,6 +162,7 @@ fn the_report_names_gaps_and_shows_the_rarer_files_count() {
         },
         waits: BTreeMap::new(),
         project: "shop".into(),
+        configured: true,
     };
     let reply = answer(&told, 10);
     let (text, json, _) = reply.parts();
@@ -182,18 +183,57 @@ fn the_report_names_gaps_and_shows_the_rarer_files_count() {
 }
 
 #[test]
+fn without_config_even_a_subfolder_reports_the_whole_checkout_without_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let web = root.join("web");
+    git(root, &["init", "-q"]);
+    fs::create_dir(&web).unwrap();
+    fs::write(root.join("sum.go"), "package sum\n").unwrap();
+    fs::write(web.join("cart.js"), "export const n = 1\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "add both parts"]);
+    let now = i64::try_from(now_ms()).unwrap();
+    let start = fastgate_analytics::local_time::minute(now - 86_400_000).unwrap();
+    let today = fastgate_analytics::local_time::minute(now).unwrap();
+    let m = command()
+        .try_get_matches_from(["code", "--since", &start[..10], "--until", &today[..10]])
+        .unwrap();
+    let full = read_in(&m, root).unwrap();
+    let nested = read_in(&m, &web).unwrap();
+    assert_eq!(full.code.places.len(), 2);
+    assert_eq!(nested.code.places, full.code.places);
+    let report = answer(&nested, 10);
+    let (text, json, _) = report.parts();
+    assert_eq!(json["project"], root.file_name().unwrap().to_str().unwrap());
+    assert!(text.contains("fastgate init") && text.contains("recorded fastgate runs"));
+    assert_eq!(text.matches("unknown").count(), 2);
+    for place in json["places"].as_array().unwrap() {
+        assert!(place["wait_ms"].is_null());
+    }
+    configure(root);
+    let mut options = LoadOptions::files_only(Find::Upward(web));
+    options.home = Some(root.join("home"));
+    let configured = from_options(&m, options).unwrap();
+    assert_eq!(configured.code.places, full.code.places);
+    assert!(!answer(&configured, 10).parts().0.contains("fastgate init"));
+}
+
+#[test]
 fn no_checkout_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let m = command().try_get_matches_from(["code"]).unwrap();
-    git(dir.path(), &["init", "-q"]);
-    let err = read_in(&m, dir.path()).expect_err("no project config");
-    assert_eq!(err.exit_code(), 2);
-    assert_eq!(err.0[0].code.id, "FG2001");
-    let dir = tempfile::tempdir().unwrap();
-    configure(dir.path());
     let err = read_in(&m, dir.path()).expect_err("no Git repository");
     assert_eq!(err.exit_code(), 2);
     assert_eq!(err.0[0].code.id, "FG3001");
+    git(dir.path(), &["init", "-q"]);
+    let named = Find::File(dir.path().join(".fastgate/fastgate.yaml"));
+    let err = from_options(&m, LoadOptions::files_only(named)).expect_err("named but missing");
+    assert_eq!(err.0[0].code.id, "FG2001");
+    test_project::write(dir.path(), &[("fastgate.yaml", "id: [\n")]);
+    let err = read_in(&m, dir.path()).expect_err("broken config");
+    assert_eq!(err.exit_code(), 2);
+    assert_ne!(err.0[0].code.id, "FG2001");
 }
 
 #[test]
