@@ -76,9 +76,11 @@ fn the_committed_screens() {
         ("one project at 80 by 24", at(story(), one, "", (80, 24))),
         ("one project at 120 by 40", at(story(), one, "", (120, 40))),
         ("one project at 160 by 48", at(story(), one, "", WIDE)),
+        ("a package to raise", at(story(), one, "down", (120, 40))),
+        ("no fix yet", at(story(), one, "down down", (120, 40))),
         (
             "what could not be checked",
-            at(story(), one, "down down down down", (120, 40)),
+            at(story(), one, "end up up", (120, 40)),
         ),
         ("an accepted finding", at(story(), one, "end up", (120, 40))),
         ("the lists were never read", at(never, None, "", (120, 40))),
@@ -103,6 +105,7 @@ fn it_fits_at_every_size_in_every_theme() {
     harbor.findings[0].package = "@a-long-scope/a-package-with-a-very-long-name".into();
     harbor.findings[0].version = "10.20.30-beta.400+build.5000".into();
     harbor.findings[0].title = "a long title ".repeat(20);
+    harbor.steps.clear();
     for doc in [story(), blank(), fresh(), deep] {
         fits(&doc, OPEN);
         fits(&doc, &format!("{OPEN} home enter"));
@@ -112,6 +115,8 @@ fn it_fits_at_every_size_in_every_theme() {
 #[test]
 fn what_needs_a_person_stands_first() {
     let screen = at(story(), None, "", WIDE);
+    assert!(screen.contains("Update 2 packages, ends 2"), "{screen}");
+    assert!(screen.contains("3 end with 2 updates"), "{screen}");
     let line = |name: &str| {
         let mut lines = screen.lines().skip_while(|l| !l.contains(" PROJECT "));
         let found = lines.position(|l| l.split('│').nth(3).is_some_and(|l| l.contains(name)));
@@ -130,6 +135,7 @@ fn nothing_unknown_reads_as_safe() {
     let harbor = seen(&mut one);
     harbor.projects.retain(|p| p.project == HARBOR);
     harbor.projects[0].findings.retain(|f| f.severity.is_none());
+    harbor.projects[0].steps.clear();
     let harbor = at(one, None, "", WIDE);
     assert!(harbor.contains("1 of unknown severity"), "{harbor}");
     let clean = at(story(), Some("docs"), "", WIDE);
@@ -144,6 +150,12 @@ fn enter_shows_a_projects_findings_and_esc_every_project_again() {
     let mut s = stage(story(), None, "home enter", WIDE);
     assert_eq!(s.app().scope.project(), Some(HARBOR));
     let screen = s.screen(WIDE.0, WIDE.1);
+    assert!(
+        screen.contains("Ends 2 findings, the worst critical"),
+        "{screen}"
+    );
+    s.press("down down down");
+    let screen = s.screen(WIDE.0, WIDE.1);
     assert!(screen.contains("GHSA-aaaa-2222-bbbb"), "{screen}");
     s.press("esc");
     assert_eq!(s.app().scope.project(), None);
@@ -151,10 +163,52 @@ fn enter_shows_a_projects_findings_and_esc_every_project_again() {
 }
 
 #[test]
-fn c_copies_the_advisorys_address() {
-    let s = stage(story(), Some("harbor"), "c", WIDE);
+fn without_steps_the_first_finding_still_shows_and_c_copies_the_advisorys_address() {
+    let mut doc = story();
+    let projects = &mut seen(&mut doc).projects;
+    let harbor = projects.iter_mut().find(|p| p.project == HARBOR);
+    harbor.expect("harbor").steps.clear();
+    let mut s = stage(doc, Some("harbor"), "", WIDE);
+    let screen = s.screen(WIDE.0, WIDE.1);
+    assert!(!screen.contains("What to do"), "{screen}");
+    assert!(screen.contains("╭ Findings"), "{screen}");
+    assert!(screen.contains("in 1,214 packages"), "{screen}");
+    s.press("c");
     let copied = Effect::Copy("https://osv.dev/vulnerability/GHSA-aaaa-2222-bbbb".into());
     assert!(s.did.contains(&copied), "{:?}", s.did);
+}
+
+#[test]
+fn c_copies_the_update_in_the_lockfiles_folder_and_nothing_for_a_raise() {
+    let mut doc = story();
+    // Even a folder inside web may have a lockfile of its own.
+    doc.folder = "/home/dev/projects/harbor/.worktrees/slot-1/web/src".into();
+    let mut s = stage(doc, Some("harbor"), "c", WIDE);
+    let command = "cd /home/dev/projects/harbor/.worktrees/slot-1/web && \
+                   bun update tinyxml-reader pathmatch";
+    assert!(s.did.contains(&Effect::Copy(command.into())), "{:?}", s.did);
+    s.did.clear();
+    s.press("down c");
+    assert!(!s.did.iter().any(|e| matches!(e, Effect::Copy(_))));
+    assert!(s.screen(WIDE.0, WIDE.1).contains("no single command"));
+}
+
+#[test]
+fn sorting_findings_keeps_the_steps_in_the_reports_order() {
+    let mut s = stage(story(), Some("harbor"), "", WIDE);
+    for _ in 0..3 {
+        s.press("s");
+        let screen = s.screen(WIDE.0, WIDE.1);
+        let titles = [
+            "What to do",
+            "Update 2 packages",
+            "Raise canvas-ink",
+            "No fix yet for datewords",
+            "╭ Findings",
+        ];
+        let at = titles.map(|t| screen.find(t).unwrap_or_else(|| panic!("{t}\n{screen}")));
+        assert!(at.is_sorted(), "{screen}");
+    }
 }
 
 #[test]

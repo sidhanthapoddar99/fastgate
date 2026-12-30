@@ -37,6 +37,9 @@ pub struct ProjectVulnerabilities {
     pub fail_on: Option<Severity>,
     /// The worst first.
     pub findings: Vec<KnownVulnerability>,
+    /// What to do about open findings, the most urgent first.
+    #[serde(default)]
+    pub steps: Vec<WhatToDo>,
     /// What could not be checked, so nobody knows.
     pub unknown: Vec<NotKnown>,
     pub lockfiles: u64,
@@ -45,6 +48,43 @@ pub struct ProjectVulnerabilities {
     pub excluded: Vec<String>,
     /// What no check looks at, each in a few words.
     pub not_checked: Vec<String>,
+}
+
+/// One change in one lockfile, or what still has no fix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WhatToDo {
+    pub act: PackageAction,
+    pub language: String,
+    pub lockfile: String,
+    /// Run in the lockfile's folder, when one command does it.
+    pub command: Option<String>,
+    /// The package the project names that has to move, when known.
+    pub parent: Option<String>,
+    pub packages: Vec<AffectedPackage>,
+    /// Open findings this step is about. Waiting ends none of them.
+    pub findings: usize,
+    /// The worst known severity among them.
+    pub severity: Option<Severity>,
+    pub development: bool,
+    pub red: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PackageAction {
+    Remove,
+    Update,
+    Raise,
+    Wait,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AffectedPackage {
+    pub package: String,
+    pub version: String,
+    /// The first known version without the findings this step is about.
+    pub to: Option<String>,
+    pub by: Option<String>,
 }
 
 /// One package with one finding.
@@ -151,6 +191,7 @@ impl From<found::Seen> for ProjectVulnerabilities {
             verdict,
             fail_on,
             findings,
+            steps,
             unknown,
             lockfiles,
             lists: _,
@@ -168,11 +209,63 @@ impl From<found::Seen> for ProjectVulnerabilities {
             },
             fail_on: fail_on.map(Severity::from),
             findings: findings.into_iter().map(KnownVulnerability::from).collect(),
+            steps: steps.into_iter().map(WhatToDo::from).collect(),
             unknown: unknown.into_iter().map(NotKnown::from).collect(),
             lockfiles: lockfiles.len() as u64,
             packages: lockfiles.iter().map(|file| file.packages as u64).sum(),
             excluded,
             not_checked,
+        }
+    }
+}
+
+impl From<found::Step> for WhatToDo {
+    fn from(step: found::Step) -> Self {
+        let found::Step {
+            act,
+            language,
+            lockfile,
+            command,
+            parent,
+            packages,
+            findings,
+            severity,
+            development,
+            red,
+        } = step;
+        Self {
+            act: match act {
+                found::Act::Remove => PackageAction::Remove,
+                found::Act::Update => PackageAction::Update,
+                found::Act::Raise => PackageAction::Raise,
+                found::Act::Wait => PackageAction::Wait,
+            },
+            language: language.to_string(),
+            lockfile,
+            command,
+            parent,
+            packages: packages.into_iter().map(AffectedPackage::from).collect(),
+            findings,
+            severity: severity.map(Severity::from),
+            development,
+            red,
+        }
+    }
+}
+
+impl From<found::Affected> for AffectedPackage {
+    fn from(affected: found::Affected) -> Self {
+        let found::Affected {
+            package,
+            version,
+            to,
+            by,
+        } = affected;
+        Self {
+            package,
+            version,
+            to,
+            by,
         }
     }
 }

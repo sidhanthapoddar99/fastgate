@@ -4,12 +4,12 @@
  │ 1 ●3  │
  │ 2     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 3     │ │ 5              │ │ 2              │ │ 2           │ │ 1 not read │
- │ 4 ✗2  │ │ in 2,510       │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │ 4 ✗2  │ │ 3 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
  │       │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
  │ 5     │ ╭ Projects ─────────────────────────────────────────── 5 projects ─╮
- │ 6     │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE          GATE     │
- │ 7     │ │ ● harbor     critical      4        1  tinyxml-reader…  ✗ red    │
- │ ·     │ │ ● notebook   medium        1        —  smallserve 5.1…  warns    │
+ │ 6     │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST         GATE     │
+ │ 7     │ │ ● harbor     critical      4        1  Update, ends 2   ✗ red    │
+ │ ·     │ │ ● notebook   medium        1        —  Update, ends 1   warns    │
  │ 8     │ │ ● lumen      unknown       0        1  —                ! stops  │
  │▌· !2  │ │ ● docs-site  none          0        —  —                warns    │
  │ 9     │ │▌● fastgate   none          0        —  —                ✓ passes │
@@ -27,14 +27,14 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
- │ Runs             3 │ │ 5                    │ │ 2                 │ │ 2              │ │ 1 of 4 never read         │
- │ Errors        ✗2 4 │ │ in 2,510 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
- │                    │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
+ │ Recent           2 │ ╭ Open findings ─────╮ ╭ High or worse ─────╮ ╭ Not known ──────╮ ╭ Lists ────────────────────╮
+ │ Runs             3 │ │ 5                  │ │ 2                  │ │ 2               │ │ 1 of 4 never read         │
+ │ Errors        ✗2 4 │ │ 3 in 2 updates     │ │ 2 have a fix       │ │ not checked     │ │ the last try failed       │
+ │                    │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────╯ ╰───────────────────────────╯
  │ Resources          │ ╭ Projects ────────────────────────────────────────────────────────────────────── 5 projects ─╮
- │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE                     GATE      CHECKED        │
- │ Disk             6 │ │ ● harbor     critical      4        1  tinyxml-reader 2.4.1 → 2.…  ✗ red     5 minutes ago  │
- │ Activity         7 │ │ ● notebook   medium        1        —  smallserve 5.1.0 → 5.1.4    warns     3 hours ago    │
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                    GATE      CHECKED        │
+ │ Disk             6 │ │ ● harbor     critical      4        1  Update 2 packages, ends 2   ✗ red     5 minutes ago  │
+ │ Activity         7 │ │ ● notebook   medium        1        —  Update 1 package, ends 1    warns     3 hours ago    │
  │ Remote CI        · │ │ ● lumen      unknown       0        1  —                           ! stops   20 hours ago   │
  │                    │ │ ● docs-site  none          0        —  —                           warns     6 days ago     │
  │ Analytics          │ │▌● fastgate   none          0        —  —                           ✓ passes  1 minute ago   │
@@ -68,14 +68,14 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Open findings ───────────────╮ ╭ High or worse ────────────╮ ╭ Not known ──────────────────────╮ ╭ Lists ───────────────────────────╮
- │ Runs             3 │ │ 5                            │ │ 2                         │ │ 2                               │ │ 1 of 4 never read                │
- │ Errors        ✗2 4 │ │ in 2,510 packages            │ │ 2 have a fix              │ │ could not be checked            │ │ the last try failed              │
- │                    │ ╰──────────────────────────────╯ ╰───────────────────────────╯ ╰─────────────────────────────────╯ ╰──────────────────────────────────╯
+ │ Recent           2 │ ╭ Open findings ─────────────────╮ ╭ High or worse ───────────╮ ╭ Not known ─────────────────────╮ ╭ Lists ───────────────────────────╮
+ │ Runs             3 │ │ 5                              │ │ 2                        │ │ 2                              │ │ 1 of 4 never read                │
+ │ Errors        ✗2 4 │ │ 3 end with 2 updates           │ │ 2 have a fix             │ │ could not be checked           │ │ the last try failed              │
+ │                    │ ╰────────────────────────────────╯ ╰──────────────────────────╯ ╰────────────────────────────────╯ ╰──────────────────────────────────╯
  │ Resources          │ ╭ Projects ────────────────────────────────────────────────────────────────────────────────────────────────────────────── 5 projects ─╮
- │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE                                                             GATE      CHECKED        │
- │ Disk             6 │ │ ● harbor     critical      4        1  tinyxml-reader 2.4.1 → 2.4.3                                        ✗ red     5 minutes ago  │
- │ Activity         7 │ │ ● notebook   medium        1        —  smallserve 5.1.0 → 5.1.4                                            warns     3 hours ago    │
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                                                            GATE      CHECKED        │
+ │ Disk             6 │ │ ● harbor     critical      4        1  Update 2 packages, ends 2                                           ✗ red     5 minutes ago  │
+ │ Activity         7 │ │ ● notebook   medium        1        —  Update 1 package, ends 1                                            warns     3 hours ago    │
  │ Remote CI        · │ │ ● lumen      unknown       0        1  —                                                                   ! stops   20 hours ago   │
  │                    │ │ ● docs-site  none          0        —  —                                                                   warns     6 days ago     │
  │ Analytics          │ │▌● fastgate   none          0        —  —                                                                   ✓ passes  1 minute ago   │
@@ -120,21 +120,21 @@
  │ 2     │   ‹ Projects     By the lists as they are now
  │ 3     │ ╭ Open findings ─╮ ╭ High or worse ─╮ ╭ Not known ──╮ ╭ Lists ─────╮
  │ 4 ✗2  │ │ 4              │ │ 2              │ │ 1           │ │ 1 not read │
- │       │ │ in 1,214       │ │ 2 have a fix   │ │ not checked │ │ try failed │
+ │       │ │ 2 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
  │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
- │ 6     │ ╭ Findings ─────────────────────────────────────────────── 5 of 7 ─╮
- │ 7     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
- │ ·     │ │▌critical  tinyxml-reader              2.4.1         2.4.3        │
- │ 8     │ │ high      pathmatch                   6.2.0         6.3.0        │
- │▌· !2  │ │ medium    datewords                   1.9.0         no fix       │
- │ 9     │ │ unknown   inkblot                     0.7.2         0.8.0        │
- │ · !1  │ │ unknown   tools/report/package.json…  —             —            │
+ │ 6     │ ╭ What to do ───────────────────────────────────────────── 1 of 3 ─╮
+ │ 7     │ │ WHAT TO DO                 WORST      ENDS  LOCKFILE             │
+ │ ·     │ │▌Update 2 packages          critical      2  web/bun.lock         │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │▌· !2  │ ╭ Findings ─────────────────────────────────────────────── 1 of 7 ─╮
+ │ 9     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
+ │ · !1  │ │ critical  tinyxml-reader              2.4.1         2.4.3        │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ────────────────────────────────────────────── critical ─╮
- │ ·     │ │ tinyxml-reader 2.4.1                                             │
- │       │ │ Severity    critical                                             │
- │ ?     │ │ Fix         2.4.3 or later                                       │
- │ ·     │ │ Gate        ✗ red by this finding                                │
+ │ ·     │ ╭ Details ──────────────────────────────────── Makes the gate red ─╮
+ │ ·     │ │ Update 2 packages                                                │
+ │       │ │ Ends 2 findings, the worst critical                              │
+ │ ?     │ │ tinyxml-reader 2.4.1 → 2.4.3                                     │
+ │ ·     │ │ pathmatch 6.2.0 → 6.3.0                                          │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  s sort  c copy  Esc projects              ? explain  q quit
@@ -144,31 +144,31 @@
  │ Now           ●3 1 │
  │ Recent           2 │   ‹ Projects     By the lists as they are now
  │ Runs             3 │
- │ Errors        ✗2 4 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
- │                    │ │ 4                    │ │ 2                 │ │ 1              │ │ 1 of 4 never read         │
- │ Resources          │ │ in 1,214 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
- │ Speed            5 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
- │ Disk             6 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ──────────────────── critical ─╮
- │ Activity         7 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ tinyxml-reader 2.4.1                   │
- │ Remote CI        · │ │▌critical tinyxml-reader 2.4.1         2.4.3      │ │                                        │
- │                    │ │ high     pathmatch 6.2.0              6.3.0      │ │ A crafted document runs code while it  │
- │ Analytics          │ │ medium   datewords 1.9.0              no fix     │ │ is read                                │
- │ Analytics        · │ │ unknown  inkblot 0.7.2                0.8.0      │ │                                        │
- │ Improve          8 │ │ unknown  tools/report/package.json: … —          │ │ Severity    critical                   │
- │▌Vulnerable    !2 · │ │ accepted argsplit 1.2.5               1.2.6      │ │                                        │
- │ AI slop guard    · │ │ notice   leftfill 1.3.0               no fix     │ │ Fix         2.4.3 or later             │
- │ Code quality     · │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Lockfile    services/api/uv.lock       │
- │ Settings           │ │                                                  │ │                                        │
- │ In force         9 │ │                                                  │ │ Brought by  feed-import                │
- │ Global        !1 · │ │                                                  │ │                                        │
- │ Project          · │ │                                                  │ │ Gate        ✗ red by this finding      │
+ │ Errors        ✗2 4 │ ╭ Open findings ─────────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ──────────────────╮
+ │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
+ │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
+ │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
+ │ Disk             6 │ ╭ What to do ──────────────────────────────────────╮ ╭ Details ────────── Makes the gate red ─╮
+ │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ Update 2 packages                      │
+ │ Remote CI        · │ │▌Update 2 packages                 critical     2 │ │                                        │
+ │                    │ │ Raise canvas-ink                  unknown      1 │ │ Ends 2 findings, the worst critical    │
+ │ Analytics          │ │ No fix yet for datewords 1.9.0    medium       0 │ │                                        │
+ │ Analytics        · │ ╰──────────────────────────────────────────────────╯ │ tinyxml-reader 2.4.1 → 2.4.3           │
+ │ Improve          8 │ ╭ Findings ────────────────────────────────────────╮ │ pathmatch 6.2.0 → 6.3.0                │
+ │▌Vulnerable    !2 · │ │ SEVERITY PACKAGE                      FIXED IN   │ │                                        │
+ │ AI slop guard    · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │ Lockfile  web/bun.lock                 │
+ │ Code quality     · │ │ high     pathmatch 6.2.0              6.3.0      │ │ ────────────────────────────────────── │
+ │                    │ │ medium   datewords 1.9.0              no fix     │ │ In the lockfile's folder               │
+ │ Settings           │ │ unknown  inkblot 0.7.2                0.8.0      │ │ bun update tinyxml-reader pathmatch    │
+ │ In force         9 │ │ unknown  tools/report/package.json: … —          │ │ ⧉ c                                    │
+ │ Global        !1 · │ │ accepted argsplit 1.2.5               1.2.6      │ │ Another package's range can hold one   │
+ │ Project          · │ │ notice   leftfill 1.3.0               no fix     │ │ back, so check again after the update. │
  │ Project local    · │ │                                                  │ │                                        │
- │ Export           · │ │                                                  │ │ Also        CVE-2026-90001             │
- │                    │ │                                                  │ │ ────────────────────────────────────── │
- │ Help             ? │ │                                                  │ │ Advisory                               │
- │ Integrations     · │ │                                                  │ │ https://osv.dev/vulnerability/GHSA-aaa │
- │                    │ │                                                  │ │ a-2222-bbbb  ⧉ c                       │
+ │ Export           · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Help             ? │ │                                                  │ │                                        │
+ │ Integrations     · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Machine            │ │                                                  │ │                                        │
  │ Processor      72% │ │                                                  │ │                                        │
@@ -185,29 +185,29 @@
  │ Now           ●3 1 │
  │ Recent           2 │   ‹ Projects     By the lists as they are now
  │ Runs             3 │
- │ Errors        ✗2 4 │ ╭ Open findings ───────────────╮ ╭ High or worse ────────────╮ ╭ Not known ──────────────────────╮ ╭ Lists ───────────────────────────╮
- │                    │ │ 4                            │ │ 2                         │ │ 1                               │ │ 1 of 4 never read                │
- │ Resources          │ │ in 1,214 packages            │ │ 2 have a fix              │ │ could not be checked            │ │ the last try failed              │
- │ Speed            5 │ ╰──────────────────────────────╯ ╰───────────────────────────╯ ╰─────────────────────────────────╯ ╰──────────────────────────────────╯
- │ Disk             6 │ ╭ Findings ──────────────────────────────────────────────────────────────╮ ╭ Details ────────────────────────────────────── critical ─╮
- │ Activity         7 │ │ SEVERITY  PACKAGE                           VERSION       FIXED IN     │ │ tinyxml-reader 2.4.1                                     │
- │ Remote CI        · │ │▌critical  tinyxml-reader                    2.4.1         2.4.3        │ │                                                          │
- │                    │ │ high      pathmatch                         6.2.0         6.3.0        │ │ A crafted document runs code while it is read            │
- │ Analytics          │ │ medium    datewords                         1.9.0         no fix       │ │                                                          │
- │ Analytics        · │ │ unknown   inkblot                           0.7.2         0.8.0        │ │ Severity    critical                                     │
- │ Improve          8 │ │ unknown   tools/report/package.json: no l…  —             —            │ │                                                          │
- │▌Vulnerable    !2 · │ │ accepted  argsplit                          1.2.5         1.2.6        │ │ Fix         2.4.3 or later                               │
- │ AI slop guard    · │ │ notice    leftfill                          1.3.0         no fix       │ │                                                          │
- │ Code quality     · │ │                                                                        │ │ Lockfile    services/api/uv.lock                         │
+ │ Errors        ✗2 4 │ ╭ Open findings ─────────────────╮ ╭ High or worse ────────────╮ ╭ Not known ──────────────────────╮ ╭ Lists ─────────────────────────╮
+ │                    │ │ 4                              │ │ 2                         │ │ 1                               │ │ 1 of 4 never read              │
+ │ Resources          │ │ 2 end with 1 update            │ │ 2 have a fix              │ │ could not be checked            │ │ the last try failed            │
+ │ Speed            5 │ ╰────────────────────────────────╯ ╰───────────────────────────╯ ╰─────────────────────────────────╯ ╰────────────────────────────────╯
+ │ Disk             6 │ ╭ What to do ────────────────────────────────────────────────────────────╮ ╭ Details ──────────────────────────── Makes the gate red ─╮
+ │ Activity         7 │ │ WHAT TO DO                       WORST      ENDS  LOCKFILE             │ │ Update 2 packages                                        │
+ │ Remote CI        · │ │▌Update 2 packages                critical      2  web/bun.lock         │ │                                                          │
+ │                    │ │ Raise canvas-ink                 unknown       1  web/bun.lock         │ │ Ends 2 findings, the worst critical                      │
+ │ Analytics          │ │ No fix yet for datewords 1.9.0   medium        0  services/api/uv.lock │ │                                                          │
+ │ Analytics        · │ ╰────────────────────────────────────────────────────────────────────────╯ │ tinyxml-reader 2.4.1 → 2.4.3                             │
+ │ Improve          8 │ ╭ Findings ──────────────────────────────────────────────────────────────╮ │ pathmatch 6.2.0 → 6.3.0                                  │
+ │▌Vulnerable    !2 · │ │ SEVERITY  PACKAGE                           VERSION       FIXED IN     │ │                                                          │
+ │ AI slop guard    · │ │ critical  tinyxml-reader                    2.4.1         2.4.3        │ │ Lockfile  web/bun.lock                                   │
+ │ Code quality     · │ │ high      pathmatch                         6.2.0         6.3.0        │ │ ──────────────────────────────────────────────────────── │
+ │                    │ │ medium    datewords                         1.9.0         no fix       │ │ In the lockfile's folder                                 │
+ │ Settings           │ │ unknown   inkblot                           0.7.2         0.8.0        │ │ bun update tinyxml-reader pathmatch  ⧉ c                 │
+ │ In force         9 │ │ unknown   tools/report/package.json: no l…  —             —            │ │ Another package's range can hold one back, so check      │
+ │ Global        !1 · │ │ accepted  argsplit                          1.2.5         1.2.6        │ │ again after the update.                                  │
+ │ Project          · │ │ notice    leftfill                          1.3.0         no fix       │ │                                                          │
+ │ Project local    · │ │                                                                        │ │                                                          │
+ │ Export           · │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
- │ Settings           │ │                                                                        │ │ Brought by  feed-import                                  │
- │ In force         9 │ │                                                                        │ │                                                          │
- │ Global        !1 · │ │                                                                        │ │ Gate        ✗ red by this finding                        │
- │ Project          · │ │                                                                        │ │                                                          │
- │ Project local    · │ │                                                                        │ │ Also        CVE-2026-90001                               │
- │ Export           · │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
- │                    │ │                                                                        │ │ Advisory                                                 │
- │ Help             ? │ │                                                                        │ │ https://osv.dev/vulnerability/GHSA-aaaa-2222-bbbb  ⧉ c   │
+ │ Help             ? │ │                                                                        │ │                                                          │
  │ Integrations     · │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -228,31 +228,113 @@
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  s sort  c copy  u read lists  Esc projects                                                                                ? explain  q quit
+=== a package to raise ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Vulnerabilities › harbor   Which packages have a known vulnerability?
+ │ Now           ●3 1 │
+ │ Recent           2 │   ‹ Projects     By the lists as they are now
+ │ Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Open findings ─────────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ──────────────────╮
+ │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
+ │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
+ │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
+ │ Disk             6 │ ╭ What to do ──────────────────────────────────────╮ ╭ Details ── Does not make the gate red ─╮
+ │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ Raise canvas-ink                       │
+ │ Remote CI        · │ │ Update 2 packages                 critical     2 │ │                                        │
+ │                    │ │▌Raise canvas-ink                  unknown      1 │ │ Ends 1 finding, unknown                │
+ │ Analytics          │ │ No fix yet for datewords 1.9.0    medium       0 │ │                                        │
+ │ Analytics        · │ ╰──────────────────────────────────────────────────╯ │ inkblot 0.7.2 → 0.8.0                  │
+ │ Improve          8 │ ╭ Findings ────────────────────────────────────────╮ │                                        │
+ │▌Vulnerable    !2 · │ │ SEVERITY PACKAGE                      FIXED IN   │ │ Lockfile  web/bun.lock                 │
+ │ AI slop guard    · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │                                        │
+ │ Code quality     · │ │ high     pathmatch 6.2.0              6.3.0      │ │ Choose a newer version of the          │
+ │                    │ │ medium   datewords 1.9.0              no fix     │ │ dependency that allows this change.    │
+ │ Settings           │ │ unknown  inkblot 0.7.2                0.8.0      │ │                                        │
+ │ In force         9 │ │ unknown  tools/report/package.json: … —          │ │                                        │
+ │ Global        !1 · │ │ accepted argsplit 1.2.5               1.2.6      │ │                                        │
+ │ Project          · │ │ notice   leftfill 1.3.0               no fix     │ │                                        │
+ │ Project local    · │ │                                                  │ │                                        │
+ │ Export           · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Help             ? │ │                                                  │ │                                        │
+ │ Integrations     · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Machine            │ │                                                  │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+
+ ↑↓ select  / find  s sort  u read lists  Esc projects                                                ? explain  q quit
+=== no fix yet ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Vulnerabilities › harbor   Which packages have a known vulnerability?
+ │ Now           ●3 1 │
+ │ Recent           2 │   ‹ Projects     By the lists as they are now
+ │ Runs             3 │
+ │ Errors        ✗2 4 │ ╭ Open findings ─────────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ──────────────────╮
+ │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
+ │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
+ │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
+ │ Disk             6 │ ╭ What to do ──────────────────────────────────────╮ ╭ Details ── Does not make the gate red ─╮
+ │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ No fix yet for datewords 1.9.0         │
+ │ Remote CI        · │ │ Update 2 packages                 critical     2 │ │                                        │
+ │                    │ │ Raise canvas-ink                  unknown      1 │ │ 1 finding, medium                      │
+ │ Analytics          │ │▌No fix yet for datewords 1.9.0    medium       0 │ │                                        │
+ │ Analytics        · │ ╰──────────────────────────────────────────────────╯ │ datewords 1.9.0                        │
+ │ Improve          8 │ ╭ Findings ────────────────────────────────────────╮ │                                        │
+ │▌Vulnerable    !2 · │ │ SEVERITY PACKAGE                      FIXED IN   │ │ Lockfile  services/api/uv.lock         │
+ │ AI slop guard    · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │                                        │
+ │ Code quality     · │ │ high     pathmatch 6.2.0              6.3.0      │ │ Needed    only for development         │
+ │                    │ │ medium   datewords 1.9.0              no fix     │ │                                        │
+ │ Settings           │ │ unknown  inkblot 0.7.2                0.8.0      │ │ The project can accept this with a     │
+ │ In force         9 │ │ unknown  tools/report/package.json: … —          │ │ reason and an end date.                │
+ │ Global        !1 · │ │ accepted argsplit 1.2.5               1.2.6      │ │                                        │
+ │ Project          · │ │ notice   leftfill 1.3.0               no fix     │ │                                        │
+ │ Project local    · │ │                                                  │ │                                        │
+ │ Export           · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Help             ? │ │                                                  │ │                                        │
+ │ Integrations     · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Machine            │ │                                                  │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+
+ ↑↓ select  / find  s sort  u read lists  Esc projects                                                ? explain  q quit
 === what could not be checked ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities › harbor   Which packages have a known vulnerability?
  │ Now           ●3 1 │
  │ Recent           2 │   ‹ Projects     By the lists as they are now
  │ Runs             3 │
- │ Errors        ✗2 4 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
- │                    │ │ 4                    │ │ 2                 │ │ 1              │ │ 1 of 4 never read         │
- │ Resources          │ │ in 1,214 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
- │ Speed            5 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
- │ Disk             6 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ───────────────────── unknown ─╮
- │ Activity         7 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ tools/report/package.json              │
- │ Remote CI        · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │                                        │
- │                    │ │ high     pathmatch 6.2.0              6.3.0      │ │ Not known   No lockfile beside it says │
- │ Analytics          │ │ medium   datewords 1.9.0              no fix     │ │             which versions it          │
- │ Analytics        · │ │ unknown  inkblot 0.7.2                0.8.0      │ │             installs.                  │
- │ Improve          8 │ │▌unknown  tools/report/package.json: … —          │ │                                        │
- │▌Vulnerable    !2 · │ │ accepted argsplit 1.2.5               1.2.6      │ │ To settle   Commit its lockfile, or    │
- │ AI slop guard    · │ │ notice   leftfill 1.3.0               no fix     │ │             leave it out with exclude. │
- │ Code quality     · │ │                                                  │ │ ────────────────────────────────────── │
- │                    │ │                                                  │ │ Check again                            │
- │ Settings           │ │                                                  │ │ fastgate vulnerabilities  ⧉ c          │
- │ In force         9 │ │                                                  │ │                                        │
- │ Global        !1 · │ │                                                  │ │                                        │
- │ Project          · │ │                                                  │ │                                        │
+ │ Errors        ✗2 4 │ ╭ Open findings ─────────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ──────────────────╮
+ │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
+ │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
+ │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
+ │ Disk             6 │ ╭ What to do ──────────────────────────────────────╮ ╭ Details ───────────────────── unknown ─╮
+ │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ tools/report/package.json              │
+ │ Remote CI        · │ │ Update 2 packages                 critical     2 │ │                                        │
+ │                    │ │ Raise canvas-ink                  unknown      1 │ │ Not known   No lockfile beside it says │
+ │ Analytics          │ │ No fix yet for datewords 1.9.0    medium       0 │ │             which versions it          │
+ │ Analytics        · │ ╰──────────────────────────────────────────────────╯ │             installs.                  │
+ │ Improve          8 │ ╭ Findings ────────────────────────────────────────╮ │                                        │
+ │▌Vulnerable    !2 · │ │ SEVERITY PACKAGE                      FIXED IN   │ │ To settle   Commit its lockfile, or    │
+ │ AI slop guard    · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │             leave it out with exclude. │
+ │ Code quality     · │ │ high     pathmatch 6.2.0              6.3.0      │ │ ────────────────────────────────────── │
+ │                    │ │ medium   datewords 1.9.0              no fix     │ │ Check again                            │
+ │ Settings           │ │ unknown  inkblot 0.7.2                0.8.0      │ │ fastgate vulnerabilities  ⧉ c          │
+ │ In force         9 │ │▌unknown  tools/report/package.json: … —          │ │                                        │
+ │ Global        !1 · │ │ accepted argsplit 1.2.5               1.2.6      │ │                                        │
+ │ Project          · │ │ notice   leftfill 1.3.0               no fix     │ │                                        │
  │ Project local    · │ │                                                  │ │                                        │
  │ Export           · │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
@@ -275,25 +357,25 @@
  │ Now           ●3 1 │
  │ Recent           2 │   ‹ Projects     By the lists as they are now
  │ Runs             3 │
- │ Errors        ✗2 4 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
- │                    │ │ 4                    │ │ 2                 │ │ 1              │ │ 1 of 4 never read         │
- │ Resources          │ │ in 1,214 packages    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed       │
- │ Speed            5 │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
- │ Disk             6 │ ╭ Findings ────────────────────────────────────────╮ ╭ Details ──────────────────── accepted ─╮
- │ Activity         7 │ │ SEVERITY PACKAGE                      FIXED IN   │ │ argsplit 1.2.5                         │
- │ Remote CI        · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │                                        │
- │                    │ │ high     pathmatch 6.2.0              6.3.0      │ │ An option name can change shared       │
- │ Analytics          │ │ medium   datewords 1.9.0              no fix     │ │ settings                               │
- │ Analytics        · │ │ unknown  inkblot 0.7.2                0.8.0      │ │                                        │
- │ Improve          8 │ │ unknown  tools/report/package.json: … —          │ │ Severity    high                       │
- │▌Vulnerable    !2 · │ │▌accepted argsplit 1.2.5               1.2.6      │ │                                        │
- │ AI slop guard    · │ │ notice   leftfill 1.3.0               no fix     │ │ Fix         1.2.6 or later             │
- │ Code quality     · │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Lockfile    web/bun.lock               │
- │ Settings           │ │                                                  │ │                                        │
- │ In force         9 │ │                                                  │ │ Accepted    until 2027-03-01           │
- │ Global        !1 · │ │                                                  │ │                                        │
- │ Project          · │ │                                                  │ │ Because     only the build script      │
+ │ Errors        ✗2 4 │ ╭ Open findings ─────────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ──────────────────╮
+ │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
+ │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
+ │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
+ │ Disk             6 │ ╭ What to do ──────────────────────────────────────╮ ╭ Details ──────────────────── accepted ─╮
+ │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ argsplit 1.2.5                         │
+ │ Remote CI        · │ │ Update 2 packages                 critical     2 │ │                                        │
+ │                    │ │ Raise canvas-ink                  unknown      1 │ │ An option name can change shared       │
+ │ Analytics          │ │ No fix yet for datewords 1.9.0    medium       0 │ │ settings                               │
+ │ Analytics        · │ ╰──────────────────────────────────────────────────╯ │                                        │
+ │ Improve          8 │ ╭ Findings ────────────────────────────────────────╮ │ Severity    high                       │
+ │▌Vulnerable    !2 · │ │ SEVERITY PACKAGE                      FIXED IN   │ │                                        │
+ │ AI slop guard    · │ │ critical tinyxml-reader 2.4.1         2.4.3      │ │ Fix         1.2.6 or later             │
+ │ Code quality     · │ │ high     pathmatch 6.2.0              6.3.0      │ │                                        │
+ │                    │ │ medium   datewords 1.9.0              no fix     │ │ Lockfile    web/bun.lock               │
+ │ Settings           │ │ unknown  inkblot 0.7.2                0.8.0      │ │                                        │
+ │ In force         9 │ │ unknown  tools/report/package.json: … —          │ │ Accepted    until 2027-03-01           │
+ │ Global        !1 · │ │▌accepted argsplit 1.2.5               1.2.6      │ │                                        │
+ │ Project          · │ │ notice   leftfill 1.3.0               no fix     │ │ Because     only the build script      │
  │ Project local    · │ │                                                  │ │             reads it, with our own     │
  │ Export           · │ │                                                  │ │             arguments                  │
  │                    │ │                                                  │ │ ────────────────────────────────────── │
@@ -314,14 +396,14 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Open findings ───────╮ ╭ High or worse ────╮ ╭ Not known ─────╮ ╭ Lists ────────────────────╮
- │ Runs             3 │ │ 5                    │ │ 2                 │ │ 2              │ │ never read                │
- │ Errors        ✗2 4 │ │ in 2,510 packages    │ │ 2 have a fix      │ │ not checked    │ │ read again each day       │
- │                    │ ╰──────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰───────────────────────────╯
+ │ Recent           2 │ ╭ Open findings ─────╮ ╭ High or worse ─────╮ ╭ Not known ──────╮ ╭ Lists ────────────────────╮
+ │ Runs             3 │ │ 5                  │ │ 2                  │ │ 2               │ │ never read                │
+ │ Errors        ✗2 4 │ │ 3 in 2 updates     │ │ 2 have a fix       │ │ not checked     │ │ read again each day       │
+ │                    │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────╯ ╰───────────────────────────╯
  │ Resources          │ ╭ Projects ────────────────────────────────────────────────────────────────────── 5 projects ─╮
- │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  PACKAGE                     GATE      CHECKED        │
- │ Disk             6 │ │ ● harbor     critical      4        1  tinyxml-reader 2.4.1 → 2.…  ✗ red     5 minutes ago  │
- │ Activity         7 │ │ ● notebook   medium        1        —  smallserve 5.1.0 → 5.1.4    warns     3 hours ago    │
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                    GATE      CHECKED        │
+ │ Disk             6 │ │ ● harbor     critical      4        1  Update 2 packages, ends 2   ✗ red     5 minutes ago  │
+ │ Activity         7 │ │ ● notebook   medium        1        —  Update 1 package, ends 1    warns     3 hours ago    │
  │ Remote CI        · │ │ ● lumen      unknown       0        1  —                           ! stops   20 hours ago   │
  │                    │ │ ● docs-site  none          0        —  —                           warns     6 days ago     │
  │ Analytics          │ │▌● fastgate   none          0        —  —                           ✓ passes  1 minute ago   │
@@ -407,37 +489,37 @@
  │ Remote CI        · │ │ public lists of known vulnerabilities on this machine. No package name │ │            Shift+Tab                                     │
  │                    │ │ leaves it.                                                             │ │ Enter      go into the page, also →                      │
  │ Analytics          │ │                                                                        │ │ 1 to 9     go to a page                                  │
- │ Analytics        · │ │ Checked           When a run, a gate or fastgate vulnerabilities read  │ │ ↑↓         select a row, also j and k                    │
- │ Improve          8 │ │                   the project's lockfiles last. The answer is by the   │ │ PgUp PgDn  one screen up or down                         │
- │ Vulnerable    !2 · │ │                   lists as they are now, so a new finding shows        │ │ Home End   the first or the last, also g and G           │
- │ AI slop guard    · │ │                   without a run.                                       │ │ J K        scroll the details, also the wheel over them  │
- │ Code quality     · │ │ unknown           Something could not be checked: a list was never     │ │ Enter      open the selected project or row, if it has   │
- │                    │ │                   read or is too old, a lockfile could not be read, or │ │            more to show                                  │
- │ Settings           │ │                   a manifest has none. It never means that nothing is  │ │ Esc        undo the last thing, else back to the         │
- │ In force         9 │ │                   there.                                               │ │            projects, then to the menu. It never quits    │
- │ Global        !1 · │ │ Gate              warns: no finding makes it red. A project sets a     │ │ Backspace  back, as Esc                                  │
- │ Project          · │ │                   severity with fail-on, and then a finding from it on │ │ /          find a project or a row by its words          │
- │ Project local    · │ │                   makes the gate red, and anything unknown stops it.   │ │ s          sort by the next column, S the other way      │
- │ Export           · │ │ accepted          The project accepts the finding until a day, with a  │ │ p          Analytics: one project of the export in view, │
- │                    │ │                   reason. Then it counts again.                        │ │            or all                                        │
- │▌Help             ? │ │ Lists             u reads them again from the internet, beside the     │ │ t          in a project: today, 7 days, 30 days, and on  │
- │ Integrations     · │ │                   view. fastgate does so by itself after a run when    │ │            Activity and Analytics all days               │
- │                    │ │                   they are old.                                        │ │ n          count full runs, or all runs, also those      │
- │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │            given --filter or --case                      │
- │                    │ │                   CC0, cut down for fastgate.                          │ │ P          in a list of projects: show or hide the ones  │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            in temporary folders                          │
- │ Machine            │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │ Tab        the next tab, on Improve the next way to      │
- │ Processor      72% │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │            change the row, on Now and Runs the other     │
- │ ━━━━━━━━━━╸━━╸──── │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            picture of a run, and Shift+Tab the one       │
- │ 18.8/23.1/32       │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │            before, also v and V                          │
- │                    │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │ z          the graph of a run: each node alone, or the   │
- │ Memory         65% │ │ ▂▃▆       other small charts start at zero                             │ │            many in one line again                        │
- │ ━━━━━━━━━━━╸────── │ │ ·         in a small chart: no run that day                            │ │ x          Improve: set the status of the way in view:   │
- │ 18.6/41.3/64.0 GiB │ │ ▾         where the usual time would have ended                        │ │            in progress, fixed, dropped, open again       │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │ l          Improve: show or hide what its list leaves    │
- │ Writes    212 MB/s │                                                                            │            out                                           │
- │                    │                                                                            │ d          Global: take the recommended option of the    │
- │ fastgate slot-3    │                                                                            │            row                                           │
- ╰────────────────────╯                                                                            │ D          Global: list every recommended option not     │
+ │ Analytics        · │ │ Update            One update can end several findings in a lockfile if │ │ ↑↓         select a row, also j and k                    │
+ │ Improve          8 │ │                   the other packages allow it.                         │ │ PgUp PgDn  one screen up or down                         │
+ │ Vulnerable    !2 · │ │ Raise             The project may need to ask for a newer version of   │ │ Home End   the first or the last, also g and G           │
+ │ AI slop guard    · │ │                   the named package to get the fix.                    │ │ J K        scroll the details, also the wheel over them  │
+ │ Code quality     · │ │ No fix yet        No version is known to end the finding, so replace   │ │ Enter      open the selected project or row, if it has   │
+ │                    │ │                   the package or accept the finding until a date you   │ │            more to show                                  │
+ │ Settings           │ │                   choose.                                              │ │ Esc        undo the last thing, else back to the         │
+ │ In force         9 │ │ Checked           When a run, a gate or fastgate vulnerabilities read  │ │            projects, then to the menu. It never quits    │
+ │ Global        !1 · │ │                   the project's lockfiles last. The answer is by the   │ │ Backspace  back, as Esc                                  │
+ │ Project          · │ │                   lists as they are now, so a new finding shows        │ │ /          find a project or a row by its words          │
+ │ Project local    · │ │                   without a run.                                       │ │ s          sort by the next column, S the other way      │
+ │ Export           · │ │ unknown           Something could not be checked: a list was never     │ │ p          Analytics: one project of the export in view, │
+ │                    │ │                   read or is too old, a lockfile could not be read, or │ │            or all                                        │
+ │▌Help             ? │ │                   a manifest has none. It never means that nothing is  │ │ t          in a project: today, 7 days, 30 days, and on  │
+ │ Integrations     · │ │                   there.                                               │ │            Activity and Analytics all days               │
+ │                    │ │ Gate              warns: no finding makes it red. A project sets a     │ │ n          count full runs, or all runs, also those      │
+ │                    │ │                   severity with fail-on, and then a finding from it on │ │            given --filter or --case                      │
+ │                    │ │                   makes the gate red, and anything unknown stops it.   │ │ P          in a list of projects: show or hide the ones  │
+ │                    │ │ accepted          The project accepts the finding until a day, with a  │ │            in temporary folders                          │
+ │ Machine            │ │                   reason. Then it counts again.                        │ │ Tab        the next tab, on Improve the next way to      │
+ │ Processor      72% │ │ Lists             u reads them again from the internet, beside the     │ │            change the row, on Now and Runs the other     │
+ │ ━━━━━━━━━━╸━━╸──── │ │                   view. fastgate does so by itself after a run when    │ │            picture of a run, and Shift+Tab the one       │
+ │ 18.8/23.1/32       │ │                   they are old.                                        │ │            before, also v and V                          │
+ │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ z          the graph of a run: each node alone, or the   │
+ │ Memory         65% │ │                   CC0, cut down for fastgate.                          │ │            many in one line again                        │
+ │ ━━━━━━━━━━━╸────── │ ╰────────────────────────────────────────────────────────────────────────╯ │ x          Improve: set the status of the way in view:   │
+ │ 18.6/41.3/64.0 GiB │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            in progress, fixed, dropped, open again       │
+ │                    │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ l          Improve: show or hide what its list leaves    │
+ │ Writes    212 MB/s │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            out                                           │
+ │                    │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ d          Global: take the recommended option of the    │
+ │ fastgate slot-3    │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            row                                           │
+ ╰────────────────────╯ │ ▂▃▆       other small charts start at zero                             │ │ D          Global: list every recommended option not     │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit

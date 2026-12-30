@@ -220,17 +220,21 @@ Run it before you hand over a branch, beside `fastgate gate --delta main`. A fin
 `fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It never asks the network, and no package name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).
 
 ```sh
-fastgate vulnerabilities                    # the findings by package, what is unknown, and how old the lists are
-fastgate vulnerabilities --all              # every record on its own, with notices and accepted ones
+fastgate vulnerabilities                    # what to do first, then the findings by package and what is unknown
+fastgate vulnerabilities --all              # the same steps, then every record, including notices and accepted ones
 fastgate vulnerabilities refresh            # reads the lists again now, and waits; the one part that uses the network
 fastgate vulnerabilities refresh --clear    # removes the lists from this machine
 fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one advisory
 ```
 
-- Every `fastgate run` and `fastgate gate` does the same check and ends with one line when there is something to say. `02_config.md` § Known vulnerabilities says how a project makes a gate red for it.
+- The report starts with the most urgent steps (`vulnerabilities.steps` in `--json`). Each step says how many open findings it covers.
+- For `update`, run the command yourself in the lockfile's folder, for example `cargo update web@1.2.0` in the folder with `Cargo.lock`. fastgate never runs it. If there is no command, use the versions after the arrows. Run the project's tests, then `fastgate vulnerabilities` again, because another package's version range can hold back an update.
+- For `raise`, move the named dependency to a release that allows the version shown. If the lockfile gives no parent, find which dependency asks for the affected package.
+- For `wait`, no version without the finding is known. Replace the package or record why the project accepts the finding and when that acceptance ends.
+- For `remove`, remove the harmful package and treat every key on the machine as exposed.
+- Every `fastgate run` and `fastgate gate` does the same check and ends with one line when there is something to say. It counts how many findings an update ends. `02_config.md` § Known vulnerabilities says how a project makes a gate red for it.
 - The lists refresh by themselves once a day, in a process of their own that starts after a run's answer, so nothing waits for it. CI never does this, so run `refresh` in a step there. Run it by hand on a new machine when you want an answer at once.
 - "Not known" is not "safe". Each line names what settles it. Never report a project as free of vulnerabilities while a line is left there.
-- Raise the package to the version after the arrow to end a finding, then run the project's tests. "Brought in by" names the package to raise when the project does not name this one itself.
 - `13_static-checks.md` § Known vulnerabilities says what the check does not see.
 
 ## Updating fastgate

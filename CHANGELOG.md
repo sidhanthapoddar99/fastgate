@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `fastgate vulnerabilities` and the live view show what to do first. They group updates by lockfile and give you one command to run where possible. Runs and gates say how many findings an update ends. `fastgate vulnerabilities --json` includes the same steps in `vulnerabilities.steps`.
+
 ## 0.10.6
 
 - `fastgate run --filter player/pack` selects just the matching test files with Bun, Jest, Vitest and pytest. A name miss can suggest a file command and still fails with FG6030.

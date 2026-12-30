@@ -9,6 +9,19 @@ pub(super) const ABOUT: &str = "The exact versions in each project's lockfiles, 
 
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
+        "Update",
+        "One update can end several findings in a lockfile if the other packages allow it.",
+    ),
+    (
+        "Raise",
+        "The project may need to ask for a newer version of the named package to get the fix.",
+    ),
+    (
+        "No fix yet",
+        "No version is known to end the finding, so replace the package or accept the finding \
+         until a date you choose.",
+    ),
+    (
         "Checked",
         "When a run, a gate or fastgate vulnerabilities read the project's lockfiles last. The \
          answer is by the lists as they are now, so a new finding shows without a run.",
