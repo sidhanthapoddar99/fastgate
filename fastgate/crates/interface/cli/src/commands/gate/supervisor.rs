@@ -389,6 +389,9 @@ impl Coordinator<'_, '_> {
             waited: &in_vain,
         };
         let mut answered = tests.look(queue, &BTreeSet::new());
+        if let Some(check) = &report.confirmation {
+            check.require_fresh(&mut answered);
+        }
         report.other_rust.clear();
         for said in run::other_rust::find(loaded, &picked.targets, &answered) {
             warnings.push(said.warning);
@@ -397,7 +400,7 @@ impl Coordinator<'_, '_> {
         let left = tests.left(&answered);
         let mut drawn = BTreeSet::new();
         let mut commands = None;
-        if selected && look::may_be_whole(&tests, &answered) {
+        if selected && report.confirmation.is_none() && look::may_be_whole(&tests, &answered) {
             match self.look(
                 &tests,
                 &answered,
@@ -498,6 +501,12 @@ impl Coordinator<'_, '_> {
         }
         in_vain.borrow_mut().reopen();
         Ok(ran?.map(|retry| match retry {
+            worker::Retry::Confirm => Earlier {
+                waited: in_vain.take(),
+                why: "a test passed only on retry, so the group runs without extra tests".into(),
+                service_retries,
+                ..Earlier::default()
+            },
             worker::Retry::Memory(stopped) => Earlier {
                 held: None,
                 waited: in_vain.take(),

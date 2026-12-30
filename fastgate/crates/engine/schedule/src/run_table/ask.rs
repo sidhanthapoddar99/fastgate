@@ -19,6 +19,12 @@ pub struct Room {
     /// returns the original bytes, whichever case finishes first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saving: Option<u64>,
+    /// The extra launches before a native case got its slot. Only its worker keeps this.
+    #[serde(skip)]
+    pub before: Option<u64>,
+    /// A failed case gave its slot back after an extra launch.
+    #[serde(skip)]
+    pub overlapped: bool,
 }
 
 /// The cores that worked in the time since the last look, in hundredths of a core.
@@ -105,6 +111,8 @@ pub enum Ask<'a> {
     Holds(bool),
     /// The member waits for another member's build, so it asks for none itself now.
     Quiet,
+    /// This member needs a real slot for each launch, even on idle cores.
+    OwnSlots,
     /// The room for long work. The first ask puts it in line.
     Long {
         place: u32,
@@ -134,6 +142,10 @@ pub enum Ask<'a> {
     },
     /// A launch that was given `room` is gone with every process of it.
     CaseEnded { room: Room },
+    /// A proved case failure. Decide whether to retry before another launch takes its place.
+    CaseFailed { room: Room },
+    /// One pending retry ended or was cancelled.
+    Retried,
     /// The member has no launch to start now, so it holds back no other.
     NoCase { place: u32 },
     /// How many threads are in use, as the answer's slots. With `slots`, the run has that many from

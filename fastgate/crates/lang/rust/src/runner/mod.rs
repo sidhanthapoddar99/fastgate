@@ -296,7 +296,15 @@ impl RustRunner<'_> {
         };
         let run = self.funding.as_ref().and_then(open).transpose();
         let run = run.map_err(|why| incomplete(ctx, why))?;
-        Ok(pool::slots::Member::new(most, run, deadline))
+        let shared = run.is_some();
+        let mut member = pool::slots::Member::new(most, run, deadline);
+        if let Some(slots) = self.builds.and_then(|b| b.slots).filter(|_| shared) {
+            member.slot_note = slots(ctx)?;
+            if member.slot_note.is_none() {
+                member.own_slots().map_err(|why| incomplete(ctx, why))?;
+            }
+        }
+        Ok(member)
     }
 
     /// Whether the target runs a case its inventory lists.

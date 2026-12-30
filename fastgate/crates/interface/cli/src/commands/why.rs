@@ -106,7 +106,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
             current
         }
     };
-    let text = target.as_ref().map_or_else(
+    let mut text = target.as_ref().map_or_else(
         || format!("{name}: no explanation was recorded for this check in this checkout\n"),
         |target| describe(&loaded, name, target),
     );
@@ -114,16 +114,36 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     if target.as_ref().is_some_and(|target| target.cache.is_some()) {
         warnings.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
     }
+    let mut outcome = Outcome::new();
     if run.is_none() {
         warnings.extend(fastgate_run::verdict_cache::hidden_by(&loaded, name));
+        if let Some(note) = slot_note(&loaded, name) {
+            let _ = writeln!(text, "{note}");
+            outcome = outcome.field("own_slots", note);
+        }
     }
-    Ok(Outcome::new()
+    Ok(outcome
         .text(text)
         .field("target", name)
         .field("source", source)
         .field("run_id", run)
         .field("explanation", target)
         .diagnostics(warnings))
+}
+
+fn slot_note(loaded: &Loaded, name: &str) -> Option<String> {
+    use fastgate_analytics::local_time::minute;
+    use fastgate_store::{Area, CacheShare};
+    let home = fastgate_store::locate().ok()?;
+    let root = Area::Cache.path(&home.path);
+    let project = root.join(runview::project_id(loaded).ok()?.folder_name());
+    let share = project.join(CacheShare::Builds.name());
+    let note = fastgate_lang_rust::builds::notes::SlotNote::new(&share, loaded, name);
+    let (from, end) = note.active(fastgate_base::time::now_ms())?;
+    let (from, end) = (minute(from as i64).ok()?, minute(end as i64).ok()?);
+    Some(format!(
+        "No extra tests after a retry on {from}. This ends on {end} or when the group settings change."
+    ))
 }
 
 /// Explains why `name` is selected or left out now, on its own rung, so a project without any

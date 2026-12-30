@@ -56,15 +56,25 @@ impl Grant {
     }
 
     /// [`Self::end`], with the most compiler jobs that a build had.
-    pub fn end_build(mut self) -> Result<u32, String> {
+    pub fn end_build(self) -> Result<u32, String> {
+        self.release(false).map(|room| room.jobs)
+    }
+
+    /// Gives back a failed case's slot and reports whether it ran beside extra launches.
+    pub fn failed_case(self) -> Result<bool, String> {
+        self.release(true).map(|room| room.overlapped)
+    }
+
+    fn release(mut self, failed: bool) -> Result<Room, String> {
         let ask = match std::mem::replace(&mut self.held, Held::Settled) {
             Held::Build(_) => Ask::LongEnded,
+            Held::Launch(room) if failed => Ask::CaseFailed { room },
             Held::Launch(room) => Ask::CaseEnded { room },
-            Held::Settled => return Ok(0),
+            Held::Settled => return Ok(Room::default()),
         };
         let why = match self.turns.ask(&self.member, ask) {
-            Ok(Answer::Granted(room)) => return Ok(room.jobs),
-            Ok(Answer::Wait(_)) => return Ok(0),
+            Ok(Answer::Granted(room)) => return Ok(room),
+            Ok(Answer::Wait(_)) => "the table refused a return".to_owned(),
             Err(why) => format!("its memory could not be given back: {why}"),
         };
         Err(self.turns.fault(&self.member, &why))

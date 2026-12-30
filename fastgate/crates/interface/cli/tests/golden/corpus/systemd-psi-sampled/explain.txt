@@ -243,6 +243,7 @@ Every error code, its exit code and its title:
   FG6049  1  what a recipe did could not be written down
   FG6050  0  Jest stayed open after its last test
   FG6051  0  a test program changed after the build
+  FG6052  3  a test passed only after extra tests ended
   FG6923  0  a test group repeatedly wrote a large amount of data
   FG6924  0  edits repeatedly rebuilt the same Rust test programs
   FG6925  0  a check ran again after the same kind of input changed
