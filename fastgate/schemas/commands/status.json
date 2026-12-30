@@ -803,6 +803,7 @@
           "$ref": "#/$defs/part_insights"
         },
         "vulnerabilities": {"$ref": "#/$defs/part_vulnerabilities"},
+        "secrets": {"$ref": "#/$defs/part_secrets"},
         "temporary": {"$ref": "#/$defs/part_temporary"},
         "commands": {"$ref": "#/$defs/part_commands"},
         "disks": {"$ref": "#/$defs/part_disks"},
@@ -2099,6 +2100,62 @@
           }
         }
       ]
+    },
+    "part_secrets": {
+      "description": "The last check for leaked keys in each checkout that has the check on, without the keys.",
+      "oneOf": [
+        {"$ref": "#/$defs/not_read"},
+        {
+          "type": "object",
+          "required": ["state", "checkouts", "read_at_ms"],
+          "properties": {
+            "state": {"const": "read"},
+            "read_at_ms": {"$ref": "#/$defs/count"},
+            "checkouts": {"type": "array", "items": {"$ref": "#/$defs/checkout_secrets"}}
+          }
+        }
+      ]
+    },
+    "checkout_secrets": {
+      "type": "object",
+      "required": ["project", "root", "at_ms", "fail", "findings", "more", "less_sure", "excluded", "binary", "large", "closed", "unknown"],
+      "properties": {
+        "project": {"type": "string"},
+        "root": {"type": "string"},
+        "at_ms": {"$ref": "#/$defs/count"},
+        "fail": {"type": "boolean", "description": "Whether a finding makes the gate red."},
+        "more": {"$ref": "#/$defs/count", "description": "Findings that are not listed here."},
+        "less_sure": {"$ref": "#/$defs/count"},
+        "excluded": {"$ref": "#/$defs/count"},
+        "binary": {"$ref": "#/$defs/count"},
+        "large": {"$ref": "#/$defs/count"},
+        "closed": {"$ref": "#/$defs/count", "description": "Credential files that fastgate did not open."},
+        "unknown": {
+          "type": ["object", "null"],
+          "description": "Why the check is not complete, and what settles it.",
+          "required": ["why", "way_out"],
+          "properties": {
+            "why": {"type": "string"},
+            "way_out": {"type": "string"}
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["location", "rule", "sure", "place", "way_out", "reason", "until"],
+            "properties": {
+              "location": {"type": "string"},
+              "rule": {"type": "string"},
+              "sure": {"enum": ["low", "medium", "high"]},
+              "place": {"type": "string"},
+              "way_out": {"type": "string"},
+              "reason": {"type": ["string", "null"], "description": "Why the project accepts it."},
+              "until": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
     },
     "severity": {"enum": ["low", "medium", "high", "critical", null]},
     "project_vulnerabilities": {

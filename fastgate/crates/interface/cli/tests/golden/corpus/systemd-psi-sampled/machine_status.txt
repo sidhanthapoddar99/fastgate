@@ -164,6 +164,11 @@ exit: Some(0)
       "state": "none",
       "why": "no project's packages were checked yet: `fastgate run` and `fastgate vulnerabilities` check them"
     },
+    "secrets": {
+      "state": "read",
+      "checkouts": [],
+      "read_at_ms": <live>
+    },
     "temporary": {
       "state": "read",
       "projects": [],
@@ -569,6 +574,18 @@ exit: Some(0)
         {
           "key": "retention.old-builds-keep",
           "value": "8",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "secrets.level",
+          "value": "off",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "secrets.sure",
+          "value": "high",
           "source": "built-in default",
           "overrides": 0
         },

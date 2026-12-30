@@ -191,6 +191,22 @@ fn a_finding_shows_its_fingerprint_and_never_the_key() {
 }
 
 #[test]
+fn the_machine_status_names_the_place_and_never_the_key() {
+    let sample = Sample::new();
+    let bin = tools();
+    answer(&bin, &[hit("high", 8, "a")]);
+    sample.write("src/lib.rs", "a sample\n");
+    settings(&sample, "hint", "");
+    checked(&sample.run_env(CHECK, &env(&bin)), 0);
+    let (doc, out) = sample.json(&["status", "--machine"]);
+    checked(&out, 0);
+    conforms(&sample, &["status"], &doc);
+    let found = &doc["status"]["secrets"]["checkouts"][0]["findings"][0];
+    assert_eq!(found["location"], "src/lib.rs:8");
+    assert_eq!(found["place"], "not committed");
+}
+
+#[test]
 fn a_gate_checks_only_when_enabled_and_only_fail_changes_its_exit() {
     let missing = tools();
     let found = tools();
