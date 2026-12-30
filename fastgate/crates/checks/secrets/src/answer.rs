@@ -1,5 +1,4 @@
-//! Matched text serves only to mask paths and recognize the sample. A parser error can
-//! quote the input, so it never becomes part of a diagnostic.
+//! Keep matched text and its surroundings private. Even a parser error can quote the input.
 
 use crate::change::{Change, Names, Origin};
 use crate::{Accepted, Finding, Level, Report, Secrets, Sure, Unknown, Verdict, clean};
@@ -52,6 +51,8 @@ struct Attributes {
 struct Matched {
     #[serde(default)]
     value: String,
+    #[serde(default)]
+    context: String,
     #[serde(default, deserialize_with = "fingerprint")]
     fingerprint: Option<String>,
 }
@@ -225,7 +226,7 @@ fn one(
     let id = oldest.and_then(|(place, _)| place.id);
     let place = change.place(origin.path, id, origin.id.is_some())?;
     let sure = group.iter().map(|(_, hit)| hit.sure()).max();
-    Ok(Finding {
+    let mut finding = Finding {
         rule: clean(hit.rule_id.clone()),
         what: clean(hit.description.clone()),
         path: clean(shown_path.to_owned()),
@@ -233,7 +234,13 @@ fn one(
         sure: sure.unwrap_or(Sure::Low),
         fingerprint: hit.matched.fingerprint.clone(),
         place,
-    })
+    };
+    let whole = |hit: &Matched| crate::whole::possible(&hit.value, &hit.context);
+    if finding.sure > Sure::Low && !group.iter().any(|(_, hit)| whole(&hit.matched)) {
+        finding.sure = Sure::Low;
+        finding.what.push_str(crate::NO_KEY);
+    }
+    Ok(finding)
 }
 
 fn order(finding: &Finding) -> impl Ord + '_ {

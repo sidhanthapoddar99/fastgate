@@ -2,6 +2,7 @@ mod fixture;
 mod index;
 mod left_out;
 mod places;
+mod whole;
 
 use super::*;
 use crate::{Base, Level, Secrets, Sure, Verdict};
@@ -68,7 +69,7 @@ fn a_short_match_leaves_the_path_alone() {
     found["match"]["value"] = json!("app");
     project.answer(answer(vec![found]));
     let report = project.check(&Secrets::default());
-    assert_eq!(report.findings[0].path, "app/settings.py");
+    assert_eq!(report.less_sure[0].path, "app/settings.py");
 }
 
 #[test]
@@ -95,7 +96,8 @@ fn the_tool_gets_the_offline_arguments_and_no_rule_or_validation_overrides() {
     assert!(!names.contains("BETTERLEAKS_") && !names.contains("GITLEAKS_"));
     let args = project.read("args").lines().collect::<Vec<_>>().join(" ");
     let expected = "stdin --git-diff --output=- --exit-code=0 --validate=false \
-                    --analyze=false --no-allow-signatures --no-banner --no-color --log-level=error";
+                    --analyze=false --no-allow-signatures --no-banner --no-color --log-level=error \
+                    --match-context=-150C,+8000C";
     assert_eq!(args, expected);
 }
 

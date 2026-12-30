@@ -173,7 +173,8 @@ fn files_unread_even_under_plain_names_are_named_once() {
 
 #[test]
 fn a_partial_second_look_keeps_its_findings_and_masks_the_list() {
-    let project = project("partial", "a-detect_this_line.omit");
+    let name = ["a-detect1", "_this_line.omit"].concat();
+    let project = project("partial", &name);
     fs::write(project.root.join("z.omit"), "another\n").unwrap();
     let report = project.check(&Secrets::default());
     no_probe(&report);
