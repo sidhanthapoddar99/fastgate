@@ -249,3 +249,41 @@ fn one_case_of_a_file_whose_name_begins_like_another_runs_as_it_is_reused() {
     fresh.reused(false, "the same case by itself");
     assert_eq!(fresh.doc["cases"]["passed"], 1, "{:#}", fresh.doc);
 }
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_path_filter_keeps_the_suites_root_conftest_and_node_ids_without_an_ini() {
+    let fixture = "import pytest\n@pytest.fixture\ndef answer(): return 42\n";
+    let nested = r#"from pathlib import Path
+
+def test_nested(answer, pytestconfig, request):
+    assert answer == 42
+    assert pytestconfig.rootpath == Path.cwd()
+    assert request.node.nodeid == "tests/nested/test_a.py::test_nested"
+    assert not any(arg.endswith("test_a.py") for arg in pytestconfig.invocation_params.args)
+"#;
+    let suite = Suite::new(&[
+        ("conftest.py", fixture),
+        ("tests/nested/test_a.py", nested),
+        ("tests/test_other.py", "def test_other(): pass\n"),
+    ]);
+    suite.run(&[]).is(0, 1).cases(2, &[]);
+    let filter = ["--filter", "tests/nested"];
+    let recalled = suite.run(&filter);
+    recalled.reused(true, "the nested case from the full run");
+    recalled.cases(1, &[]);
+    suite
+        .run(&["--filter", "tests/nested", "--no-cache"])
+        .is(0, 1)
+        .cases(1, &[]);
+
+    // The other file must not even be imported when the path is selected.
+    suite.write(
+        "tests/test_other.py",
+        "raise AssertionError('not selected')\n",
+    );
+    suite
+        .run(&["--filter", "test_a.py", "--no-cache"])
+        .is(0, 1)
+        .cases(1, &[]);
+}

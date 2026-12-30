@@ -58,10 +58,17 @@ pub(super) fn open_provisional(
 pub(in super::super) fn text(
     kind: Kind,
     results: &[fastgate_diag::findings::UnitResult],
+    agent: bool,
 ) -> fastgate_diag::Result<String> {
+    use fastgate_diag::findings::report;
     let mut writer = emit::Bounded::new(LIMIT);
-    fastgate_diag::findings::report::write_text(&mut writer, results, kind.name())
-        .map_err(|_| too_large().boxed())?;
+    if agent {
+        let max = crate::frame::events::MAX_OUTPUT;
+        report::write_agent(&mut writer, results, kind.name(), max)
+    } else {
+        report::write_text(&mut writer, results, kind.name())
+    }
+    .map_err(|_| too_large().boxed())?;
     writer.finish().map_err(|_| too_large().boxed())
 }
 

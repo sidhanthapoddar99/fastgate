@@ -120,6 +120,21 @@ fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
 }
 
 #[test]
+fn agent_output_keeps_the_lint_verdict_and_json_wins() {
+    let sample = fixture();
+    sample.write("app/a.py", "edited\n");
+    let args = ["lint", "--agent"];
+    let out = sample.run(&args);
+    let text = common::stdout(&out);
+    assert_eq!(code(&out), 0, "{out:?}");
+    assert!(text.contains("lint passed"), "{text}");
+    assert!(!text.contains("✓ python.lint"), "{text}");
+    let (doc, out) = sample.json(&args);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["summary"]["passed"], 1, "{doc}");
+}
+
+#[test]
 fn a_working_tree_change_checks_only_its_file_under_the_lease() {
     let sample = fixture();
     let root = sample.dir.path();

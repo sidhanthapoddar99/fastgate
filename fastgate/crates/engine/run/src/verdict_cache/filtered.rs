@@ -131,6 +131,11 @@ impl Run<'_> {
         Reads::of(self.languages, self.loaded.config.runs.get(target)?)
     }
 
+    fn resolve(&self, target: &str, filter: &Filter) -> Option<Filter> {
+        let run = self.loaded.config.runs.get(target)?;
+        crate::contract::SuiteFiles::new(&self.loaded.root, run).resolve(filter)
+    }
+
     /// What `pass`, one of the whole of `target` whose cases are `names`, proves of those that the run
     /// keeps to, or `None` when it holds none of them. An error says why it does not tell.
     pub(super) fn recalled(
@@ -144,6 +149,8 @@ impl Run<'_> {
                               the runner would take";
         let filter = self.filters.on(target).ok_or(UNSURE)?;
         let reads = self.reads(target).ok_or(UNSURE)?;
+        let resolved = self.resolve(target, filter);
+        let filter = resolved.as_ref().unwrap_or(filter);
         let names = names.ok_or(UNNAMED)?;
         let at = (self.loaded.root.as_path(), target);
         let taken = |cases: &[String], skipped| -> Result<Vec<CaseId>, &'static str> {
@@ -204,7 +211,13 @@ impl Run<'_> {
 
     /// Those of `entries`, cases that the skip list leaves out of `target`, that the run keeps to.
     fn left_out<'e>(&self, target: &str, entries: impl Iterator<Item = &'e str>) -> Vec<String> {
+        let mut entries = entries.peekable();
+        if entries.peek().is_none() {
+            return Vec::new();
+        }
         let filter = self.filters.on(target);
+        let resolved = filter.and_then(|f| self.resolve(target, f));
+        let filter = resolved.as_ref().or(filter);
         let reads = filter.and_then(|_| self.reads(target));
         let kept = |entry: &&str| {
             let Some((filter, reads)) = filter.zip(reads.as_ref()) else {

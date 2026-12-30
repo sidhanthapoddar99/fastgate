@@ -59,6 +59,7 @@ Runs tests, and judges each one against its time limit. A test with no result is
 | keep that to one boundary | `fastgate run web --changed main` |
 | run every test of the project, also `change` and `asked` | `fastgate run --all`, or `fastgate --all` |
 | run the tests whose name holds a text | `--filter <text>` |
+| run a folder or file with Bun, Vitest, Jest or pytest | `fastgate run web.unit --filter player/pack` or `fastgate run api.unit --filter test_parser.py` |
 | run those of several texts in one run | `--filter <a> --filter <b>` |
 | run one test by its whole name | `--case <name>` |
 | go on after a failure | `--no-fail-fast` |
@@ -66,11 +67,13 @@ Runs tests, and judges each one against its time limit. A test with no result is
 | see Go's build-cache settings | `--why` |
 
 - Put several texts into one run and not into one run each, because each run pays its own start, build check and wait. Repeat the flag. A comma list does not work, because a comma can be part of a test's name.
-- A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran.
+- A path matches whole path components inside the group. Use `pack/` for a single folder, `pack` for a name and `./src/pack/a.test.ts` to start at the project root. A matching path takes every case in those files. Adding a name filter can make the tool search the whole group. Other language runners keep their usual name filters.
+- On a name miss, check the suggested command for matching test paths. A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran.
 - `9 cases, 6 overlap` says that an earlier group of the run had already judged six of the nine. `fastgate check` names two groups that run the same tests (FG4023). Keep them apart with `only` and `except`.
 - After a failure fastgate starts nothing new, apart from the other tests in the failing one's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing.
 - Every run writes a log, and `--agent` and `--json` name it. `--max-output <lines>` sets the most lines of failures shown, 30 by default; the log holds the rest.
+- The estimate on `fastgate run web.unit --agent` and in the gate uses the median of each check's latest five complete passes or failures. A filter has its own history. Queue and setup time can make the total longer. The historical figures in `fastgate plan` cover more runs.
 - A run and a gate that took over 5 seconds say what set their end: `types 3.0s, then the build of api and web 16s, then api.live 9.0s set the end of the run`. When a run is too slow, look at these first.
 - On Linux, `--write-cap <bytes>` stops the run once it wrote more than that to the disk.
 
@@ -140,7 +143,7 @@ The four rungs run in order under one share of the machine.
 
 Each runs one rung of the gate alone, both the built-in tools and the project's own `custom` commands of that kind (`type: lint` or `format` for `lint`, `type: typecheck` for `typecheck`). Neither edits a file. `fastgate lint` checks lint and format of the changed files, and `fastgate typecheck` the whole code of each part that a change reaches. `fastgate lint api` keeps to one boundary. A change to a tool's settings makes it check everything.
 
-Both exit 0 when no change needed a check.
+For a short report, use `fastgate lint --changed main --agent` or `fastgate typecheck --agent`. The summary counts all checks and shows up to 30 native findings. A failed check with no error shown and a check that could not run each get a line with the cause. Add `--json` for the full document. It takes precedence over `--agent`. Both commands still compare against HEAD by default and exit 0 when no change needed a check.
 
 ## Services
 

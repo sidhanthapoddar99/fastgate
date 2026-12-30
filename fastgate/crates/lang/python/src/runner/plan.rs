@@ -27,6 +27,13 @@ pub(super) fn filtered(root: &Path, filter: &Filter) -> Job {
                 ..Job::default()
             };
         }
+        Filter::Files(selection) => {
+            return Job {
+                whole_files: selection.files(),
+                holds: Some(selection.names()),
+                ..Job::default()
+            };
+        }
         Filter::Case(id) => id,
     };
     Job {

@@ -113,6 +113,12 @@ pub(super) fn command(kind: Kind) -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Run every check fresh, also an unchanged one, and use no answer from mypy's cache. It saves no pass"),
         )
+        .arg(
+            Arg::new("agent")
+                .long("agent")
+                .action(ArgAction::SetTrue)
+                .help("Print a compact summary with the first findings and the verdict. --json takes precedence"),
+        )
         .args(load_args())
         .arg(set_arg())
 }
@@ -236,8 +242,15 @@ fn header(kind: Kind, reference: &str, resolved: &str) -> String {
     format!("{} changes from {reference} ({resolved})\n", kind.name())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Output {
+    Full,
+    Agent,
+    Json,
+}
+
 fn outcome(
-    json: bool,
+    output: Output,
     reference: &str,
     loaded: &Loaded,
     pick: &pick::Pick,
@@ -259,8 +272,8 @@ fn outcome(
         Some(_) => Exit::CouldNotRun,
     };
     let no_tool = pick.no_tool(loaded);
-    let text = match human_text(json, kind, no_work, results, (&credited, &waived)) {
-        Ok(text) if json => text,
+    let text = match human_text(output, kind, no_work, results, (&credited, &waived)) {
+        Ok(text) if output == Output::Json => text,
         Ok(text) => text + &coverage::stand_in_text(kind, loaded, results) + &no_tool.text(),
         Err(why) => {
             let outcome = comparison(kind, reference, Some(&pick.base), "").diagnostic(*why);
@@ -324,7 +337,7 @@ fn outcome(
 
 /// The report's text: nothing for JSON, the units' results, and what the rung took from another.
 fn human_text(
-    json: bool,
+    output: Output,
     kind: Kind,
     no_work: bool,
     results: &[UnitResult],
@@ -333,7 +346,7 @@ fn human_text(
         &[coverage::Waived],
     ),
 ) -> fastgate_diag::Result<String> {
-    if json {
+    if output == Output::Json {
         return Ok(String::new());
     }
     let mut text = if no_work {
@@ -341,7 +354,7 @@ fn human_text(
     } else if results.is_empty() {
         String::new()
     } else {
-        results_text(kind, results)?
+        results_text(kind, results, output == Output::Agent)?
     };
     text.push_str(&coverage::credit_text(kind.name(), credited));
     text.push_str(&coverage::waived_text(kind.name(), waived));

@@ -150,9 +150,6 @@ pub const JUNIT_ENV: &str = "FASTGATE_JUNIT";
 /// The private folder a command target may write in.
 pub const RUN_DIR_ENV: &str = "FASTGATE_RUN_DIR";
 
-/// Installed modules, space-separated, that the pytest parent imports first.
-pub const PYTEST_PRELOAD_ENV: &str = "FASTGATE_PYTEST_PRELOAD";
-
 /// The start of the variables a native case carries through its launcher.
 pub const NATIVE_CASE_ENV_PREFIX: &str = "FASTGATE_NATIVE_CASE_ENV_";
 
@@ -165,7 +162,7 @@ pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 pub const CLIPPY_DRIVER_ENV: &str = "FASTGATE_CLIPPY_DRIVER";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 26] = [
+pub const ALL: [&str; 25] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -188,7 +185,6 @@ pub const ALL: [&str; 26] = [
     SLICE_ENV,
     JUNIT_ENV,
     RUN_DIR_ENV,
-    PYTEST_PRELOAD_ENV,
     NATIVE_CASE_ENV_PREFIX,
     DOCTEST_PACKAGES_ENV,
     CLIPPY_DRIVER_ENV,

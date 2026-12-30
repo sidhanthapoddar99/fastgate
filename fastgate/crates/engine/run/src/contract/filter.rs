@@ -5,12 +5,19 @@ use crate::case::CaseId;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
+mod files;
+pub use files::FileSelection;
+pub(crate) use files::SuiteFiles;
+
 /// Which cases of a target a run keeps.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Filter {
     /// The cases whose own name, without its group such as a test program, holds any of these
     /// texts. Never empty: [`Filter::holds`] makes one.
     Holds(Vec<String>),
+    /// A text filter resolved inside one suite. Only the original texts travel between processes.
+    #[serde(skip)]
+    Files(FileSelection),
     /// The one case with this whole ID.
     Case(CaseId),
 }
@@ -49,6 +56,7 @@ impl Filter {
                 let name = self.reads(grain, id);
                 texts.iter().any(|text| name.contains(text.as_str()))
             }
+            Self::Files(files) => files.matches(id),
             Self::Case(case) => case == id,
         }
     }
@@ -77,6 +85,7 @@ impl Filter {
     pub fn texts(&self) -> &[String] {
         match self {
             Self::Holds(texts) => texts,
+            Self::Files(files) => &files.texts,
             Self::Case(c) => std::slice::from_ref(&c.0),
         }
     }
@@ -84,7 +93,7 @@ impl Filter {
     /// The command-line flag that gives this filter.
     pub fn flag(&self) -> &'static str {
         match self {
-            Self::Holds(_) => "--filter",
+            Self::Holds(_) | Self::Files(_) => "--filter",
             Self::Case(_) => "--case",
         }
     }
@@ -103,7 +112,9 @@ impl Filter {
     /// The same filter with each text changed by `change`.
     pub fn with_texts(&self, change: impl Fn(&str) -> String) -> Self {
         match self {
-            Self::Holds(texts) => Self::Holds(texts.iter().map(|text| change(text)).collect()),
+            Self::Holds(_) | Self::Files(_) => {
+                Self::Holds(self.texts().iter().map(|text| change(text)).collect())
+            }
             Self::Case(id) => Self::Case(CaseId(change(&id.0))),
         }
     }
@@ -127,13 +138,16 @@ impl Filter {
         cases: impl IntoIterator<Item = &'a CaseId> + Clone,
         name: impl Fn(&'a CaseId) -> &'a str,
     ) -> Vec<String> {
-        let Self::Holds(texts) = self else {
-            return Vec::new();
-        };
+        let texts = self.texts();
         if texts.len() < 2 {
             return Vec::new();
         }
-        let taken = |text: &str| cases.clone().into_iter().any(|id| name(id).contains(text));
+        let taken = |text: &str| {
+            cases.clone().into_iter().any(|id| match self {
+                Self::Files(files) => files.takes(text, id),
+                _ => name(id).contains(text),
+            })
+        };
         texts.iter().filter(|text| !taken(text)).cloned().collect()
     }
 

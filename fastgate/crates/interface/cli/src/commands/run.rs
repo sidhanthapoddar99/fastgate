@@ -13,7 +13,7 @@ use crate::frame::worker::{LeafEvidence, LeafWork, Start};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_base::env::{GUARD_ENV, PYTEST_PRELOAD_ENV};
+use fastgate_base::env::GUARD_ENV;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::Guard;
@@ -136,11 +136,6 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
         meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",
         default: Some("required"),
     },
-    EnvVar {
-        name: PYTEST_PRELOAD_ENV,
-        meaning: "space-separated installed modules to import in the pytest parent",
-        default: None,
-    },
 ];
 
 fn command() -> Command {
@@ -243,7 +238,7 @@ fn case_args() -> Vec<Arg> {
             .long("filter")
             .value_name("TEXT")
             .action(clap::ArgAction::Append)
-            .help("Run only the cases whose name holds TEXT; repeat it for the cases of each text, and a text that matches none is an error. Unchanged cases answer from their last pass, as without it; --no-cache runs them [default: every case]"),
+            .help("Select cases by name or, with Bun, Jest, Vitest and pytest, by test file or folder (for example src/math or math/). Repeat for a union. An unmatched text is an error. Unchanged cases answer from their last pass, as without it; --no-cache runs them [default: every case]"),
         Arg::new("case")
             .long("case")
             .value_name("ID")
@@ -1170,9 +1165,12 @@ mod tests {
     }
 
     #[test]
-    fn run_reads_every_config_variable() {
+    fn run_lists_only_the_config_variables_and_the_guard() {
         let names: Vec<_> = super::RUN_VARS.iter().map(|v| v.name).collect();
-        for v in crate::commands::load_args::CONFIG_VARS {
+        let config = crate::commands::load_args::CONFIG_VARS;
+        assert_eq!(names.len(), config.len() + 1);
+        assert!(names.contains(&super::GUARD_ENV));
+        for v in config {
             assert!(names.contains(&v.name), "{}", v.name);
         }
     }

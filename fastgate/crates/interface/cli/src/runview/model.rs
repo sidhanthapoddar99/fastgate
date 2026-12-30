@@ -21,7 +21,7 @@ pub(crate) struct Planned {
     pub name: String,
     /// What it was asked for, when it runs only some cases.
     pub filter: Option<String>,
-    /// The median time of its full runs, or of those with the same filter; `None` with no history.
+    /// Median of up to five recent runs with the same filter, or `None` with no history.
     pub median: Option<Duration>,
     /// The cases that the newest of those runs judged; `None` with no history.
     pub cases: Option<usize>,

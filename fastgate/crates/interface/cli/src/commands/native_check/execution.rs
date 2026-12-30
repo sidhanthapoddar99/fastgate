@@ -1,6 +1,6 @@
 //! Supervise standalone native execution and verify the inputs through publication.
 
-use super::{Kind, load_pick, outcome, probe, verify_receipt, worker};
+use super::{Kind, Output, load_pick, outcome, probe, verify_receipt, worker};
 use crate::frame::WorkerPlan;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::ArgMatches;
@@ -26,12 +26,21 @@ pub(super) fn execute(
         return Err(probe::drift("the admitted native check inputs changed"));
     }
 
+    let output = if ctx.json {
+        Output::Json
+    } else if m.get_flag("agent") {
+        Output::Agent
+    } else {
+        Output::Full
+    };
     let report = if no_work {
-        outcome(ctx.json, reference, &loaded, &pick, &[], &[], (&[], &[]))
+        outcome(output, reference, &loaded, &pick, &[], &[], (&[], &[]))
             .outcome
             .diagnostics(loaded.warnings.iter().cloned())
     } else {
-        worker::run(ctx, reference, &loaded, &repo, &pick, &observed, &binding)?
+        worker::run(
+            ctx, output, reference, &loaded, &repo, &pick, &observed, &binding,
+        )?
     };
     if report.exit_code(ctx.json) == Exit::Interrupted.code() {
         return Ok((report, Default::default()));

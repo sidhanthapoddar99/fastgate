@@ -42,6 +42,50 @@ pub struct Suite {
 }
 
 impl Suite {
+    /// Project-relative test files under the group's operands. Use the same filename rules as
+    /// group discovery, including explicit files and the tool's own include settings.
+    pub fn test_files(
+        &self,
+        root: &std::path::Path,
+        cwd: &std::path::Path,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        use crate::config::form::facts::{Base, Facts};
+        let facts = Facts::new(root);
+        let mut files = Vec::new();
+        let mut visit = |path: &str| {
+            let place = cwd.join(path);
+            let path = if place == root {
+                String::new()
+            } else {
+                let path = place
+                    .to_str()
+                    .and_then(|p| fastgate_base::path::project_path(root, p));
+                let Some(path) = path else {
+                    return;
+                };
+                path
+            };
+            let base = Base {
+                path,
+                depth: usize::MAX,
+            };
+            facts.each_file(&base, &mut |file| {
+                if wanted(file) && (file == base.path || facts.takes(self.tool.runner(), file)) {
+                    files.push(file.to_owned());
+                }
+            });
+        };
+        if self.paths.is_empty() {
+            visit("");
+        } else {
+            for path in &self.paths {
+                visit(path);
+            }
+        }
+        files
+    }
+
     /// Whether the tool starts as many tests at once as the threads it got when it started. A pytest
     /// suite that is not split runs one test after another unless its arguments ask for workers.
     pub fn reads_width(&self) -> bool {

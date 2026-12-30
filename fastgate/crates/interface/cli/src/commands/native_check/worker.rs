@@ -13,7 +13,7 @@ mod unnamed;
 
 use super::super::queue;
 use super::probe::Observation;
-use super::{Kind, header, history, pick::Pick};
+use super::{Kind, Output, header, history, pick::Pick};
 use crate::commands::cache::daily::{AfterAnswer, make_room};
 use crate::commands::run::{fault, queue_fault};
 use crate::frame::emit::Printed;
@@ -38,6 +38,7 @@ pub(super) use reuse::stand;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     ctx: &Ctx<'_>,
+    output: Output,
     reference: &str,
     loaded: &Loaded,
     repo: &Repo,
@@ -73,7 +74,7 @@ pub(super) fn run(
                 scope.open_ends().end_at_stop();
             }
             let looked = check(
-                ctx.json,
+                output,
                 reference,
                 loaded,
                 repo,
@@ -108,7 +109,7 @@ pub(super) fn run(
             };
             let mut drawn = BTreeSet::new();
             if queue.child_memory_budget().is_none() {
-                match look(ctx, reference, (loaded, repo, pick), observed, scope)? {
+                match look(output, reference, (loaded, repo, pick), observed, scope)? {
                     Ok(outcome) => {
                         return Ok(outcome
                             .diagnostics(loaded.warnings.iter().cloned())
@@ -188,7 +189,7 @@ pub(super) fn run(
 /// queue for anything. Every other outcome is left to the worker: this look can say that the check
 /// passed or nothing at all. It then returns the units it drew for a verification sample.
 fn look(
-    ctx: &Ctx<'_>,
+    output: Output,
     reference: &str,
     (loaded, repo, pick): (&Loaded, &Repo, &Pick),
     observed: &Observation,
@@ -196,10 +197,12 @@ fn look(
 ) -> Result<Result<Outcome, BTreeSet<String>>, Failure> {
     let borrowed = check::Borrowed::default();
     let looked = check(
-        ctx.json, reference, loaded, repo, pick, observed, scope, &borrowed,
+        output, reference, loaded, repo, pick, observed, scope, &borrowed,
     )?;
     Ok(match looked {
-        Looked::Done(checked) if checked.outcome.exit_code(ctx.json) == 0 => Ok(checked.outcome),
+        Looked::Done(checked) if checked.outcome.exit_code(output == Output::Json) == 0 => {
+            Ok(checked.outcome)
+        }
         Looked::Done(_) => Err(BTreeSet::new()),
         Looked::Left(sampled) => Err(sampled),
     })

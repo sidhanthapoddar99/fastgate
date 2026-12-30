@@ -412,8 +412,8 @@ pub(crate) fn last_times<'a>(
     }
 }
 
-/// What the store expects of each target: the median time of its full runs and the case count of the
-/// newest. A narrowed run is held against those with the same `filter` alone, because a few cases
+/// Each target's median time over its latest five complete runs and the newest case count.
+/// A narrowed run is held against those with the same `filter` alone, because a few cases
 /// say nothing of the whole target, nor it of them. History is a help, never a need: what cannot
 /// be read is unknown.
 pub(crate) fn expected(

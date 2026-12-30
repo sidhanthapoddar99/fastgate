@@ -67,16 +67,26 @@ pub fn target_stats(
     project: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<Stats>> {
-    narrowed_stats(reader, project, target, None)
+    wall_stats(reader, project, target, None, "")
 }
 
-/// As [`target_stats`], of the runs that were given this very `filter`, as the store keeps its
-/// text. `None` stands for the full runs.
+/// Estimate from the newest five complete runs with this exact filter (or none for a full
+/// run). Three similar runs move the median, while a single slow build cannot pull it up.
 pub fn narrowed_stats(
     reader: &Reader,
     project: &str,
     target: &str,
     filter: Option<&str>,
+) -> fastgate_diag::Result<Option<Stats>> {
+    wall_stats(reader, project, target, filter, "LIMIT 5")
+}
+
+fn wall_stats(
+    reader: &Reader,
+    project: &str,
+    target: &str,
+    filter: Option<&str>,
+    limit: &str,
 ) -> fastgate_diag::Result<Option<Stats>> {
     let completion = if reader.schema().written >= COMPLETION_SCHEMA {
         "AND t.completion = 'complete'"
@@ -89,7 +99,7 @@ pub fn narrowed_stats(
             "SELECT t.wall_ns FROM target_run t JOIN run r ON r.id = t.run_id
              WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
              AND r.filter IS ?3 {completion}
-             ORDER BY r.started_ms DESC, r.id DESC"
+             ORDER BY r.started_ms DESC, r.id DESC {limit}"
         ),
         &[Some(project), Some(target), filter],
         |row| Ok(nanos(row.get(0)?)),
@@ -384,6 +394,29 @@ pub(crate) mod tests {
         assert_eq!(red("/w"), ["red here", "red there"]);
         assert_eq!(red("/other"), ["green here", "red there"]);
         assert_eq!(red("/new"), ["green here", "red there"]);
+    }
+
+    #[test]
+    fn estimates_follow_a_growing_suite_without_shortening_its_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).unwrap();
+        for (i, secs) in [1, 1, 1, 1, 1, 1, 4, 5, 6, 5, 90].into_iter().enumerate() {
+            let row = run(&format!("full{i}"), i as i64);
+            record(&mut store, &row, &[target(secs)], &[], 30).unwrap();
+        }
+        let mut one = run("focused", 12);
+        one.filter = Some("--filter parse".into());
+        record(&mut store, &one, &[target(2)], &[], 30).unwrap();
+
+        let reader = Reader::open(&path, MIGRATIONS).unwrap();
+        let estimate = |f| narrowed_stats(&reader, "p", "t", f).unwrap().unwrap();
+        assert_eq!(estimate(None).runs, 5);
+        assert_eq!(estimate(None).p50_ms, 5000.0);
+        assert_eq!(estimate(one.filter.as_deref()).p50_ms, 2000.0);
+        let history = target_stats(&reader, "p", "t").unwrap().unwrap();
+        assert_eq!(history.runs, 11);
+        assert_eq!(history.p50_ms, 1000.0);
     }
 
     #[test]

@@ -1,5 +1,4 @@
-//! Rust: Cargo's units, rustc's dependency files, what doctests read and the test-only proof.
+//! Rust source and the files that doctests read.
 
 pub mod docs;
 mod lexer;
-pub mod shape;

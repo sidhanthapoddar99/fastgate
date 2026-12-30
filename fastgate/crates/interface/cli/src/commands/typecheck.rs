@@ -23,7 +23,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Run one type check, when the changes since the merge base with main reach it",
             },
             Example {
-                run: "fastgate typecheck --no-cache",
+                run: "fastgate typecheck --no-cache --agent",
                 does: "Run the type checks fresh, also those that their last pass would answer",
             },
         ],
