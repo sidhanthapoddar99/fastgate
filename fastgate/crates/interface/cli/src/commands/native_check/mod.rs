@@ -406,6 +406,13 @@ fn check_context<'a>(
             receipts: Some(&observed.receipts),
             pass_env: &loaded.config.pass_env,
             strip_session_env: &loaded.config.strip_session_env,
+            loose: fastgate_lint::run::Loose::of(
+                loaded,
+                &pick.files,
+                &pick.tracked,
+                &pick.configuration,
+            )
+            .with_cached(observed.loose()),
             ..control
         },
     }

@@ -440,6 +440,83 @@ fn a_filter_must_match_a_command_targets_name() {
 }
 
 #[test]
+fn a_filter_matching_no_command_check_refuses_before_recipes() {
+    let s = Sample::new();
+    let boundary = "\
+paths: ['**']
+custom:
+  one: { type: test, run: ['true'], reads: [], recipes: [mark] }
+  two: { type: test, run: ['true'], reads: [], recipes: [mark] }
+";
+    let recipe = "\
+run:
+  - [sh, -c, 'touch .git/mark && mkdir -p made && echo ok > made/out']
+reads: [seed.txt]
+writes: [made/out]
+";
+    s.write(".gitignore", "/made\n");
+    s.write("seed.txt", "ok\n");
+    s.config(&[
+        ("boundaries/api.yaml", boundary),
+        ("recipes/mark.yaml", recipe),
+    ]);
+    common::commit(s.dir.path(), "commands with a recipe");
+    let out = s.run(&["run", "--filter", "nope"]);
+    let text = format!("{}{}", stdout(&out), common::stderr(&out));
+    assert_eq!(code(&out), 2, "{text}");
+    assert!(text.contains("FG6030"), "{text}");
+    assert!(
+        text.contains("api.one") && text.contains("api.two"),
+        "{text}"
+    );
+    assert!(
+        !s.dir.path().join(".git/mark").exists(),
+        "recipe ran although no check could take the filter"
+    );
+}
+
+#[test]
+fn a_filter_skips_the_recipe_of_an_unmatched_command_check() {
+    let s = Sample::new();
+    let boundary = "\
+paths: ['**']
+custom:
+  cmd: { type: test, run: ['true'], reads: [], recipes: [mark] }
+  suite: { type: test, each: ['specs/*.spec'], run: [sh, -c, 'true', '{file}'] }
+";
+    let recipe = "\
+run:
+  - [sh, -c, 'touch .git/mark && mkdir -p made && echo ok > made/out']
+reads: [seed.txt]
+writes: [made/out]
+";
+    s.write(".gitignore", "/made\n");
+    s.write("seed.txt", "ok\n");
+    s.write("specs/alpha.spec", "pass\n");
+    s.config(&[
+        ("boundaries/api.yaml", boundary),
+        ("recipes/mark.yaml", recipe),
+    ]);
+    common::commit(s.dir.path(), "command and suite with a recipe");
+    let (doc, out) = s.json(&["run", "--filter", "alpha"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(
+        common::target(&doc, "api.suite")["status"],
+        "passed",
+        "{doc}"
+    );
+    assert_eq!(
+        common::target(&doc, "api.cmd")["status"],
+        "no_tests",
+        "{doc}"
+    );
+    assert!(
+        !s.dir.path().join(".git/mark").exists(),
+        "recipe ran for a command check that the filter excluded"
+    );
+}
+
+#[test]
 fn plan_and_times_create_no_home() {
     let s = Sample::without_home();
     checks(&s, UNIT);

@@ -524,3 +524,188 @@ fn an_edit_to_an_ignored_file_while_the_run_waits_ends_it() {
         assert_eq!(changed, edits, "{report}");
     }
 }
+
+/// Three ordered lanes `a -> b -> c` with fail-fast on, all passed once on one thread.
+fn ordered_sharing(extra: &[(&str, &str)], a_body: &str, c_body: &str) -> Project {
+    let lane = |name: &str, after: &str| {
+        let mut own = command_of(&format!("{name}.sh, data/**"))
+            .replace("[sh, note]", &format!("[sh, {name}.sh]"));
+        if !after.is_empty() {
+            own.push_str(&format!("    after: [{after}]\n"));
+        }
+        own
+    };
+    let [a, b, c] = [lane("a", ""), lane("b", "a.unit"), lane("c", "b.unit")];
+    let mut files: Vec<(&str, &str)> = vec![
+        ("fastgate.yaml", "checks: { fail-fast: true }\n"),
+        ("boundaries/a.yaml", &a),
+        ("boundaries/b.yaml", &b),
+        ("boundaries/c.yaml", &c),
+    ];
+    files.extend_from_slice(extra);
+    let project = Project::custom_with(&files);
+    project.sample.machine(ONE_THREAD);
+    project.write(".gitignore", "/data/dist/\n");
+    project.write(OPENED, "A");
+    project.write(
+        "a.sh",
+        &format!("echo a >> 'GIT/ran'\n{a_body}cat {OPENED}\n"),
+    );
+    project.write("b.sh", &format!("echo b >> 'GIT/ran'\ncat {OPENED}\n"));
+    project.write(
+        "c.sh",
+        &format!("echo c >> 'GIT/ran'\n{c_body}cat {OPENED}\n"),
+    );
+    project
+}
+
+fn seed_all(project: &Project, expected: usize) {
+    let all = project
+        .sample
+        .kept_command()
+        .args(["run", "--json"])
+        .output();
+    let (report, exit) = document(&all.expect("the binary runs"));
+    assert_eq!((exit, project.ran()), (0, expected), "{report}");
+}
+
+#[test]
+fn an_edit_to_one_checks_settings_stops_only_that_check() {
+    let edit = "if [ -f .git/arm ]; then printf '    case-limit: 12s\\n' >> .fastgate/boundaries/c.yaml; fi\n";
+    let project = ordered_sharing(&[], edit, "");
+    commit(project.root(), "ordered lanes");
+    seed_all(&project, 3);
+    fs::write(project.root().join(".git/arm"), "1").unwrap();
+    project.write(OPENED, "B");
+    let before = project.ran();
+    let (report, exit) = changed(&project);
+    assert_eq!(exit, 3, "{report:#}");
+    assert_eq!(
+        project.ran(),
+        before + 2,
+        "a and b ran, c did not: {report:#}"
+    );
+    assert_eq!(target(&report, "a.unit")["status"], "passed", "{report:#}");
+    assert_eq!(target(&report, "b.unit")["status"], "passed", "{report:#}");
+    assert_eq!(target(&report, "c.unit")["status"], "not_run", "{report:#}");
+    let diags = report["diagnostics"].as_array().unwrap();
+    assert!(
+        diags
+            .iter()
+            .any(|d| d["code"] == "FG9013" && d["cause"].as_str().unwrap_or("").contains("c.unit")),
+        "{report:#}"
+    );
+    assert!(
+        report["next"].to_string().contains("c.unit"),
+        "offers to rerun c.unit: {report:#}"
+    );
+}
+
+#[test]
+fn a_new_test_file_that_changes_one_checks_command_refuses_only_that_check() {
+    let bin = tempfile::tempdir().unwrap();
+    let fake_bun = "#!/bin/sh\ntest \"$*\" != --version || { echo v1.4.5; exit; }\n\
+                    echo 'bun test v1.4.5 (abc) 1x'\nexit 0\n";
+    crate::common::write_script(&bin.path().join("bun"), fake_bun);
+    let a = "paths: [a.sh, data/**]\ncustom:\n  unit: { type: test, run: [sh, a.sh], reads: [] }\n";
+    let b = format!(
+        "language: typescript\npaths: ['b/tests/**', data/**]\nlint: false\nformat: false\n\
+         typecheck: false\ntest:\n  unit:\n    tool: bun\n    after: [a.unit]\n    \
+         files: ['b/tests/**', '!b/tests/skip/**']\n    env: {{ PATH: '{}:/usr/bin:/bin' }}\n",
+        bin.path().display()
+    );
+    let c = "paths: [c.sh, data/**]\ncustom:\n  unit: { type: test, run: [sh, c.sh], reads: [], after: [b.unit] }\n";
+    let project = Project::custom_with(&[
+        ("fastgate.yaml", "checks: { fail-fast: true }\n"),
+        ("boundaries/a.yaml", a),
+        ("boundaries/b.yaml", &b),
+        ("boundaries/c.yaml", c),
+    ]);
+    project.sample.machine(ONE_THREAD);
+    project.write("b/tests/one.test.ts", "");
+    project.write("b/tests/skip/skip.test.ts", "");
+    project.write("a.sh", "echo a >> 'GIT/ran'\ntouch b/tests/two.test.ts\n");
+    project.write("c.sh", "echo c >> 'GIT/ran'\n");
+    commit(project.root(), "bun group with ! exclusion");
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "--json"])
+        .output()
+        .expect("run");
+    let (report, exit) = document(&out);
+    assert_eq!(exit, 3, "{report:#}");
+    assert_eq!(target(&report, "a.unit")["status"], "passed", "{report:#}");
+    assert_eq!(target(&report, "b.unit")["status"], "not_run", "{report:#}");
+    assert_eq!(target(&report, "c.unit")["status"], "passed", "{report:#}");
+    let diags = report["diagnostics"].as_array().unwrap();
+    assert!(
+        diags
+            .iter()
+            .any(|d| d["code"] == "FG9013" && d["cause"].as_str().unwrap_or("").contains("b.unit")),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn a_new_file_that_selects_another_check_warns_once_and_passes() {
+    let d = command_of("d.sh, d/**").replace("[sh, note]", "[sh, d.sh]");
+    let edit = "if [ -f .git/arm ]; then echo new > d/new.txt; fi\n";
+    let project = ordered_sharing(&[("boundaries/d.yaml", &d)], edit, "");
+    project.write("d.sh", "echo d >> 'GIT/ran'\n");
+    project.write("d/init.txt", "init\n");
+    commit(project.root(), "four lanes");
+    seed_all(&project, 4);
+    fs::write(project.root().join(".git/arm"), "1").unwrap();
+    project.write(OPENED, "B");
+    let before = project.ran();
+    let (report, exit) = changed(&project);
+    assert_eq!(exit, 0, "{report:#}");
+    assert_eq!(project.ran(), before + 3, "a, b, c ran, not d: {report:#}");
+    let warns: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| {
+            d["severity"] == "warning" && d["cause"].as_str().unwrap_or("").contains("d.unit")
+        })
+        .collect();
+    assert_eq!(warns.len(), 1, "warned once for d.unit: {report:#}");
+}
+
+#[test]
+fn a_waiting_check_whose_source_changed_runs_with_new_content_and_keeps_its_pass() {
+    let edit = "if [ -f .git/arm ]; then echo v2 > c_data.txt; fi\n";
+    let read_c = "cat c_data.txt > .git/c_saw\n";
+    let project = ordered_sharing(&[], edit, read_c);
+    let c_yaml = format!(
+        "{}    after: [b.unit]\n",
+        command_of("c.sh, c_data.txt, data/**").replace("[sh, note]", "[sh, c.sh]")
+    );
+    project.write(".fastgate/boundaries/c.yaml", &c_yaml);
+    project.write("c_data.txt", "v1\n");
+    commit(project.root(), "c reads c_data.txt");
+    seed_all(&project, 3);
+    fs::write(project.root().join(".git/arm"), "1").unwrap();
+    project.write(OPENED, "B");
+    let (report, exit) = changed(&project);
+    assert_eq!(exit, 0, "{report:#}");
+    assert_eq!(
+        fs::read_to_string(project.root().join(".git/c_saw")).unwrap(),
+        "v2\n"
+    );
+    let before = project.ran();
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "--json", "c.unit"])
+        .output()
+        .expect("run c.unit");
+    let (reused, exit) = document(&out);
+    assert_eq!(
+        (exit, project.ran()),
+        (0, before),
+        "pass kept for v2: {reused:#}"
+    );
+    assert!(!target(&reused, "c.unit")["reused"].is_null(), "{reused:#}");
+}

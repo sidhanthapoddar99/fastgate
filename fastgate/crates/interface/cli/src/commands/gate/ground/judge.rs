@@ -7,9 +7,11 @@ use crate::runview::Picked;
 use crate::selection::readers::Readers;
 use fastgate_cache::declared::maker;
 use fastgate_cache::files::{Move, Moves};
+use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::run::PublicationInputs;
 use fastgate_workspace::boundary::is_code;
-use fastgate_workspace::select::{Changes, Pattern, SelectionKind};
+use fastgate_workspace::config::keys::gate::GateRung;
+use fastgate_workspace::select::{Changes, Pattern, Rung, SelectionKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -75,6 +77,7 @@ impl Judge<'_> {
                 match self.meets(unit, named)? {
                     Meets::Nothing => {}
                     Meets::Another => return Ok(Some(self.found(named, unit))),
+                    Meets::Unrun => return Ok(Some(self.found_unrun(named, unit))),
                     Meets::Unless(parts) => waiting.push((named, unit, parts)),
                 }
             }
@@ -108,6 +111,28 @@ impl Judge<'_> {
         Mixture {
             why: why.into(),
             rewritten: !named.file.other,
+        }
+    }
+
+    fn found_unrun(&self, named: &Named<'_>, unit: &str) -> Mixture {
+        let loaded = &self.whose.inputs.loaded;
+        let why = format!(
+            "`{}` changed while {}, and this gate did not run `{unit}`, which reads it",
+            named.name,
+            self.stage.said()
+        );
+        let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+        let mut diag = Diagnostic::error(&lint::INPUT_CHANGED, redactor.apply(&why))
+            .next("fastgate gate")
+            .note("stop the edits first, because the gate reads every file again");
+        if self.own {
+            diag = diag.note(
+                "if a check of this gate writes this file, name it in the `writes` of the check that makes it",
+            );
+        }
+        Mixture {
+            why: diag.into(),
+            rewritten: false,
         }
     }
 
@@ -146,7 +171,7 @@ impl Judge<'_> {
         }
         let config = &self.whose.inputs.loaded.config;
         if parts.is_empty() {
-            return Ok(Meets::Nothing);
+            return self.meets_unrun(unit, named, input);
         }
         // A test may leave a report or a log where another part reads, and seldom leaves code there.
         if self.own && named.file.untracked && !is_code(&named.name) && !input {
@@ -163,6 +188,34 @@ impl Judge<'_> {
             return Ok(Meets::Nothing);
         }
         Ok(Meets::Unless(parts))
+    }
+
+    /// Whether a file that moved during a late stage would select `unit`, which did not run in this
+    /// gate. Only gates that select by changes can miss a newly selected check.
+    fn meets_unrun(&self, unit: &str, named: &Named<'_>, input: bool) -> Result<Meets, Failure> {
+        if self.whose.mode.reference().is_none() || !named.file.other {
+            return Ok(Meets::Nothing);
+        }
+        let config = &self.whose.inputs.loaded.config;
+        let Some(target) = config.model.targets.get(unit) else {
+            return Ok(Meets::Nothing);
+        };
+        if target.selection == SelectionKind::OptIn {
+            return Ok(Meets::Nothing);
+        }
+        if self.stage == Stage::Tests && target.rung == Rung::Check {
+            return Ok(Meets::Nothing);
+        }
+        if !rung_in_gate(config, target.rung) {
+            return Ok(Meets::Nothing);
+        }
+        if self.own && named.file.untracked && !is_code(&named.name) && !input {
+            return Ok(Meets::Nothing);
+        }
+        if self.own && self.made(named)? {
+            return Ok(Meets::Nothing);
+        }
+        Ok(Meets::Unrun)
     }
 
     /// Whether `named` matches a glob in `unit`'s own `reads`.
@@ -355,11 +408,21 @@ pub(super) fn rests<'c, 'p>(
     Ok(found)
 }
 
+fn rung_in_gate(config: &fastgate_workspace::config::Config, rung: Rung) -> bool {
+    match rung {
+        Rung::Lint | Rung::Format => !config.gate_without.contains(&GateRung::Lint),
+        Rung::Typecheck => !config.gate_without.contains(&GateRung::Typecheck),
+        Rung::Test | Rung::Check => true,
+    }
+}
+
 enum Meets {
     /// No part read the file, or what it read is there still.
     Nothing,
     /// Another state of the checkout than a part stood on.
     Another,
+    /// A file changed that would select a check this gate did not run.
+    Unrun,
     /// The same, unless these parts have a stored pass for the files as they are now.
     Unless(BTreeSet<String>),
 }

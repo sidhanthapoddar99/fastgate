@@ -148,14 +148,28 @@ fn listing_inputs(
 }
 
 /// Read file identities between two matching views of the native directory members.
+#[cfg(test)]
 pub(crate) fn final_view<'a>(
     root: &Path,
     names: impl IntoIterator<Item = &'a String>,
+    members: impl FnMut() -> Result<BTreeSet<String>, String>,
+) -> Result<(BTreeSet<String>, Snapshot), String> {
+    final_view_ignoring(root, names, members, |_| false)
+}
+
+/// Read file identities between two views of the native directory members, ignoring diffs for
+/// paths where `ignore` returns true.
+pub(crate) fn final_view_ignoring<'a>(
+    root: &Path,
+    names: impl IntoIterator<Item = &'a String>,
     mut members: impl FnMut() -> Result<BTreeSet<String>, String>,
+    ignore: impl Fn(&str) -> bool,
 ) -> Result<(BTreeSet<String>, Snapshot), String> {
     let listed = members()?;
     let identities = Snapshot::take(root, names)?;
-    if members()? != listed {
+    let again = members()?;
+    if again != listed && !crate::run::loose::same_non_loose_sets(&listed, &again, &ignore, &ignore)
+    {
         return Err("native directory membership changed during input verification".into());
     }
     Ok((listed, identities))

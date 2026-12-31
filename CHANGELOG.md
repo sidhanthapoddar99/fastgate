@@ -11,6 +11,10 @@
 - On Linux and macOS, fastgate warns about large Cargo build folders and trims older copies of your crates above 40 GiB per folder. Set `retention.checkout-builds` in the home config to change the limit. Use `0` or `never` to turn it off.
 - macOS now cleans old incremental builds too. `fastgate cache prune --apply` cleans build folders there and says that it skipped saved results and traces.
 - **Many checks at once no longer flood each other's file watch.** On Linux, a run with more than one check now lists ignored folders once and shares that listing with every check, and each check splits its watches across two kernel event queues. When the kernel's event queue still overflows, FG2051 names `fs.inotify.max_queued_events`.
+- **A filter that no check can take stops the run at once** (FG6030). A check that runs as one command takes a `--filter` only when it fits the check's name. When none of the chosen checks could take it, fastgate still waited in the queue and ran their recipes first. And when only some can take it, the recipes of the others no longer run.
+- **An edit during `fastgate run` stops only the check it belongs to** (FG9013). Changing one check's settings, Rust packages or selection while it waits stops that check alone instead of aborting the rest of the run, and edits that select new checks warn once with their names instead of refusing later workers.
+- **`fastgate gate` is no longer green when an edit during its tests selects a check that did not run** (FG9013). It now stops with exit 3 and names both the changed file and the unrun check.
+- **A waiting type check no longer stops for ignored files that `tsc` doesn't read** (FG9013), such as a JSON log that a test writes. In Cargo's build folder they don't stop a running one either. A write to another ignored folder while `tsc` runs still does, and the message names the file. A file that `tsc` reads always counts, ignored or not.
 
 ## 0.10.10
 

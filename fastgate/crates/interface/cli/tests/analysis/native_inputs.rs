@@ -124,6 +124,7 @@ fn while_tsc_reads_a_generated_file(step: &str) -> (Value, i32) {
     for (name, text) in [
         (".rustc_info.json", "{}"),
         ("debug/app.d", ""),
+        ("debug/old.json", "{}"),
         ("gen/types.ts", "export type Made = 1;\n"),
     ] {
         write(&root.join("target"), name, text);
@@ -144,6 +145,99 @@ fn a_file_that_tsc_names_in_cargos_build_folder_still_stops_the_check_when_it_ch
     assert!(
         text.contains("FG9013") && text.contains("target/gen/types.ts"),
         "{report}"
+    );
+}
+
+#[test]
+fn an_ignored_json_in_cargos_build_folder_during_tsc_does_not_stop_the_check() {
+    for step in [
+        "echo '{}' > debug/run.json",
+        "echo '{\"n\":2}' > debug/old.json",
+        "rm -f debug/old.json",
+    ] {
+        let (report, exit) = while_tsc_reads_a_generated_file(step);
+        assert_eq!(exit, 0, "{step}: {report}");
+    }
+}
+
+#[test]
+fn a_pass_never_holds_when_a_tsc_listed_ignored_file_changed_before_or_during_tsc() {
+    let count_checks = |root: &Path| {
+        fs::read_to_string(root.join(".git/tsc.checks"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let setup = |on_version: &str, on_check: &str| {
+        let sample = fixture("");
+        let root = sample.dir.path();
+        let named = TSC
+            .replace(
+                "files() {",
+                "files() {\n    printf '%s/target/gen/types.ts\\n' \"$top\"",
+            )
+            .replace(
+                "echo 'Version 7.0.2'",
+                &format!("{on_version}\n    echo 'Version 7.0.2'"),
+            )
+            .replace("echo check >>", &format!("{on_check}\necho check >>"));
+        fs::write(root.join("app/tsc"), named).unwrap();
+        write(root, ".gitignore", "target/\n");
+        git(root, &["add", "."]);
+        git(
+            root,
+            &["commit", "-qm", "tsc lists ignored generated types"],
+        );
+        write(&root.join("target"), ".rustc_info.json", "{}");
+        write(
+            &root.join("target"),
+            "gen/types.ts",
+            "export type Made = 1;\n",
+        );
+        sample
+    };
+    let args = ["typecheck", "--changed", "HEAD~2", "app.typecheck"];
+
+    // (b) Changed between the look and the start of tsc (when --version runs):
+    // must either stop with FG9013 or keep no pass, so the next run calls tsc again.
+    let sample = setup(
+        "if [ -f \"$top/.git/arm\" ]; then rm -f \"$top/.git/arm\"; echo 'export type Made = 2;' > \"$top/target/gen/types.ts\"; fi",
+        "",
+    );
+    let root = sample.dir.path();
+    fs::write(root.join(".git/arm"), "1").unwrap();
+    let (report, out) = sample.json(&args);
+    let exit = code(&out);
+    assert!(
+        exit == 0 || (exit == 3 && report.to_string().contains("FG9013")),
+        "before tsc: {report}"
+    );
+    let before = count_checks(root);
+    let (next, out) = sample.json(&args);
+    assert_eq!(code(&out), 0, "rerun after before-tsc edit: {next}");
+    assert_eq!(
+        count_checks(root),
+        before + 1,
+        "must not reuse a pass from a pre-tsc edit: {next}"
+    );
+
+    // (c) Changed while tsc runs: FG9013, and the next run calls tsc again.
+    let sample = setup(
+        "",
+        "if [ -f \"$top/.git/arm\" ]; then rm -f \"$top/.git/arm\"; echo 'export type Made = 2;' > \"$top/target/gen/types.ts\"; fi",
+    );
+    let root = sample.dir.path();
+    fs::write(root.join(".git/arm"), "1").unwrap();
+    let (report, out) = sample.json(&args);
+    assert_eq!(code(&out), 3, "during tsc: {report}");
+    assert!(report.to_string().contains("FG9013"), "{report}");
+    let before = count_checks(root);
+    let (next, out) = sample.json(&args);
+    assert_eq!(code(&out), 0, "rerun after during-tsc edit: {next}");
+    assert_eq!(
+        count_checks(root),
+        before + 1,
+        "must run tsc again after FG9013: {next}"
     );
 }
 

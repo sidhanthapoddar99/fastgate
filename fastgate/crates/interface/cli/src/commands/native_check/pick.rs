@@ -452,18 +452,55 @@ impl Pick {
         &self,
         loaded: &Loaded,
         baseline: &fastgate_lint::run::CommandBaseline,
+        cached_loose: Option<&std::collections::HashSet<String>>,
         reference: &str,
     ) -> Result<String, Failure> {
-        // A lister may discard an ignored candidate. Bind its name here, and let
-        // the admitted worker bind the bytes before its own cache lookup and listing.
+        // A lister may discard an ignored candidate (keep its name, skip its stamp).
+        // A project-file tool finds its own files, so loose ignored candidates count neither
+        // with their stamp nor with their name in `baseline.units`.
         let lists = |name: &String| {
             matches!(
                 loaded.config.checks[name].unit.tool.discovery(),
                 Discovery::Lists(_)
             )
         };
-        let stamps = baseline.units.keys().any(lists).then(|| {
+        let project_file = |name: &String| {
+            fastgate_lint::run::has_loose_candidates(loaded.config.checks[name].unit.tool)
+        };
+        let has_lists = baseline.units.keys().any(lists);
+        let has_project_file = baseline.units.keys().any(project_file);
+        let mut loose_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        if has_project_file {
+            let mut loose = fastgate_lint::run::Loose::of(
+                loaded,
+                &self.files,
+                &self.tracked,
+                &self.configuration,
+            );
+            if let Some(cached) = cached_loose {
+                loose = loose.with_cached(cached);
+            }
+            for (name, set) in &baseline.units {
+                if !project_file(name) {
+                    continue;
+                }
+                for path in set {
+                    if !loose_names.contains(path.as_str())
+                        && loose.is_loose(path, Some(baseline), None)
+                    {
+                        loose_names.insert(path.as_str());
+                    }
+                }
+            }
+        }
+        let stamps = (has_lists || !loose_names.is_empty()).then(|| {
             baseline.identities.only(|p| {
+                if loose_names.contains(p) {
+                    return false;
+                }
+                if !has_lists {
+                    return true;
+                }
                 let named = |v: &[String]| v.binary_search_by(|x| x.as_str().cmp(p)).is_ok();
                 named(&self.files)
                     || named(&self.tracked)
@@ -477,6 +514,20 @@ impl Pick {
                     || baseline.configs.values().any(|set| set.contains(p))
             })
         });
+        let units = (!loose_names.is_empty()).then(|| {
+            baseline
+                .units
+                .iter()
+                .map(|(name, set)| {
+                    let kept = set
+                        .iter()
+                        .filter(|p| !loose_names.contains(p.as_str()))
+                        .cloned()
+                        .collect::<BTreeSet<_>>();
+                    (name.clone(), kept)
+                })
+                .collect::<BTreeMap<_, _>>()
+        });
         let content = serde_json::to_vec(&(
             &loaded.root,
             &loaded.project,
@@ -484,7 +535,7 @@ impl Pick {
             reference,
             self,
             stamps.as_ref().unwrap_or(&baseline.identities),
-            &baseline.units,
+            units.as_ref().unwrap_or(&baseline.units),
             &baseline.configs,
         ))
         .map_err(|error| {

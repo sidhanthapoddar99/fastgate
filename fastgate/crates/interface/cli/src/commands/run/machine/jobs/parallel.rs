@@ -15,7 +15,8 @@ use super::super::idle::{During, Looks};
 use super::pieces::Counts;
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
-    TargetJob, WorkerPlan, capture_fault, code, fault, output_fault, reports,
+    RunRecipe, SharedRecipe, TargetJob, WorkerPlan, capture_fault, code, fault, output_fault,
+    reports,
 };
 use crate::commands::recipes::Due;
 use crate::commands::run::Stands;
@@ -66,12 +67,12 @@ impl Settled {
             Self::Judged(packet) if packet.filter_missed() => Completion::Filtered,
             Self::Judged(packet)
                 if packet.exit == 3
-                    && packet.worker.document["diagnostics"]
-                        .as_array()
-                        .is_some_and(|rows| {
-                            rows.iter()
-                                .any(|row| row["code"] == fastgate_diag::codes::run::STEP_FAILED.id)
-                        }) =>
+                    && (has_error(packet, fastgate_diag::codes::run::STEP_FAILED.id)
+                        || (!packet.has_target()
+                            && has_error(
+                                packet,
+                                fastgate_diag::codes::lint::INPUT_CHANGED.id,
+                            ))) =>
             {
                 Completion::Blocked
             }
@@ -98,6 +99,41 @@ impl Settled {
 }
 
 const MAX_TRACE_STAGES: usize = 16_384;
+
+fn has_error(packet: &reports::Packet, code_id: &str) -> bool {
+    packet.worker.document["diagnostics"]
+        .as_array()
+        .is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["code"] == code_id && row["severity"] == "error")
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn a_warning_beside_another_error_stays_unjudged() {
+    let make = |diagnostics: serde_json::Value| {
+        Settled::Judged(Box::new(reports::Packet {
+            worker: crate::frame::emit::JobPacket {
+                document: serde_json::json!({ "diagnostics": diagnostics }),
+                ..Default::default()
+            },
+            exit: 3,
+            bytes: 0,
+            timing: None,
+            untimed: Vec::new(),
+        }))
+    };
+    let warned = make(serde_json::json!([
+        { "code": "FG9013", "severity": "warning" },
+        { "code": "FG6024", "severity": "error" },
+    ]));
+    assert_eq!(warned.completion(), Completion::Unjudged);
+    let refused = make(serde_json::json!([
+        { "code": "FG9013", "severity": "error" },
+    ]));
+    assert_eq!(refused.completion(), Completion::Blocked);
+}
 
 struct JobSpan {
     probe: Option<locks::Probe>,
@@ -640,6 +676,7 @@ impl Driver<'_, '_> {
                         .is_some_and(WorkerPlan::retryable),
                     gate_run_began_ms: (self.ctx.run_worker.as_ref())
                         .and_then(|plan| plan.gate_run_began_ms(self.work.started)),
+                    rust_scope_digest: None,
                 };
                 if let Some(build) = &leaf.build {
                     let told = batch.suites.starts(run.as_str(), build.place);

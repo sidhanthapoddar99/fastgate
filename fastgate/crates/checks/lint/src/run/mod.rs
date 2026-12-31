@@ -7,6 +7,7 @@ pub mod by_file;
 pub mod folders;
 pub mod invoke;
 pub(crate) mod launch;
+pub(crate) mod loose;
 mod publication;
 mod report_budget;
 mod skip_hint;
@@ -46,6 +47,7 @@ pub(crate) use build_dir::{build_dir, located, unique, unit_folder};
 pub use build_reads::BuildReads;
 use fastgate_exec::process::capture::WorkCheck;
 pub use launch::Unseen;
+pub use loose::{Loose, has_loose_candidates};
 pub use report_budget::{ReportBudget, ReportLimits};
 
 /// The launcher and the tool of one launch, by the files they were found at.
@@ -88,6 +90,8 @@ pub struct Control<'a> {
     pub pass_env: &'a [String],
     /// Project-level `variables.remove`.
     pub strip_session_env: &'a [String],
+    /// Context for deciding whether an ignored `Discovery::ProjectFile` candidate is loose.
+    pub loose: Loose<'a>,
 }
 
 /// A folder that a tool shares with the tests of the workspace it checks.
@@ -297,11 +301,12 @@ pub struct Watch {
 
 impl Watch {
     fn start(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Self> {
+        let loose = Loose::from_unit(ctx.project_files, &ctx.control);
         let WatchPaths {
             candidates,
             configs,
             names,
-        } = WatchPaths::of(unit, ctx.root, paths, ctx.project_files)?;
+        } = WatchPaths::of(unit, ctx.root, paths, ctx.project_files, Some(loose))?;
         // A unit watches only what it names, or every project file when its tool reads them all.
         // The command's baseline holds every tracked file, and the command compares them all again
         // after its last unit, so an edit elsewhere still stops its verdict.
@@ -309,8 +314,7 @@ impl Watch {
         let before = Snapshot::take(ctx.root, names.iter().chain(every.into_iter().flatten()))
             .map_err(|why| invoke::unreadable(unit, &why))?;
         if let Some(baseline) = ctx.control.publication_baseline
-            && (baseline.units.get(&unit.name) != Some(&names)
-                || !before.changed_since(&baseline.identities).is_empty())
+            && !loose::baseline_matches(baseline, unit, &configs, &names, &before, &loose)
         {
             return Err(invoke::error(
                 &code::INPUT_CHANGED,
@@ -321,7 +325,14 @@ impl Watch {
             ));
         }
         let mut native = crate::tools::Native::configured(unit, ctx, &configs)?;
-        if candidates.iter().any(|path| !before.has_file(path)) {
+        if candidates.iter().any(|path| {
+            !before.has_file(path)
+                && !loose.is_loose(
+                    path,
+                    ctx.control.publication_baseline,
+                    Some((unit, &configs)),
+                )
+        }) {
             return Err(invoke::unreadable(
                 unit,
                 "a native candidate went missing before launch",
@@ -395,17 +406,32 @@ impl Watch {
     /// started: by the unit, or by the command's baseline, which the command compares again after
     /// its last unit.
     pub fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
+        let loose = Loose::from_unit(ctx.project_files, &ctx.control);
+        let is_loose = |file: &str| {
+            loose.is_loose(
+                file,
+                ctx.control.publication_baseline,
+                Some((unit, &self.configs)),
+            )
+        };
         let configs = if whole_inputs_known(unit.tool) {
             BTreeSet::new()
         } else {
-            observed_configs(unit, ctx.root, files)?
+            let config_files: Vec<String> = files
+                .iter()
+                .filter(|file| !is_loose(file))
+                .cloned()
+                .collect();
+            observed_configs(unit, ctx.root, &config_files)?
         };
         let baseline = ctx
             .control
             .publication_baseline
             .map(|seen| &seen.identities);
         let file = |file: &String| {
-            self.before.has_file(file) || baseline.is_some_and(|seen| seen.has_file(file))
+            self.before.has_file(file)
+                || baseline.is_some_and(|seen| seen.has_file(file))
+                || is_loose(file)
         };
         let config = |config: &String| {
             self.before.contains(config) || baseline.is_some_and(|seen| seen.contains(config))
@@ -467,24 +493,40 @@ fn unchanged(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths, watch: Watch) -> invoke:
             receipts.add(links).map_err(changed)?;
         }
     }
-    let (members, after) = inputs::baseline::final_view(ctx.root, watch.before.paths(), || {
-        inputs::baseline::candidates(unit, ctx.root, paths)
-    })
+    let loose = Loose::from_unit(ctx.project_files, &ctx.control);
+    let skip = |path: &str| {
+        loose.is_loose(
+            path,
+            ctx.control.publication_baseline,
+            Some((unit, &watch.configs)),
+        )
+    };
+    let (members, after) = inputs::baseline::final_view_ignoring(
+        ctx.root,
+        watch.before.paths(),
+        || inputs::baseline::candidates(unit, ctx.root, paths),
+        skip,
+    )
     .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
-    if !members.is_subset(&watch.candidates) {
+    if members.difference(&watch.candidates).any(|p| !skip(p)) {
         return Err(invoke::error(
             &code::INPUT_CHANGED,
             format!("{}: a native input candidate appeared", unit.name),
         ));
     }
-    let present = |name: &String| members.contains(name) && after.has_file(name);
-    if !watch.candidates.iter().all(present) {
+    let disappeared =
+        |name: &String| (!members.contains(name) || !after.has_file(name)) && !skip(name);
+    if watch.candidates.iter().any(disappeared) {
         return Err(invoke::error(
             &code::INPUT_CHANGED,
             format!("{}: a native input candidate disappeared", unit.name),
         ));
     }
-    let changed = after.changed_since(&watch.before);
+    let changed: Vec<_> = after
+        .changed_since(&watch.before)
+        .into_iter()
+        .filter(|path| !skip(path))
+        .collect();
     let Some(first) = changed.first() else {
         return Ok(());
     };

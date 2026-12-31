@@ -68,7 +68,7 @@ Runs tests, and judges each one against its time limit. A test with no result is
 
 - Put several texts into one run and not into one run each, because each run pays its own start, build check and wait. Repeat the flag. A comma list does not work, because a comma can be part of a test's name.
 - A path matches whole path components inside the group. Use `pack/` for a single folder, `pack` for a name and `./src/pack/a.test.ts` to start at the project root. A matching folder takes every test that the tool itself finds there — linked files and folders, unusual filenames, doctests and collection hooks too — while leaving files outside it unloaded; with Bun a linked folder ends the run with exit 3, because Bun reports its tests under another path. Adding a name filter can make the tool search the whole group. Other language runners keep their usual name filters.
-- On a name miss, check the suggested command for matching test paths. A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran.
+- On a name miss, check the suggested command for matching test paths. A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran. A check that runs as one command takes a filter only when it fits the check's name, such as `api.smoke`. When no chosen check can take it, the run stops before it waits or makes anything.
 - `9 cases, 6 overlap` says that an earlier group of the run had already judged six of the nine. `fastgate check` names two groups that run the same tests (FG4023). Keep them apart with `only` and `except`.
 - After a failure fastgate starts nothing new, apart from the other tests in the failing one's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing.
@@ -78,6 +78,8 @@ Runs tests, and judges each one against its time limit. A test with no result is
 - On Linux, `--write-cap <bytes>` stops the run once it wrote more than that to the disk.
 
 With `fastgate run --no-fail-fast`, a group that selects no cases fails with FG6013 and the other groups finish. A build failure can still stop the run.
+
+When files change while checks wait in `fastgate run`, only a check whose own settings, Rust packages or selection changed stops with FG9013; the other checks finish, and the run exits 3 naming what to rerun. An edit that also selects new checks warns once with their names and lets the run finish. In `fastgate gate`, the whole gate stays strict: any edit that changes a read file or selects a check the gate did not run ends the gate with FG9013 and exit 3.
 
 A pass over `case-limit` warns with FG6011 and can be reused. Exit 1 means that a test failed, crashed or timed out, or that a build failed. A timeout on an overloaded machine gives exit 3. Exit 3 means that something has no result, such as a test whose process the kernel ended for memory, or that `--changed` found no change. When the tests of a Rust group do not build, its doctests do not run either, and the log says so.
 
@@ -146,6 +148,8 @@ The four rungs run in order under one share of the machine.
 Each runs one rung of the gate alone, both the built-in tools and the project's own `custom` commands of that kind (`type: lint` or `format` for `lint`, `type: typecheck` for `typecheck`). Neither edits a file. `fastgate lint` checks lint and format of the changed files, and `fastgate typecheck` the whole code of each part that a change reaches. `fastgate lint api` keeps to one boundary. A change to a tool's settings makes it check everything.
 
 For a short report, use `fastgate lint --changed main --agent` or `fastgate typecheck --agent`. The summary counts all checks and shows up to 30 native findings. A failed check with no error shown and a check that could not run each get a line with the cause. Add `--json` for the full document. It takes precedence over `--agent`. Both commands still compare against HEAD by default and exit 0 when no change needed a check.
+
+While a `tsc` check waits for its turn, a change to an ignored file that `tsc` does not read, such as a test's JSON log, does not stop it. While `tsc` runs, that holds only in Cargo's build folder: a write to any other ignored folder ends the check with FG9013, which names the file. An ignored file that `tsc` reads always counts.
 
 ## Services
 

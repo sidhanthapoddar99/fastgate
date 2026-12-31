@@ -119,7 +119,12 @@ impl Driver<'_, '_> {
         let work = self.work;
         let answered = |name: &str| work.answered.is_some_and(|a| a.passes.contains_key(name));
         let left = batch.graph.nodes();
-        let left: Vec<&JobId> = left.filter(|id| !answered(id.run_name())).collect();
+        let left: Vec<&JobId> = left
+            .filter(|id| {
+                !answered(id.run_name())
+                    && fastgate_run::session::resource_order::selected(work.loaded, id, work.filter)
+            })
+            .collect();
         let names = || left.iter().map(|id| id.run_name());
         let stopped = || self.interrupt.requested();
         let due = self.kitchen((dir, self.width), &stopped, |kitchen| kitchen.look(names()))?;

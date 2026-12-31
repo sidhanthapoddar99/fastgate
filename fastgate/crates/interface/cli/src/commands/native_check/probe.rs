@@ -10,17 +10,24 @@ use fastgate_lint::run::{CommandBaseline, PublicationInputs};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// The most threads one look at the units' inputs takes.
 const LOOK_THREADS: usize = 8;
+
+struct AfterRecipes {
+    baseline: CommandBaseline,
+    made: BTreeMap<String, BTreeSet<String>>,
+    loose: HashSet<String>,
+}
 
 pub(super) struct Observation {
     pub(super) can_repeat: bool,
     pub(super) repeated: bool,
     before: CommandBaseline,
+    before_loose: HashSet<String>,
     /// The same after the recipes behind the units ran, and the files that these made for each.
-    again: OnceCell<(CommandBaseline, BTreeMap<String, BTreeSet<String>>)>,
+    again: OnceCell<AfterRecipes>,
     pub(super) receipts: FileReceipts,
     pub(super) fresh_work: Cell<bool>,
     pub(super) history: RefCell<Option<super::history::Pending>>,
@@ -37,10 +44,12 @@ impl Observation {
         pick: &Pick,
         has_jobs: bool,
     ) -> Result<Self, Failure> {
+        let (before, before_loose) = look((loaded, repo, pick), has_jobs, &BTreeSet::new(), None)?;
         Ok(Self {
             can_repeat: false,
             repeated: false,
-            before: look((loaded, repo, pick), has_jobs, &BTreeSet::new())?,
+            before,
+            before_loose,
             again: OnceCell::new(),
             receipts: Default::default(),
             fresh_work: Default::default(),
@@ -59,8 +68,15 @@ impl Observation {
     ) -> Result<(), Failure> {
         let all: BTreeSet<_> = made.values().flatten().cloned().collect();
         if ran || !all.is_empty() {
-            let now = look(checked, true, &all)?;
-            let first = self.again.set((now, made)).is_ok();
+            let (baseline, loose) = look(checked, true, &all, Some(&self.before_loose))?;
+            let first = self
+                .again
+                .set(AfterRecipes {
+                    baseline,
+                    made,
+                    loose,
+                })
+                .is_ok();
             assert!(first, "the recipes of one check run once");
         }
         Ok(())
@@ -78,18 +94,26 @@ impl Observation {
             live,
             fresh_work: self.fresh_work.into_inner(),
         };
-        let after = self.again.into_inner().map(|(after, _)| after);
+        let after = self.again.into_inner().map(|after| after.baseline);
         Ok((after.unwrap_or(self.before), evidence))
     }
 
     /// The files that the recipes behind `unit` made.
     pub(super) fn made_for(&self, unit: &str) -> impl Iterator<Item = &String> {
-        let made = self.again.get().and_then(|(_, made)| made.get(unit));
+        let made = self.again.get().and_then(|after| after.made.get(unit));
         made.into_iter().flatten()
     }
 
     pub(super) fn baseline(&self) -> &CommandBaseline {
-        self.again.get().map_or(&self.before, |(after, _)| after)
+        self.again
+            .get()
+            .map_or(&self.before, |after| &after.baseline)
+    }
+
+    pub(super) fn loose(&self) -> &HashSet<String> {
+        self.again
+            .get()
+            .map_or(&self.before_loose, |after| &after.loose)
     }
 
     pub(super) fn binding(
@@ -98,7 +122,7 @@ impl Observation {
         pick: &Pick,
         reference: &str,
     ) -> Result<String, Failure> {
-        pick.binding(loaded, &self.before, reference)
+        pick.binding(loaded, &self.before, Some(&self.before_loose), reference)
     }
 
     /// Fails when a lone check would select or rest on something else now than when it began.
@@ -123,21 +147,38 @@ impl Observation {
             .again
             .get()
             .into_iter()
-            .flat_map(|(_, made)| made.values());
+            .flat_map(|after| after.made.values());
         let made: BTreeSet<_> = made.flatten().cloned().collect();
-        let after = look((&current_config, &repo, &current), has_jobs, &made).map_err(|_| {
+        if current_config.root != loaded.root || current_config.project != loaded.project {
+            return Err(drift(format!(
+                "configuration changed while {} was running",
+                kind.name()
+            )));
+        }
+        if !current.same(pick, &made) {
+            return Err(drift(format!(
+                "the changed files changed while {} was running",
+                kind.name()
+            )));
+        }
+        let (after, _) = look(
+            (&current_config, &repo, &current),
+            has_jobs,
+            &made,
+            Some(self.loose()),
+        )
+        .map_err(|_| {
             drift(format!(
                 "the {} input baseline could not be verified after checking",
                 kind.name()
             ))
         })?;
-        if !current.same(pick, &made)
-            || current_config.root != loaded.root
-            || current_config.project != loaded.project
-            || after != *self.baseline()
-        {
+        let loose =
+            fastgate_lint::run::Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration)
+                .with_cached(self.loose());
+        if let Some(diff) = self.baseline().first_non_loose_diff(&after, &loose) {
             return Err(drift(format!(
-                "the changed files, configuration or native input baseline changed while {} was running",
+                "{diff} changed while {} was running",
                 kind.name()
             )));
         }
@@ -150,16 +191,23 @@ fn look(
     (loaded, repo, pick): (&Loaded, &Repo, &Pick),
     has_jobs: bool,
     made: &BTreeSet<String>,
-) -> Result<CommandBaseline, Failure> {
+    prior_loose: Option<&HashSet<String>>,
+) -> Result<(CommandBaseline, HashSet<String>), Failure> {
     let mut names = pick.configuration.clone();
     let (mut units, mut configs) = (BTreeMap::new(), BTreeMap::new());
+    let mut loose = HashSet::new();
     if has_jobs {
         names.extend(pick.files.iter().chain(&pick.tracked).cloned());
         names.extend(pick.outside_paths(repo));
         let exclude = repo.common_dir()?.join("info/exclude");
         names.insert(exclude.display().to_string());
         // The units' looks are independent, so they share the threads of the machine.
-        let publication = PublicationInputs::new(&loaded.root, &pick.files);
+        let mut loose_ctx =
+            fastgate_lint::run::Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration);
+        if let Some(prior) = prior_loose {
+            loose_ctx = loose_ctx.with_cached(prior);
+        }
+        let publication = PublicationInputs::new(&loaded.root, &pick.files).with_loose(loose_ctx);
         let jobs = pick.jobs(loaded);
         let width = fastgate_base::threads::own_or_one();
         let watched = fastgate_base::parallel::ordered(&jobs, width.min(LOOK_THREADS), |job| {
@@ -174,14 +222,18 @@ fn look(
             units.insert(job.unit.name.clone(), watch);
             configs.insert(job.unit.name.clone(), read);
         }
+        loose = publication.into_loose();
     }
     names.extend(made.iter().cloned());
     let identities = Snapshot::take(&loaded.root, &names).map_err(drift)?;
-    Ok(CommandBaseline {
-        identities,
-        units,
-        configs,
-    })
+    Ok((
+        CommandBaseline {
+            identities,
+            units,
+            configs,
+        },
+        loose,
+    ))
 }
 
 pub(in crate::commands) fn drift(why: impl Into<String>) -> Failure {

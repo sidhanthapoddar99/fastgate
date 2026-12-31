@@ -1,9 +1,9 @@
 //! Discover the inputs checked before and after a native command.
 
-use super::{invoke, normalized, observed_configs, verify_configs};
+use super::{Loose, has_loose_candidates, invoke, normalized, observed_configs, verify_configs};
 use crate::inputs::{self, Paths};
 use fastgate_workspace::check::Unit;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -19,10 +19,11 @@ impl WatchPaths {
         root: &Path,
         paths: &Paths,
         project_files: &[String],
+        loose: Option<Loose<'_>>,
     ) -> invoke::Result<Self> {
         let candidates = inputs::baseline::candidates(unit, root, paths)
             .map_err(|why| invoke::unreadable(unit, &why))?;
-        Self::with_candidates(unit, root, paths, project_files, candidates)
+        Self::with_candidates(unit, root, paths, project_files, candidates, loose)
     }
 
     fn with_candidates(
@@ -31,6 +32,7 @@ impl WatchPaths {
         paths: &Paths,
         project_files: &[String],
         candidates: BTreeSet<String>,
+        loose: Option<Loose<'_>>,
     ) -> invoke::Result<Self> {
         let whole = crate::language::of(unit.tool)
             .filter(|language| language.whole_inputs_known(unit.tool));
@@ -47,7 +49,15 @@ impl WatchPaths {
                 .chain(&candidates)
                 .cloned()
                 .collect::<Vec<_>>();
-            (observed_configs(unit, root, &sources)?, sources)
+            let config_inputs: Vec<String> = match loose {
+                Some(loose) if has_loose_candidates(unit.tool) => sources
+                    .iter()
+                    .filter(|p| !loose.is_unlisted_unread(p))
+                    .cloned()
+                    .collect(),
+                _ => sources.clone(),
+            };
+            (observed_configs(unit, root, &config_inputs)?, sources)
         };
         let names = config_sources
             .into_iter()
@@ -68,7 +78,9 @@ impl WatchPaths {
 pub struct PublicationInputs<'a> {
     root: &'a Path,
     files: &'a [String],
+    loose: Option<Loose<'a>>,
     project_walk: OnceLock<Result<BTreeSet<String>, String>>,
+    project_loose: OnceLock<HashSet<String>>,
     seen: inputs::Seen,
 }
 
@@ -77,9 +89,23 @@ impl<'a> PublicationInputs<'a> {
         Self {
             root,
             files,
+            loose: None,
             project_walk: OnceLock::new(),
+            project_loose: OnceLock::new(),
             seen: inputs::Seen::default(),
         }
+    }
+
+    /// Ignore loose ignored candidates when resolving upward config watches for `Discovery::ProjectFile` units.
+    pub fn with_loose(mut self, loose: Loose<'a>) -> Self {
+        self.loose = Some(loose);
+        self
+    }
+
+    /// The cached set of project-walk paths already known to be unlisted by Git, not in
+    /// `configuration`, and matched by no compiled reader.
+    pub fn into_loose(self) -> HashSet<String> {
+        self.project_loose.into_inner().unwrap_or_default()
     }
 
     /// The names that `unit` rests on, and those among them that are its configs.
@@ -90,9 +116,19 @@ impl<'a> PublicationInputs<'a> {
             .map_err(|why| invoke::unreadable(&unit, &why))?;
         let watch = if crate::tools::shares_project_walk(unit.tool) {
             let candidates = self.project_walk(&unit)?.clone();
-            WatchPaths::with_candidates(&unit, root, &paths, self.files, candidates)?
+            let loose = self.loose.map(|loose| {
+                let cached = self.project_loose.get_or_init(|| {
+                    candidates
+                        .iter()
+                        .filter(|p| loose.is_unlisted_unread(p))
+                        .cloned()
+                        .collect()
+                });
+                loose.with_cached(cached)
+            });
+            WatchPaths::with_candidates(&unit, root, &paths, self.files, candidates, loose)?
         } else {
-            WatchPaths::of(&unit, root, &paths, self.files)?
+            WatchPaths::of(&unit, root, &paths, self.files, self.loose)?
         };
         Ok((watch.names, watch.configs))
     }

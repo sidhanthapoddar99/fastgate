@@ -211,3 +211,78 @@ fn a_command_on_each_lint_rung_is_never_both_run_and_left_out() {
         );
     }
 }
+
+#[test]
+fn an_edit_during_tests_that_selects_another_boundary_is_never_green() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let app = format!(
+        "{}    writes: [other/made.txt]\n",
+        app_with(&format!("{WAITS} {PASSES}"))
+    );
+    sample.write(APP, &app);
+    sample.write(
+        ".fastgate/boundaries/other.yaml",
+        "paths: [other/**]\ncustom:\n  tests:\n    type: test\n    run: ['true']\n    reads: []\n",
+    );
+    sample.write("other/code.txt", "v1\n");
+    sample.write("other/made.txt", "init\n");
+    sample.write("notes/log.txt", "a line\n");
+    commit(root, "another boundary with its own test");
+
+    fs::write(root.join("app/note.txt"), "edit 1\n").unwrap();
+    let doc = paused(&sample, &["--changed"], |root| {
+        fs::write(root.join("other/code.txt"), "v2\n").unwrap();
+    });
+    assert_eq!(doc["exit_code"], 3, "{doc:#}");
+    let diag = &doc["diagnostics"][0];
+    assert_eq!(diag["code"], "FG9013", "{doc:#}");
+    let cause = diag["cause"].as_str().unwrap_or("");
+    assert!(
+        cause.contains("other/code.txt") && cause.contains("other.tests"),
+        "{doc:#}"
+    );
+
+    fs::write(root.join("other/code.txt"), "v1\n").unwrap();
+    fs::write(root.join("app/note.txt"), "edit 2\n").unwrap();
+    let doc = paused(&sample, &["--changed"], |root| {
+        fs::write(root.join("notes/log.txt"), "another line\n").unwrap();
+    });
+    assert_eq!(doc["exit_code"], 0, "file nobody reads: {doc:#}");
+
+    fs::write(root.join("app/note.txt"), "edit 3\n").unwrap();
+    let doc = paused(&sample, &["--changed"], |root| {
+        fs::write(root.join("other/made.txt"), "written by app.tests\n").unwrap();
+    });
+    assert_eq!(doc["exit_code"], 0, "file in app.tests writes: {doc:#}");
+}
+
+#[test]
+fn an_edit_during_tests_that_selects_another_boundarys_lint_is_never_green() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    sample.write(APP, &app_with(&format!("{WAITS} {PASSES}")));
+    commit(root, "paused app test beside lint-only scripts boundary");
+
+    // Only `app` changed when the gate starts, so `scripts.lint` does not run on the lint rung.
+    fs::write(root.join("app/note.txt"), "edit 1\n").unwrap();
+    let doc = paused(&sample, &["--changed"], |root| {
+        fs::write(root.join("app/lint.py"), "value = 2\n").unwrap();
+    });
+    assert_eq!(doc["exit_code"], 3, "{doc:#}");
+    let diag = &doc["diagnostics"][0];
+    assert_eq!(diag["code"], "FG9013", "{doc:#}");
+    let cause = diag["cause"].as_str().unwrap_or("");
+    assert!(
+        cause.contains("app/lint.py") && cause.contains("scripts.lint"),
+        "{doc:#}"
+    );
+    let notes = diag["notes"].to_string();
+    assert!(notes.contains("writes"), "names writes note: {doc:#}");
+}
