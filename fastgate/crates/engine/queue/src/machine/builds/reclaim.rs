@@ -2,9 +2,10 @@
 
 use super::{Entry, Stage, State, Store, disk, packages, state};
 use crate::machine::cgroup;
-use fastgate_base::{bounded_io, kernel_files};
+use fastgate_base::{bounded_io, io_pool::IoPool, kernel_files};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub mod alarm;
 
@@ -49,10 +50,15 @@ pub(crate) fn idle_for_admission(
 ) -> bool {
     let store = store.clone();
     let limit = limit.map(Path::to_owned);
-    bounded_io::cache_before(super::cache_cutoff(), move || {
-        reclaim(&store, needed, limit.as_deref(), stage)
-    })
-    .unwrap_or(false)
+    // A compiler save can outlast a small-file read. Bound the wait
+    // without interrupting a publication or tying up the cache readers.
+    static SAVERS: IoPool = IoPool::new("fastgate-ram-reclaim");
+    let end = Instant::now() + bounded_io::remaining(super::SETTLE);
+    SAVERS
+        .run_unless(end, &fastgate_base::stop::asked, move || {
+            reclaim(&store, needed, limit.as_deref(), stage, end)
+        })
+        .unwrap_or(false)
 }
 
 fn reclaim(
@@ -60,19 +66,26 @@ fn reclaim(
     needed: u64,
     limit: Option<&Path>,
     stage: Option<Stage>,
+    end: Instant,
 ) -> io::Result<bool> {
     let mut next = u64::MAX;
     let idle = candidates(store, u64::MAX, limit, &mut next)?;
     // Even a partial release helps while the queue waits for a
     // live run to finish. Admission always remeasures before granting.
-    evict(idle, needed, limit, stage)
+    let reclaimed = evict(idle, needed, limit, stage, end)?;
+    if reclaimed {
+        let _ = alarm::after_clear(store, None);
+    }
+    Ok(reclaimed)
 }
 
 /// Release idle checkouts used at or before the cutoff. The whole checkout
 /// stays in place if a compiler is still using any of its packages.
 pub fn clear_idle(store: &Store, cutoff: u64, stage: Stage) -> io::Result<u64> {
     let mut next = u64::MAX;
-    clear_before(store, cutoff, stage, &mut next)
+    let freed = clear_before(store, cutoff, stage, &mut next)?;
+    alarm::after_clear(store, None)?;
+    Ok(freed)
 }
 
 fn clear_before(store: &Store, cutoff: u64, stage: Stage, next: &mut u64) -> io::Result<u64> {
@@ -100,7 +113,7 @@ fn candidates(
     if !disk::exists(&root)? {
         return Ok(Vec::new());
     }
-    let _catalogue = disk::lock_catalogue(&root)?;
+    let _catalogue = disk::exclusive_catalogue(&root)?;
     let boot = crate::store::boot_id().map_err(|e| io::Error::other(e.cause))?;
     let mut idle = Vec::new();
     for item in root.read_dir()? {
@@ -118,6 +131,7 @@ fn evict(
     needed: u64,
     limit: Option<&Path>,
     stage: Option<Stage>,
+    end: Instant,
 ) -> io::Result<bool> {
     let mut before = limit.and_then(|dir| charged(dir, needed));
     if limit.is_some() && before.is_none_or(|(_, shmem)| shmem < needed) {
@@ -125,7 +139,9 @@ fn evict(
     }
     let mut recovered = 0u64;
     for cache in idle {
-        super::check_deadline()?;
+        if Instant::now() >= end || fastgate_base::stop::asked() {
+            break;
+        }
         if cache.remove(stage).is_err() {
             continue;
         }
@@ -183,9 +199,7 @@ fn candidate(
         return None;
     }
     let State::Idle(bytes) = state(store, path, &mut entry, true).ok()? else {
-        if entry.retained > 0 || entry.growth > 0 {
-            *next = (*next).min(entry.used_at);
-        }
+        *next = (*next).min(entry.used_at);
         return None;
     };
     if bytes == 0 && entry.packages.is_none() {

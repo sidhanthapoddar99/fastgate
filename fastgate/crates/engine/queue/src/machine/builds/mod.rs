@@ -109,7 +109,6 @@ pub struct Cache {
     retained: u64,
     _pin: disk::CachePin,
     saver: Option<packages::Saver>,
-    expiry: Option<(PathBuf, std::time::Duration)>,
 }
 
 impl Cache {
@@ -152,7 +151,6 @@ impl Cache {
     pub fn complete(&self, passed: bool) -> io::Result<()> {
         let deadline = MonotonicDeadline::after(SETTLE);
         let result = bounded_io::within_cutoff(deadline, || self.measure(passed));
-        self.arm_expiry();
         if self.store.is_account_queue() {
             packages::arm(true);
         }
@@ -428,7 +426,6 @@ fn claim_catalogue(
         retained,
         _pin: pin,
         saver: None,
-        expiry: None,
     })
 }
 
@@ -577,9 +574,14 @@ pub fn retained_bytes(store: &Store) -> io::Result<u64> {
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
     let mut bytes = 0;
     for item in root.read_dir()? {
-        let path = item?.path();
-        if !journal::pending(&path) {
-            let entry = disk::entry(&path, boot)?;
+        let path = match item {
+            Ok(item) => item.path(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if !journal::pending(&path)
+            && let Ok(entry) = disk::entry(&path, boot)
+        {
             bytes = sum(bytes, entry.idle.unwrap_or(entry.retained))?;
         }
     }

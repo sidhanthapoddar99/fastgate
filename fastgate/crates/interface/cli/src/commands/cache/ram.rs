@@ -19,7 +19,7 @@ pub(crate) fn clear(home: &Path) -> Result<u64, String> {
 pub(crate) fn expire(timer: bool) -> Result<(), String> {
     let Some(stage) = SAVE else { return Ok(()) };
     let home = fastgate_store::locate().map_err(|d| d.cause)?.path;
-    if !timer && !alarm::due(&home) {
+    if !alarm::due(&home, timer) {
         return Ok(());
     }
     let Some(store) = existing(&home)? else {

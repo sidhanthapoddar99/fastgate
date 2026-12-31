@@ -38,14 +38,19 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
             parent.display()
         )));
     }
-    match DirBuilder::new().mode(0o700).create(&root) {
+    private_dir(&root)?;
+    Ok(root)
+}
+
+pub(super) fn private_dir(path: &Path) -> io::Result<std::os::fd::OwnedFd> {
+    match DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
-    let fd = tree::catalog_dir(&root)?;
+    let fd = tree::catalog_dir(path)?;
     check_root(&rx::fstatfs(&fd)?)?;
-    Ok(root)
+    Ok(fd)
 }
 
 fn check_root(fs: &rx::StatFs) -> io::Result<()> {
@@ -103,6 +108,11 @@ pub(super) fn free(path: &Path) -> io::Result<u64> {
 }
 
 pub(super) struct CachePin(FileLock);
+
+/// Only callers outside admission may wait for a compiler transaction.
+pub(super) fn exclusive_catalogue(root: &Path) -> io::Result<FileLock> {
+    FileLock::exclusive(tree::catalog_dir(root)?.into())
+}
 
 pub(super) fn lock_catalogue(root: &Path) -> io::Result<CachePin> {
     super::check_deadline()?;

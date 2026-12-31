@@ -69,6 +69,7 @@ fn child() {
         "idle" => super::super::cache_save::schedule_idle(
             Duration::from_secs(4 * 3600),
             std::path::Path::new("/my home"),
+            Vec::new(),
         )
         .expect("timer submitted"),
         _ => panic!("unknown mode {mode}"),

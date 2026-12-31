@@ -49,7 +49,7 @@ pub mod alarm {
     pub fn is_program(_: &std::ffi::OsStr) -> bool {
         false
     }
-    pub fn due(_: &Path) -> bool {
+    pub fn due(_: &Path, _: bool) -> bool {
         false
     }
     pub fn expire(
