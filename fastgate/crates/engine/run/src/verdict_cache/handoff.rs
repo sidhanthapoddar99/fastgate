@@ -178,7 +178,9 @@ pub(super) enum WatchListingSource {
 
 impl WatchListingSource {
     pub(super) fn load(&mut self) -> Option<Arc<fastgate_reuse::observe::Listing>> {
-        if let Self::Pending(seal) = std::mem::take(self) {
+        if matches!(self, Self::Pending(_))
+            && let Self::Pending(seal) = std::mem::take(self)
+        {
             let loaded = seal
                 .read(WatchListing::max_bytes())
                 .and_then(|bytes| fastgate_reuse::observe::Listing::from_bytes(&bytes))

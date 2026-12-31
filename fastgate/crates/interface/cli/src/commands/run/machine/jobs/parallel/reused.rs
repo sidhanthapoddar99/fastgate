@@ -189,7 +189,7 @@ impl Driver<'_, '_> {
         }
         // When at most one job in the whole run can still start fresh (counting later waves and
         // parts too), skip the shared listing so that one check lists by itself.
-        if unsettled_jobs(&batch.graph, &reused_ids) < 2 {
+        if !shares_watch_listing(&batch.graph, &reused_ids) {
             watch_recipients.clear();
         }
         if first {
@@ -416,6 +416,14 @@ impl Driver<'_, '_> {
             kept => Ok((run, kept)),
         }
     }
+}
+
+/// Whether enough unsettled jobs remain to make a shared watch listing worthwhile.
+fn shares_watch_listing(
+    graph: &fastgate_run::session::graph::Graph<RunId>,
+    reused: &BTreeSet<&JobId>,
+) -> bool {
+    unsettled_jobs(graph, reused) >= 2
 }
 
 /// Counts jobs in `graph` that can still start fresh, excluding those just reused in `reused`.
