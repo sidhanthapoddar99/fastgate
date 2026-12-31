@@ -64,7 +64,7 @@ custom:
 
 - **Start with the biggest copies:** `--min-tokens=175`. In a large project the template's 70 gives hundreds of finds, and 175 about a tenth of them. A little more than half of those are worth a fix. Go down to 70 when you clean up one part of the project, and name that part instead of `apps`.
 - **Ask of each find:** do both places make the same decision, and must a change in one reach the other? Then let them share it. A list of fields, a list of arguments or a registration looks copied and decides nothing, so leave it.
-- **jscpd exits 0 even when it finds copies.** Read its list, because a green `repo.clones` doesn't mean that there are none. To stop only new copies, jscpd 5 has `--baseline-from-ref origin/main --fail-on-new-clones`. That compares with a branch and not only with files, so give the check `reuse: false`.
+- **jscpd exits 0 even when it finds copies.** Read its list, because a green `repo.clones` doesn't mean that there are none. To stop only new copies, jscpd 5 has `--baseline-from-ref origin/main --fail-on-new-clones`. That compares with a branch and not only with files, so give the check `reuse: false`. The same edit in both places of an old copy counts as a new one, so make them share it then.
 
 ## Known vulnerabilities
 
