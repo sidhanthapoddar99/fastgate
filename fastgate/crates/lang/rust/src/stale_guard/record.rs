@@ -25,9 +25,7 @@ impl Session {
                 }
                 if let Some(usage) = &mut self.usage {
                     usage.keep(&found.unit_key, &target.name);
-                } else if crate::builds::old::CLEANS
-                    && self.build_dir.starts_with(&self.workspace_root)
-                {
+                } else if crate::builds::old::CLEANS {
                     self.checkout_units.insert(found.unit_key.clone());
                 }
             }

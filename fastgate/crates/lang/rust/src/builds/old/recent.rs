@@ -14,11 +14,46 @@ const PREFIX: &str = "used-";
 /// when reading so every mention protects the unit for at least a day.
 const REFRESH: std::time::Duration = std::time::Duration::from_secs(3600);
 
+fn is_used_name(name: &std::ffi::OsStr) -> Option<&str> {
+    let id = name.to_str()?.strip_prefix(PREFIX)?;
+    upkeep::is_key(id, 32).then_some(id)
+}
+
+fn is_expired(meta: &fs::Metadata) -> bool {
+    meta.modified()
+        .ok()
+        .is_some_and(|when| when.elapsed().unwrap_or_default() >= AGAIN + REFRESH)
+}
+
+/// Removes expired `used-*` notes beside the one just written so they do not
+/// accumulate when a folder stays below its size limit.
+fn prune_expired(dir: &Path, keep: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if is_used_name(&entry.file_name()).is_none() {
+            continue;
+        }
+        let path = entry.path();
+        if path != keep
+            && entry
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && is_expired(&meta))
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 pub(crate) fn remember(build: &Path, keys: &BTreeSet<PathBuf>) {
-    if keys.is_empty() {
+    if keys.is_empty() || !versions::is_folder(build) {
         return;
     }
     let dir = store_dir(build);
+    if !versions::is_folder(&dir) {
+        let _ = atomic::create_dir(&dir);
+    }
     if !versions::is_folder(&dir) || !checkout::same_disk(build, &dir) {
         return;
     }
@@ -36,7 +71,9 @@ pub(crate) fn remember(build: &Path, keys: &BTreeSet<PathBuf>) {
     }) {
         return;
     }
-    let _ = atomic::write_unflushed(&path, &bytes);
+    if atomic::write_unflushed(&path, &bytes).is_ok() {
+        prune_expired(&dir, &path);
+    }
 }
 
 pub(super) fn read(build: &Path, clean: bool) -> Option<BTreeSet<PathBuf>> {
@@ -51,30 +88,39 @@ pub(super) fn read(build: &Path, clean: bool) -> Option<BTreeSet<PathBuf>> {
     for entry in fs::read_dir(dir).ok()? {
         let entry = entry.ok()?;
         let name = entry.file_name();
-        let Some(id) = name.to_str()?.strip_prefix(PREFIX) else {
+        let Some(id) = is_used_name(&name) else {
             continue;
         };
-        if !upkeep::is_key(id, 32) {
-            continue;
-        }
-        let path = entry.path();
-        let bytes = regular::read(&path, 8 << 20).ok()??;
-        if fastgate_base::hex::encode(&Sha256::digest(&bytes)[..16]) != id {
-            return None;
-        }
-        if entry
-            .metadata()
-            .ok()?
-            .modified()
-            .ok()?
-            .elapsed()
-            .unwrap_or_default()
-            < AGAIN + REFRESH
-        {
-            used.extend(serde_json::from_slice::<Vec<PathBuf>>(&bytes).ok()?);
-        } else if clean {
-            let _ = fs::remove_file(path);
-        }
+        read_entry(&entry, id, clean, &mut used)?;
     }
     Some(used)
+}
+
+fn read_entry(
+    entry: &fs::DirEntry,
+    id: &str,
+    clean: bool,
+    used: &mut BTreeSet<PathBuf>,
+) -> Option<()> {
+    let path = entry.path();
+    let meta = entry.metadata().ok()?;
+    if is_expired(&meta) {
+        if clean {
+            let _ = fs::remove_file(path);
+        }
+        return Some(());
+    }
+    let bytes = regular::read(&path, 8 << 20).ok()??;
+    let valid = fastgate_base::hex::encode(&Sha256::digest(&bytes)[..16]) == id;
+    let parsed = valid
+        .then(|| serde_json::from_slice::<Vec<PathBuf>>(&bytes).ok())
+        .flatten();
+    let Some(items) = parsed else {
+        if clean {
+            let _ = fs::remove_file(path);
+        }
+        return None;
+    };
+    used.extend(items);
+    Some(())
 }

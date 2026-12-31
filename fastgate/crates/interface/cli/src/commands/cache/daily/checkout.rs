@@ -18,11 +18,15 @@ pub(super) struct Checked {
     /// When the time budget ran out while deleting moved units, finish on the next run.
     #[serde(default)]
     pub(super) pending_delete: bool,
+    /// When the walk ran out of its 2 s budget, wait a day before trying again.
+    #[serde(default)]
+    slow: bool,
 }
 
 impl Checked {
     fn due(&self) -> bool {
-        self.pending_delete || now_ms().saturating_sub(self.at) >= 15 * 60 * 1000
+        let wait = if self.slow { DAY_MS } else { 15 * 60 * 1000 };
+        self.pending_delete || now_ms().saturating_sub(self.at) >= wait
     }
 }
 
@@ -85,13 +89,17 @@ impl Checked {
         }
         let now = now_ms();
         self.pending_delete = false;
+        self.slow = false;
         for folder in folders {
             let key = folder.build_key();
             let seen = self.stamps.get(&key).map(String::as_str);
             let trimmed = folder.trim(limit, seen, true, Some(until));
             self.pending_delete |= trimmed.pending_delete;
+            self.slow |= trimmed.cleaned.unfinished && !trimmed.pending_delete;
             if let Some(stamp) = trimmed.stamp {
                 self.stamps.insert(key, stamp);
+            } else if trimmed.cleaned.unfinished {
+                self.stamps.remove(&key);
             }
             if trimmed.size.bytes > limit && now.abs_diff(self.warned) >= DAY_MS {
                 said.push(large(&trimmed.size, &trimmed.cleaned, limit));
@@ -214,5 +222,33 @@ mod tests {
         check.at = check.at.saturating_sub(16 * 60 * 1000);
         check.measure(&folders, &on, until, &mut said);
         assert_eq!(said.len(), 1, "changed folder must be walked again");
+    }
+
+    #[test]
+    fn a_timed_out_walk_retries_after_a_day_instead_of_stamping_as_seen() {
+        if !old::CLEANS {
+            return;
+        }
+        let (_dir, folders, _sub) = sample_checkout();
+        let on = RetentionSection {
+            checkout_builds: 1,
+            ..RetentionSection::default()
+        };
+        let mut check = Checked::default();
+        let mut said = Vec::new();
+        check.measure(&folders, &on, Instant::now(), &mut said);
+        assert!(
+            check.stamps.is_empty(),
+            "timed-out walk must not be stamped"
+        );
+        assert!(check.at > 0 && said.is_empty());
+        check.at = check.at.saturating_sub(16 * 60 * 1000);
+        assert!(!check.due(), "must wait a day before retrying a slow walk");
+        check.at = check.at.saturating_sub(DAY_MS);
+        assert!(check.due(), "must retry after a day");
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        check.measure(&folders, &on, until, &mut said);
+        assert_eq!(said.len(), 1);
+        assert!(!check.stamps.is_empty());
     }
 }

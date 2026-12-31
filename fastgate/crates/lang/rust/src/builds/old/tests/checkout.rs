@@ -330,3 +330,105 @@ fn a_release_profile_without_incremental_is_still_trimmed() {
     let gone = f.folder().trim(1, None, true, None).cleaned;
     assert_eq!(gone.versions, 1, "{gone:?}");
 }
+
+fn outside_workspace_metadata(
+    app: &Path,
+    target: &Path,
+) -> (crate::metadata::runner::Metadata, String, PathBuf) {
+    let pkg_id = format!("path+file://{}#app@0.1.0", app.display());
+    let manifest = app.join("Cargo.toml");
+    let meta = crate::metadata::runner::Metadata {
+        packages: vec![crate::metadata::runner::Package {
+            id: pkg_id.clone(),
+            name: "app".into(),
+            version: "0.1.0".into(),
+            manifest_path: manifest.clone(),
+            links: None,
+            dependencies: Vec::new(),
+            targets: Vec::new(),
+        }],
+        workspace_members: BTreeSet::from([pkg_id.clone()]),
+        workspace_default_members: vec![pkg_id.clone()],
+        lock: Default::default(),
+        workspace_root: app.to_path_buf(),
+        target_directory: target.to_path_buf(),
+        build_directory: Some(target.to_path_buf()),
+    };
+    (meta, pkg_id, manifest)
+}
+
+#[test]
+fn a_target_outside_the_workspace_still_remembers_used_units() {
+    let f = Fixture::new();
+    let app = f.dir.join("app");
+    f.write(
+        "app/Cargo.toml",
+        "[package]\nname='app'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
+    );
+    f.write("app/src/lib.rs", "pub fn f() {}\n");
+    let newest = f.compile("app", 1, "lib", "src/lib.rs");
+    let older = f.compile("app", 2, "lib", "src/lib.rs");
+    let target = f.path("target");
+    let (meta, pkg_id, manifest) = outside_workspace_metadata(&app, &target);
+    let rlib = older.join("out/libapp-0000000000000002.rlib");
+    let mut session = crate::stale_guard::Session::begin(&meta, (&target, &target), "", false);
+    let msg = serde_json::json!({
+        "reason": "compiler-artifact",
+        "package_id": pkg_id,
+        "manifest_path": manifest,
+        "target": {"name": "app", "kind": ["lib"]},
+        "profile": {"test": false},
+        "filenames": [rlib],
+        "fresh": true,
+    });
+    session.observe_piece(format!("{msg}\n").as_bytes());
+    session.record();
+    let folder = Folder {
+        build: target,
+        workspace: Some(app),
+        lane: None,
+    };
+    let gone = folder.trim(1, None, true, None).cleaned;
+    assert_eq!(gone.versions, 0, "{gone:?}");
+    assert!(newest.exists() && older.exists());
+}
+
+#[test]
+fn a_timed_out_walk_returns_no_stamp_and_unlimited_preview_finishes() {
+    let f = Fixture::new();
+    f.own(1);
+    f.own(2);
+    let folder = f.folder();
+    let timed_out = folder.trim(1, None, true, Some(Instant::now()));
+    assert!(timed_out.cleaned.unfinished, "{timed_out:?}");
+    assert!(timed_out.stamp.is_none(), "{timed_out:?}");
+    let preview = folder.trim(1, None, false, None);
+    assert!(!preview.cleaned.unfinished, "{preview:?}");
+    assert!(preview.size.bytes > 0 && preview.size.old_versions == 1);
+}
+
+#[test]
+fn expired_used_lists_are_removed_when_remembering_a_new_set_below_the_limit() {
+    let f = Fixture::new();
+    let build = f.path("target");
+    let store = crate::stale_guard::store_dir(&build);
+    fs::create_dir(&store).unwrap();
+    let key_a = PathBuf::from("debug/build/fixture/0000000000000001");
+    let key_b = PathBuf::from("debug/build/fixture/0000000000000002");
+    recent::remember(&build, &BTreeSet::from([key_a]));
+    let used_files = || {
+        fs::read_dir(&store)
+            .unwrap()
+            .filter_map(|e| {
+                let p = e.ok()?.path();
+                p.file_name()?.to_str()?.starts_with("used-").then_some(p)
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = used_files();
+    assert_eq!(first.len(), 1);
+    aged(&first[0], 26);
+    recent::remember(&build, &BTreeSet::from([key_b]));
+    assert!(!first[0].exists(), "expired used-* file should be removed");
+    assert_eq!(used_files().len(), 1);
+}

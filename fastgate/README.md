@@ -302,6 +302,8 @@ Above that limit fastgate tries to get back to 80% of it. It removes older copie
 crates, even from plain Cargo. Copies from older compilers go first. It keeps the newest
 copy per package, target, kind and profile and the units fastgate saw in the last day.
 Cargo leaves no use time for a fresh unit. Switching features may mean compiling again.
+Besides compiling again, a plain `cargo test` that runs at that moment can fail to start
+an older test program, and a second start repairs it.
 
 Dependencies, build scripts and older layouts with separate fingerprints stay. A busy
 folder waits for a later look. These rules can leave the folder above the limit.

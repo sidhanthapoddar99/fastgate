@@ -155,7 +155,6 @@ impl Folder {
         }
         let Some(bytes) = measure::folder_bytes(&self.build, until) else {
             out.cleaned.unfinished = true;
-            out.stamp = Some(current);
             return;
         };
         out.size.bytes = bytes;
@@ -164,7 +163,7 @@ impl Folder {
             self.delete(until, &mut out.cleaned);
             out.pending_delete = !self.left().is_empty();
         }
-        if !out.cleaned.busy && !out.pending_delete {
+        if !out.cleaned.busy && !out.cleaned.unfinished && !out.pending_delete {
             let after_profiles = profiles(&self.build, true);
             let after_pkgs = packages(&self.build, &after_profiles);
             out.stamp = Some(layout_stamp(&self.build, &after_profiles, &after_pkgs));
@@ -182,6 +181,9 @@ impl Folder {
         let guard_dir = crate::stale_guard::store_dir(&self.build);
         let guard_mtime = dir_mtime(&guard_dir);
         let Some(used) = recent::read(&self.build, false) else {
+            if apply {
+                let _ = recent::read(&self.build, true);
+            }
             out.cleaned.unfinished = true;
             return false;
         };
