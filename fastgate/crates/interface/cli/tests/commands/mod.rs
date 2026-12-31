@@ -6,6 +6,7 @@ mod catalog;
 mod cli;
 mod config;
 mod doctor;
+mod drift;
 mod export;
 mod gate_rungs;
 mod home;

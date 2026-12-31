@@ -218,6 +218,8 @@ A person can do the same in the live view, so point them there when they want to
 
 `fastgate drift --base main` looks at the branch's diff for two signs that an agent drifted: a change that weakens a test, such as a new skip or a looser numeric bound (FG1017), and five or more fix or revert commits in a day that keep growing one folder (FG1018). It exits 1 when it finds either, 0 when it finds none and 3 when Git cannot be read. A Rust iterator call such as `items.skip(1)` is allowed. Adding `#[ignore]` still counts. Bare `fastgate drift` compares with `HEAD`, so it sees only uncommitted edits.
 
+It checks the whole project from any folder in it, so a finding can lie outside the folder you are in. Earlier versions looked only at the current folder and below it. A script that runs `drift` in a subfolder can now exit 1 for a finding elsewhere in the project.
+
 Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
 
 ## `fastgate inspect`

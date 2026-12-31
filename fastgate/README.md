@@ -156,6 +156,10 @@ touched by five or more fix or revert commits in the last 24 hours when
 those commits did not reduce the net text line count. Use `--json` for
 structured diagnostics.
 
+The answer is the same from every folder of the project. Earlier versions
+looked only at the current folder and below it. A script that runs `drift`
+in a subfolder can now exit 1 for a finding elsewhere in the project.
+
 ### Reserve for one command
 
 By default fastgate leaves 25% of CPU threads free. On a dedicated machine,
