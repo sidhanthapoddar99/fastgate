@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.10.9
 
-- A run with one Rust target now retries after a brief write failure so its tests can use the extra threads and memory the run was granted.
-- Lint, format and type checks now name files a tool skipped, even when a saved pass answers. If the tool didn't say which files it read, fastgate says so and keeps the pass.
+- **Lint, format and type checks now name the files a tool skipped**, even when a saved pass answers. If the tool didn't say which files it read, fastgate says so and keeps the pass.
 - The suggestion "Investigate the slowdown" (`FG6914`) is gone. Most of the checks it named did no more work than before, their runs only took longer on the clock. fastgate forgets a saved suggestion of a kind that it no longer makes. Run `fastgate analyze` to see what got slower.
+- A run with one Rust target now retries after a brief write failure so its tests can use the extra threads and memory the run was granted.
+- The skill names the tools that find dead code in Rust, TypeScript, Python and Go, and copied code in any of them, and says how each joins the gate.
 
 ## 0.10.8
 
