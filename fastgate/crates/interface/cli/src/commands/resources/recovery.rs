@@ -12,6 +12,7 @@ pub(in crate::commands) use ending::{finish, with_launch_error};
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_exec::process::capture::Session;
 use fastgate_queue::Store;
+use fastgate_queue::store::Leftover;
 use fastgate_resources::{Entry, Journal};
 use fastgate_run::session::{ResourceFault, is_lost};
 use fastgate_schedule::model::Registration;
@@ -143,9 +144,7 @@ impl Report {
         check()?;
         let records = if gc {
             let ours = Entry::home_prefix(root);
-            if fastgate_exec::isolation::host::LEFTOVERS_RUN_ON {
-                self.end_leftovers(store, &ours)?;
-            }
+            self.end_leftovers(store, &ours)?;
             store.abandoned_services_matching(&ours)?
         } else {
             store.registered_services()?
@@ -154,19 +153,23 @@ impl Report {
         Ok(())
     }
 
-    /// Ends the processes of killed runs, because a service ends only once nothing uses it. A run
-    /// that is about to start does not wait long for them, and leaves the rest to a later command.
+    /// Ends the processes of killed runs, where nobody else does, because a service ends only once
+    /// nothing uses it. A run that is about to start does not wait long for them, and leaves the
+    /// rest to a later command. It says nothing about a run whose end is not known, because its own
+    /// admission refuses with that.
     fn end_leftovers(&mut self, store: &Store, ours: &str) -> Result<(), Failure> {
+        let ends = fastgate_exec::isolation::host::LEFTOVERS_RUN_ON;
         let within = Duration::from_secs(if self.automatic { 2 } else { 10 });
-        let left = store.end_leftovers(ours, within)?;
-        if !self.automatic {
-            self.errors.extend(left.into_iter().map(|run| {
-                fault(format!(
-                    "the run {run} was killed, and a process of it still runs, so its services \
-                     stay on. Wait until it ends, or end it. Then run `fastgate resources gc`"
-                ))
-            }));
-        }
+        let left = match (ends, self.automatic) {
+            (true, _) => store.end_leftovers(ours, within)?,
+            (false, false) => store.leftovers(ours)?,
+            (false, true) => return Ok(()),
+        };
+        let told = left.iter().filter(|run| match run.still {
+            Ok(_) => ends,
+            Err(_) => !self.automatic,
+        });
+        self.errors.extend(told.map(|run| fault(still_on(run))));
         Ok(())
     }
 
@@ -518,6 +521,41 @@ impl Report {
             .field("elsewhere", &self.elsewhere)
             .diagnostics(self.errors)
     }
+}
+
+/// Why the services of a killed run stay on, and what to do.
+fn still_on(killed: &Leftover) -> String {
+    let run = &killed.run;
+    match &killed.still {
+        Ok(pids) => {
+            let pids: Vec<_> = pids.iter().map(u32::to_string).collect();
+            let named = if pids.is_empty() { "" } else { ", as process " };
+            format!(
+                "the run {run} was killed, and a command of it still runs{named}{}, so its \
+                 services stay on. Wait until it ends, or end it. Then run `fastgate resources gc`",
+                pids.join(", ")
+            )
+        }
+        Err(why) => format!(
+            "it is not known whether the run {run} has ended, so its services stay on: {why}. Run \
+             `fastgate resources gc` in a terminal of your own. If it says the same there, restart \
+             the computer first"
+        ),
+    }
+}
+
+#[test]
+fn a_killed_run_is_named_with_its_processes_or_with_what_hides_them() {
+    let killed = |still| {
+        let run = fastgate_base::RunId::new("one").unwrap();
+        still_on(&Leftover { run, still })
+    };
+    let said = killed(Ok(vec![12, 34]));
+    assert!(said.starts_with(
+        "the run one was killed, and a command of it still runs, as process 12, 34, so its"
+    ));
+    assert!(killed(Ok(Vec::new())).contains("still runs, so its services stay on"));
+    assert!(killed(Err("no note".into())).contains("has ended, so its services stay on: no note."));
 }
 
 /// A registration and the receipts that it holds.

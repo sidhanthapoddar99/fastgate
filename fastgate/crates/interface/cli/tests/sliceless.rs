@@ -254,8 +254,7 @@ custom:
     }
 
     /// Its test kills every fastgate above it, so none of them ends anything, and then goes on.
-    #[test]
-    fn what_a_killed_run_left_ends_only_after_its_commands() {
+    fn killed_in_its_test() -> Place {
         let test = "set -eu
 echo \"test $COPY\" >> 'MARKS'
 rm 'MARKS.kill' 2> /dev/null || exit 0
@@ -273,10 +272,21 @@ exec sleep 300
         let killed = place.fastgate(&["run", "api.a"], &[]);
         assert_eq!(killed.status.code(), None, "a signal ended it");
         assert_eq!(after(&place, "drop "), Vec::<String>::new());
-        collected(&place);
+        place
+    }
+
+    /// Whether the test that killed its run still runs.
+    fn goes_on(place: &Place) -> bool {
         let pid = fs::read_to_string(place.path("marks.pid")).expect("its process");
         let look = Command::new("kill").args(["-0", pid.trim()]).output();
-        assert!(!look.expect("kill starts").status.success(), "{pid} lives");
+        look.expect("kill starts").status.success()
+    }
+
+    #[test]
+    fn what_a_killed_run_left_ends_only_after_its_commands() {
+        let place = killed_in_its_test();
+        collected(&place);
+        assert!(!goes_on(&place));
         assert_eq!(after(&place, "test ").len(), 1);
         assert_eq!(after(&place, "make "), after(&place, "drop "));
         assert_eq!(place.marks().last().map(String::as_str), Some("stop"));
@@ -284,6 +294,39 @@ exec sleep 300
         assert_eq!(code, Some(0), "{doc:#}");
         assert_eq!(after(&place, "start").len(), 2, "one of its own");
         collected(&place);
+    }
+
+    /// The file that would name its processes cannot be read. Nothing ends then, and `gc` and the
+    /// next run say so.
+    #[test]
+    fn a_killed_run_whose_end_cannot_be_told_is_named_and_loses_nothing() {
+        let place = killed_in_its_test();
+        let find = Command::new("find")
+            .arg(place.path("queue"))
+            .args(["-path", "*/launch/*.ack"])
+            .output();
+        let found = String::from_utf8(find.expect("find starts").stdout).expect("paths");
+        let noted = |ack: &str| PathBuf::from(ack).with_extension("members");
+        let notes: Vec<_> = found.lines().map(noted).collect();
+        assert!(!notes.is_empty());
+        for note in &notes {
+            fs::create_dir(note).expect("its folder");
+            fs::write(note.join("members.json"), "torn").expect("damaged");
+        }
+        let (code, doc) = place.json(&["resources", "gc"], &[]);
+        assert_eq!(code, Some(3), "{doc:#}");
+        assert!(doc.to_string().contains("is not known"), "{doc:#}");
+        let (code, doc) = place.run(&["api.a"], &[]);
+        assert_eq!(code, Some(3), "{doc:#}");
+        assert!(doc.to_string().contains("members.json"), "{doc:#}");
+        assert!(goes_on(&place));
+        assert_eq!(after(&place, "drop "), Vec::<String>::new());
+        for note in notes {
+            fs::remove_dir_all(note).expect("removed");
+        }
+        collected(&place);
+        assert!(!goes_on(&place));
+        assert_eq!(after(&place, "make "), after(&place, "drop "));
     }
 }
 

@@ -298,6 +298,17 @@ impl Backend {
         }
     }
 
+    /// The processes that hold the unit `handle` names, for a message to a person. Only on macOS
+    /// does a killed run leave any to a person.
+    #[cfg(not(target_os = "macos"))]
+    pub fn occupants(
+        &self,
+        _handle: &handle::Handle,
+        _ledger: Option<&std::path::Path>,
+    ) -> Vec<u32> {
+        Vec::new()
+    }
+
     /// Whether a sweep of the unit `handle` names, here called a `unit`, may start: it could be
     /// swept, its `supervisor` is proved dead, and this process runs outside it.
     #[cfg(unix)]

@@ -155,8 +155,7 @@ impl Record {
             return Err(format!("{} names no process", file.display()));
         };
         let mut tracker = Tracker::new(self.session, false, std::process::id());
-        // A leader's ID that names another process now was free, so its group had ended.
-        if !matches!(Native.read(leader.pid), Read::Live(now) if now.identity != *leader) {
+        if !census::given_out_again(&Native, leader) {
             tracker.add_group(&Proc {
                 identity: leader.clone(),
                 parent: owner.pid,

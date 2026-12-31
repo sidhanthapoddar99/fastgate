@@ -1,6 +1,6 @@
 //! Resources outside the cgroup have an independent lifetime. Record exact identities
 //! before starting them. A dead process tree alone cannot give their memory back.
-use super::{LaunchRecord, Liveness, Presence, Store, liveness, unknown};
+use super::{LaunchRecord, Liveness, Presence, Scan, Store, liveness, unknown};
 use crate::Lease;
 mod kept;
 pub(crate) mod meter;
@@ -14,6 +14,22 @@ use fastgate_schedule::model::Registration;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// How long a process that is ending may be one that nobody can read.
+const UNREAD_FOR: Duration = Duration::from_millis(500);
+
+/// A killed run whose services stay on, because a process of it still runs or may.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Leftover {
+    pub run: RunId,
+    /// Its processes, as far as they can be named, or why it cannot be told whether it has any.
+    pub still: std::result::Result<Vec<u32>, String>,
+}
+
+fn holds(launch: &LaunchRecord, prefix: &str) -> bool {
+    let mut keys = launch.external_services.iter();
+    keys.any(|key| key.starts_with(prefix))
+}
 
 fn succeeds(actual: &Registration, prior: &Registration) -> bool {
     actual.run == prior.run && actual.ledger_root == prior.ledger_root && actual.seq > prior.seq
@@ -184,7 +200,8 @@ impl Store {
         let lock = self.admission()?;
         let mut abandoned = Vec::new();
         let mut retiring = Vec::new();
-        for (_, registration, launch) in self.unattended_services(prefix, relevant)? {
+        let scan = self.service_owners()?;
+        for (_, registration, launch) in self.unattended_services(&scan, prefix, relevant)? {
             match self.launch_presence(&launch) {
                 Presence::Absent => abandoned.push((registration, launch.external_services)),
                 Presence::Retiring => retiring.push((registration, launch)),
@@ -201,17 +218,17 @@ impl Store {
         Ok(abandoned)
     }
 
-    /// The launches that nobody attends any more and that hold a handle that begins with `prefix`,
-    /// each with its lease's file.
+    /// The launches in `scan` that nobody attends any more and that hold a handle that begins with
+    /// `prefix`, each with its lease's file.
     fn unattended_services(
         &self,
+        scan: &Scan,
         prefix: &str,
         relevant: impl Fn(&fastgate_schedule::model::Lease) -> bool,
     ) -> Result<Vec<(PathBuf, Registration, LaunchRecord)>> {
-        let scan = self.service_owners()?;
         let mut found = Vec::new();
-        for path in scan.unattended.into_iter().chain(scan.retiring) {
-            let Some(lease) = self.read_lease(&path)? else {
+        for path in scan.unattended.iter().chain(&scan.retiring) {
+            let Some(lease) = self.read_lease(path)? else {
                 continue;
             };
             if !relevant(&lease) {
@@ -219,29 +236,68 @@ impl Store {
             }
             let registration = lease.ticket.registration();
             let launch = self.service_launch(&registration)?;
-            let mut keys = launch.external_services.iter();
-            if keys.any(|key| key.starts_with(prefix)) {
-                found.push((path, registration, launch));
+            if holds(&launch, prefix) {
+                found.push((path.clone(), registration, launch));
             }
         }
         Ok(found)
     }
 
+    /// The killed runs with a handle that begins with `prefix` that keep their services on.
+    pub fn leftovers(&self, prefix: &str) -> Result<Vec<Leftover>> {
+        Ok(self.leftovers_locked(&self.admission()?, prefix)?.1)
+    }
+
+    /// As [`Self::leftovers`], with the lease files of those that still have a process.
+    fn leftovers_locked(
+        &self,
+        _: &super::Admission,
+        prefix: &str,
+    ) -> Result<(Vec<PathBuf>, Vec<Leftover>)> {
+        let scan = self.service_owners()?;
+        let (mut paths, mut left) = (Vec::new(), Vec::new());
+        for (path, registration, launch) in self.unattended_services(&scan, prefix, |_| true)? {
+            let still = match self.launch_presence(&launch) {
+                Presence::Present => Ok(self.launch_occupants(&launch)),
+                Presence::Unknown(why) => Err(why),
+                Presence::Absent | Presence::Retiring => continue,
+            };
+            paths.push(path);
+            left.push(Leftover {
+                run: registration.run,
+                still,
+            });
+        }
+        // A scan sets a lease aside as damaged when nothing shows whether its run has ended.
+        for lease in scan.damaged.into_iter().filter(|entry| entry.lease) {
+            if let Ok(run) = RunId::new(&lease.run)
+                && let Ok(Some(launch)) = self.launch_record(&run)
+                && holds(&launch, prefix)
+            {
+                let still = Err(lease.why);
+                left.push(Leftover { run, still });
+            }
+        }
+        Ok((paths, left))
+    }
+
     /// Ends what killed runs with a handle that begins with `prefix` left running, by the same
-    /// proof and stop as a run that waits for their room, and gives it `within` to go. Returns the
-    /// runs that still have a process, so that their services cannot end yet.
-    pub fn end_leftovers(&self, prefix: &str, within: Duration) -> Result<Vec<RunId>> {
+    /// proof and stop as a run that waits for their room, and gives it `within` to go. Returns
+    /// those that then keep their services on.
+    pub fn end_leftovers(&self, prefix: &str, within: Duration) -> Result<Vec<Leftover>> {
         let until = Instant::now() + within;
+        let mut told = Instant::now();
         loop {
             let lock = self.admission()?;
-            let mut left = self.unattended_services(prefix, |_| true)?;
-            left.retain(|(_, _, launch)| self.launch_presence(launch) == Presence::Present);
-            let paths: Vec<_> = left.iter().map(|(path, ..)| path.clone()).collect();
+            let (paths, left) = self.leftovers_locked(&lock, prefix)?;
             // A claim that cannot be written leaves the run as it is, and it is returned.
             let _ = self.claim_orphans(&lock, &paths);
             drop(lock);
-            if left.is_empty() || Instant::now() >= until {
-                return Ok(left.into_iter().map(|(_, run, _)| run.run).collect());
+            if left.iter().any(|run| run.still.is_ok()) {
+                told = Instant::now();
+            }
+            if left.is_empty() || Instant::now() >= until.min(told + UNREAD_FOR) {
+                return Ok(left);
             }
             fastgate_base::bounded_io::within(Some(until), || self.sweep_orphans());
             std::thread::sleep(Duration::from_millis(25));

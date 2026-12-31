@@ -184,7 +184,7 @@ When Linux kills a server for memory, a test is red for no fault of its own. A s
 
 The same config works. A service starts, stays on between runs, gives each test its copy and ends by its `cleanup`, as on Linux. With Docker Desktop `pg.sh` needs no change.
 
-After a crash or `kill -9` of fastgate, the tests of that run go on for a while. The next command that needs a service, or `fastgate resources gc`, ends them and then runs the `cleanup` that is still open. It never does so while a command of the killed run can still use the service. When it can't end one, `gc` exits 3 and says what still runs: wait for it or end it, then run `fastgate resources gc` again.
+After a crash or `kill -9` of fastgate, the tests of that run go on for a while. The next command that needs a service, or `fastgate resources gc`, ends them and then runs the `cleanup` that is still open. It never does so while a command of the killed run can still use the service. When it can't end one, `gc` exits 3 and gives its process ID, and a starting run warns with the same line: wait for it or end it, then run `fastgate resources gc` again. When it can't tell whether that run has ended, `gc` exits 3 with the reason.
 
 What is different:
 
