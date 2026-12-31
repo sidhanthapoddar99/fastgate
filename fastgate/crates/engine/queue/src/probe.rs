@@ -14,6 +14,9 @@ pub const FIXED_QUEUE_CAPACITY_ENV: &str = "FG_TEST_FIXED_QUEUE_CAPACITY";
 /// as `cpu=4 memory=2GiB`. Runs may use all of what it names, so no reserve is kept of it.
 pub const TEST_MACHINE_ENV: &str = "FG_TEST_MACHINE";
 
+/// Read the host's real CPU affinity and cgroup limits even on a played test machine.
+pub const TEST_HOST_LIMITS_ENV: &str = "FG_TEST_HOST_LIMITS";
+
 /// What [`TEST_MACHINE_ENV`] says, and nothing outside a private test queue.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Named {

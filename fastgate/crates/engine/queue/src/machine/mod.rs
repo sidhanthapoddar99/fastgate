@@ -5,7 +5,6 @@
 //! what that platform does not expose is an error or absent, never a guess.
 
 pub(crate) mod affinity;
-pub use affinity::mask_threads;
 // RAM build placement needs tmpfs, the Linux open calls that keep a walk inside one mount, and a
 // cgroup to charge a cache to; elsewhere the absent half, which never makes such a cache.
 #[cfg_attr(not(target_os = "linux"), path = "builds/absent.rs")]
@@ -21,7 +20,7 @@ pub(crate) mod handoff;
 mod home;
 pub(crate) mod interrupt;
 mod limit;
-pub use limit::{By, Limit, limit};
+pub use limit::{By, Limit, limit, process_cores};
 pub mod procs;
 // A run's RAM-backed temporary folders need tmpfs and the Linux open calls that keep a walk
 // inside one mount; elsewhere none is made.

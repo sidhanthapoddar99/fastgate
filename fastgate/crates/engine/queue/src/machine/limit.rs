@@ -36,9 +36,25 @@ impl fmt::Display for Limit {
     }
 }
 
-/// The limit this command inherited, as seen at the first request.
+/// Affinity, CPU set and quota are facts of the real computer; on a played test machine they
+/// say nothing unless a test asks for the host's limits explicitly.
+fn live() -> bool {
+    matches!(crate::Probe::configured(), crate::Probe::Live) || host_limits_requested()
+}
+
+fn host_limits_requested() -> bool {
+    cfg!(feature = "test-machine")
+        && crate::Store::uses_private_fixture()
+        && std::env::var_os(crate::probe::TEST_HOST_LIMITS_ENV).is_some_and(|value| value == "1")
+}
+
+/// The limit this command inherited, as seen at the first request. `None` on a played test
+/// machine, because host affinity and cgroups say nothing about a fake capacity.
 pub fn limit() -> Option<Limit> {
     static OWN: OnceLock<Option<Limit>> = OnceLock::new();
+    if !live() {
+        return None;
+    }
     *OWN.get_or_init(|| {
         let mask = u32::try_from(affinity::own().len()).ok()?;
         if mask == 0 {
@@ -49,6 +65,17 @@ pub fn limit() -> Option<Limit> {
         let set = (threads == mask && threads < of).then(cpu_set).flatten();
         classify(threads, of, mask, set)
     })
+}
+
+/// The cores `pid` may run on and the real computer's online cores, without guessing at its CPU
+/// quota. `None` on a played test machine, or when the process cannot be inspected.
+pub fn process_cores(pid: u32) -> Option<(u32, u32)> {
+    if !live() {
+        return None;
+    }
+    let allowed = affinity::mask_threads(pid)?;
+    let online = cpu_ticks().ok()?.cpus;
+    Some((allowed, online))
 }
 
 fn cpu_set() -> Option<u32> {

@@ -719,6 +719,7 @@ fn a_run_on_one_cpu_keeps_the_affinity_limit_in_its_report() {
     s.config(&[("boundaries/app.yaml", app)]);
     let out = s
         .command_of(std::path::Path::new("taskset"))
+        .env(fastgate_queue::TEST_HOST_LIMITS_ENV, "1")
         .args([
             "-c",
             "0",
@@ -736,6 +737,64 @@ fn a_run_on_one_cpu_keeps_the_affinity_limit_in_its_report() {
     assert_eq!(saved["cores"]["by"], "affinity", "{saved}");
     assert_eq!(saved["cores"]["threads"], 1);
     assert_eq!(saved["cores"]["of"], of);
+}
+
+#[cfg(target_os = "linux")]
+fn taskset_zero(s: &Sample, args: &[&str]) -> std::process::Command {
+    let mut cmd = s.command_of(std::path::Path::new("taskset"));
+    cmd.args(["-c", "0", env!("CARGO_BIN_EXE_fastgate")])
+        .args(args);
+    cmd
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_played_machine_never_reports_host_affinity_limits_in_queue_or_run() {
+    if fastgate_queue::machine::cpu_ticks().unwrap().cpus <= 1 {
+        return;
+    }
+    let s = sample();
+    let app = "paths: ['**']\ncustom: { unit: { type: test, run: ['true'], reads: [] } }\n";
+    s.config(&[("boundaries/app.yaml", app)]);
+    let out = taskset_zero(&s, &["run", "app.unit", "--no-cache", "--json"])
+        .output()
+        .expect("taskset runs");
+    let doc = assert_json_exit(&out, 0);
+    assert!(doc.get("cores").is_none(), "{doc}");
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(doc["log"]["report"].as_str().unwrap()).unwrap())
+            .unwrap();
+    assert!(saved.get("cores").is_none(), "{saved}");
+
+    let exec_args = [
+        "queue",
+        "exec",
+        "--edit",
+        "--run",
+        "pinned",
+        "--memory",
+        EXEC_FIXTURE_MEMORY,
+        "--",
+        "sh",
+        "-c",
+        "touch pinned-ready; exec sleep 60",
+    ];
+    let mut held = taskset_zero(&s, &exec_args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("taskset exec spawns");
+    let ready = s.dir.path().join("pinned-ready");
+    crate::common::busy::until_beside(&mut held, "pinned exec ready", || ready.exists());
+    let listed = s.run(&["queue"]);
+    let _ = s.run(&["queue", "cancel", "pinned"]);
+    let _ = held.wait();
+    assert_eq!(code(&listed), 0, "{}", stderr(&listed));
+    let shown = stdout(&listed);
+    assert!(
+        shown.contains("pinned") && !shown.contains("may use "),
+        "{shown}"
+    );
 }
 
 #[test]
