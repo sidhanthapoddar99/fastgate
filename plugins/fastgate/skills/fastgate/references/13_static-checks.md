@@ -95,6 +95,8 @@ custom:
 - Pin Grype with the project's other tools, such as `grype = "0.124.0"` in `.mise.toml`. Ask before you install it. It fetches its whole list and compares on the machine, so no package name leaves it.
 - Build or pull the image first, because Grype looks at a finished image and not at the `Dockerfile`.
 - `--only-fixed` leaves out what has no fix yet, which in most images is the longest part of the list. The usual repair is a newer base image.
+- Green says little about a system that is out of support, such as Alpine 3.14, because its list gets no new entries. Grype only adds a note with "EOL distro" to its output, which a green run doesn't show. So run the same `grype` command once by hand and read its last line.
+- Grype's list takes about 4 GB in `~/.cache/grype`. Say so before the first run.
 
 ## Leaked keys
 
