@@ -310,7 +310,7 @@ exec sleep 300
         let notes: Vec<_> = found.lines().map(noted).collect();
         assert!(!notes.is_empty());
         for note in &notes {
-            fs::create_dir(note).expect("its folder");
+            fs::create_dir_all(note).expect("its folder");
             fs::write(note.join("members.json"), "torn").expect("damaged");
         }
         let (code, doc) = place.json(&["resources", "gc"], &[]);
@@ -326,6 +326,46 @@ exec sleep 300
         }
         collected(&place);
         assert!(!goes_on(&place));
+        assert_eq!(after(&place, "make "), after(&place, "drop "));
+    }
+
+    /// A child started in its own session (`setsid`) before a `kill -9` is named in the
+    /// launcher's ledger, so `resources gc` ends it before cleaning up the service.
+    #[test]
+    fn a_detached_process_of_a_killed_run_is_found_through_its_ledger() {
+        let test = "set -eu
+echo \"test $COPY\" >> 'MARKS'
+python3 -c '
+import glob, os, subprocess, sys, time
+p = subprocess.Popen([\"sleep\", \"300\"], start_new_session=True)
+open(sys.argv[1], \"w\").write(str(p.pid))
+launch = os.path.join(os.path.dirname(sys.argv[1]), \"queue\", \"launch\")
+needle = f\"\\\"pid\\\":{p.pid}\"
+deadline = time.monotonic() + 15.0
+while time.monotonic() < deadline:
+    for path in glob.glob(os.path.join(launch, \"*.members\", \"members.json\")):
+        try:
+            if needle in open(path).read():
+                sys.exit(0)
+        except OSError:
+            pass
+    time.sleep(0.05)
+sys.exit(\"detached child never appeared in the session ledger\")
+' 'MARKS.pid'
+above= pid=$PPID
+while case $(ps -o comm= -p \"$pid\") in */fastgate) true ;; *) false ;; esac; do
+  above=\"$above $pid\" pid=$(ps -o ppid= -p \"$pid\" | tr -d ' ')
+done
+kill -KILL $above
+exec sleep 300
+";
+        let files = [("test.sh", test), ("cases/one.txt", "one")];
+        let place = Place::of(COPIED, EACH_BOUNDARY, &files);
+        let killed = place.fastgate(&["run", "api.a"], &[]);
+        assert_eq!(killed.status.code(), None, "a signal ended it");
+        assert!(goes_on(&place), "detached sleeper outlived kill -9");
+        collected(&place);
+        assert!(!goes_on(&place), "gc ended the detached sleeper via ledger");
         assert_eq!(after(&place, "make "), after(&place, "drop "));
     }
 }

@@ -54,6 +54,8 @@ pub struct Finished {
     pub unmeasured: Option<String>,
     /// What a disk that fell below its floor while the command ran had left, and that floor.
     pub disk_low: Option<String>,
+    /// Why the session's sweep ledger could not be updated while the command ran.
+    pub ledger_warning: Option<String>,
 }
 
 impl Finished {
@@ -70,14 +72,26 @@ impl Finished {
             if self.hard_memory_limit || own.iter().any(|said| why.starts_with(said)))
     }
 
-    /// The warnings a run earns: a disk fell below its floor, or the run reached its memory limit
-    /// and still ended with `success`.
+    /// The warnings a run earns: a disk fell below its floor, the run reached its memory limit
+    /// and still ended with `success`, or the session ledger could not be updated.
     pub fn warnings(&self, success: i32) -> impl Iterator<Item = Diagnostic> {
         let low = self
             .disk_low
             .as_ref()
             .map(|low| Diagnostic::warning(&code::DISK_LOW, format!("{low}. The run went on")));
-        low.into_iter().chain(self.limit_warning(success))
+        low.into_iter()
+            .chain(self.limit_warning(success))
+            .chain(self.ledger_warning())
+    }
+
+    /// Warning emitted when the session's sweep ledger could not be updated (non-fatal).
+    pub fn ledger_warning(&self) -> Option<Diagnostic> {
+        self.ledger_warning.as_ref().map(|why| {
+            Diagnostic::warning(
+                &code::QUEUE_IO,
+                format!("the session ledger could not be updated: {why}"),
+            )
+        })
     }
 
     fn limit_warning(&self, success: i32) -> Option<Diagnostic> {

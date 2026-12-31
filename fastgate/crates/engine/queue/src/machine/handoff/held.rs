@@ -328,7 +328,9 @@ impl Handoff {
         unit: Option<LeaseUnit>,
         low: bool,
     ) -> io::Result<Self> {
-        let _ = receipt;
+        if let Some(unit) = &unit {
+            os::keep_ledger(unit, receipt)?;
+        }
         Ok(Self { unit, low })
     }
 
@@ -542,6 +544,11 @@ pub(crate) fn policed_kill(payload: &Payload) -> Option<(u64, u64)> {
     payload.unit().and_then(Unit::policed_kill)
 }
 
+/// The first ledger write failure on the run's unit (such as exceeding 1 MiB), if any.
+pub(crate) fn ledger_trouble(payload: &Payload) -> Option<String> {
+    payload.unit().and_then(Unit::ledger_trouble)
+}
+
 /// Leaves in `file`, once the run's unit shows no process, the launcher's proof that its unit is
 /// empty, where its backend keeps one, so a reader need not wait out a grace after the launcher
 /// exits. A payload with no unit of its own, or a backend that keeps no proof, leaves none.
@@ -587,6 +594,10 @@ mod os {
         pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
             Ok(self.child.try_wait()?.map(ExitStatus::from_raw))
         }
+    }
+
+    pub(super) fn keep_ledger(_unit: &Unit, _receipt: &std::path::Path) -> io::Result<()> {
+        Ok(())
     }
 
     /// Starts `cmd` suspended in the run Job, writing to this launcher's own output as a payload
@@ -642,6 +653,14 @@ mod os {
         pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
             self.group.try_wait()
         }
+    }
+
+    /// Writes every member of the session into the launch's ledger before the payload starts,
+    /// so a killed launcher still leaves every member named for a later sweep.
+    pub(super) fn keep_ledger(unit: &Unit, receipt: &std::path::Path) -> io::Result<()> {
+        let dir = crate::machine::witness::witness_dir(receipt);
+        std::fs::create_dir_all(&dir)?;
+        unit.keep_ledger(&crate::machine::witness::witness_file(receipt))
     }
 
     /// Starts `cmd` as the leader of a process group of its own inside the session.

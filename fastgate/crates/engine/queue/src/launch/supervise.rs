@@ -376,6 +376,9 @@ impl Supervisor<'_> {
             }
             Err(d) => self.trouble(&d.cause),
         }
+        if let Some(why) = crate::machine::handoff::ledger_trouble(self.child) {
+            self.note(&format!("ledger-warn {why}"));
+        }
         // The last retirement read wins, and a kill at the budget is the most exact cause.
         if let Some(why) = crate::machine::handoff::policed_kill(self.child).map(budget_kill) {
             self.note(&format!("retired {why}"));

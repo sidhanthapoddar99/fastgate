@@ -25,25 +25,155 @@ fn session(table: &Shared) -> Watch {
     watch
 }
 
-/// A member found by a scan is in the ledger before the sample that follows it.
+/// A single command's group ledger keeps its leader and new members before the next sample.
 #[test]
 fn a_new_member_is_in_the_ledger_before_the_next_sample() {
     let root = tempfile::tempdir().expect("fixture");
     let file = root.path().join("r+n.members");
     let table = Shared::default();
-    let mut watch = session(&table);
+    let tracker = Tracker::new(SESSION, false, WATCHER);
+    let mut watch = Watch::new(
+        Box::new(table.clone()),
+        Box::new(table.clone()),
+        None,
+        tracker,
+    );
+    let head = live(100, 10, WATCHER, 100, SESSION);
+    table.0.put(head.clone(), 10);
+    watch.add_group(&head).expect("recorded");
     let me = fastgate_base::process::Identity::this().expect("this process");
     watch
         .keep_ledger(Ledger::new(&file, me))
         .expect("written at once");
     let named = |file| crate::isolation::darwin::ledger::read(file).expect("read");
-    assert_eq!(named(&file).map(|m| m.len()), Some(2));
+    assert_eq!(named(&file).map(|m| m.len()), Some(1));
     table.0.put(live(101, 11, 100, 100, SESSION), 1);
     let now = Instant::now() + SCAN_EVERY;
     watch.tick(now);
     let written = named(&file).expect("this boot's ledger");
     let pids: Vec<u32> = written.iter().map(|member| member.pid).collect();
-    assert!(pids.contains(&101) && pids.contains(&60), "{pids:?}");
+    assert!(pids.contains(&100) && pids.contains(&101), "{pids:?}");
+}
+
+fn churn_in_session(table: &Shared, watch: &mut Watch, file: &std::path::Path) -> (usize, Instant) {
+    use std::os::unix::fs::MetadataExt;
+    let ino = || std::fs::metadata(file).expect("stat").ino();
+    let mut writes = 1usize;
+    let mut last_ino = ino();
+    let mut now = Instant::now();
+    for i in 0..1_000u32 {
+        let pid = 1_000 + i;
+        table.0.put(live(pid, u64::from(pid), 60, 100, SESSION), 1);
+        if i % 10 == 0 {
+            now += SAMPLE_EVERY;
+            watch.tick(now);
+            let next = ino();
+            if next != last_ino {
+                writes += 1;
+                last_ino = next;
+            }
+        }
+        table.0.exit(pid);
+    }
+    now += SCAN_EVERY;
+    watch.tick(now);
+    if ino() != last_ino {
+        writes += 1;
+    }
+    (writes, now)
+}
+
+/// 1,000 short in-session processes trigger no extra session ledger writes; one setsid member is
+/// written at once on the tick and leaves the file as soon as it ends.
+#[test]
+fn session_ledger_skips_in_session_churn_and_tracks_escaped_lifecycle() {
+    let root = tempfile::tempdir().expect("fixture");
+    let file = root.path().join("run+n.members");
+    let table = Shared::default();
+    let mut watch = session(&table);
+    let me = fastgate_base::process::Identity::this().expect("this process");
+    watch
+        .keep_ledger(Ledger::new(&file, me))
+        .expect("initial ledger");
+    let read = || {
+        crate::isolation::darwin::ledger::read(&file)
+            .expect("read")
+            .expect("written")
+    };
+    assert!(read().is_empty());
+    let (writes, now) = churn_in_session(&table, &mut watch, &file);
+    assert!(writes <= 2, "expected <= 2 writes, saw {writes}");
+    assert!(read().is_empty());
+
+    // A setsid escapee (session != SESSION) is written at once and leaves when it ends.
+    table.0.put(live(9_001, 9_001, 60, 9_001, 9_001), 1);
+    watch.tick(now + SCAN_EVERY);
+    let pids: Vec<u32> = read().iter().map(|m| m.pid).collect();
+    assert_eq!(pids, [9_001]);
+
+    table.0.exit(9_001);
+    watch.tick(now + SCAN_EVERY);
+    assert!(read().is_empty(), "ended escapee must leave the ledger");
+}
+
+/// Exceeding the session ledger byte limit records a warning without making census fail, so a
+/// green run stays green.
+#[test]
+fn session_ledger_surfaces_trouble_when_byte_limit_is_exceeded() {
+    let root = tempfile::tempdir().expect("fixture");
+    let file = root.path().join("cap+n.members");
+    let table = Shared::default();
+    let mut watch = session(&table);
+    let me = fastgate_base::process::Identity::this().expect("this process");
+    watch
+        .keep_ledger(Ledger::new(&file, me).with_limit(200))
+        .expect("empty ledger fits");
+    for pid in 9_100..9_110u32 {
+        table.0.put(live(pid, u64::from(pid), 60, pid, pid), 1);
+    }
+    watch.tick(Instant::now() + SCAN_EVERY);
+    let why = watch.ledger_trouble().expect("ledger trouble recorded");
+    assert!(why.contains("exceeds 1 MiB"), "{why}");
+    assert!(
+        matches!(watch.census(Leader::NONE), Census::Populated { .. }),
+        "session census must not become unreadable on a ledger write error"
+    );
+}
+
+/// A single command's group ledger keeps failing census and preserves unwritten members on error.
+#[test]
+fn group_ledger_keeps_unwritten_members_and_fails_census_on_write_error() {
+    let root = tempfile::tempdir().expect("fixture");
+    let file = root.path().join("grp+n.members");
+    let table = Shared::default();
+    let mut watch = Watch::new(
+        Box::new(table.clone()),
+        Box::new(table.clone()),
+        None,
+        Tracker::new(SESSION, false, WATCHER),
+    );
+    let head = live(100, 10, WATCHER, 100, SESSION);
+    table.0.put(head.clone(), 10);
+    watch.add_group(&head).expect("added");
+    let me = fastgate_base::process::Identity::this().expect("this process");
+    watch
+        .keep_ledger(Ledger::new(&file, me).with_limit(240))
+        .expect("leader fits");
+    for pid in 101..115u32 {
+        table.0.put(live(pid, u64::from(pid), 100, 100, SESSION), 1);
+    }
+    watch.tick(Instant::now() + SCAN_EVERY);
+    assert!(
+        watch.tracker().unwritten().is_some(),
+        "failed group ledger write must not mark members written"
+    );
+    assert!(matches!(
+        watch.census(Leader {
+            pid: 100,
+            exited_unreaped: false,
+        }),
+        Census::Unreadable(why) if why.contains("exceeds 1 MiB")
+    ));
 }
 
 /// Over the budget, the target group with the largest footprint is frozen and killed, and the

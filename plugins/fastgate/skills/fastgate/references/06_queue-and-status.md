@@ -57,7 +57,7 @@ For a Rust build, fastgate budgets 1.5 GiB per compiler job when at least 15 GiB
 
 fastgate fills only its own names into a command, so read the variable in a shell: `run: [sh, -c, 'mytool --jobs "$FASTGATE_LEASE_THREADS"']`.
 
-**Memory:** the first run asks for 4 GiB, or 2 GiB for each thread. Later ones ask for what earlier runs used. Each service that is started adds its own (`18_resources.md` § Memory). When Linux stops a run at its limit (FG8024, FG8027), read the message:
+**Memory:** the first run asks for 4 GiB, or 2 GiB for each thread. Later ones ask for what earlier runs used. Each service that is started adds its own (`18_resources.md` § Memory). When a run is stopped at its memory limit (FG8024, FG8027), read the message:
 
 | The message says | Do this |
 |---|---|

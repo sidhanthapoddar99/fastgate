@@ -131,10 +131,17 @@ fn each_member_is_given_to_the_ledger_once() {
     let table = Table::default();
     let mut tracker = group_tree(&table);
     assert_eq!(tracker.unwritten().map(<[_]>::len), Some(1));
+    assert_eq!(
+        tracker.unwritten().map(<[_]>::len),
+        Some(1),
+        "an unconfirmed write stays pending"
+    );
+    tracker.mark_written();
     assert!(tracker.unwritten().is_none());
     table.put(live(101, 11, GROUP, GROUP, SESSION), 1);
     tracker.scan(&table).expect("scanned");
     assert_eq!(tracker.unwritten().map(<[_]>::len), Some(2));
+    tracker.mark_written();
     assert!(tracker.unwritten().is_none());
 }
 

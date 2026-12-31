@@ -90,6 +90,7 @@ mod tests {
             write_cap: None,
             unmeasured: Some("unreadable /other/worktree/private".into()),
             disk_low: None,
+            ledger_warning: None,
         };
         let sample = memory_sample("unit", UnitKind::Test, 1_000, &receipt).unwrap();
         let mut packet = serde_json::to_value(&sample).unwrap();

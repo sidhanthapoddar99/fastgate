@@ -81,7 +81,7 @@ fn assert_retired(finished: &Finished, payload: &rustix::fd::OwnedFd, slice: &Sl
     assert!(at.elapsed() < Duration::from_secs(20), "{finished:?}");
 }
 
-fn helper() -> Vec<OsString> {
+pub(super) fn helper() -> Vec<OsString> {
     [std::env::current_exe().unwrap().into_os_string()]
         .into_iter()
         .chain(

@@ -94,12 +94,33 @@ impl Tracker {
         u32::try_from(self.escaped.len()).unwrap_or(u32::MAX)
     }
 
-    /// The members no ledger names yet, which are then counted as written.
-    pub fn unwritten(&mut self) -> Option<&[Identity]> {
-        (self.written < self.seen.len()).then(|| {
-            self.written = self.seen.len();
-            self.seen.as_slice()
-        })
+    /// Live members currently outside the tree's groups and session, in discovery order.
+    pub fn live_escaped(&self) -> Vec<Identity> {
+        self.escaped
+            .iter()
+            .filter(|&&index| !self.ended[index])
+            .map(|&index| self.seen[index].clone())
+            .collect()
+    }
+
+    /// Updates escape state when an already-tracked member is observed live (for instance, after
+    /// calling `setsid`).
+    pub fn observe(&mut self, proc: &Proc) {
+        if let Some(index) = self.index(&proc.identity)
+            && self.outside(proc)
+        {
+            self.escaped.insert(index);
+        }
+    }
+
+    /// Marks every member seen so far as written to the ledger.
+    pub fn mark_written(&mut self) {
+        self.written = self.seen.len();
+    }
+
+    /// The members no ledger names yet. Call [`Self::mark_written`] only once the write succeeds.
+    pub fn unwritten(&self) -> Option<&[Identity]> {
+        (self.written < self.seen.len()).then_some(self.seen.as_slice())
     }
 
     /// Takes `proc` as a member, as a sweep does for each process a ledger or a scan named;

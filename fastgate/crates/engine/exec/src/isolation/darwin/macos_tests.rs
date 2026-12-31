@@ -431,15 +431,17 @@ pub(super) fn launcher(file: &str) {
     let held = backend
         .spawn(&target, &mut roles::command("sleep", ""))
         .expect("a sleeper");
-    // Let the session watch record the sleeper in the ledger before the parent kills this launcher.
     let sleeper = held.identity().clone();
     let recorded = poll::wait(Duration::from_secs(2), || {
         crate::isolation::darwin::ledger::read(Path::new(file))
             .ok()
             .flatten()
-            .is_some_and(|members| members.contains(&sleeper))
+            .is_some_and(|members| members.is_empty())
     });
-    assert!(recorded, "the session ledger recorded the sleeper");
+    assert!(
+        recorded,
+        "an in-session sleeper stays out of the session ledger"
+    );
     println!("sleeper {}", sleeper.pid);
     let _ = std::io::Write::flush(&mut std::io::stdout());
     std::thread::sleep(Duration::from_secs(120));

@@ -32,6 +32,11 @@ pub(crate) fn policed_kill(_payload: &Payload) -> Option<(u64, u64)> {
     None
 }
 
+/// No session ledger runs here.
+pub(crate) fn ledger_trouble(_payload: &Payload) -> Option<String> {
+    None
+}
+
 /// The run's tree here is a slice or a process group, which keeps no proof of being empty.
 pub(crate) fn note_empty(_payload: &Payload, _file: &std::path::Path) -> Result<(), String> {
     Ok(())
