@@ -159,6 +159,10 @@ pub(crate) struct LeafWork {
     /// sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
+    /// Pre-run raw listing of ignored folders captured by the coordinator for every worker of the
+    /// run, sealed by SHA-256 digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_listing: Option<fastgate_run::verdict_cache::SealedFile>,
     /// What the run waited for in vain, so that no worker waits for it again.
     #[serde(default, skip_serializing_if = "Waited::is_empty")]
     pub waited: Waited,
@@ -464,7 +468,13 @@ mod tests {
         // A job carries no key at all of what its coordinator did not draw or look at.
         let plain = serde_json::to_value(plan("second", LeafWork::default())).unwrap();
         let leaf = &plain["plan"]["leaf"];
-        for key in ["sample", "start", "beside", "gate_run_began_ms"] {
+        for key in [
+            "sample",
+            "start",
+            "beside",
+            "gate_run_began_ms",
+            "watch_listing",
+        ] {
             let left_out = leaf.is_object() && leaf.get(key).is_none();
             assert!(left_out, "{key}: {plain}");
         }

@@ -15,9 +15,9 @@ use super::table::Table;
 /// Room for a few thousand events per read, so a burst costs few wake-ups.
 pub(super) const BUFFER: usize = 64 * 1024;
 
-/// Runs until `stop` is readable, then reads what is still queued and hands the table back.
+/// Runs until `stop` is readable, then empties every queue and hands the table back.
 pub(super) fn drain(
-    inotify: OwnedFd,
+    queues: Vec<OwnedFd>,
     stop: OwnedFd,
     mut table: Table,
     ready: Option<SyncSender<()>>,
@@ -28,11 +28,12 @@ pub(super) fn drain(
     {
         return table;
     }
+    let mut fds: Vec<PollFd<'_>> = queues
+        .iter()
+        .map(|fd| PollFd::new(fd, PollFlags::IN))
+        .chain(std::iter::once(PollFd::new(&stop, PollFlags::IN)))
+        .collect();
     loop {
-        let mut fds = [
-            PollFd::new(&inotify, PollFlags::IN),
-            PollFd::new(&stop, PollFlags::IN),
-        ];
         match poll(&mut fds, None) {
             Ok(_) => {}
             Err(Errno::INTR) => continue,
@@ -41,10 +42,15 @@ pub(super) fn drain(
                 return table;
             }
         }
-        let stopping = !fds[1].revents().is_empty();
-        if let Err(error) = read_ready(&inotify, &mut buffer, &mut table) {
-            table.lose(format!("reading events failed: {error}"));
-            return table;
+        let stopping = !fds[queues.len()].revents().is_empty();
+        for (index, fd) in queues.iter().enumerate() {
+            if !stopping && fds[index].revents().is_empty() {
+                continue;
+            }
+            if let Err(error) = read_ready(fd, index as u8, &mut buffer, &mut table) {
+                table.lose(format!("reading events failed: {error}"));
+                return table;
+            }
         }
         if stopping {
             return table;
@@ -52,23 +58,27 @@ pub(super) fn drain(
     }
 }
 
-/// Drains all queued events from a non-blocking inotify descriptor without waiting.
-pub(super) fn drain_now(inotify: impl AsFd, buffer: &mut [MaybeUninit<u8>], table: &mut Table) {
-    if let Err(error) = read_ready(inotify, buffer, table) {
-        table.lose(format!("reading events failed: {error}"));
+/// Drains all queued events from every non-blocking inotify descriptor without waiting.
+pub(super) fn drain_all(queues: &[OwnedFd], buffer: &mut [MaybeUninit<u8>], table: &mut Table) {
+    for (index, fd) in queues.iter().enumerate() {
+        if let Err(error) = read_ready(fd, index as u8, buffer, table) {
+            table.lose(format!("reading events failed: {error}"));
+            return;
+        }
     }
 }
 
 /// Reads until the queue is empty. The descriptor is non-blocking, so an empty queue ends it.
 fn read_ready(
     inotify: impl AsFd,
+    queue: u8,
     buffer: &mut [MaybeUninit<u8>],
     table: &mut Table,
 ) -> Result<(), Errno> {
     let mut reader = Reader::new(inotify, buffer);
     loop {
         match reader.next() {
-            Ok(event) => table.record(event.wd(), event.events(), event.file_name()),
+            Ok(event) => table.record(queue, event.wd(), event.events(), event.file_name()),
             Err(Errno::WOULDBLOCK) => return Ok(()),
             Err(Errno::INTR) => continue,
             Err(error) => return Err(error),

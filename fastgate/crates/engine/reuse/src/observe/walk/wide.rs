@@ -237,6 +237,7 @@ mod tests {
             files: &[],
             prune: &|_| false,
             cache: None,
+            listing: None,
         };
         let mut discovery = Discovery {
             remaining: 3,

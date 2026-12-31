@@ -1,4 +1,4 @@
-use super::{Folder, Gap, Table, entry_type, register};
+use super::{Folder, Gap, Table, WatchKey, entry_type, register};
 use crate::observe::Observed;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags};
 use std::{fs, io, path::Path};
@@ -39,8 +39,10 @@ fn removal_and_unmount_break_coverage_even_without_a_filename() {
     ] {
         let mut table = Table::default();
         table.wide = true;
-        table.folders.insert(7, folder(Path::new("fixtures")));
-        table.record(7, flag, None);
+        table
+            .folders
+            .insert(WatchKey { queue: 0, wd: 7 }, folder(Path::new("fixtures")));
+        table.record(0, 7, flag, None);
         let mut observed = Observed::default();
         table.conclude(&mut observed);
         assert!(

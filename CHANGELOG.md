@@ -10,6 +10,7 @@
 - With `--filter`, a pytest check that starts its own workers (pytest-xdist) now starts at most one per selected file or test, and each worker loads only the chosen files. A run with a single test check asks the queue for no more threads than that check had tests in its last full runs. `fastgate analyze` no longer shows 0ms to build and 0ms to test when both times are unknown. `fastgate improve` no longer suggests splitting a check when filtered runs account for most of the time it kept the run waiting.
 - On Linux and macOS, fastgate warns about large Cargo build folders and trims older copies of your crates above 40 GiB per folder. Set `retention.checkout-builds` in the home config to change the limit. Use `0` or `never` to turn it off.
 - macOS now cleans old incremental builds too. `fastgate cache prune --apply` cleans build folders there and says that it skipped saved results and traces.
+- **Many checks at once no longer flood each other's file watch.** On Linux, a run with more than one check now lists ignored folders once and shares that listing with every check, and each check splits its watches across two kernel event queues. When the kernel's event queue still overflows, FG2051 names `fs.inotify.max_queued_events`.
 
 ## 0.10.10
 

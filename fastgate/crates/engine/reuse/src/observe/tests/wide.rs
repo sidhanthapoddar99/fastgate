@@ -28,6 +28,7 @@ fn scratch_after_setup(initial_file: bool) {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     };
     let dirs = wide::arm(&fd, &watched, 10, &mut table, &mut seen);
     wide::Directory::check(&dirs[..2], "during setup", &mut seen);
@@ -89,6 +90,7 @@ fn change_during_walk(replace: bool, marked: bool) {
             name: "MARK",
             marks: &|folder| folder == listed,
         }),
+        listing: None,
     });
     read(&input);
     let seen = observer.finish();
@@ -128,6 +130,7 @@ fn replace_during_run(which: &str) {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     });
     read(&earlier);
     fs::rename(root.join(which), root.join("aside")).unwrap();
@@ -170,6 +173,7 @@ fn the_wide_watch_ignores_its_own_walk_but_catches_the_first_target_read() {
             false
         },
         cache: None,
+        listing: None,
     };
     let observer = Observer::arm_wide(watched);
     read(&input);
@@ -189,6 +193,7 @@ fn an_empty_tree_with_only_a_link_needs_no_watches() {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     })
     .finish();
     quiet(&seen);
@@ -213,6 +218,7 @@ fn the_cap_counts_only_eligible_folders_and_counts_descendants_past_it() {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     };
     let observer = Armed::arm(watched, 1, true);
     read(&root.join("a/b/input"));
@@ -246,6 +252,7 @@ fn a_folder_lost_before_registration_is_a_gap_even_if_no_watch_was_installed() {
             false
         },
         cache: None,
+        listing: None,
     };
     let seen = Observer::arm_wide(watched).finish();
     assert!(matches!(&seen.gaps[..], [Gap::Folder { folder, .. }] if folder == &gone));

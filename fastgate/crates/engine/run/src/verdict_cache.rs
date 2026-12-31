@@ -62,7 +62,7 @@ pub use boundary::{Audit, Unclaimed, compiled_warning, ctest_warning, platform_w
 pub use checks::{Check, Checked, Coverage, checked_files};
 pub use decide::{Decided, Reused};
 pub use filtered::Filters;
-pub use handoff::{BeforeHandoff, Handed, SealedFile};
+pub use handoff::{BeforeHandoff, Handed, SealedFile, WatchListing};
 pub use inside::{LeadsBack, answer as answer_inside};
 pub use known::Known;
 pub use mark::Mark;
@@ -230,6 +230,9 @@ pub struct Run<'a> {
     /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
     /// lookup.
     handoff: Option<BeforeHandoff>,
+    /// Pre-listed ignored folders handed off by the coordinator, read lazily on first
+    /// [`Self::target_starts`] when a watch is planned so reused or idle workers pay nothing.
+    watch_listing: handoff::WatchListingSource,
     tells_tools: Option<TellsTools<'a>>,
     #[cfg(test)]
     snapshot_threads: Option<usize>,
@@ -444,6 +447,7 @@ impl<'a> Run<'a> {
             stepped: boundary::Steps::default(),
             made_watch: BTreeMap::new(),
             handoff: None,
+            watch_listing: handoff::WatchListingSource::None,
             tells_tools: None,
             #[cfg(test)]
             snapshot_threads: None,

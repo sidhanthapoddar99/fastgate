@@ -41,6 +41,7 @@ impl Sources {
             files: &files,
             prune: &|_| false,
             cache: None,
+            listing: None,
         }));
         self
     }

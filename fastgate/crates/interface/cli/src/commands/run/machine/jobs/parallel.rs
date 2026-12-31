@@ -604,8 +604,16 @@ impl Driver<'_, '_> {
             |id| ready.contains_key(id),
             |id| {
                 let (run, threads) = ready[id].clone();
-                let handoff = batch.handoff.as_ref();
-                let handoff = handoff.filter(|_| reused::accepts_handoff(config, id));
+                let seals = batch
+                    .handoff
+                    .as_ref()
+                    .map(|files| {
+                        files.seals_for(
+                            reused::accepts_handoff(config, id),
+                            first && !late.contains(id),
+                        )
+                    })
+                    .unwrap_or_default();
                 let (shared, demand) = self.demand(&mut batch.services, id)?;
                 let job = self.job(id, (run.clone(), threads), (&batch.builds, allowance, logs))?;
                 let leaf = LeafWork {
@@ -620,13 +628,9 @@ impl Driver<'_, '_> {
                         },
                     ),
                     sample: batch.sampled.contains(id.run_name()),
-                    shared_metadata: handoff
-                        .and_then(|files| files.metadata.as_ref())
-                        .map(|file| file.seal.clone()),
-                    before_handoff: handoff
-                        .filter(|_| first && !late.contains(id))
-                        .and_then(|files| files.looks.as_ref())
-                        .map(|file| file.seal.clone()),
+                    shared_metadata: seals.shared_metadata,
+                    before_handoff: seals.before_handoff,
+                    watch_listing: seals.watch_listing,
                     start: batch.starts.get(id.run_name()).cloned(),
                     shares_passes: !batch.starts.is_empty(),
                     retryable: self

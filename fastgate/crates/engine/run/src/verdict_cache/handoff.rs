@@ -166,7 +166,80 @@ impl BeforeHandoff {
     }
 }
 
+/// Lazy holder for a coordinator-handed watch listing: a worker that reuses its pass or has no
+/// planned watch never reads, hashes or decodes the file.
+#[derive(Default)]
+pub(super) enum WatchListingSource {
+    #[default]
+    None,
+    Pending(SealedFile),
+    Loaded(Option<Arc<fastgate_reuse::observe::Listing>>),
+}
+
+impl WatchListingSource {
+    pub(super) fn load(&mut self) -> Option<Arc<fastgate_reuse::observe::Listing>> {
+        if let Self::Pending(seal) = std::mem::take(self) {
+            let loaded = seal
+                .read(WatchListing::max_bytes())
+                .and_then(|bytes| fastgate_reuse::observe::Listing::from_bytes(&bytes))
+                .filter(|listing| !listing.is_empty())
+                .map(Arc::new);
+            *self = Self::Loaded(loaded);
+        }
+        match self {
+            Self::Loaded(listing) => listing.clone(),
+            Self::None | Self::Pending(_) => None,
+        }
+    }
+}
+
+/// Serializable pre-run folder listing handed from coordinator to every worker so each check
+/// skips `read_dir` on unchanged ignored folders when arming its watch.
+#[derive(Clone)]
+pub struct WatchListing(fastgate_reuse::observe::Listing);
+
+impl WatchListing {
+    /// Maximum encoded size for the watch listing file, enforced before writing and before reading.
+    pub const fn max_bytes() -> usize {
+        fastgate_reuse::observe::LISTING_MAX_BYTES
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        self.0.to_bytes()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        fastgate_reuse::observe::Listing::from_bytes(bytes).map(Self)
+    }
+}
+
 impl Run<'_> {
+    /// Installs a sealed watch-listing file from the coordinator. It is read, verified and decoded
+    /// at most once, only when a target with a planned watch starts.
+    pub fn with_watch_listing_file(&mut self, file: SealedFile) {
+        self.watch_listing = WatchListingSource::Pending(file);
+    }
+
+    /// Lists the ignored folders across the widest planned watch of the pending targets selected by
+    /// `accepts`, once, before workers start. Returns `None` when watching is unavailable,
+    /// auditing, or no recipient has folders to watch.
+    pub fn watch_listing_for(&self, mut accepts: impl FnMut(&str) -> bool) -> Option<WatchListing> {
+        if self.audit || !fastgate_reuse::observe::AVAILABLE {
+            return None;
+        }
+        let plans: Vec<_> = self
+            .pending
+            .iter()
+            .filter(|(target, _)| accepts(target))
+            .filter_map(|(_, pending)| pending.watch.plan_ref())
+            .collect();
+        boundary::collect_listing(&plans).map(WatchListing)
+    }
+
     /// Installs a coordinator's pre-run `before`-snapshot bundle to reuse on this worker's first
     /// lookup.
     pub fn with_before_handoff(&mut self, handoff: BeforeHandoff) {
@@ -512,3 +585,5 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod watch_tests;

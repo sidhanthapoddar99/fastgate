@@ -211,17 +211,23 @@ fn stamped_text(
 }
 
 pub(super) fn gap_text(gap: &Gap, root: &Path, redactor: &Redactor) -> String {
-    if let Gap::Folder { folder, why } = gap {
-        let local = folder.strip_prefix(root).unwrap_or(folder);
-        if local.as_os_str().is_empty() {
-            return format!("cannot watch the checkout root: {}", redactor.apply(why));
+    match gap {
+        Gap::Folder { folder, why } => {
+            let local = folder.strip_prefix(root).unwrap_or(folder);
+            if local.as_os_str().is_empty() {
+                return format!("cannot watch the checkout root: {}", redactor.apply(why));
+            }
+            match redactor.visible_ignored(local) {
+                Some(shown) => format!("cannot watch {shown}: {}", redactor.apply(why)),
+                None => "cannot watch 1 protected ignored folder".into(),
+            }
         }
-        return match redactor.visible_ignored(local) {
-            Some(shown) => format!("cannot watch {shown}: {}", redactor.apply(why)),
-            None => "cannot watch 1 protected ignored folder".into(),
-        };
+        Gap::Lost(why) if why == fastgate_reuse::observe::QUEUE_OVERFLOW => format!(
+            "{} (root can raise fs.inotify.max_queued_events)",
+            redactor.apply(&gap.to_string())
+        ),
+        _ => redactor.apply(&gap.to_string()),
     }
-    redactor.apply(&gap.to_string())
 }
 
 /// The text of the one warning for `gaps`, naming the first cause.

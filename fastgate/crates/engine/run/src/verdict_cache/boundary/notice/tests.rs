@@ -47,3 +47,37 @@ fn a_private_file_seen_after_a_public_one_is_only_counted() {
     assert!(text.contains("dist/public") && text.contains("protected"));
     assert!(!text.contains("private-later"));
 }
+
+#[test]
+fn overflow_gap_names_max_queued_events_and_other_gaps_do_not() {
+    let root = Path::new("/repo");
+    let redactor = Redactor::default();
+    let overflow = Gap::Lost(fastgate_reuse::observe::QUEUE_OVERFLOW.into());
+    let text = gap_text(&overflow, root, &redactor);
+    assert!(
+        text.contains("fs.inotify.max_queued_events"),
+        "overflow text must name sysctl setting: {text}"
+    );
+    let others = [
+        Gap::Lost("the event reader failed".into()),
+        Gap::Lost(
+            "the account's inotify watch limit is reached (fs.inotify.max_user_watches)".into(),
+        ),
+        Gap::Unavailable("inotify_init1: EMFILE".into()),
+        Gap::TooMany {
+            bound: 4096,
+            more: 5,
+        },
+        Gap::Folder {
+            folder: root.join("dist"),
+            why: "permission denied".into(),
+        },
+    ];
+    for gap in &others {
+        let text = gap_text(gap, root, &redactor);
+        assert!(
+            !text.contains("fs.inotify.max_queued_events"),
+            "non-overflow gap named max_queued_events: {text}"
+        );
+    }
+}

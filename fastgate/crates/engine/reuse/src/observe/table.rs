@@ -34,19 +34,27 @@ pub(super) struct Folder {
     pub(super) listed_children: BTreeSet<OsString>,
 }
 
-/// Watched folders by watch descriptor.
+/// Identifies one watched folder across the observer's inotify queues. Watch descriptors repeat
+/// between instances, so the queue index disambiguates them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct WatchKey {
+    pub(super) queue: u8,
+    pub(super) wd: i32,
+}
+
+/// Watched folders by queue and watch descriptor.
 #[derive(Debug, Default)]
 pub(super) struct Table {
-    pub(super) folders: HashMap<i32, Folder>,
+    pub(super) folders: HashMap<WatchKey, Folder>,
     pub(super) wide: bool,
     pub(super) cleanup: Cleanup,
     /// A child can lose its watch before the parent tells us which output was removed.
-    missing: BTreeSet<i32>,
+    missing: BTreeSet<WatchKey>,
     /// While `walk` lists folders that are already watched, ignore directory-read events so our
     /// own `read_dir` calls never mark folders as listed, while keeping CREATE/MOVED/file events.
     pub(super) ignoring_dir_reads: bool,
     /// The first folder whose watch stopped covering the original path.
-    broken: Option<i32>,
+    broken: Option<WatchKey>,
     /// Why events were lost, the first cause only.
     lost: Option<String>,
 }
@@ -58,14 +66,15 @@ impl Table {
 
     /// Takes one event. A name that did not exist at arming is kept only while it is there, so a
     /// run's scratch files cannot grow this table.
-    pub(super) fn record(&mut self, wd: i32, mask: ReadFlags, name: Option<&CStr>) {
+    pub(super) fn record(&mut self, queue: u8, wd: i32, mask: ReadFlags, name: Option<&CStr>) {
         if mask.contains(ReadFlags::QUEUE_OVERFLOW) {
-            return self.lose("the kernel's event queue overflowed".to_owned());
+            return self.lose(super::QUEUE_OVERFLOW.to_owned());
         }
-        if self.wide && self.listing_event(wd, mask, name) {
+        let key = WatchKey { queue, wd };
+        if self.wide && self.listing_event(key, mask, name) {
             return;
         }
-        let Some(folder) = self.folders.get_mut(&wd) else {
+        let Some(folder) = self.folders.get_mut(&key) else {
             return;
         };
         // Only ACCESS|ISDIR means the folder's entries were read (`getdents`/`read_dir`); plain
@@ -103,21 +112,21 @@ impl Table {
         }
     }
 
-    fn listing_event(&mut self, wd: i32, mask: ReadFlags, name: Option<&CStr>) -> bool {
+    fn listing_event(&mut self, key: WatchKey, mask: ReadFlags, name: Option<&CStr>) -> bool {
         if mask.intersects(ReadFlags::MOVE_SELF | ReadFlags::UNMOUNT) {
-            self.broken.get_or_insert(wd);
+            self.broken.get_or_insert(key);
         } else if mask.intersects(ReadFlags::DELETE_SELF | ReadFlags::IGNORED) {
-            self.missing.insert(wd);
+            self.missing.insert(key);
         } else if mask.intersects(
             ReadFlags::CREATE | ReadFlags::DELETE | ReadFlags::MOVED_FROM | ReadFlags::MOVED_TO,
         ) {
             let allowed = self
                 .folders
-                .get(&wd)
+                .get(&key)
                 .zip(name)
                 .is_some_and(|(folder, name)| self.cleanup.accepts(&folder.path, mask, name));
             if !allowed {
-                self.broken.get_or_insert(wd);
+                self.broken.get_or_insert(key);
             }
         } else {
             return false;

@@ -777,19 +777,7 @@ fn run_targets(
     if let Some(verdicts) = verdicts.as_mut()
         && let (Some(job), Some(leaf)) = (run.job, leaf)
     {
-        verdicts.part_of(job.coordinator.run.as_str());
-        if leaf.sample {
-            verdicts.sample_every_match();
-        }
-        Start::tell(leaf.start.as_ref(), job.leaf(), verdicts);
-        verdicts.waited_before(&leaf.waited);
-        verdicts.beside_recipes(&leaf.beside);
-        if let Some(metadata) = leaf.shared_metadata.as_ref().and_then(load_shared_metadata) {
-            verdicts.with_shared_metadata(metadata);
-        }
-        if let Some(handoff) = leaf.before_handoff.as_ref().and_then(load_before_handoff) {
-            verdicts.with_before_handoff(handoff);
-        }
+        apply_leaf_handoff(verdicts, job, leaf);
     }
     let mut report = session::run(
         &req,
@@ -1077,6 +1065,29 @@ fn load_before_handoff(
 ) -> Option<fastgate_run::verdict_cache::BeforeHandoff> {
     let bytes = handoff_ref.read(fastgate_run::verdict_cache::BeforeHandoff::MAX_BYTES)?;
     fastgate_run::verdict_cache::BeforeHandoff::from_bytes(&bytes)
+}
+
+fn apply_leaf_handoff<'a>(
+    verdicts: &mut fastgate_run::verdict_cache::Run<'a>,
+    job: &'a crate::frame::TargetJob,
+    leaf: &LeafWork,
+) {
+    verdicts.part_of(job.coordinator.run.as_str());
+    if leaf.sample {
+        verdicts.sample_every_match();
+    }
+    Start::tell(leaf.start.as_ref(), job.leaf(), verdicts);
+    verdicts.waited_before(&leaf.waited);
+    verdicts.beside_recipes(&leaf.beside);
+    if let Some(metadata) = leaf.shared_metadata.as_ref().and_then(load_shared_metadata) {
+        verdicts.with_shared_metadata(metadata);
+    }
+    if let Some(handoff) = leaf.before_handoff.as_ref().and_then(load_before_handoff) {
+        verdicts.with_before_handoff(handoff);
+    }
+    if let Some(listing) = leaf.watch_listing.as_ref() {
+        verdicts.with_watch_listing_file(listing.clone());
+    }
 }
 
 #[cfg(test)]

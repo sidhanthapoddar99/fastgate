@@ -189,16 +189,16 @@ mod moves {
             matches!(watch, Watch::Planned(_)),
             "a watch that never started cannot end"
         );
-        watch.advance(Moment::Start);
+        watch.advance(Moment::Start(None));
         assert!(matches!(watch, Watch::Armed(..)));
-        watch.advance(Moment::Start);
+        watch.advance(Moment::Start(None));
         assert!(
             matches!(watch, Watch::Armed(..)),
             "a second start arms nothing more"
         );
         watch.advance(Moment::End);
         assert!(matches!(watch, Watch::Ended(..)));
-        watch.advance(Moment::Start);
+        watch.advance(Moment::Start(None));
         watch.advance(Moment::End);
         assert!(
             matches!(watch, Watch::Ended(..)),
@@ -212,14 +212,14 @@ mod moves {
         let root = tempfile::tempdir().unwrap();
         assert!(three(&root).observed().is_none(), "never started");
         let mut running = three(&root);
-        running.advance(Moment::Start);
+        running.advance(Moment::Start(None));
         assert!(running.observed().is_some_and(|seen| seen.gaps.is_empty()));
         let mut ended = three(&root);
-        ended.advance(Moment::Start);
+        ended.advance(Moment::Start(None));
         ended.advance(Moment::End);
         assert!(ended.observed().is_some());
         let mut idle = Watch::Idle;
-        idle.advance(Moment::Start);
+        idle.advance(Moment::Start(None));
         assert!(matches!(idle, Watch::Idle) && idle.observed().is_none());
     }
 }
@@ -269,7 +269,7 @@ mod wide {
         let outputs = outputs(&root, &[root.join("target")], &[]);
         let mut watch = Watch::plan_wide(&files, &outputs);
         assert!(matches!(&watch, Watch::Planned(plan) if plan.entries == [root.clone()]));
-        watch.advance(Moment::Start);
+        watch.advance(Moment::Start(None));
         assert!(matches!(watch, Watch::Armed(..)));
         for path in [
             "src/lib.rs",
