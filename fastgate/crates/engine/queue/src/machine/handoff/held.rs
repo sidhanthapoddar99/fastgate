@@ -328,7 +328,9 @@ impl Handoff {
         unit: Option<LeaseUnit>,
         low: bool,
     ) -> io::Result<Self> {
-        let _ = receipt;
+        if let Some(unit) = &unit {
+            os::keep_ledger(unit, receipt)?;
+        }
         Ok(Self { unit, low })
     }
 
@@ -589,6 +591,10 @@ mod os {
         }
     }
 
+    pub(super) fn keep_ledger(_unit: &Unit, _receipt: &std::path::Path) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Starts `cmd` suspended in the run Job, writing to this launcher's own output as a payload
     /// a launcher replaces itself with does, and lets it run.
     pub(super) fn start(unit: &Unit, cmd: Command, low: bool) -> io::Result<Started> {
@@ -642,6 +648,14 @@ mod os {
         pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
             self.group.try_wait()
         }
+    }
+
+    /// Writes every member of the session into the launch's ledger before the payload starts,
+    /// so a killed launcher still leaves every member named for a later sweep.
+    pub(super) fn keep_ledger(unit: &Unit, receipt: &std::path::Path) -> io::Result<()> {
+        let dir = crate::machine::witness::witness_dir(receipt);
+        std::fs::create_dir_all(&dir)?;
+        unit.keep_ledger(&crate::machine::witness::witness_file(receipt))
     }
 
     /// Starts `cmd` as the leader of a process group of its own inside the session.
