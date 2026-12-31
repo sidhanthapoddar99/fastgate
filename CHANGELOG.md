@@ -6,6 +6,7 @@
 - **An edit during `fastgate run` stops only the check it belongs to** (FG9013). Changing one check's settings, Rust packages or selection while it waits stops that check alone instead of aborting the rest of the run, and edits that select new checks warn once with their names instead of refusing later workers.
 - **`fastgate gate` is no longer green when an edit during its tests selects a check that did not run** (FG9013). It now stops with exit 3 and names both the changed file and the unrun check.
 - **A waiting type check no longer stops for ignored files that `tsc` doesn't read** (FG9013), such as a JSON log that a test writes. In Cargo's build folder they don't stop a running one either. A write to another ignored folder while `tsc` runs still does, and the message names the file. A file that `tsc` reads always counts, ignored or not.
+- **A service starts with room to grow.** On Linux, a local service with `cleanup` and a `name` request may use a quarter of the machine's memory, at least 3 GiB and at most 6 GiB. Before, every service was ended at 3 GiB until fastgate had seen that happen once. The queue still reserves 3 GiB for it, so as many runs start as before, and it counts what a service uses beyond that. A `container-memory` in the home file works as before.
 
 ## 0.10.10
 

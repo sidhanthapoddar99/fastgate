@@ -30,3 +30,22 @@ fn larger_builds_share_the_grant_without_taking_the_compilers_half() {
         assert!(limits.scratch <= 256 << 20);
     }
 }
+
+#[test]
+fn a_service_without_reservation_reads_as_before_and_omits_the_field() {
+    let legacy = serde_json::json!({"name": "db", "limit": 6u64 << 30});
+    let service: Service = serde_json::from_value(legacy).unwrap();
+    assert_eq!(service.reservation, None);
+    let written = serde_json::to_value(&service).unwrap();
+    assert!(written.get("reservation").is_none(), "{written}");
+
+    let with_res = Service {
+        fixed: false,
+        name: "db".into(),
+        limit: 6 << 30,
+        reservation: Some(3 << 30),
+    };
+    let roundtrip: Service =
+        serde_json::from_value(serde_json::to_value(&with_res).unwrap()).unwrap();
+    assert_eq!(roundtrip, with_res);
+}
