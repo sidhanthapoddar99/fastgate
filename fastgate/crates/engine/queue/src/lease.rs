@@ -21,7 +21,6 @@ use std::time::Duration;
 #[derive(Debug)]
 pub struct Lease {
     pub(crate) store: Store,
-    pub(crate) service_peaks: Option<Box<crate::store::meter::Pending>>,
     pub(crate) launcher: Option<Vec<std::ffi::OsString>>,
     /// The destination whose ancestors were charged at admission.
     pub(crate) slice: Option<crate::scope::Slice>,
@@ -189,7 +188,6 @@ impl Lease {
             external_memory: 0,
             raises: Default::default(),
             raising: Default::default(),
-            service_peaks: None,
             record,
             file: Some(file),
             claim_files: Vec::new(),
@@ -597,7 +595,6 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         external_memory,
         raises: Default::default(),
         raising: Default::default(),
-        service_peaks: None,
         record,
         file: None,
         claim_files: Vec::new(),

@@ -85,46 +85,6 @@ pub(in crate::commands) struct Budget {
     ordinary: BTreeMap<String, u64>,
 }
 
-/// Only positive evidence counts. A report can omit targets answered before admission.
-pub(in crate::commands) fn fresh_targets(
-    doc: &serde_json::Value,
-) -> impl Iterator<Item = String> + '_ {
-    crate::runview::rows(doc, "targets")
-        .filter(|target| matches!(target["status"].as_str(), Some("passed" | "failed")))
-        .filter(|target| crate::commands::run::used_all(target))
-        .filter_map(|target| target["name"].as_str().map(str::to_owned))
-}
-
-/// Use the same target names as the report, including the parent of a
-/// split job. Dependencies use the same check as the service that needs them.
-fn service_checks<'a>(
-    loaded: &Loaded,
-    targets: impl Iterator<Item = &'a String>,
-    filter: Option<&fastgate_run::contract::Filter>,
-) -> BTreeMap<String, BTreeSet<String>> {
-    let mut users = BTreeMap::<String, BTreeSet<String>>::new();
-    for name in targets {
-        let resources = loaded
-            .config
-            .graph
-            .leaves(name)
-            .into_iter()
-            .flatten()
-            .filter(|leaf| selected(loaded, &leaf.id, filter))
-            .flat_map(|leaf| &loaded.config.runs[leaf.id.run_name()].resources);
-        for key in loaded
-            .project
-            .service_closure(resources.map(String::as_str))
-        {
-            users
-                .entry(loaded.shown(key).to_owned())
-                .or_default()
-                .insert(name.clone());
-        }
-    }
-    users
-}
-
 /// Adds what the services of `names` take to the run's `request`.
 pub(in crate::commands) fn require_room(
     loaded: &Loaded,
@@ -151,12 +111,8 @@ pub(in crate::commands) fn reserve(
     filter: Option<&fastgate_run::contract::Filter>,
     lease: &mut Lease,
 ) -> std::result::Result<(), Failure> {
-    let budget = Budget::selected(loaded, names, filter)?;
-    lease.reserve_copies(budget.fit(lease.memory())?)?;
-    if budget.has_kept() {
-        lease.track_service_checks(service_checks(loaded, names.iter(), filter));
-    }
-    Ok(())
+    let services = Budget::selected(loaded, names, filter)?.fit(lease.memory())?;
+    Ok(lease.reserve_copies(services)?)
 }
 
 impl Budget {
@@ -393,23 +349,18 @@ pub(in crate::commands) fn load_service_memory(loaded: &mut Loaded) {
     let memory = std::cell::OnceCell::new();
     let machine = || *memory.get_or_init(|| fastgate_queue::machine_memory().ok());
     let kept = home.path(fastgate_store::Area::Queue);
-    let mut users = service_checks(loaded, loaded.config.runs.keys(), None);
-    for key in loaded.project.resource.keys() {
-        users.entry(loaded.shown(key).to_owned()).or_default();
-    }
-    for (shown, checks) in users {
-        if let Ok((limit, charges)) = fastgate_queue::history::service_budget_in(
-            &kept,
-            project.as_str(),
-            &shown,
-            &checks,
-            machine,
-        ) {
+    let mut seen = BTreeSet::new();
+    for spec in loaded.project.resource.values() {
+        let name = &spec.value.service.name;
+        if seen.insert(name)
+            && let Ok((limit, reservation)) =
+                fastgate_queue::history::service_budget_in(&kept, project.as_str(), name, machine)
+        {
             if let Some(bytes) = limit {
-                loaded.service_memory.insert(shown.clone(), bytes);
+                loaded.service_memory.insert(name.clone(), bytes);
             }
-            if !charges.is_empty() {
-                loaded.service_reservations.insert(shown, charges);
+            if let Some(bytes) = reservation {
+                loaded.service_reservations.insert(name.clone(), bytes);
             }
         }
     }

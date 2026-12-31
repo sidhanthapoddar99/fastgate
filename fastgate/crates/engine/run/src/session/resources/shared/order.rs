@@ -37,15 +37,15 @@ const ALL: u32 = 1 << 16;
 impl Claim {
     /// What one group claims of the service `name` and of those that it depends on. All groups of
     /// a run use one running service, whatever way each of them asks for it.
-    fn of_service(&mut self, loaded: &Loaded, name: &str, target: &str) {
+    fn of_service(&mut self, loaded: &Loaded, name: &str) {
         let spec = &loaded.project.resource[name].value;
         let service = &spec.service;
         for other in &service.depends_on {
-            self.of_service(loaded, &other.value, target);
+            self.of_service(loaded, &other.value);
         }
         let one = loaded.one_name(name);
         let kept = spec.release.is_some();
-        let bytes = loaded.resource_charge(name, target);
+        let bytes = loaded.resource_charge(name);
         if kept {
             self.warm.insert(one.to_owned(), bytes);
         }
@@ -99,11 +99,7 @@ impl Order {
             claim
                 .shared
                 .retain(|name, _| !claim.warm.contains_key(name));
-            // A single unmeasured check needs the full allowance, in either order.
-            for (name, bytes) in std::mem::take(&mut claim.warm) {
-                let charge = warm.entry(name).or_default();
-                *charge = (*charge).max(bytes);
-            }
+            warm.append(&mut claim.warm);
         }
         let mut order = Self::ordinary(pending, fixed)?;
         let kept = sum(&warm);
@@ -468,7 +464,7 @@ fn claim(loaded: &Loaded, id: &JobId) -> Option<Claim> {
     }
     let mut claim = Claim::default();
     for name in names {
-        claim.of_service(loaded, name, id.names().0);
+        claim.of_service(loaded, name);
     }
     Some(claim)
 }

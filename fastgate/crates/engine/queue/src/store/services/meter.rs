@@ -3,7 +3,7 @@
 use super::Store;
 use fastgate_base::RunId;
 use fastgate_schedule::model::{Lease, Ticket};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 fn usage(root: &Path, ids: &[String], floor: u64) -> Option<u64> {
@@ -130,94 +130,26 @@ impl Peaks {
         }
     }
 
-    pub(crate) fn settle(self, pending: &mut Pending, ticket: &Ticket, exit: Option<i32>) {
+    /// Only a pinned service was actually used. A borrowed service counts once,
+    /// even when several checks shared it or the worker stopped without a report.
+    pub(crate) fn settle(mut self, store: &Store, ticket: &Ticket) {
         if self.peaks.is_empty() {
             return;
         }
-        let used = pending
-            .store
-            .registered_launch(&ticket.registration())
-            .map(|r| r.used_services)
-            .unwrap_or_default();
-        pending.borrowed = self
-            .groups
-            .into_iter()
-            .filter(|(id, _, _)| used.contains(id.as_str()))
-            .map(|(_, name, _)| name)
-            .collect();
-        pending.exit = exit;
-        pending.peaks = self.peaks;
-    }
-}
-
-/// A start can fail before producing a report. An unconfirmed run can raise a
-/// service's charge but cannot age any check's readings.
-#[derive(Debug)]
-pub(crate) struct Pending {
-    store: Store,
-    project: String,
-    class: fastgate_schedule::model::Class,
-    exit: Option<i32>,
-    checks: BTreeMap<String, BTreeSet<String>>,
-    borrowed: BTreeSet<String>,
-    peaks: BTreeMap<String, u64>,
-    fresh: BTreeSet<String>,
-}
-
-impl crate::Lease {
-    pub fn track_service_checks(&mut self, checks: BTreeMap<String, BTreeSet<String>>) {
-        let who = &self.record().ticket.who;
-        self.service_peaks = Some(Box::new(Pending {
-            store: self.store().clone(),
-            project: who.project.clone(),
-            class: who.class,
-            exit: None,
-            checks,
-            borrowed: BTreeSet::new(),
-            peaks: BTreeMap::new(),
-            fresh: BTreeSet::new(),
-        }));
-    }
-
-    pub fn confirm_service_use(&mut self, fresh: BTreeSet<String>) {
-        if let Some(mut pending) = self.service_peaks.take() {
-            pending.fresh = fresh;
+        let Ok(launch) = store.registered_launch(&ticket.registration()) else {
+            return;
+        };
+        let day = fastgate_base::time::now_ms() / 86_400_000;
+        for (id, name, _) in self.groups {
+            if launch.used_services.contains(id.as_str())
+                && let Some(peak) = self.peaks.remove(&name)
+            {
+                let _ = store.service_peak(&ticket.who.project, &name, day, peak);
+            }
         }
     }
 }
 
-impl Drop for Pending {
-    fn drop(&mut self) {
-        let none = BTreeSet::new();
-        for (name, &peak) in &self.peaks {
-            let Some(checks) = self.checks.get(name) else {
-                continue;
-            };
-            let whole = complete(
-                self.class,
-                self.exit,
-                !self.fresh.is_empty(),
-                self.borrowed.contains(name),
-            );
-            let fresh = if whole { &self.fresh } else { &none };
-            let _ = self
-                .store
-                .service_peak(&self.project, name, peak, checks, fresh);
-        }
-    }
-}
-
-fn complete(
-    class: fastgate_schedule::model::Class,
-    exit: Option<i32>,
-    judged: bool,
-    borrowed: bool,
-) -> bool {
-    class == fastgate_schedule::model::Class::Suite
-        && matches!(exit, Some(0 | 1))
-        && judged
-        && borrowed
-}
 #[cfg(test)]
 #[test]
 fn idle_service_keeps_the_explicit_or_unlearned_limit() {
@@ -234,17 +166,6 @@ fn idle_service_keeps_the_explicit_or_unlearned_limit() {
     }
 }
 
-#[test]
-fn only_a_judged_full_borrower_can_lower_its_charge() {
-    use fastgate_schedule::model::Class::{Edit, Suite};
-    assert!(complete(Suite, Some(0), true, true));
-    assert!(complete(Suite, Some(1), true, true));
-    assert!(!complete(Edit, Some(0), true, true));
-    assert!(!complete(Suite, Some(1), false, true));
-    assert!(!complete(Suite, None, true, true));
-    assert!(!complete(Suite, Some(3), true, true));
-    assert!(!complete(Suite, Some(0), true, false));
-}
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;

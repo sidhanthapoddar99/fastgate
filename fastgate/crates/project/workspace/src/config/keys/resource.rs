@@ -246,7 +246,7 @@ impl crate::config::Loaded {
     }
 
     /// The queue may share unused capacity without lowering the hard limit the service sees.
-    pub fn resource_charge(&self, name: &str, target: &str) -> u64 {
+    pub fn resource_charge(&self, name: &str) -> u64 {
         let limit = self.resource_memory(name);
         let spec = &self.project.resource[name].value;
         if spec.release.is_none() || self.container_memory().is_some() || spec.prepare.is_empty() {
@@ -254,7 +254,6 @@ impl crate::config::Loaded {
         }
         self.service_reservations
             .get(&spec.service.name)
-            .and_then(|checks| checks.get(target))
             .copied()
             .unwrap_or(limit)
             .min(limit)
