@@ -18,7 +18,7 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 | Security patterns in source | SAST | the same | the first external user or deploy |
 | Known-vulnerable dependencies | SCA, vulnerability scanning | `fastgate vulnerabilities`, which every project has without any setting (§ Known vulnerabilities) | the first commit |
 | Leaked keys | Secret scanning | `fastgate secrets` for the change, an optional `custom` for the whole history | before the first push |
-| Copy-pasted code | Clone detection | a `custom` with `type: check` and `when: asked` | a refactor round |
+| Copy-pasted code | Clone detection | a `custom` with `type: check` and `when: asked` (§ Copied code) | a refactor round |
 | Images and bundles build | Build verification | a `custom` with `type: check` | the first image or bundle |
 
 The `templates/apps-stack/` example includes checks for dead code, security, leaked keys and copied code (`repo.knip`, `api.deptry`, `api.bandit`, `repo.history`, `repo.clones`). The `templates/bun-web/` example includes a build check (`web.build`). Copy the ones that the project needs and pin each tool when its check joins. For Go, add `govulncheck ./...`. § Dead code names the tool of each language.
@@ -57,6 +57,14 @@ custom:
 
 - **Vulture** can't see what a framework calls, such as a route or a fixture. List those names once in `vulture_uses.py`: `vulture app --make-whitelist` writes a first version. Read it before you keep it, because it holds the dead code too.
 - **`deadcode`** needs at least one `main` package, so it fits a program and not a library. It counts a function that only tests call as dead. With `-test`, it counts the tests as programs.
+
+## Copied code
+
+`repo.clones` in `templates/apps-stack/` runs jscpd. Its list is something to read and no verdict, because some copies are meant, such as two versions of one interface side by side.
+
+- **Start with the biggest copies:** `--min-tokens=175`. In a large project the template's 70 gives hundreds of finds, and 175 about a tenth of them. A little more than half of those are worth a fix. Go down to 70 when you clean up one part of the project, and name that part instead of `apps`.
+- **Ask of each find:** do both places make the same decision, and must a change in one reach the other? Then let them share it. A list of fields, a list of arguments or a registration looks copied and decides nothing, so leave it.
+- **jscpd exits 0 even when it finds copies.** Read its list, because a green `repo.clones` doesn't mean that there are none. To stop only new copies, jscpd 5 has `--baseline-from-ref origin/main --fail-on-new-clones`. That compares with a branch and not only with files, so give the check `reuse: false`.
 
 ## Known vulnerabilities
 
