@@ -136,7 +136,7 @@ impl Walk<'_> {
         let named = lexical(file);
         let local = named.strip_prefix(self.root).ok()?;
         let real = fastgate_base::path::canonical(file).ok()?;
-        let same = fastgate_base::path::canonical(&named).ok()? == real
+        let same = (named == file || fastgate_base::path::canonical(&named).ok()? == real)
             && real.starts_with(&self.real_root)
             && !fastgate_base::forbidden(&real);
         (same && local.extension()? == "rs").then(|| local.to_owned())
