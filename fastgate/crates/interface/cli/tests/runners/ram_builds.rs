@@ -133,11 +133,20 @@ fn a_gate_builds_its_tests_in_ram() {
     let Some(sample) = project() else { return };
     let root = sample.dir.path();
     commit(root, "workspace");
-    assert_eq!(finish(command(&sample, None, &["run", "rust.beta"])).1, 0);
+    assert_eq!(finish(command(&sample, None, &BOTH)).1, 0);
+    write(
+        root,
+        "beta/src/lib.rs",
+        "#[test]\nfn beta() {}\n\n#[test]\nfn beta_two() {}\n",
+    );
     let (doc, exit) = finish(command(&sample, None, &["gate", "--test-all"]));
     assert_eq!(exit, 0, "{doc:#}");
     let tests = &doc["rungs"][2]["details"];
     assert_eq!(placements(tests), [("ram", ""); 2], "{doc:#}");
+    assert!(
+        tests["ram_builds"]["units_in_ram"].as_u64() > Some(0),
+        "{doc:#}"
+    );
     assert!(root.join("target/debug/build").is_dir());
 }
 
@@ -188,4 +197,55 @@ fn overlapping_checkout_writes_disk_sessions_without_consuming_the_pinned_copy()
     drop(pin);
     write(root, "beta/src/lib.rs", "#[test] fn three() {}");
     assert_eq!(finish(command(&sample, None, &args)).1, 0);
+}
+
+#[test]
+fn missing_crate_incremental_folders_report_disk_then_next_edit_reports_ram() {
+    let Some(sample) = project() else { return };
+    let root = sample.dir.path();
+    let args = ["run", "rust.beta"];
+    let (first, exit) = finish(command(&sample, None, &args));
+    assert_eq!(exit, 0, "{first:#}");
+    assert_eq!(placements(&first)[0].0, "disk", "{first:#}");
+
+    // Remove the crates' incremental folders while keeping one other folder so the run still
+    // claims a RAM folder, then edit so Cargo actually invokes rustc.
+    let inc = root.join("target/debug/incremental");
+    for entry in fs::read_dir(&inc).expect("incremental dir").flatten() {
+        fs::remove_dir_all(entry.path()).expect("remove crate incremental");
+    }
+    fs::create_dir(inc.join("other-0")).expect("keep one unrelated folder");
+
+    write(
+        root,
+        "beta/src/lib.rs",
+        "#[test]\nfn beta() {}\n// edit 1\n",
+    );
+    let (second, exit) = finish(command(&sample, None, &args));
+    assert_eq!(exit, 0, "{second:#}");
+    let (place, reason) = placements(&second)[0];
+    assert_eq!(place, "disk", "0 units in RAM must say disk: {second:#}");
+    assert!(
+        reason.contains("0 of ") && reason.contains("no earlier build of it on the disk"),
+        "unexpected reason: {reason} in {second:#}"
+    );
+    assert!(
+        second["ram_builds"]["units"].as_u64() > Some(0)
+            && second["ram_builds"]["units_in_ram"].as_u64() == Some(0),
+        "{second:#}"
+    );
+
+    // The build above left its notes on disk, so the next edit runs in RAM again.
+    write(
+        root,
+        "beta/src/lib.rs",
+        "#[test]\nfn beta() {}\n// edit 2\n",
+    );
+    let (third, exit) = finish(command(&sample, None, &args));
+    assert_eq!(exit, 0, "{third:#}");
+    assert_eq!(placements(&third)[0].0, "ram", "{third:#}");
+    assert!(
+        third["ram_builds"]["units_in_ram"].as_u64() > Some(0),
+        "{third:#}"
+    );
 }

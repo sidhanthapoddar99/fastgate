@@ -172,3 +172,66 @@ fn notes_first_protects_unclaimed_notes_and_counts_a_promotion_only_once() {
     released(&output, 1234).unwrap();
     assert_eq!(cache.placement_report().2, 1234);
 }
+
+#[test]
+fn unit_counts_track_notes_retries_fallbacks_and_reset_each_run() {
+    let (temp, cache, dir) = fixture();
+    let a = dir.join("a");
+    let b = dir.join("b");
+    // One refused (size 0) and one granted -> 1 of 2 in RAM.
+    let err = reserve(&b, temp.path(), 0).unwrap_err();
+    assert_eq!(err.to_string(), "no earlier build of it on the disk");
+    let pin_a = reserve(&a, temp.path(), 4096).unwrap();
+    let summary = cache.placement_summary();
+    assert_eq!((summary.units, summary.units_in_ram), (2, 1));
+    assert_eq!(
+        summary.disk_reasons,
+        vec![("no earlier build of it on the disk".to_owned(), 1)]
+    );
+
+    // Same crate asked twice counts once.
+    finish_compiler(pin_a);
+    let pin_a = reserve(&a, temp.path(), 4096).unwrap();
+    let summary = cache.placement_summary();
+    assert_eq!((summary.units, summary.units_in_ram), (2, 1));
+
+    // Refused, then granted -> in RAM (2 of 2).
+    let pin_b = reserve(&b, temp.path(), 4096).unwrap();
+    let summary = cache.placement_summary();
+    assert_eq!((summary.units, summary.units_in_ram), (2, 2));
+    assert!(summary.disk_reasons.is_empty());
+
+    // Output requests never change note unit counts.
+    let _ = reserve_output(&dir.join("out-0"), temp.path(), 4096, false);
+    assert_eq!(cache.placement_summary().units, 2);
+
+    // Granted, then retry -> SSD.
+    finish_compiler(pin_b);
+    retry(&b).unwrap();
+    let summary = cache.placement_summary();
+    assert_eq!((summary.units, summary.units_in_ram), (2, 1));
+    assert_eq!(
+        summary.disk_reasons,
+        vec![("no space left on the RAM disk".to_owned(), 1)]
+    );
+
+    // Granted, then seed fallback -> SSD.
+    finish_compiler(pin_a);
+    fallback(&a, "seed failed").unwrap();
+    let summary = cache.placement_summary();
+    assert_eq!((summary.units, summary.units_in_ram), (2, 0));
+    assert_eq!(summary.disk_reasons.len(), 2);
+
+    // A new run begins at 0.
+    let bucket = parent(&cache.dir).unwrap().to_owned();
+    let mut entry = disk::entry(&bucket, &cache.boot).unwrap();
+    entry.slice = None;
+    disk::save(&bucket, &entry).unwrap();
+    let store = cache.store.clone();
+    drop(cache);
+    let mut next = fixture_cache(&store, temp.path());
+    next.packages(unchanged).unwrap();
+    let summary = next.placement_summary();
+    assert_eq!((summary.units, summary.units_in_ram), (0, 0));
+    assert!(summary.disk_reasons.is_empty());
+}

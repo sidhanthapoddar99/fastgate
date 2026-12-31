@@ -216,6 +216,10 @@ impl Reserved {
         placement(&self.builds)
     }
 
+    pub(super) fn build_folder(&self) -> &BuildFolder {
+        &self.builds
+    }
+
     /// The RAM folder, when this process claimed it.
     pub(super) fn claimed_builds(&self) -> Option<&fastgate_queue::builds::Cache> {
         self.claimed.as_ref()

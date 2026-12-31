@@ -11,7 +11,7 @@ pub mod packages;
 mod reclaim;
 mod tree;
 
-pub use budget::{Budget, Holding, Inventory};
+pub use budget::{Budget, Holding, Inventory, PlacementSummary};
 pub use packages::Stage;
 pub use reclaim::{alarm, clear_idle};
 

@@ -28,6 +28,18 @@ pub(super) fn folder(
         .transpose()?;
     let bytes = plan.as_ref().map_or(0, |plan| plan.bytes);
     let pin = packages::reserve(&dest, source, bytes)?;
+    match prepare(dir, source, dest, plan) {
+        Ok(path) => Ok((path, pin)),
+        Err(error) => {
+            let dest = dir.join(key);
+            drop(pin);
+            let _ = packages::fallback(&dest, &error.to_string());
+            Err(error)
+        }
+    }
+}
+
+fn prepare(dir: &Path, source: &Path, dest: PathBuf, plan: Option<Plan>) -> io::Result<PathBuf> {
     if let Some(plan) = plan {
         plan.install(dir, source, &dest)?;
     } else {
@@ -39,7 +51,7 @@ pub(super) fn folder(
             super::spill::include(&source.join(unit.file_name()), &unit.path())?;
         }
     }
-    Ok((checked(dest)?, pin))
+    checked(dest)
 }
 
 impl Plan {

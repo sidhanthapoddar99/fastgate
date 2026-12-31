@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Many checks at once no longer flood each other's file watch.** On Linux, a run with more than one check now lists ignored folders once and shares that listing with every check, and each check splits its watches across two kernel event queues. When the kernel's event queue still overflows, FG2051 names `fs.inotify.max_queued_events`.
+- **RAM build reports now say how many crate builds actually ran in RAM.** When a run gets a RAM folder, `fastgate run --json` includes `ram_builds.units` and `ram_builds.units_in_ram`, and `build_placement_reason` names the top reasons when some crate builds fell back to disk. When zero crate builds and zero outputs used RAM, `build_placement` reports `disk` (or `lane`) instead of `ram`.
 
 ## 0.10.10
 

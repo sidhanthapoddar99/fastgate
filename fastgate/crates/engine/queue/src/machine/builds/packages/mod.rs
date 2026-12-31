@@ -9,7 +9,7 @@ pub(super) mod save;
 #[cfg(test)]
 mod tests;
 
-use super::{Cache, Entry, Identity, disk, journal, sum, tree};
+use super::{Cache, Entry, Identity, PlacementSummary, disk, journal, sum, tree};
 use crate::machine::cgroup;
 use fastgate_base::fs::flock::{self, FileLock};
 use fastgate_base::kernel_files;
@@ -22,6 +22,12 @@ use std::path::{Path, PathBuf};
 pub(super) use pressure::Saver;
 pub(super) const CONTROL: u64 = 64 << 10;
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+enum UnitPlacement {
+    Ram,
+    Disk(String),
+}
+
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(super) struct Pool {
     budget: u64,
@@ -31,6 +37,8 @@ pub(super) struct Pool {
     clock: u64,
     slots: BTreeMap<PathBuf, Slot>,
     notes: Vec<String>,
+    #[serde(default)]
+    units: BTreeMap<PathBuf, UnitPlacement>,
     #[serde(default)]
     demand: pressure::Demand,
     #[serde(default, rename = "trial")]
@@ -81,6 +89,7 @@ impl Cache {
         pool.initial = self.retained;
         pool.wake.clone_from(&saver.address);
         pool.notes.clear();
+        pool.units.clear();
         pool.policy = policy;
         pool.admitted = 0;
         pool.spilled = 0;
@@ -102,20 +111,51 @@ impl Cache {
     }
 
     pub fn placement_report(&self) -> (Vec<String>, u64, u64) {
+        let summary = self.placement_summary();
+        (summary.notes, summary.admitted, summary.spilled)
+    }
+
+    pub fn placement_summary(&self) -> PlacementSummary {
         let bucket = self.dir.parent().expect("cache bucket");
         disk::entry(bucket, &self.boot)
             .ok()
             .and_then(|entry| entry.packages)
             .map(|pool| {
-                (
-                    pool.notes,
-                    pool.admitted,
-                    pool.spilled
+                let (units, units_in_ram, disk_reasons) = summarize_units(&pool.units);
+                PlacementSummary {
+                    notes: pool.notes,
+                    admitted: pool.admitted,
+                    spilled: pool
+                        .spilled
                         .saturating_add(self.saver.as_ref().map_or(0, Saver::spilled)),
-                )
+                    units,
+                    units_in_ram,
+                    disk_reasons,
+                }
             })
             .unwrap_or_default()
     }
+}
+
+fn summarize_units(
+    units: &BTreeMap<PathBuf, UnitPlacement>,
+) -> (usize, usize, Vec<(String, usize)>) {
+    let mut in_ram = 0;
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for placement in units.values() {
+        match placement {
+            UnitPlacement::Ram => in_ram += 1,
+            UnitPlacement::Disk(reason) => {
+                *counts.entry(reason.as_str()).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut reasons: Vec<(String, usize)> = counts
+        .into_iter()
+        .map(|(why, n)| (why.to_owned(), n))
+        .collect();
+    reasons.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    (units.len(), in_ram, reasons)
 }
 
 fn parent(path: &Path) -> io::Result<&Path> {
@@ -327,6 +367,10 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
     }) {
         Ok(jobs) => jobs,
         Err(why) => {
+            if !output {
+                pool.units
+                    .insert(key.to_owned(), UnitPlacement::Disk(why.to_string()));
+            }
             pool.notes.push(format!(
                 "{} on SSD: {why}",
                 path.file_name().unwrap_or_default().to_string_lossy()
@@ -338,7 +382,21 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
     let held = pin(bucket, key)?;
     held.try_lock_shared()?;
     rustix::io::fcntl_setfd(&held, rustix::io::FdFlags::empty())?;
-    pool.claim(key, source, size, growth, kind)?;
+    if let Err(why) = pool.claim(key, source, size, growth, kind) {
+        if !output {
+            pool.units
+                .insert(key.to_owned(), UnitPlacement::Disk(why.to_string()));
+            pool.notes.push(format!(
+                "{} on SSD: {why}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            let _ = disk::save(bucket, &entry);
+        }
+        return Err(why);
+    }
+    if !output {
+        pool.units.insert(key.to_owned(), UnitPlacement::Ram);
+    }
     entry.growth = sum(entry.growth, growth)?;
     detach::publish(bucket, &entry, jobs)?;
     Ok(held)
@@ -447,14 +505,25 @@ pub fn shutdown(stage: Stage) -> io::Result<u64> {
 
 /// Report a recovery separately from a request denied before compilation.
 pub fn retry(path: &Path) -> io::Result<()> {
-    let bucket = parent(parent(parent(path)?)?)?;
+    record_ssd(path, "retried on SSD", "no space left on the RAM disk")
+}
+
+/// Record a crate build that reserved RAM notes but fell back to disk before starting the compiler.
+pub fn fallback(path: &Path, why: &str) -> io::Result<()> {
+    record_ssd(path, "on SSD", why)
+}
+
+fn record_ssd(path: &Path, verb: &str, why: &str) -> io::Result<()> {
+    let payload = parent(parent(path)?)?;
+    let bucket = parent(payload)?;
+    let key = path.strip_prefix(payload).map_err(io::Error::other)?;
     let _lock = lock(bucket)?;
     let boot = crate::store::boot_id().map_err(|d| io::Error::other(d.cause))?;
     let mut entry = disk::entry(bucket, boot)?;
     let pool = entry.packages.as_mut().ok_or(rustix::io::Errno::STALE)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    pool.notes.push(format!(
-        "{name} retried on SSD: no space left on the RAM disk"
-    ));
+    pool.units
+        .insert(key.to_owned(), UnitPlacement::Disk(why.to_owned()));
+    pool.notes.push(format!("{name} {verb}: {why}"));
     disk::save(bucket, &entry)
 }
