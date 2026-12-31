@@ -49,6 +49,22 @@ struct Day {
     checkouts: BTreeSet<String>,
     /// What it saw of each build folder.
     folders: Notes,
+    #[serde(default)]
+    sizes: BTreeMap<String, Checked>,
+}
+
+/// A checkout can fill in hours, but a warm run should only read the existing day note.
+#[derive(Default, Serialize, Deserialize)]
+struct Checked {
+    at: u64,
+    warned: u64,
+    measured: u64,
+}
+
+impl Checked {
+    fn due(&self) -> bool {
+        now_ms().abs_diff(self.at) >= 15 * 60 * 1000
+    }
 }
 
 impl Day {
@@ -183,7 +199,7 @@ impl AfterAnswer {
     /// The look of the day, when it is due, with a line for each thing that went.
     fn look(&self) -> Vec<String> {
         let day = Day::read(&self.home);
-        if !day.is_over() && !self.is_new(&day) {
+        if !day.is_over() && !self.is_new(&day) && !self.size_due(&day) {
             return Vec::new();
         }
         let Some(set) = self.settings() else {
@@ -202,11 +218,9 @@ impl AfterAnswer {
         let ended = every && whole_home(&self.home, &mut turn, &set, until, &mut said);
         if ended {
             turn.day.checkouts.clear();
+            turn.day.sizes.retain(|_, check| now_ms().abs_diff(check.at) < DAY_MS);
         }
-        let (rule, how) = (automatic(&set), How::Until(until));
-        if (every || here) && rule.is_none_or(|rule| self.own_versions(rule, how, &mut said)) {
-            turn.day.checkouts.insert(name(&self.root));
-        }
+        self.checkout(&mut turn.day, every || here, &set, until, &mut said);
         if ended {
             turn.day.at = now_ms();
         }
@@ -214,9 +228,29 @@ impl AfterAnswer {
         said
     }
 
+    fn checkout(&self, day: &mut Day, daily: bool, set: &RetentionSection, until: Instant, said: &mut Vec<String>) {
+        let measure = self.size_due(day);
+        if self.runs.is_empty() || (!daily && !measure) {
+            return;
+        }
+        let folders = old::of_checkout(&self.root, &self.runs);
+        if daily && automatic(set).is_none_or(|rule| own_versions(&folders, rule, How::Until(until), said)) {
+            day.checkouts.insert(name(&self.root));
+        }
+        if measure {
+            let check = day.sizes.entry(name(&self.root)).or_default();
+            check.measure(&folders, set, until, said);
+        }
+    }
+
     /// Whether a run here builds with Cargo, and nobody cleaned this checkout since the last look.
     fn is_new(&self, day: &Day) -> bool {
         !self.runs.is_empty() && !day.checkouts.contains(&name(&self.root))
+    }
+
+    fn size_due(&self, day: &Day) -> bool {
+        old::CLEANS && !self.runs.is_empty()
+            && day.sizes.get(&name(&self.root)).is_none_or(Checked::due)
     }
 
     /// How long the global settings keep what. Nothing goes when they cannot be read.
@@ -236,25 +270,51 @@ impl AfterAnswer {
             let rules = (rule, by_days::kept(&set));
             every_project(&cache, &mut turn, rules, How::Whole, &mut said);
             turn.write();
-            self.own_versions(rule, How::Whole, &mut said);
+            let folders = old::of_checkout(&self.root, &self.runs);
+            own_versions(&folders, rule, How::Whole, &mut said);
             said.extend(unused_longest(&cache, low));
         }
         said
     }
 
-    /// Removes the old versions in the checkout, and says whether that came to its end.
-    fn own_versions(&self, rule: Rule, how: How, said: &mut Vec<String>) -> bool {
-        let mut ended = true;
-        let folders = old::of_checkout(&self.root, &self.runs);
-        for folder in folders.iter().filter(|folder| folder.due()) {
-            let cleaned = folder.clean(how.until(), rule);
-            ended &= !cleaned.unfinished && !cleaned.busy;
-            if cleaned.versions > 0 {
-                said.push(removed(&cleaned));
+}
+
+impl Checked {
+    fn measure(&mut self, folders: &[Folder], set: &RetentionSection, until: Instant, said: &mut Vec<String>) {
+        let now = now_ms();
+        let daily = now.abs_diff(self.measured) >= DAY_MS;
+        let enabled = set.checkout_builds > 0;
+        let limit = if enabled { set.checkout_builds } else { RetentionSection::default().checkout_builds };
+        let mut finished = true;
+        for folder in folders {
+            let since = if daily { 0 } else { self.at };
+            let (size, cleaned) = folder.trim(limit, since, enabled, Some(until));
+            finished &= !cleaned.busy && !cleaned.unfinished;
+            if size.bytes > limit && now.abs_diff(self.warned) >= DAY_MS {
+                said.push(super::old_builds::large(&size, &cleaned, limit, enabled));
+                self.warned = now;
             }
         }
-        ended
+        if finished {
+            self.at = now;
+            if daily {
+                self.measured = now;
+            }
+        }
     }
+}
+
+/// Removes the old versions in the checkout, and says whether that came to its end.
+fn own_versions(folders: &[Folder], rule: Rule, how: How, said: &mut Vec<String>) -> bool {
+    let mut ended = true;
+    for folder in folders.iter().filter(|folder| folder.due()) {
+        let cleaned = folder.clean(how.until(), rule);
+        ended &= !cleaned.unfinished && !cleaned.busy;
+        if cleaned.versions > 0 {
+            said.push(removed(&cleaned));
+        }
+    }
+    ended
 }
 
 /// Frees space for a run on `queue` that a disk below its floor would stop: what killed runs left

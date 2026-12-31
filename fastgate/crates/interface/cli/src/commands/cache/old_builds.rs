@@ -143,10 +143,11 @@ pub(super) fn status(text: &mut String, builds: &[Builds], rule: Rule) -> Vec<Si
 
 /// Removes the old versions in the checkout around the current folder, or without `apply` only says
 /// what would go. A lane's go with the lane.
-pub(super) fn prune(text: &mut String, apply: bool, rule: Rule) -> Vec<Cleaned> {
+pub(super) fn prune(text: &mut String, apply: bool, set: &RetentionSection) -> Vec<Cleaned> {
     let mut all = Vec::new();
+    let rule = by_hand(set);
     for folder in here() {
-        let cleaned = if apply {
+        let mut cleaned = if apply {
             folder.clean(None, rule)
         } else {
             let size = folder.size(rule);
@@ -157,12 +158,18 @@ pub(super) fn prune(text: &mut String, apply: bool, rule: Rule) -> Vec<Cleaned> 
                 ..Cleaned::default()
             }
         };
+        let (size, trim) = folder.trim(set.checkout_builds, 0, apply, None);
+        cleaned.busy |= trim.busy;
+        cleaned.unfinished |= trim.unfinished;
+        cleaned.failed.extend(trim.failed);
+        cleaned.versions += if apply { trim.versions } else { size.old_versions };
+        cleaned.bytes += if apply { trim.bytes } else { size.old_bytes };
         if cleaned.versions > 0 {
             let did = if apply { "Removed" } else { "Would remove" };
             let (count, bytes) = (cleaned.versions, cleaned.bytes);
             let folder = &cleaned.folder;
             *text += &format!(
-                "{did} {count} old versions of incremental Rust builds in {folder} ({bytes} bytes).\n"
+                "{did} {count} old Rust builds in {folder} ({bytes} bytes).\n"
             );
         }
         if cleaned.busy {
@@ -184,4 +191,21 @@ fn line(size: &Size) -> String {
         ..
     } = size;
     format!("Rust builds in {folder} — {bytes} bytes, {old_bytes} of them old")
+}
+
+/// The size is from before cleanup. A soft limit never forces the newest unit out.
+pub(super) fn large(size: &Size, cleaned: &Cleaned, limit: u64, enabled: bool) -> String {
+    let bytes = format::bytes(size.bytes);
+    let folder = &size.folder;
+    let space = if enabled {
+        format!("removed {} of older copies", format::bytes(cleaned.bytes))
+    } else {
+        format!("{} of older copies could go with the limit on", format::bytes(size.old_bytes))
+    };
+    let over = if enabled && size.bytes.saturating_sub(cleaned.bytes) > limit {
+        " Still above the limit."
+    } else {
+        ""
+    };
+    format!("Rust builds in {folder} used {bytes}, {space}.{over} Run cargo clean --workspace to free more.")
 }
