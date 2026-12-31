@@ -82,8 +82,6 @@ pub(in crate::commands) struct Budget {
     /// What the runner needs to be of use. The run waits until that is free beside its services, and
     /// the services leave it when they can run one after another.
     useful: u64,
-    /// The charge of each kept service.
-    kept: BTreeMap<String, u64>,
     ordinary: BTreeMap<String, u64>,
 }
 
@@ -97,29 +95,34 @@ pub(in crate::commands) fn fresh_targets(
         .filter_map(|target| target["name"].as_str().map(str::to_owned))
 }
 
-/// Each service has its own set of consumers, including indirect dependencies.
-/// A fresh aggregate covers its parts, even if they weren't selected by name.
-pub(in crate::commands) fn whole_services<'a>(
-    loaded: &'a Loaded,
-    fresh: &BTreeSet<String>,
-) -> BTreeSet<&'a str> {
-    let mut covered = BTreeMap::new();
-    for (name, run) in &loaded.config.runs {
-        if run.resources.is_empty() {
-            continue;
-        }
-        let ran = loaded.config.model.run_as(name).any(|n| fresh.contains(n));
+/// Use the same target names as the report, including the parent of a
+/// split job. Dependencies use the same check as the service that needs them.
+fn service_checks<'a>(
+    loaded: &Loaded,
+    targets: impl Iterator<Item = &'a String>,
+    filter: Option<&fastgate_run::contract::Filter>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut users = BTreeMap::<String, BTreeSet<String>>::new();
+    for name in targets {
+        let resources = loaded
+            .config
+            .graph
+            .leaves(name)
+            .into_iter()
+            .flatten()
+            .filter(|leaf| selected(loaded, &leaf.id, filter))
+            .flat_map(|leaf| &loaded.config.runs[leaf.id.run_name()].resources);
         for key in loaded
             .project
-            .service_closure(run.resources.iter().map(String::as_str))
+            .service_closure(resources.map(String::as_str))
         {
-            *covered.entry(loaded.shown(key)).or_insert(true) &= ran;
+            users
+                .entry(loaded.shown(key).to_owned())
+                .or_default()
+                .insert(name.clone());
         }
     }
-    covered
-        .into_iter()
-        .filter_map(|(name, ran)| ran.then_some(name))
-        .collect()
+    users
 }
 
 /// Adds what the services of `names` take to the run's `request`.
@@ -148,8 +151,12 @@ pub(in crate::commands) fn reserve(
     filter: Option<&fastgate_run::contract::Filter>,
     lease: &mut Lease,
 ) -> std::result::Result<(), Failure> {
-    let services = Budget::selected(loaded, names, filter)?.fit(lease.memory())?;
-    Ok(lease.reserve_copies(services)?)
+    let budget = Budget::selected(loaded, names, filter)?;
+    lease.reserve_copies(budget.fit(lease.memory())?)?;
+    if budget.has_kept() {
+        lease.track_service_checks(service_checks(loaded, names.iter(), filter));
+    }
+    Ok(())
 }
 
 impl Budget {
@@ -183,10 +190,6 @@ impl Budget {
                 ..Self::default()
             });
         }
-        let kept = claims
-            .iter()
-            .flat_map(|(_, claim)| claim.warm.clone())
-            .collect();
         let ordinary = claims
             .iter()
             .flat_map(|(_, claim)| claim.shared.iter())
@@ -199,7 +202,6 @@ impl Budget {
             bytes: order.parallel,
             order: Some((order, step)),
             useful,
-            kept,
             ordinary,
         })
     }
@@ -248,11 +250,11 @@ impl Budget {
         request: &mut Request,
         queue: &Queue,
     ) -> std::result::Result<(), Failure> {
-        if !self.kept.is_empty() {
+        if self.has_kept() {
             let (dir, prefix) =
                 repository(&loaded.root).unwrap_or_else(|| (loaded.root.clone(), String::new()));
             let scope = (dir.as_path(), prefix.as_str());
-            for (name, bytes) in &self.kept {
+            for (name, bytes) in self.kept() {
                 let limit = loaded.resource_memory(name);
                 let id = match Sharing::of(loaded, name) {
                     Some(sharing) => {
@@ -296,7 +298,7 @@ impl Budget {
             // What its threads bring is the runner's, so all that the services take comes on top.
             growth.base = growth.base.saturating_add(self.bytes);
             // An ask with a kept service gets no less than it asks for.
-            if self.kept.is_empty() {
+            if !self.has_kept() {
                 growth.min_memory = self.least(ceiling).min(request.ask.memory);
                 growth.known = known_least(growth.known, self.bytes, ceiling);
             }
@@ -305,7 +307,11 @@ impl Budget {
     }
 
     pub(in crate::commands) fn has_kept(&self) -> bool {
-        !self.kept.is_empty()
+        self.kept().next().is_some()
+    }
+
+    fn kept(&self) -> impl Iterator<Item = (&String, &u64)> {
+        self.order.iter().flat_map(|(order, _)| order.kept())
     }
 
     /// Whether `lease` and `ordinary` already reserve every service this budget needs.
@@ -316,7 +322,7 @@ impl Budget {
         lease: &Lease,
         ordinary: u64,
     ) -> std::result::Result<bool, Failure> {
-        if self.bytes == 0 && self.kept.is_empty() {
+        if self.bytes == 0 && !self.has_kept() {
             return Ok(true);
         }
         if self.bytes > 0 {
@@ -327,7 +333,7 @@ impl Budget {
                 return Ok(false);
             }
         }
-        if self.kept.is_empty() {
+        if !self.has_kept() {
             return Ok(true);
         }
         self.kept_covered(loaded, project, lease)
@@ -343,7 +349,7 @@ impl Budget {
         let (dir, prefix) =
             repository(&loaded.root).unwrap_or_else(|| (loaded.root.clone(), String::new()));
         let scope = (dir.as_path(), prefix.as_str());
-        for (name, bytes) in &self.kept {
+        for (name, bytes) in self.kept() {
             let limit = loaded.resource_memory(name);
             let reserved = match Sharing::of(loaded, name) {
                 Some(sharing) => sharing
@@ -387,21 +393,23 @@ pub(in crate::commands) fn load_service_memory(loaded: &mut Loaded) {
     let memory = std::cell::OnceCell::new();
     let machine = || *memory.get_or_init(|| fastgate_queue::machine_memory().ok());
     let kept = home.path(fastgate_store::Area::Queue);
-    let mut seen = std::collections::BTreeSet::new();
+    let mut users = service_checks(loaded, loaded.config.runs.keys(), None);
     for key in loaded.project.resource.keys() {
-        let shown = loaded.shown(key);
-        if !seen.insert(shown.to_owned()) {
-            continue;
-        }
-        if let Ok((limit, reservation)) =
-            fastgate_queue::history::service_budget_in(&kept, project.as_str(), shown, machine)
-        {
-            let shown = shown.to_owned();
+        users.entry(loaded.shown(key).to_owned()).or_default();
+    }
+    for (shown, checks) in users {
+        if let Ok((limit, charges)) = fastgate_queue::history::service_budget_in(
+            &kept,
+            project.as_str(),
+            &shown,
+            &checks,
+            machine,
+        ) {
             if let Some(bytes) = limit {
                 loaded.service_memory.insert(shown.clone(), bytes);
             }
-            if let Some(bytes) = reservation {
-                loaded.service_reservations.insert(shown, bytes);
+            if !charges.is_empty() {
+                loaded.service_reservations.insert(shown, charges);
             }
         }
     }

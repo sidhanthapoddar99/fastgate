@@ -3,7 +3,7 @@
 use super::Store;
 use fastgate_base::RunId;
 use fastgate_schedule::model::{Lease, Ticket};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 fn usage(root: &Path, ids: &[String], floor: u64) -> Option<u64> {
@@ -130,71 +130,79 @@ impl Peaks {
         }
     }
 
-    pub(crate) fn pending(
-        self,
-        store: &Store,
-        ticket: &Ticket,
-        exit: Option<i32>,
-    ) -> Option<Box<Pending>> {
+    pub(crate) fn settle(self, pending: &mut Pending, ticket: &Ticket, exit: Option<i32>) {
         if self.peaks.is_empty() {
-            return None;
+            return;
         }
-        let used = store
+        let used = pending
+            .store
             .registered_launch(&ticket.registration())
             .map(|r| r.used_services)
             .unwrap_or_default();
-        let borrowed = self
+        pending.borrowed = self
             .groups
             .into_iter()
             .filter(|(id, _, _)| used.contains(id.as_str()))
             .map(|(_, name, _)| name)
             .collect();
-        Some(Box::new(Pending {
-            store: store.clone(),
-            project: ticket.who.project.clone(),
-            class: ticket.who.class,
-            exit,
-            judged: false,
-            borrowed,
-            peaks: self.peaks,
-        }))
+        pending.exit = exit;
+        pending.peaks = self.peaks;
     }
 }
 
-/// A start can fail before producing a report. Keep spikes on every return path,
-/// but accept a lower reading only after the caller verified the whole report.
+/// A start can fail before producing a report. An unconfirmed run can raise a
+/// service's charge but cannot age any check's readings.
 #[derive(Debug)]
 pub(crate) struct Pending {
     store: Store,
     project: String,
     class: fastgate_schedule::model::Class,
     exit: Option<i32>,
-    judged: bool,
-    borrowed: std::collections::BTreeSet<String>,
+    checks: BTreeMap<String, BTreeSet<String>>,
+    borrowed: BTreeSet<String>,
     peaks: BTreeMap<String, u64>,
+    fresh: BTreeSet<String>,
 }
 
 impl crate::Lease {
-    pub fn confirm_service_use(&mut self, whole: &std::collections::BTreeSet<&str>) {
+    pub fn track_service_checks(&mut self, checks: BTreeMap<String, BTreeSet<String>>) {
+        let who = &self.record().ticket.who;
+        self.service_peaks = Some(Box::new(Pending {
+            store: self.store().clone(),
+            project: who.project.clone(),
+            class: who.class,
+            exit: None,
+            checks,
+            borrowed: BTreeSet::new(),
+            peaks: BTreeMap::new(),
+            fresh: BTreeSet::new(),
+        }));
+    }
+
+    pub fn confirm_service_use(&mut self, fresh: BTreeSet<String>) {
         if let Some(mut pending) = self.service_peaks.take() {
-            pending
-                .borrowed
-                .retain(|name| whole.contains(name.as_str()));
-            pending.judged = true;
+            pending.fresh = fresh;
         }
     }
 }
 
 impl Drop for Pending {
     fn drop(&mut self) {
+        let none = BTreeSet::new();
         for (name, &peak) in &self.peaks {
+            let Some(checks) = self.checks.get(name) else {
+                continue;
+            };
             let whole = complete(
                 self.class,
                 self.exit,
-                self.judged,
+                !self.fresh.is_empty(),
                 self.borrowed.contains(name),
             );
-            let _ = self.store.service_peak(&self.project, name, peak, whole);
+            let fresh = if whole { &self.fresh } else { &none };
+            let _ = self
+                .store
+                .service_peak(&self.project, name, peak, checks, fresh);
         }
     }
 }

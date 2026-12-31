@@ -70,6 +70,9 @@ struct Peaks {
     too_wide: Option<TooWide>,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
+    /// A service has its own window for each consuming check.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    checks: std::collections::BTreeMap<String, service::Check>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -234,10 +237,7 @@ impl Store {
         service: &str,
         machine_memory: u64,
     ) -> fastgate_diag::Result<Option<u64>> {
-        service::budget_at(&self.service_peaks_file(project, service), || {
-            Some(machine_memory)
-        })
-        .map(|(limit, _)| limit)
+        service_limit(&self.service_peaks_file(project, service), machine_memory)
     }
 
     /// Records that `service` of `project` was killed for memory with `had` bytes, and returns what
@@ -254,7 +254,7 @@ impl Store {
         update_peaks(&path, |peaks| {
             best = peaks.stopped_at.unwrap_or(0).max(had);
             // Low samples from before the kill no longer predict its next start.
-            peaks.runs.clear();
+            peaks.checks.clear();
             peaks.stopped_at = Some(best);
             peaks.was_stopped = true;
         })?;
@@ -291,7 +291,14 @@ pub fn service_memory_in(
     service: &str,
     machine_memory: u64,
 ) -> fastgate_diag::Result<Option<u64>> {
-    service_budget_in(kept, project, service, || Some(machine_memory)).map(|(limit, _)| limit)
+    let path = service_peaks_path(&crate::store::kept_folder(kept, "peaks"), project, service);
+    service_limit(&path, machine_memory)
+}
+
+fn service_limit(path: &Path, machine_memory: u64) -> fastgate_diag::Result<Option<u64>> {
+    Ok(read(path)?
+        .and_then(|p| p.stopped_at)
+        .map(|had| next_service_memory(had, machine_memory)))
 }
 
 fn push_sample(peaks: &mut Peaks, sample: Sample, keep: usize) {

@@ -102,11 +102,7 @@ impl Coordinator<'_, '_> {
             return Ok(Some(Retry::Confirm));
         }
         if can_repeat && report.exit() == 0 && lease.external_memory() > 0 {
-            let whole = crate::commands::resources::funding::whole_services(
-                &self.inputs.loaded,
-                &report.service_targets(),
-            );
-            lease.confirm_service_use(&whole);
+            lease.confirm_service_use(report.service_targets());
         }
         let again = stop.as_mut().and_then(|stop| stop.again.take());
         if let Some(stopped) = again
