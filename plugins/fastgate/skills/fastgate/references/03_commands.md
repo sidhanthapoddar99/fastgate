@@ -162,6 +162,7 @@ When a recipe made a check run again, `fastgate why api.unit` shows the modified
 | `fastgate last` | the latest `run` or `gate` in this worktree, its failures and its log path |
 | `fastgate last --failed` | the latest failed one |
 | `fastgate status` | each check's last result in this worktree |
+| `fastgate cache clear-ram` | free idle Rust build files across checkouts immediately. Use `fastgate doctor` first to see what is held. `fastgate cache clear-ram --json` reports `freed_bytes`. Running builds, compiler readers, test services and saved passes are left alone. |
 | `fastgate why <check>` | why a check was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run, by its run ID (below the table). For example, `fastgate why api.lint --changed HEAD` names the changed file that selects the lint. For a lint, format or type check it also gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all checks that share it: `web.lint ran: …` |
 | `fastgate analyze run <ID>` | everything about one kept run: where its time went, behind which runs it waited, what set its end, its failures and since when, and what came next (`19_analyze.md`) |
 | `fastgate analyze` | the kept runs added up: core time, time to the verdict, threads used, the checks and runs that took the most, and at most five findings, the most hours first (`19_analyze.md`) |

@@ -13,12 +13,17 @@ use ratatui::text::{Line, Span};
 /// One line at the foot of the menu, with what it says in words when the mouse rests on it.
 pub(super) struct Shown {
     pub(super) line: Line<'static>,
+    pub(super) clear: bool,
     pub(super) says: Option<String>,
 }
 
 impl Shown {
     pub(super) fn plain(line: Line<'static>) -> Self {
-        Self { line, says: None }
+        Self {
+            line,
+            says: None,
+            clear: false,
+        }
     }
 }
 
@@ -28,8 +33,15 @@ pub(super) fn lines(cx: &Cx<'_>, width: u16, tall: bool) -> Vec<Shown> {
     let t = cx.theme;
     let head = super::heading(t, "Machine");
     let mut lines = vec![Shown::plain(Line::from(head))];
-    for part in [processor(cx, width), memory(cx, width), writing(cx, width)] {
-        if tall && lines.len() > 1 {
+    for (i, part) in [processor(cx, width), memory(cx, width), writing(cx, width)]
+        .into_iter()
+        .enumerate()
+    {
+        if i == 2
+            && let Some(button) = clear_button(cx, width)
+        {
+            lines.push(button);
+        } else if tall && i != 0 {
             lines.push(Shown::plain(Line::default()));
         }
         let says = Some(part.says);
@@ -42,11 +54,45 @@ pub(super) fn lines(cx: &Cx<'_>, width: u16, tall: bool) -> Vec<Shown> {
         }
         let shown = of_part.into_iter().map(|line| Shown {
             line,
+            clear: false,
             says: says.clone(),
         });
         lines.extend(shown);
     }
     lines
+}
+
+fn clear_button(cx: &Cx<'_>, width: u16) -> Option<Shown> {
+    let bytes = cx.machine().ok()?.ram_build_bytes.filter(|b| *b > 0)?;
+    let gib = bytes as f64 / f64::from(1u32 << 30);
+    // Leave a space between the button and its value in a narrow menu.
+    let value = if gib < 0.1 {
+        "<.1".to_owned()
+    } else if gib < 9.95 {
+        format!("{gib:.1}")
+    } else {
+        format!("{gib:.0}")
+    };
+    let value = format!("{value}GiB");
+    let label = if 12 + value.len() <= usize::from(width) {
+        "Clear cache"
+    } else {
+        "Clear"
+    };
+    let style = cx.theme.style(Role::Accent).patch(cx.theme.bold());
+    let gap = usize::from(width).saturating_sub(label.len());
+    let line = Line::from(vec![
+        Span::styled(label, style),
+        Span::raw(format!("{value:>gap$}")),
+    ]);
+    Some(Shown {
+        line,
+        clear: true,
+        says: Some(format!(
+            "Rust builds hold {} in RAM. Click to clear idle builds.",
+            fastgate_base::format::bytes(bytes)
+        )),
+    })
 }
 
 /// The most rows the tall form takes: the heading; the processor and the memory, each with its bar

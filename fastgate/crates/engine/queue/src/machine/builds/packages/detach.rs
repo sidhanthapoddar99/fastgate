@@ -84,7 +84,7 @@ impl Usage {
 }
 
 impl Pool {
-    fn discardable(&self) -> bool {
+    pub(in crate::machine::builds) fn discardable(&self) -> bool {
         if self
             .slots
             .values()
@@ -101,10 +101,10 @@ impl Pool {
 
     /// The checkout pin excludes a new writer but a compiler writing to
     /// disk may still be reading this tree. New readers need our catalogue lock.
-    fn readers_gone(&self, path: &Path) -> bool {
+    pub(in crate::machine::builds) fn readers_gone(&self, path: &Path) -> bool {
         self.slots
             .iter()
-            .filter(|(_, s)| s.bytes != 0)
+            .filter(|(_, s)| s.bytes != 0 || s.pending != 0)
             .all(|(key, _)| pin(path, key).is_ok_and(|file| FileLock::try_exclusive(file).is_ok()))
     }
 }

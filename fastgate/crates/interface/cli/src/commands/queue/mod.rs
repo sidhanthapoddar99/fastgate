@@ -122,6 +122,7 @@ pub(super) fn open_for(home: &Home, reserve: &AdmissionReserve) -> Result<Queue,
         queue.override_reserve(limits(&reserve.effective)?);
     }
     queue.low = reserve.effective.priority.value == RunPriority::Low;
+    queue.save_build = fastgate_lang_rust::builds::incremental::SAVE;
     queue.reclaim_services = Some((home.clone(), super::resources::recovery::for_admission));
     queue.disk_paths.extend([
         home.root().to_path_buf(),
@@ -150,7 +151,7 @@ pub(crate) fn limits(
 /// The RAM build budget the global config's `[ram]` sets on a machine with `memory_total` bytes.
 pub(crate) fn ram_budget(
     ram: &fastgate_workspace::config::global::RamSection,
-    memory_total: u64,
+    memory_total: impl FnOnce() -> fastgate_diag::Result<u64>,
 ) -> Result<fastgate_queue::builds::Budget, String> {
     let bytes = ram.budget_bytes(memory_total).map_err(|d| d.cause)?;
     Ok(fastgate_queue::builds::Budget::from_bytes(bytes))

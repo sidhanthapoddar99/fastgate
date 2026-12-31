@@ -34,6 +34,7 @@ pub(crate) enum Msg {
     },
     /// The answer to a [`Work::saves`].
     Saved(Box<Msg>),
+    RamCleared(Result<u64, String>),
     ThemeSaved(Result<String, String>),
     /// What came of setting a suggestion's status: its short id, or why it was not set.
     Marked {
@@ -110,6 +111,7 @@ pub(crate) enum Ask {
 /// A small job for the program, done one after another.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Work {
+    ClearRam,
     SaveTheme(Scheme),
     /// What setup offers on this machine.
     ReadSetup,
@@ -147,7 +149,8 @@ impl Work {
     /// answer then comes as [`Msg::Saved`].
     pub(crate) fn saves(&self) -> bool {
         match self {
-            Self::SaveTheme(_)
+            Self::ClearRam
+            | Self::SaveTheme(_)
             | Self::SaveSetup { .. }
             | Self::TakeAdvice(_)
             | Self::SaveSetting { .. }
@@ -201,6 +204,7 @@ impl Effect {
 /// One or a few lines above the keys, until the next key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Notice {
+    ClearRam,
     Said(String),
     Failed(String),
     /// What the part under the mouse says in words, until the mouse leaves it.

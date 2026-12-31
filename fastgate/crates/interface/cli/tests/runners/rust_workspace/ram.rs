@@ -60,6 +60,35 @@ fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
         "{doctor}"
     );
     assert_eq!(holding["reserved_growth_bytes"], 0, "{doctor}");
+    let idle = holding["idle_ms"].as_u64().expect("idle checkout");
+    assert_eq!(holding["empty_in_ms"], 14_400_000 - idle);
+    common::conforms(&sample, &["doctor"], &doctor);
+    live_size_and_expiry(&sample);
+}
+
+fn live_size_and_expiry(sample: &Sample) {
+    let (status, out) = sample.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0, "{status}");
+    // The live view uses the last compiler measurements. Doctor also
+    // measures filesystem overhead after the writer leaves.
+    let bytes = status["status"]["machine"]["ram_build_bytes"]
+        .as_u64()
+        .unwrap();
+    assert!(bytes > 0, "{status}");
+    common::conforms(sample, &["status"], &status);
+    // A fixture has no user manager. A later command must read a changed
+    // policy before applying the old deadline.
+    let observe = |after: &str| {
+        let config = format!("ram: {{ budget: 2GiB, empty-after: {after} }}\n");
+        write(sample.home.path(), "fastgate/fastgate.yaml", &config);
+        let (doc, out) = sample.json(&["doctor"]);
+        assert_eq!(code(&out), 0, "{doc}");
+        doc["ram_builds"]["checkouts"].clone()
+    };
+    let held = observe("never");
+    assert!(held[0]["idle_ms"].is_number(), "{held}");
+    assert!(held[0]["empty_in_ms"].is_null());
+    assert_eq!(observe("1ms"), serde_json::json!([]));
 }
 
 fn edit(sample: &Sample) {
@@ -124,4 +153,128 @@ fn sessions(dir: &std::path::Path) -> std::collections::BTreeSet<std::path::Path
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .collect()
+}
+
+#[test]
+fn a_gate_learns_from_a_disk_gate_with_another_compiler_width() {
+    learn_from_gate(false);
+}
+
+#[test]
+fn a_gate_also_learns_when_every_test_ran_but_one_failed() {
+    learn_from_gate(true);
+}
+
+fn learn_from_gate(failed: bool) {
+    if common::guard_off() || common::has_swap() {
+        return;
+    }
+    let sample = project();
+    ram_budget(&sample, "2GiB");
+    sample.machine("cpu=4 memory=8GiB");
+    if failed {
+        fs::remove_file(sample.dir.path().join("src/main.rs")).unwrap();
+        fs::remove_file(sample.dir.path().join("tests/integration.rs")).unwrap();
+        write(
+            sample.dir.path(),
+            "src/lib.rs",
+            "#[test] fn fails() { assert!(false); }",
+        );
+    }
+    let first = gate(&sample, "1", i32::from(failed));
+    assert_eq!(first["build_placement"], "disk", "{first}");
+    assert_eq!(first["compiler_jobs"]["start"], 1, "{first}");
+    write(
+        sample.dir.path(),
+        "src/lib.rs",
+        &format!("{LIB}\n// edited\n"),
+    );
+    let second = gate(&sample, "2", 0);
+    assert_eq!(second["compiler_jobs"]["start"], 2, "{second}");
+    assert_eq!(second["build_placement"], "ram", "{second}");
+}
+
+fn gate(sample: &Sample, threads: &str, exit: i32) -> serde_json::Value {
+    let rustup = common::host_rustup_home();
+    let (doc, out) = sample.json_env(
+        &[
+            "gate",
+            "--all",
+            "--no-cache",
+            "--max-threads",
+            threads,
+            "--max-memory",
+            "6GiB",
+        ],
+        &[("CARGO_INCREMENTAL", "1"), ("RUSTUP_HOME", &rustup)],
+    );
+    assert_eq!(code(&out), exit, "{doc}");
+    doc["rungs"][2]["details"]["targets"][0].clone()
+}
+
+#[test]
+fn clear_ram_frees_idle_builds_while_another_checkout_compiles() {
+    use std::os::unix::net::UnixListener;
+
+    if common::guard_off() || common::has_swap() {
+        return;
+    }
+    let idle = project();
+    ram_budget(&idle, "2GiB");
+    edit(&idle);
+    let busy = project();
+    let runtime = idle.runtime();
+    let env = [
+        ("FASTGATE_PRIVATE_QUEUE", runtime.to_str().unwrap()),
+        ("CARGO_INCREMENTAL", "1"),
+    ];
+    ram_budget(&busy, "2GiB");
+    let (first, exit) = run(&busy, &[], &env);
+    assert_eq!(exit, 0, "{first}");
+    let socket = busy.dir.path().join("compile.sock");
+    let listen = UnixListener::bind(&socket).unwrap();
+    hold_build(&busy);
+    let (cleared, out) = std::thread::scope(|scope| {
+        let build = scope.spawn(|| run(&busy, &[], &env));
+        let peer = await_compiler(&listen);
+        fs::remove_file(&socket).unwrap();
+        let cleared = idle.json(&["cache", "clear-ram"]);
+        drop(peer);
+        let (done, exit) = build.join().unwrap();
+        assert_eq!(exit, 0, "{done}");
+        assert_eq!(done["targets"][0]["build_placement"], "ram", "{done}");
+        cleared
+    });
+    assert_eq!(code(&out), 0, "{cleared}");
+    common::conforms(&idle, &["cache", "clear-ram"], &cleared);
+    assert!(cleared["freed_bytes"].as_u64().unwrap() > 0);
+    only_busy_remains(&idle, &busy);
+}
+
+fn only_busy_remains(idle: &Sample, busy: &Sample) {
+    let (doc, out) = idle.json(&["doctor"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let left = doc["ram_builds"]["checkouts"].as_array().unwrap();
+    assert_eq!(left.len(), 1, "{doc}");
+    assert_eq!(left[0]["checkout"], busy.dir.path().to_str().unwrap());
+}
+
+fn await_compiler(listen: &std::os::unix::net::UnixListener) -> std::os::unix::net::UnixStream {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let timeout = fastgate_base::test_wait::HUNG.try_into().unwrap();
+    let pending = poll(&mut [PollFd::new(listen, PollFlags::IN)], Some(&timeout)).unwrap();
+    assert_eq!(pending, 1, "build script did not start");
+    listen.accept().unwrap().0
+}
+
+fn hold_build(sample: &Sample) {
+    let script = r#"fn main() {
+        use std::io::Read;
+        println!("cargo:rerun-if-changed=build.rs");
+        if !std::path::Path::new("compile.sock").exists() { return; }
+        let mut peer = std::os::unix::net::UnixStream::connect("compile.sock").unwrap();
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }"#;
+    write(sample.dir.path(), "build.rs", script);
 }

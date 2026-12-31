@@ -82,20 +82,48 @@ pub struct RamSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
     pub budget: Option<Sourced<String>>,
+    /// Release a checkout's RAM after this long without a Rust build. Use `never` to turn
+    /// off timed cleanup. Normal: `4h`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = format!("^never$|{}", fastgate_base::duration::PATTERN)), length(min = 1)))]
+    pub empty_after: Option<Sourced<String>>,
 }
 
 impl RamSection {
+    /// The idle time before a checkout releases its builds, or none for `never`.
+    pub fn empty_after(&self) -> fastgate_diag::Result<Option<std::time::Duration>> {
+        let Some(setting) = &self.empty_after else {
+            return Ok(Some(std::time::Duration::from_secs(4 * 3600)));
+        };
+        if setting.value == "never" {
+            return Ok(None);
+        }
+        fastgate_base::duration::parse(&setting.value)
+            .map(Some)
+            .map_err(|why| {
+                setting
+                    .diagnostic(&fastgate_diag::codes::config::BAD_DURATION, why)
+                    .boxed()
+            })
+    }
+
     /// Resolve an explicit cache budget, including zero.
-    pub fn budget_bytes(&self, memory_total: u64) -> fastgate_diag::Result<Option<u64>> {
+    pub fn budget_bytes(
+        &self,
+        memory_total: impl FnOnce() -> fastgate_diag::Result<u64>,
+    ) -> fastgate_diag::Result<Option<u64>> {
         use fastgate_base::amount::{self, Unit};
         use fastgate_diag::codes::queue::BAD_AMOUNT;
 
         self.budget
             .as_ref()
             .map(|setting| {
-                amount::parse(&setting.value, Unit::Memory)
-                    .map(|value| value.of(memory_total))
-                    .map_err(|why| Box::new(setting.diagnostic(&BAD_AMOUNT, why)))
+                let value = amount::parse(&setting.value, Unit::Memory)
+                    .map_err(|why| Box::new(setting.diagnostic(&BAD_AMOUNT, why)))?;
+                match value {
+                    amount::Amount::Count(n) => Ok(n),
+                    amount::Amount::Percent(_) => Ok(value.of(memory_total()?)),
+                }
             })
             .transpose()
     }

@@ -92,6 +92,27 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// Reuse the verified home layer. An alternate settings folder cannot
+    /// opt the machine into RAM builds on behalf of its owner.
+    pub fn ram_settings(
+        &self,
+        home: &Path,
+    ) -> Result<crate::config::global::RamSection, Vec<Diagnostic>> {
+        if self.machine_folder.as_ref().is_none_or(|f| f.path != home) {
+            return super::load_global(home).map(|loaded| loaded.global.ram);
+        }
+        let node = self
+            .layers
+            .iter()
+            .find(|l| l.kind == LayerKind::Global)
+            .and_then(|l| l.tree.at(&["ram"]));
+        let Some(node) = node else {
+            return Ok(Default::default());
+        };
+        let sink = crate::config::de::Sink::default();
+        crate::config::de::read(node, "ram", &sink).ok_or_else(|| sink.into_diagnostics())
+    }
+
     /// Explicit target directories, including targets outside the selection.
     /// A declaration neither proves a writer nor excludes another suite's reads.
     pub fn declared_target_dirs(&self) -> &[(String, PathBuf)] {

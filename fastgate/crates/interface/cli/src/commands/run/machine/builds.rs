@@ -152,9 +152,12 @@ pub(super) fn place(
     };
     let held = lane.as_ref().and_then(|result| result.as_ref().ok());
     let offer = offer(lease, plan, home, loaded, targets);
-    let disabled = offer.as_ref().is_ok_and(|b| b.bytes() == 0);
+    let disabled = offer.as_ref().is_ok_and(|(b, _)| b.bytes() == 0);
     let reader = offer.is_ok() && !disabled;
-    let claim = offer.and_then(|budget| claim(lease, budget, loaded, targets, capacity, held));
+    let claim = offer.and_then(|(budget, after)| {
+        claim(lease, budget, loaded, targets, capacity, held)
+            .map(|cache| cache.with_expiry(home, after))
+    });
     let result = placed(lease, lane, claim, reader);
     if disabled {
         fastgate_queue::builds::disarm();
@@ -205,14 +208,14 @@ fn offer(
     home: &Path,
     loaded: &Loaded,
     targets: &[String],
-) -> Result<Budget, String> {
+) -> Result<(Budget, Option<std::time::Duration>), String> {
     if plan.is_none() || lease.is_child_allocation() || lease.is_explicit_share() {
         return Err("checkout builds preserve memory in the enclosing grant".into());
     }
     if !super::super::targets_use_cargo(&loaded.config, targets) {
         return Err("this run has no guarded native Cargo target".into());
     }
-    ram_budget(home)
+    ram_budget(home, loaded)
 }
 
 fn claim(
@@ -229,8 +232,9 @@ fn claim(
         &cargo_runs(&loaded.config, targets),
         lane,
     )?;
-    let peak = super::forecast::builds_on_disk(lease, capacity.jobs)
-        .and_then(|history| history.highest_peak());
+    let peak = lease
+        .store()
+        .build_peak(&lease.record().ticket.who.project, capacity.jobs);
     let grant = capacity.memory.min(lease.runner_memory());
     let cache = lease.ram_builds(budget, surplus(grant, peak)?)?;
     seeds.start(cache)
@@ -245,7 +249,7 @@ pub(super) fn disk_only(
     if shares(&work.loaded.config, &work.picked.targets, &checkout) {
         return None;
     }
-    if let Ok(budget) = ram_budget(home.root()) {
+    if let Ok((budget, _)) = ram_budget(home.root(), work.loaded) {
         if budget.bytes() > 0 {
             return None;
         }
@@ -257,15 +261,20 @@ pub(super) fn disk_only(
 }
 
 /// The RAM the machine's owner gave to build folders, or why there is none.
-fn ram_budget(home: &Path) -> Result<Budget, String> {
-    let global = fastgate_workspace::config::load_global(home).map_err(|faults| {
+fn ram_budget(
+    home: &Path,
+    loaded: &Loaded,
+) -> Result<(Budget, Option<std::time::Duration>), String> {
+    let ram = loaded.ram_settings(home).map_err(|faults| {
         faults.first().map_or_else(
             || "machine configuration is unreadable".into(),
             |fault| fault.cause.clone(),
         )
     })?;
-    let machine = fastgate_queue::machine::probe().map_err(|d| d.cause)?;
-    crate::commands::queue::ram_budget(&global.global.ram, machine.memory_total)
+    let budget = crate::commands::queue::ram_budget(&ram, || {
+        fastgate_queue::machine::probe().map(|m| m.memory_total)
+    })?;
+    Ok((budget, ram.empty_after().map_err(|d| d.cause)?))
 }
 
 fn configured(budget: Budget) -> Result<u64, String> {
@@ -304,7 +313,7 @@ impl Capacity {
 fn surplus(grant: u64, peak: Option<u64>) -> Result<u64, String> {
     let peak = peak
         .filter(|n| *n > 0)
-        .ok_or("no measured disk build at this compiler width")?;
+        .ok_or("no measured disk build for this project")?;
     let kept = peak.saturating_add(peak.div_ceil(4));
     let spare = grant.saturating_sub(kept);
     if spare < LEAST {

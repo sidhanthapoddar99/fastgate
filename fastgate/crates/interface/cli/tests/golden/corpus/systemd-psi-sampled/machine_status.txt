@@ -500,6 +500,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "ram.empty-after",
+          "value": "4h",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "reserve.cpu",
           "value": "25%",
           "source": "built-in default",

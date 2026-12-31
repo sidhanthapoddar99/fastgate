@@ -213,3 +213,51 @@ fn detaching_never_substitutes_for_physical_room() {
     assert!(pair.reserve("tight").is_err());
     assert!(pair.old.join("target/workspace/lib/object").is_file());
 }
+
+#[test]
+fn memory_admission_reclaims_a_package_tree_only_after_its_reader_leaves() {
+    let pair = Pair::new();
+    let store = &pair.current.store;
+    let notes = pair.old.join("target/workspace/lib");
+    let reader = packages::reader(&notes, pair.root.path()).unwrap();
+    assert!(!crate::builds::idle_for_admission(store, UNIT, None, None));
+    assert!(notes.is_dir());
+    packages::tests::finish_compiler(reader);
+    assert_eq!(crate::builds::idle_bytes(store), OLD);
+    // A larger shortage must not keep every idle checkout in memory
+    // while the queue also waits for a running checkout to finish.
+    assert!(crate::builds::idle_for_admission(
+        store,
+        OLD + UNIT,
+        None,
+        None
+    ));
+    assert!(!pair.old.exists());
+    assert!(pair.current.directory().is_dir());
+}
+
+#[test]
+fn a_due_checkout_saves_only_valuable_packages_and_retries_failed_copies() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let pair = Pair::new();
+    let store = &pair.current.store;
+    let mut entry = disk::entry(&pair.old, &pair.current.boot).unwrap();
+    let pool = entry.packages.as_mut().unwrap();
+    pool.slots.values_mut().next().unwrap().work_us = policy::SAVE_AFTER_US;
+    entry.used_at = 100;
+    disk::save(&pair.old, &entry).unwrap();
+    let fail = |_: &Path, _: &Path, _: &AtomicU64| Err(io::Error::other("disk full"));
+    let sweep = |at, stage: packages::Stage| crate::builds::clear_idle(store, at, stage);
+    assert_eq!(sweep(99, fail).unwrap(), 0);
+    assert!(sweep(100, fail).is_err());
+    assert!(pair.old.join("target/workspace/lib/object").is_file());
+    let save = |_: &Path, disk: &Path, count: &AtomicU64| -> io::Result<packages::Publish> {
+        count.fetch_add(OLD, Ordering::Relaxed);
+        let saved = disk.join("saved");
+        Ok(Box::new(move || fs::write(saved, b"saved")))
+    };
+    assert_eq!(sweep(100, save).unwrap(), OLD);
+    assert!(pair.root.path().join("saved").is_file());
+    assert!(!pair.old.exists());
+    assert!(pair.current.directory().is_dir());
+}

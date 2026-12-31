@@ -193,7 +193,9 @@
                 "required": [
                   "checkout",
                   "retained_bytes",
-                  "reserved_growth_bytes"
+                  "reserved_growth_bytes",
+                  "idle_ms",
+                  "empty_in_ms"
                 ],
                 "additionalProperties": false,
                 "properties": {
@@ -202,6 +204,14 @@
                   },
                   "retained_bytes": {
                     "type": "integer",
+                    "minimum": 0
+                  },
+                  "idle_ms": {
+                    "type": ["integer", "null"],
+                    "minimum": 0
+                  },
+                  "empty_in_ms": {
+                    "type": ["integer", "null"],
                     "minimum": 0
                   },
                   "reserved_growth_bytes": {

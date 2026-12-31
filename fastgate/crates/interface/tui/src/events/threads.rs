@@ -172,6 +172,7 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
     for work in todo {
         let saves = work.saves();
         let done = match work {
+            Work::ClearRam => Msg::RamCleared(actions.clear_ram()),
             Work::SaveTheme(scheme) => Msg::ThemeSaved(actions.save_theme(scheme)),
             Work::Mark {
                 project,

@@ -81,32 +81,59 @@ fn candidates(root: &Path, boot: &str) -> io::Result<Vec<Job>> {
             continue;
         }
         let entry = disk::entry(&bucket, boot)?;
-        let Some(pool) = entry.packages else { continue };
         let active = disk::pin(&bucket).is_err();
-        let ages = pool.activity();
-        for (key, slot) in pool.slots {
-            let (age, work) = if slot.output {
-                (slot.stamp, 0)
-            } else {
-                ages[&slot.package]
-            };
-            if slot.bytes > 0 && slot.pending == 0 && valid(&key) && age != u64::MAX {
-                jobs.push(Job {
-                    bucket: bucket.clone(),
-                    payload: entry.payload,
-                    key,
-                    discard: !pool.policy.keep(&slot, work),
-                    touched: active && pool.demand.touched.contains(&slot.package),
-                    slot,
-                    active,
-                    used_at: entry.used_at,
-                    age,
-                });
-            }
-        }
+        collect(&mut jobs, bucket, entry, active);
     }
     jobs.sort_by(|a, b| a.rank().cmp(&b.rank()));
     Ok(jobs)
+}
+
+fn collect(jobs: &mut Vec<Job>, bucket: PathBuf, entry: super::Entry, active: bool) {
+    let Some(pool) = entry.packages else { return };
+    let ages = pool.activity();
+    for (key, slot) in pool.slots {
+        let (age, work) = if slot.output {
+            (slot.stamp, 0)
+        } else {
+            ages[&slot.package]
+        };
+        if slot.bytes > 0 && slot.pending == 0 && valid(&key) && age != u64::MAX {
+            jobs.push(Job {
+                bucket: bucket.clone(),
+                payload: entry.payload,
+                key,
+                discard: !pool.policy.keep(&slot, work),
+                touched: active && pool.demand.touched.contains(&slot.package),
+                slot,
+                active,
+                used_at: entry.used_at,
+                age,
+            });
+        }
+    }
+}
+
+/// The checkout and Cargo locks stay held during the copy. Only a
+/// successful publication retires a valuable unit. The rest of the
+/// tree can leave together after the last reader check.
+pub(in crate::machine::builds) fn before_removal(
+    path: &Path,
+    entry: super::Entry,
+    stage: Option<Stage>,
+    removal: &disk::Removal,
+) -> io::Result<()> {
+    let mut jobs = Vec::new();
+    let boot = entry.boot.clone();
+    collect(&mut jobs, path.to_owned(), entry, false);
+    jobs.retain(|job| !job.discard);
+    jobs.sort_by_key(Job::shutdown_order);
+    let written = AtomicU64::new(0);
+    for job in jobs {
+        super::super::check_deadline()?;
+        let stage = stage.ok_or_else(|| io::Error::other("no compiler saver available"))?;
+        job.transfer(&boot, stage, &written, None, Some(removal))?;
+    }
+    Ok(())
 }
 
 /// Move idle outputs first, then whole idle trees. Only the requesting
@@ -162,11 +189,25 @@ impl Job {
         written: &AtomicU64,
         owner: Option<&str>,
     ) -> io::Result<()> {
-        let _owner = self
-            .slot
-            .output
+        self.transfer(boot, stage, written, owner, None)
+    }
+
+    fn transfer(
+        &self,
+        boot: &str,
+        stage: Stage,
+        written: &AtomicU64,
+        owner: Option<&str>,
+        removal: Option<&disk::Removal>,
+    ) -> io::Result<()> {
+        let _owner = (self.slot.output && removal.is_none())
             .then(|| disk::pin(&self.bucket))
             .transpose()?;
+        let reader = if removal.is_some() {
+            Some(FileLock::try_exclusive(pin(&self.bucket, &self.key)?)?)
+        } else {
+            None
+        };
         let ram = self.bucket.join(disk::PAYLOAD).join(&self.key);
         let disk = &self.slot.source;
         let _saving = FileLock::try_exclusive(std::fs::File::open(&ram)?)?;
@@ -181,17 +222,20 @@ impl Job {
             }
             publish()?;
         }
-        self.retire(boot, owner)
+        self.retire(boot, owner, reader)
     }
 
-    fn retire(&self, boot: &str, owner: Option<&str>) -> io::Result<()> {
+    fn retire(&self, boot: &str, owner: Option<&str>, reader: Option<FileLock>) -> io::Result<()> {
         let _lock = lock(&self.bucket)?;
         let mut entry = disk::entry(&self.bucket, boot)?;
         self.validate(&entry, owner)?;
-        let _idle = (!self.slot.output && owner.is_none())
+        let _idle = (!self.slot.output && owner.is_none() && reader.is_none())
             .then(|| disk::pin(&self.bucket))
             .transpose()?;
-        let _pin = FileLock::try_exclusive(pin(&self.bucket, &self.key)?)?;
+        let _pin = match reader {
+            Some(held) => held,
+            None => FileLock::try_exclusive(pin(&self.bucket, &self.key)?)?,
+        };
         let slot = entry
             .packages
             .as_mut()

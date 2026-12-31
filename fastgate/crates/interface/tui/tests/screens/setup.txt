@@ -41,7 +41,7 @@
  │ Analytics        · │ │ Check for updates now                          you have 0.1.230                             │▐
  │ Improve          8 │ │ Install update                                 no update found                              │▐
  │ Vulnerable    !2 · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ AI slop guard    · │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────╮▐
+ │ AI slop guard    · │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────╮
  │ Code quality     · │ │ limit                                          ·                 ✓ recommended  …ocal  +1   │
  │                    │ │ case-limit                                     ·                 ✓ recommended  …IMIT  +1   │
  │ Settings           │ │ parallel                                       ·                 ✓ recommended  … project   │
@@ -51,17 +51,17 @@
  │ Project local    · │ │ The cores kept free, while one run is alone    keep              ✓ recommended              │
  │ Export           · │ │ Priority of builds and tests                   normal            ✓ recommended              │
  │                    │ │ Rust builds in memory                          off               ✓ recommended              │
- │ Help             ? │ │ memory                                         ·                 ✓ recommended  unset       │
- │ Integrations     · │ │ resources.container-memory                     ·                 ✓ recommended  unset       │
+ │ Help             ? │ │ Release idle Rust builds from memory           4 hours           ✓ recommended              │
+ │ Integrations     · │ │ memory                                         ·                 ✓ recommended  unset       │
+ │                    │ │ resources.container-memory                     ·                 ✓ recommended  unset       │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
- │ Machine            │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not shar… │
- │ Processor      72% │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together │
- │ Memory         65% │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for me… │
- │ Writes    212 MB/s │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss … │
- │                    │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password … │
- │ fastgate slot-3    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- ╰────────────────────╯ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Machine            │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Processor      72% │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not shar… │
+ │ Memory         65% │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together │
+ │ Writes    212 MB/s │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for me… │
+ │                    │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss … │
+ │ fastgate slot-3    │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password … │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter change  / find  c copy  d recommended  D all of them                                ? explain  q quit
 === Global, 160 by 48 ===
@@ -92,25 +92,25 @@
  │ Project local    · │ │ The cores kept free, while one run is alone              keep              ✓ recommended                                            │▐
  │ Export           · │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
  │                    │ │ Rust builds in memory                                    off               ✓ recommended                                            │
- │ Help             ? │ │ memory                                                   ·                 ✓ recommended  unset                                     │
- │ Integrations     · │ │ resources.container-memory                               ·                 ✓ recommended  unset                                     │
+ │ Help             ? │ │ Release idle Rust builds from memory                     4 hours           ✓ recommended                                            │
+ │ Integrations     · │ │ memory                                                   ·                 ✓ recommended  unset                                     │
+ │                    │ │ resources.container-memory                               ·                 ✓ recommended  unset                                     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
- │                    │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
- │ Machine            │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
- │ Processor      72% │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
- │ ━━━━━━━━━━╸━━╸──── │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
- │ 18.8/23.1/32       │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Memory         65% │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  536870912  default                        │
- │ ━━━━━━━━━━━╸────── │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
- │ 18.6/41.3/64.0 GiB │ │ Days unused passes, logs and builds stay                 30 days           ✓ recommended                                            │
- │                    │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended  3 >harbor  global                         │
- │ Writes    212 MB/s │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
- │                    │ │ listed-runs                                              2500              1000           2500  global                              │
- │ fastgate slot-3    │ │ log.dir                                                  ·                 ✓ recommended  unset                                     │
- ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Machine            │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │ Processor      72% │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ ━━━━━━━━━━╸━━╸──── │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ 18.8/23.1/32       │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Memory         65% │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ━━━━━━━━━━━╸────── │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  536870912  default                        │
+ │ 18.6/41.3/64.0 GiB │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
+ │                    │ │ Days unused passes, logs and builds stay                 30 days           ✓ recommended                                            │
+ │ Writes    212 MB/s │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended  3 >harbor  global                         │
+ │                    │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
+ │ fastgate slot-3    │ │ listed-runs                                              2500              1000           2500  global                              │
+ ╰────────────────────╯ │ log.dir                                                  ·                 ✓ recommended  unset                                     │
 
  ↑↓ select  Enter change  / find  c copy  d recommended  D all of them                                                                        ? explain  q quit
 === Global, at its end, 120 by 40 ===
@@ -137,7 +137,7 @@
  │ Settings           │ │ [ ]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop     │
  │ In force         9 │ │      17 projects    3,595              62.9 GB                                              │
  │▌Global        !1 · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Project          · │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮▐
+ │ Project          · │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮
  │ Project local    · │ │ Choose the temporary ones  a   11 projects                                                  │▐
  │ Export           · │ │ Remove the chosen ones     X   none is chosen                                               │▐
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐

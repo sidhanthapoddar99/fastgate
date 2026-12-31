@@ -5,6 +5,7 @@ pub(crate) mod daily;
 mod inspect;
 pub(crate) mod old_builds;
 pub(crate) mod old_servers;
+pub(crate) mod ram;
 
 use super::load_args::HOME_VAR;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -64,6 +65,26 @@ pub(crate) const SPEC: Spec = Spec {
             ..Doc::EMPTY
         },
         Doc {
+            path: "cache clear-ram",
+            examples: &[
+                Example {
+                    run: "fastgate cache clear-ram",
+                    does: "Save costly compiler work and release idle Rust builds from RAM",
+                },
+                Example {
+                    run: "fastgate cache clear-ram --json",
+                    does: "Release idle builds and report the number of bytes freed",
+                },
+            ],
+            failing: &[no_home("FASTGATE_HOME= fastgate cache clear-ram")],
+            schema: Some(include_str!(
+                "../../../../../schemas/commands/cache-clear-ram.json"
+            )),
+            env: Some(&[HOME_VAR]),
+            related: &["doctor"],
+            ..Doc::EMPTY
+        },
+        Doc {
             path: "cache prune",
             examples: &[
                 Example {
@@ -103,6 +124,11 @@ fn command() -> Command {
                 .arg(project("Only show this project")),
         )
         .subcommand(
+            Command::new("clear-ram")
+                .about("Release idle Rust builds from RAM across all checkouts")
+                .after_help("Acts immediately. Busy checkouts stay in RAM. Run fastgate doctor to see what each checkout holds."),
+        )
+        .subcommand(
             Command::new("prune")
                 .about("Preview or apply cache retention")
                 .after_help("Manual pruning applies max-pass-bytes to result files. Graph retention follows cache-days. See fastgate help config-files.")
@@ -126,6 +152,16 @@ fn project(help: &'static str) -> Arg {
 fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     let (command, args) = args.subcommand().expect("cache needs a subcommand");
     let located = fastgate_store::locate()?;
+    if command == "clear-ram" {
+        let freed =
+            ram::clear(&located.path).map_err(|why| fault(command, io::Error::other(why)))?;
+        return Ok(Outcome::new()
+            .text(format!(
+                "Freed {} of RAM from idle Rust builds.",
+                fastgate_base::format::bytes(freed)
+            ))
+            .field("freed_bytes", freed));
+    }
     let home = Home::existing(&located)?;
     let chosen = args
         .get_one::<String>("project")

@@ -194,7 +194,11 @@ fn foot(app: &App, area: Rect, named: bool) -> Option<(Rect, Vec<machine::Shown>
         Foot::Here => Vec::new(),
         Foot::Nothing => return None,
     };
-    lines.extend(here::lines(&cx, inner.width));
+    let here = here::lines(&cx, inner.width);
+    // In a short menu the button takes the spacer before the folder.
+    let compact =
+        lines.len() == usize::from(machine::SHORT + 1) && lines.iter().any(|line| line.clear);
+    lines.extend(here.into_iter().skip(usize::from(compact)));
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
     let top = inner.bottom().checked_sub(height)?;
     Some((Rect::new(inner.x, top, inner.width, height), lines))
@@ -207,6 +211,10 @@ fn foot_line(app: &App, area: Rect, named: bool, at: Position) -> Option<machine
         return None;
     }
     lines.into_iter().nth(usize::from(at.y - foot.y))
+}
+
+pub(crate) fn clear_at(app: &App, area: Rect, named: bool, at: Position) -> bool {
+    foot_line(app, area, named, at).is_some_and(|line| line.clear)
 }
 
 /// What the foot's line under `at` says in words, where the mouse rests on one, or why a page

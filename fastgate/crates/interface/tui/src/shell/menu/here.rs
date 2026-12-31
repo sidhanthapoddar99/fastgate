@@ -22,6 +22,7 @@ pub(super) fn lines(cx: &Cx<'_>, width: u16) -> Vec<Shown> {
         Shown::plain(Line::default()),
         Shown {
             line: Line::from(cx.theme.span(role, short)),
+            clear: false,
             says: Some(full),
         },
     ]
