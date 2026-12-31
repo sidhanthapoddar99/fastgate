@@ -29,6 +29,7 @@ fn exited(code: i32, used: u64, peak: u64) -> Finished {
         temp: None,
         unmeasured: None,
         disk_low: None,
+        ledger_warning: None,
     }
 }
 

@@ -219,6 +219,10 @@ impl Unit {
         self.with_watch(Watch::peak)
     }
 
+    pub(super) fn darwin_ledger_trouble(&self) -> Option<String> {
+        self.with_watch(|watch| watch.ledger_trouble().map(str::to_owned))
+    }
+
     fn with_watch<T>(&self, read: impl FnOnce(&Watch) -> Option<T>) -> Option<T> {
         match self.darwin() {
             DarwinUnit::Session(followed) => read(&followed.watch()),

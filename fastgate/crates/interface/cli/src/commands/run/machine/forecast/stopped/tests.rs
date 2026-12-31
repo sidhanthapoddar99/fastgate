@@ -25,6 +25,7 @@ fn at_its_limit() -> Finished {
         temp: None,
         unmeasured: None,
         disk_low: None,
+        ledger_warning: None,
     }
 }
 

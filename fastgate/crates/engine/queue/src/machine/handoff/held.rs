@@ -544,6 +544,11 @@ pub(crate) fn policed_kill(payload: &Payload) -> Option<(u64, u64)> {
     payload.unit().and_then(Unit::policed_kill)
 }
 
+/// The first ledger write failure on the run's unit (such as exceeding 1 MiB), if any.
+pub(crate) fn ledger_trouble(payload: &Payload) -> Option<String> {
+    payload.unit().and_then(Unit::ledger_trouble)
+}
+
 /// Leaves in `file`, once the run's unit shows no process, the launcher's proof that its unit is
 /// empty, where its backend keeps one, so a reader need not wait out a grace after the launcher
 /// exits. A payload with no unit of its own, or a backend that keeps no proof, leaves none.

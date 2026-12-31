@@ -349,15 +349,25 @@ impl Started {
         wall_ms: u64,
         memory: MemoryReport,
     ) -> Finished {
+        let (left, handoff_wait, write_cap, temp, ledger_warning) = match ack {
+            Some(a) => (
+                a.left,
+                a.handoff_wait,
+                a.write_cap,
+                a.temp,
+                a.ledger_warning,
+            ),
+            None => (0, None, None, None, None),
+        };
         Finished {
             ended,
             wall_ms,
             measured: memory.measured,
             kernel_memory_peak: memory.kernel_memory_peak,
-            left: ack.as_ref().map_or(0, |a| a.left),
-            handoff_wait: ack.as_ref().and_then(|a| a.handoff_wait.clone()),
-            write_cap: ack.as_ref().and_then(|a| a.write_cap),
-            temp: ack.and_then(|a| a.temp),
+            left,
+            handoff_wait,
+            write_cap,
+            temp,
             unmeasured: match &self.slice {
                 None => Some(super::FALLBACK_WARNING.to_owned()),
                 Some(_) => Some("its memory was not sampled while it ran".to_owned()),
@@ -367,6 +377,7 @@ impl Started {
             hard_memory_limit: memory.hard_memory_limit,
             memory_max_events: memory.memory_max_events,
             disk_low: self.disks.low(),
+            ledger_warning,
         }
     }
 
@@ -1207,6 +1218,7 @@ mod tests {
             handoff_wait: None,
             interrupted: false,
             trouble: Some("tree unavailable".to_owned()),
+            ledger_warning: None,
             left: 0,
             end: Some(zero),
             memory: None,

@@ -184,6 +184,7 @@ mod linux {
             temp: None,
             unmeasured: None,
             disk_low: None,
+            ledger_warning: None,
         };
         MeasuredRun::judged(&finished, 0).unwrap()
     }

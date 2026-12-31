@@ -75,6 +75,7 @@ struct Written {
 pub struct Ledger {
     file: PathBuf,
     launcher: Identity,
+    max_bytes: usize,
 }
 
 impl Ledger {
@@ -83,7 +84,14 @@ impl Ledger {
         Self {
             file: file.to_path_buf(),
             launcher,
+            max_bytes: fastgate_base::bounded_io::MAX_BYTES,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_limit(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
     }
 
     pub fn file(&self) -> &Path {
@@ -100,7 +108,7 @@ impl Ledger {
             members: members.iter().map(Named::of).collect::<Result<_, _>>()?,
         };
         let data = serde_json::to_vec(&written).map_err(|e| e.to_string())?;
-        if data.len() > fastgate_base::bounded_io::MAX_BYTES {
+        if data.len() > self.max_bytes {
             return Err("the session's ledger exceeds 1 MiB".into());
         }
         let tmp = self.file.with_extension("members.new");

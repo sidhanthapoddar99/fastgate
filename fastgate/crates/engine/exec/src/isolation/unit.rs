@@ -213,6 +213,15 @@ impl Unit {
         }
     }
 
+    /// The first ledger write failure on this unit (such as exceeding 1 MiB), where the backend
+    /// keeps a ledger.
+    pub fn ledger_trouble(&self) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        return self.darwin_ledger_trouble();
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
     /// Whether units nested in this one can run side by side: only when each one's retirement can
     /// be told apart from its siblings'.
     pub fn parallel(&self) -> bool {

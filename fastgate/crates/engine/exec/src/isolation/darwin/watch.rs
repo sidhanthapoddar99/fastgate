@@ -52,6 +52,8 @@ pub struct Watch {
     events: Option<Box<dyn ForkEvents>>,
     tracker: Tracker,
     ledger: Option<Ledger>,
+    /// The exact live-escaped set last written for a session ledger.
+    last_ledger: Option<Vec<Identity>>,
     budget: Option<u64>,
     policer: Policer,
     next_scan: Instant,
@@ -60,6 +62,8 @@ pub struct Watch {
     policed: Option<PolicedKill>,
     /// The first trouble seen while tracking, which leaves the tree's census in doubt.
     trouble: Option<String>,
+    /// The first ledger write failure (such as exceeding 1 MiB), surfaced to the run.
+    ledger_trouble: Option<String>,
 }
 
 impl Watch {
@@ -76,6 +80,7 @@ impl Watch {
             events,
             tracker,
             ledger: None,
+            last_ledger: None,
             budget: None,
             policer: Policer::Watching,
             // The first tick scans at once, so members that are already there are found.
@@ -84,6 +89,7 @@ impl Watch {
             peak: None,
             policed: None,
             trouble: None,
+            ledger_trouble: None,
         }
     }
 
@@ -92,9 +98,21 @@ impl Watch {
         self.budget = budget;
     }
 
-    /// Writes every member into `ledger`, now and whenever a new one is seen.
+    /// Writes the ledger now and whenever its tracked set changes. For a session ledger, only live
+    /// members outside the session are written; a single-command group ledger keeps its leader and
+    /// members for trail recovery.
     pub fn keep_ledger(&mut self, ledger: Ledger) -> Result<(), String> {
-        ledger.write(self.tracker.members())?;
+        let initial = if self.tracker.owns_session() {
+            self.tracker.live_escaped()
+        } else {
+            self.tracker.members().to_vec()
+        };
+        ledger.write(&initial)?;
+        if self.tracker.owns_session() {
+            self.last_ledger = Some(initial);
+        } else {
+            self.tracker.mark_written();
+        }
         self.ledger = Some(ledger);
         Ok(())
     }
@@ -111,13 +129,21 @@ impl Watch {
     pub fn add_group(&mut self, leader: &Proc) -> Result<(), String> {
         self.tracker.add_group(leader);
         self.follow(std::slice::from_ref(leader));
-        self.write()
+        if self.tracker.owns_session() {
+            if let Err(why) = self.write() {
+                self.note(why);
+            }
+            Ok(())
+        } else {
+            self.write()
+        }
     }
 
-    /// Follows the tree: drains fork events, scans when a scan is due, writes new members to the
-    /// ledger, and samples when a sample is due. A sample over the budget stops its victim hard.
+    /// Follows the tree: drains fork/exit events, prunes ended escaped members, scans when due,
+    /// writes the ledger when its set changes, and samples when due.
     pub fn tick(&mut self, now: Instant) {
         self.drain();
+        self.prune_escaped();
         if now >= self.next_scan {
             self.next_scan = now + SCAN_EVERY;
             match self.tracker.scan(self.source.as_ref()) {
@@ -131,6 +157,9 @@ impl Watch {
         if now >= self.next_sample {
             self.next_sample = now + SAMPLE_EVERY;
             self.sample(now);
+            if let Err(why) = self.write() {
+                self.note(why);
+            }
         }
     }
 
@@ -153,7 +182,11 @@ impl Watch {
             .collect();
         self.follow_pids(&added);
         if let Err(why) = self.write() {
-            return Census::Unreadable(why);
+            if self.tracker.owns_session() {
+                self.note(why);
+            } else {
+                return Census::Unreadable(why);
+            }
         }
         census
     }
@@ -224,7 +257,14 @@ impl Watch {
             ),
         };
         let written = self.write();
-        out.and(written)
+        if self.tracker.owns_session() {
+            if let Err(why) = written {
+                self.note(why);
+            }
+            out
+        } else {
+            out.and(written)
+        }
     }
 
     /// The largest summed footprint sampled, a lower bound of the true peak.
@@ -255,6 +295,11 @@ impl Watch {
         self.trouble.as_deref()
     }
 
+    /// The first ledger write failure (such as exceeding 1 MiB), if any.
+    pub fn ledger_trouble(&self) -> Option<&str> {
+        self.ledger_trouble.as_deref()
+    }
+
     fn drain(&mut self) {
         let Some(events) = self.events.as_mut() else {
             return;
@@ -267,10 +312,40 @@ impl Watch {
     }
 
     fn handle_events(&mut self, events: Vec<Event>) {
-        for event in events.into_iter().filter(|event| event.forked) {
-            match self.tracker.forked(self.source.as_ref(), event.pid) {
-                Ok(found) => self.follow(&found),
-                Err(why) => self.note(why),
+        for event in events {
+            if event.forked {
+                match self.tracker.forked(self.source.as_ref(), event.pid) {
+                    Ok(found) => self.follow(&found),
+                    Err(why) => self.note(why),
+                }
+            } else {
+                self.check_exited(event.pid);
+            }
+        }
+    }
+
+    fn check_exited(&mut self, pid: u32) {
+        for member in self.tracker.unended() {
+            if member.pid != pid {
+                continue;
+            }
+            match self.source.read(pid) {
+                Read::Live(now) if now.identity == member => {}
+                Read::Live(_) | Read::Exited | Read::Gone => self.tracker.ended(&member),
+                Read::Unread(_) => {}
+            }
+        }
+    }
+
+    fn prune_escaped(&mut self) {
+        if !self.tracker.owns_session() {
+            return;
+        }
+        for member in self.tracker.live_escaped() {
+            match self.source.read(member.pid) {
+                Read::Live(now) if now.identity == member => {}
+                Read::Live(_) | Read::Exited | Read::Gone => self.tracker.ended(&member),
+                Read::Unread(_) => {}
             }
         }
     }
@@ -301,10 +376,28 @@ impl Watch {
         let Some(ledger) = &self.ledger else {
             return Ok(());
         };
-        match self.tracker.unwritten() {
-            Some(members) => ledger.write(members),
-            None => Ok(()),
+        let members = if self.tracker.owns_session() {
+            let escaped = self.tracker.live_escaped();
+            if self.last_ledger.as_deref() == Some(escaped.as_slice()) {
+                return Ok(());
+            }
+            escaped
+        } else {
+            let Some(all) = self.tracker.unwritten() else {
+                return Ok(());
+            };
+            all.to_vec()
+        };
+        if let Err(why) = ledger.write(&members) {
+            self.ledger_trouble.get_or_insert_with(|| why.clone());
+            return Err(why);
         }
+        if self.tracker.owns_session() {
+            self.last_ledger = Some(members);
+        } else {
+            self.tracker.mark_written();
+        }
+        Ok(())
     }
 
     /// Sums the live members' footprints, by group and in all, and moves the policer.
@@ -314,12 +407,15 @@ impl Watch {
         let mut total = 0u64;
         let mut read = false;
         for member in self.tracker.unended() {
-            let Read::Live(proc) = self.source.read(member.pid) else {
-                continue;
+            let proc = match self.source.read(member.pid) {
+                Read::Live(proc) if proc.identity == member => proc,
+                Read::Live(_) | Read::Exited | Read::Gone => {
+                    self.tracker.ended(&member);
+                    continue;
+                }
+                Read::Unread(_) => continue,
             };
-            if proc.identity != member {
-                continue;
-            }
+            self.tracker.observe(&proc);
             let Ok(footprint) = self.source.footprint(member.pid) else {
                 continue;
             };

@@ -48,6 +48,7 @@ pub(super) struct Ack {
     pub handoff_wait: Option<HandoffWait>,
     pub interrupted: bool,
     pub trouble: Option<String>,
+    pub ledger_warning: Option<String>,
     pub left: usize,
     pub end: Option<ExitStatus>,
     pub memory: Option<SliceMemory>,
@@ -483,6 +484,7 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, Unread> {
         handoff_wait: None,
         interrupted: false,
         trouble: None,
+        ledger_warning: None,
         left: 0,
         end: None,
         memory: None,
@@ -529,6 +531,7 @@ fn read_event(ack: &mut Ack, line: &str) -> Option<()> {
             ack.handoff_wait = Some(serde_json::from_str(rest).ok()?);
         }
         Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
+        Some(("ledger-warn", why)) => ack.ledger_warning = Some(why.to_owned()),
         Some(("left", n)) => ack.left = n.parse().ok()?,
         Some(("end", result))
             if ack.end.is_none() && matches!(ack.start, Start::Started(..) | Start::Uncertain) =>
@@ -795,5 +798,23 @@ mod tests {
         let read = read_ack(&ack, 1).expect("valid ack").expect("present");
         assert_eq!(read.retired.as_deref(), Some("owner gone"));
         assert!(read.end.is_some());
+    }
+
+    #[test]
+    fn a_ledger_warning_keeps_a_green_acknowledgement_green() {
+        let dir = tempfile::tempdir().expect("temp");
+        let ack = dir.path().join("warn.ack");
+        let text = format!(
+            "{}\nready\nstarted 1 2\nledger-warn the session's ledger exceeds 1 MiB\nend 0\n",
+            owner(&ack, 1).expect("current owner")
+        );
+        std::fs::write(&ack, text).expect("write");
+        let read = read_ack(&ack, 1).expect("valid ack").expect("present");
+        assert!(read.trouble.is_none());
+        assert_eq!(
+            read.ledger_warning.as_deref(),
+            Some("the session's ledger exceeds 1 MiB")
+        );
+        assert!(read.end.is_some_and(|s| s.success()));
     }
 }

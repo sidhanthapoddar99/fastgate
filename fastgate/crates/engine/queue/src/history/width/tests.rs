@@ -74,6 +74,7 @@ fn measured(peak: u64) -> MeasuredRun {
         temp: None,
         unmeasured: None,
         disk_low: None,
+        ledger_warning: None,
     };
     MeasuredRun::judged(&finished, 0).expect("a measured run")
 }

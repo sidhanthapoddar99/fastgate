@@ -63,6 +63,7 @@ impl Coordinator<'_, '_> {
         }
         if let Ok(Some(finished)) = &launched {
             run::sweep_after_worker(finished, warnings);
+            warnings.extend(finished.ledger_warning());
         }
         report.await_stages();
         let finished = launched.as_ref().ok().and_then(Option::as_ref);
