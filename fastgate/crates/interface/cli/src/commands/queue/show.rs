@@ -70,13 +70,13 @@ fn text(s: &Snapshot) -> String {
     if !s.running.is_empty() {
         let _ = writeln!(out, "\nrunning ({}):", s.running.len());
         for r in &s.running {
-            out.push_str(&running_line(r, m.threads));
+            out.push_str(&running_line(r));
         }
     }
     if !s.waiting.is_empty() {
         let _ = writeln!(out, "\nwaiting ({}):", s.waiting.len());
         for w in &s.waiting {
-            out.push_str(&waiting_line(w, m.threads));
+            out.push_str(&waiting_line(w));
         }
     }
     out
@@ -91,15 +91,15 @@ fn holds(r: &Running) -> impl Iterator<Item = String> + '_ {
     waits.chain(runs_long(targets, now_ms(), duration))
 }
 
-fn cores(pid: u32, of: u32) -> String {
-    match fastgate_queue::machine::mask_threads(pid) {
-        Some(n) if n < of => format!(", may use {n} of {of} cores"),
+fn cores(pid: u32) -> String {
+    match fastgate_queue::machine::process_cores(pid) {
+        Some((n, of)) if n < of => format!(", may use {n} of {of} cores"),
         _ => String::new(),
     }
 }
 
-fn running_line(r: &Running, of: u32) -> String {
-    let allowed = cores(r.pid, of);
+fn running_line(r: &Running) -> String {
+    let allowed = cores(r.pid);
     let used = r
         .memory_now
         .map(|n| format!(", using {}", bytes(n)))
@@ -145,8 +145,8 @@ fn waiting_reason(w: &Waiting) -> std::borrow::Cow<'_, str> {
     format!("needs {split} · {}", w.why).into()
 }
 
-fn waiting_line(w: &Waiting, of: u32) -> String {
-    let allowed = cores(w.pid, of);
+fn waiting_line(w: &Waiting) -> String {
+    let allowed = cores(w.pid);
     let place = if w.place > 0 {
         format!("{}.", w.place)
     } else {
@@ -428,13 +428,13 @@ mod tests {
         };
         target.late = vec![hangs("a::hangs", 123_000), hangs("b", 60_000)];
         r.targets = Some(vec![target]);
-        let line = running_line(&r, 4);
+        let line = running_line(&r);
         let said = "started by you, web: a::hangs has run 2m03s, usually within 400ms; \
                     1 more far over their usual time\n";
         assert!(line.ends_with(said), "{line}");
         // A unit of a gate may have the name of a target.
         r.targets.as_mut().expect("its target")[0].rung = Some("lint".into());
-        let line = running_line(&r, 4);
+        let line = running_line(&r);
         assert!(line.contains(", lint web: a::hangs has run"), "{line}");
     }
 
@@ -460,7 +460,7 @@ mod tests {
         let mut r = running(4_200);
         r.targets = Some(vec![target("a", None), target("b", Some("memory is low"))]);
         let said = "b waits for room to start a command: memory is low";
-        let line = running_line(&r, 4);
+        let line = running_line(&r);
         assert!(
             line.ends_with(&format!("started by you, {said}\n")),
             "{line}"
@@ -504,15 +504,15 @@ mod tests {
     #[test]
     fn queue_lines_write_durations_in_the_one_shape_every_view_uses() {
         assert_eq!(
-            running_line(&running(4_200), 4),
+            running_line(&running(4_200)),
             "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 4.2s, started by you\n"
         );
         assert_eq!(
-            running_line(&running(62_000), 4),
+            running_line(&running(62_000)),
             "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 1m02s, started by you\n"
         );
         assert_eq!(
-            waiting_line(&waiting(850, Some(3_000)), 4),
+            waiting_line(&waiting(850, Some(3_000))),
             "  1. run-b  p  slot-2  web (edit)  waited 850ms (about 3.0s more), started by you: it needs 2 threads\n"
         );
         let w = waiting(0, Some(400));
@@ -540,7 +540,7 @@ mod tests {
             free: 1,
             checkout: false,
         });
-        let line = waiting_line(&w, 4);
+        let line = waiting_line(&w);
         assert!(
             line.contains("  waited 48s for memory, started by"),
             "{line}"
@@ -563,7 +563,7 @@ mod tests {
             ..why
         };
         let split = "4.0 GiB for the run and 9.0 GiB for its services";
-        assert!(waiting_line(&service, 4).contains(split));
+        assert!(waiting_line(&service).contains(split));
         assert!(why_text(&why).contains(split));
     }
 }

@@ -37,7 +37,7 @@ pub(crate) fn own() -> Vec<u32> {
 }
 
 /// The cores in another process's current mask, without guessing at its CPU quota.
-pub fn mask_threads(pid: u32) -> Option<u32> {
+pub(super) fn mask_threads(pid: u32) -> Option<u32> {
     u32::try_from(mask(pid)?.len()).ok()
 }
 
