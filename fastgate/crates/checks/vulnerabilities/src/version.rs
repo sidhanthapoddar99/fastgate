@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(stands_for(Npm, "4"), None);
         let tag = |text| Version::meant(CI, text).expect("reads");
         assert!(same(CI, &tag("v1.2.0"), "1.2.0"));
-        assert!(!same(CI, &tag("v1.0.0"), "1"), "`v1` moves");
+        assert!(!same(CI, &tag("v1.0.0"), "1") && !same(CI, &tag("v1"), "1"));
         assert!(can_be(&tag("v1"), "1.2.0") && can_be(&tag("main"), "1.2.0"));
         assert!(!can_be(&tag("v2"), "1.2.0") && !can_be(&tag("v1.2.0"), "1.2.0"));
     }

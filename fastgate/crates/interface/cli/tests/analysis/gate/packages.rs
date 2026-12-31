@@ -65,6 +65,7 @@ fn the_same_refresh_brings_the_list_of_ci_steps_and_only_a_known_bad_step_ends_a
     let osv = Osv::new();
     let ci = Language::GithubActions;
     osv.put(ci, record("GHSA-step", ci, "taken/over", "46.0.1", 1));
+    osv.put(Language::Rust, record("GHSA-1", Language::Rust, "other", "1.0.0", 1));
     let address = osv.serve();
     let source = [("FASTGATE_ADVISORIES", &*address), ("no_proxy", "127.0.0.1")];
 

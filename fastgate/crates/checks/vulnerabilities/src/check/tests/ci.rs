@@ -52,14 +52,14 @@ fn a_step_is_held_against_the_list_by_its_repository_and_what_its_tag_can_mean()
     assert_eq!(found_in(&steps, bad), expected);
 }
 
-/// Some records name no range but a tag, and mean what that tag was.
+/// A record can name a tag alone, which was bad for a time only. Nobody knows what it is now.
 #[test]
-fn a_record_that_names_a_tag_alone_is_about_that_tag() {
+fn a_record_that_names_a_moving_tag_leaves_that_tag_not_known() {
     let mut tag = record("GHSA-1", GithubActions, "taken/over", "0", 1);
     tag["affected"][0]["ranges"] = json!([]);
     tag["affected"][0]["versions"] = json!(["1"]);
     let steps = ["taken/over@v1", "taken/over@v1.0.0", "taken/over@v2"];
-    let expected = [("taken/over@v1".to_owned(), true, None)];
+    let expected = [("taken/over@v1".to_owned(), false, None)];
     assert_eq!(found_in(&steps, tag), expected);
 }
 

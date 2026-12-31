@@ -157,16 +157,21 @@ pub struct Report {
 impl Finding {
     /// A vulnerability or malware that the project does not accept now.
     pub fn open(&self) -> bool {
-        self.stands() && !self.is_loose()
+        self.stands() && !self.is_unsure()
     }
 
     fn stands(&self) -> bool {
         self.found.kind != Kind::Notice && self.accepted.as_ref().is_none_or(|accept| accept.over)
     }
 
-    /// The file gives no whole version, such as `v4`, and only some of those it can mean are
-    /// affected. Only an edit of the file could settle it, so it counts for no gate.
+    /// One the project does not accept, whose file gives no whole version, such as `v4`, and only
+    /// some of those it can mean are affected. Only an edit of the file could settle it, so it
+    /// counts for no gate.
     pub fn is_loose(&self) -> bool {
+        self.stands() && self.is_unsure()
+    }
+
+    fn is_unsure(&self) -> bool {
         !self.found.certain && self.stands_for().is_some()
     }
 
@@ -306,7 +311,7 @@ impl Report {
 }
 
 fn loose(findings: &[Finding]) -> BTreeSet<String> {
-    let loose = findings.iter().filter(|one| one.stands() && one.is_loose());
+    let loose = findings.iter().filter(|one| one.is_loose());
     loose
         .map(|one| format!("{} {}", one.found.package, one.version()))
         .collect()

@@ -73,8 +73,8 @@ custom:
 - Go's standard library, because `go.mod` does not name the Go that builds. `govulncheck` sees it, and also says whether the code calls the function.
 - Packages from Git, a folder or a private registry, because no public list names them.
 - npm's history of malicious packages, which is off by default.
-- Container images, copied libraries and the files of other CI systems. fastgate only counts these, under "Not checked".
-- Packages that a script or a `Dockerfile` installs by name, such as `npm install -g` or `apt-get install`. fastgate doesn't count these either, so look for them yourself when somebody asks what the project takes from outside.
+- Container images in Dockerfiles, Compose and CI files, copied libraries, submodules and the files of other CI systems. fastgate only counts these, under "Not checked".
+- Images in Kubernetes, Helm and dev container files, and packages that a script or a `Dockerfile` installs by name, such as `npm install -g` or `apt-get install`. fastgate doesn't count these either, so look for them yourself when somebody asks what the project takes from outside.
 - A manifest without a lockfile, and a lockfile fastgate cannot read, such as `bun.lockb` or `Pipfile.lock`. It calls these unknown, so the user can commit or convert the lockfile.
 
 It says that a version is affected, never that the project calls the vulnerable code. Read the advisory before you call a finding urgent.

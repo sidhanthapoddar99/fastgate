@@ -305,11 +305,9 @@ struct Hit {
 
 fn hit(language: Language, package: &Package, detail: Detail, versions: &Versions) -> Option<Hit> {
     let version = Version::meant(language, &package.version);
-    let own = &package.version;
-    let own = own.strip_prefix('v').unwrap_or(own);
-    let is = |text: &String| {
-        text.strip_prefix('v').unwrap_or(text) == own
-            || (version.as_ref()).is_some_and(|version| same(language, version, text))
+    let is = |text: &String| match &version {
+        Some(version) => same(language, version, text),
+        None => text == &package.version,
     };
     let may_be = |text: &String| (version.as_ref()).is_some_and(|version| can_be(version, text));
     let mut affected = versions.single.iter().any(is);
