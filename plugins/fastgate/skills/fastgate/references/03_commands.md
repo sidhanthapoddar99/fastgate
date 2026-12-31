@@ -79,6 +79,8 @@ Runs tests, and judges each one against its time limit. A test with no result is
 
 With `fastgate run --no-fail-fast`, a group that selects no cases fails with FG6013 and the other groups finish. A build failure can still stop the run.
 
+When files change while checks wait in `fastgate run`, only a check whose own settings, Rust packages or selection changed stops with FG9013; the other checks finish, and the run exits 3 naming what to rerun. An edit that also selects new checks warns once with their names and lets the run finish. In `fastgate gate`, the whole gate stays strict: any edit that changes a read file or selects a check the gate did not run ends the gate with FG9013 and exit 3.
+
 A pass over `case-limit` warns with FG6011 and can be reused. Exit 1 means that a test failed, crashed or timed out, or that a build failed. A timeout on an overloaded machine gives exit 3. Exit 3 means that something has no result, such as a test whose process the kernel ended for memory, or that `--changed` found no change. When the tests of a Rust group do not build, its doctests do not run either, and the log says so.
 
 ## `fastgate gate`

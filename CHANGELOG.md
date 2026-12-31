@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **A filter that no check can take stops the run at once** (FG6030). A check that runs as one command takes a `--filter` only when it fits the check's name. When none of the chosen checks could take it, fastgate still waited in the queue and ran their recipes first. And when only some can take it, the recipes of the others no longer run.
+- **An edit during `fastgate run` stops only the check it belongs to** (FG9013). Changing one check's settings, Rust packages or selection while it waits stops that check alone instead of aborting the rest of the run, and edits that select new checks warn once with their names instead of refusing later workers.
+- **`fastgate gate` is no longer green when an edit during its tests selects a check that did not run** (FG9013). It now stops with exit 3 and names both the changed file and the unrun check.
 
 ## 0.10.10
 

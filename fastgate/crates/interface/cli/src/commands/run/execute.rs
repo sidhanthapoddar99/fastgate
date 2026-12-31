@@ -93,7 +93,11 @@ fn select<'a>(
         picked.rust_scopes.clear();
         picked.only_go_source = false;
     }
-    let role = Role::select(ctx.run_worker.as_ref(), &mut picked.targets)?;
+    let role = Role::select(
+        ctx.run_worker.as_ref(),
+        &mut picked.targets,
+        &mut picked.warnings,
+    )?;
     if matches!(role, Role::Starter)
         && let Some(filter) = filter.as_ref()
         && !picked.targets.is_empty()

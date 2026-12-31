@@ -3,11 +3,12 @@
 //! own, so its kill and the proof that it retired reach only it.
 
 use super::{
-    Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired, Settled,
-    TargetJob, WorkerEvent, WorkerPlan, capture_fault, code, fault, locks, output_fault,
+    Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
+    RunRecipe, Settled, SharedRecipe, TargetJob, WorkerEvent, WorkerPlan, capture_fault, code,
+    fault, locks, output_fault,
 };
 use crate::frame::events::seen::Seen;
-use crate::frame::worker::LeafWork;
+use crate::frame::worker::{LeafWork, rust_scope_digest};
 use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::room::Room;
@@ -98,16 +99,33 @@ impl Driver<'_, '_> {
     fn launch(
         &self,
         id: &JobId,
-        (job, leaf): (&TargetJob, LeafWork),
+        (job, mut leaf): (&TargetJob, LeafWork),
         watch: &Watch<'_>,
     ) -> Result<Launched, Failure> {
+        if leaf.gate_run_began_ms.is_none() {
+            leaf.rust_scope_digest =
+                rust_scope_digest(self.work.picked.rust_scopes.get(job.leaf()));
+        }
         let plan = WorkerPlan::Target {
             job: Box::new(job.clone()),
             leaf: Box::new(leaf),
         };
-        let recipe = *self.recipe.get_or_init(|| {
-            Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
-        });
+        let recipe = match self.recipe.get_or_init(|| {
+            if plan.of_gate() {
+                RunRecipe::Whole(Recipe::new(
+                    self.work.loaded,
+                    self.limits,
+                    &self.work.picked.rust_scopes,
+                ))
+            } else {
+                RunRecipe::Shared(SharedRecipe::new(self.work.loaded, self.limits))
+            }
+        }) {
+            RunRecipe::Whole(recipe) => *recipe,
+            RunRecipe::Shared(shared) => {
+                shared.for_job(self.work.loaded, job, &self.work.picked.rust_scopes)
+            }
+        };
         let report = recipe
             .bind(&plan)
             .and_then(|recipe| recipe.report(c"fastgate-job-report"))

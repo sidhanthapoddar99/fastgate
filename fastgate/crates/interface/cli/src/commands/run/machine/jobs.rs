@@ -8,7 +8,10 @@ mod tests;
 
 use super::{Ctx, Failure, Home, Lease, Outcome, Work, fault, output_fault};
 use crate::frame::events::worker::{Channel, Client};
-use crate::frame::{TargetJob, WorkerPlan, worker::Recipe};
+use crate::frame::{
+    TargetJob, WorkerPlan,
+    worker::{Recipe, SharedRecipe},
+};
 use fastgate_base::RunId;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -148,14 +151,20 @@ pub(super) fn dispatch(
     driver.parallel(graph)
 }
 
+/// Either the whole recipe (in a gate) or the shared half of a one-job recipe (in `fastgate run`).
+enum RunRecipe {
+    Whole(Recipe),
+    Shared(SharedRecipe),
+}
+
 struct Driver<'a, 'run> {
     ctx: &'a Ctx<'a>,
     home: &'a Home,
     limits: &'a fastgate_schedule::Limits,
-    /// The seal each leaf's report binds to its job. Its inputs are fixed for the run, so the
-    /// first leaf to start computes it and the rest reuse it, and a run whose targets all keep
-    /// their passes never computes it.
-    recipe: OnceLock<Recipe>,
+    /// The seal each leaf's report binds to its job. Its shared inputs are fixed for the run, so
+    /// the first leaf to start computes them and the rest reuse them, and a run whose targets all
+    /// keep their passes never computes them.
+    recipe: OnceLock<RunRecipe>,
     lease: &'a Lease,
     work: &'a Work<'run>,
     capture: Session,
