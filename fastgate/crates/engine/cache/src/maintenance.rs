@@ -5,6 +5,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
+/// Whether this backend can verify ownership before removing saved passes and traces.
+pub const PRUNES_RESULTS: bool = cfg!(target_os = "linux");
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(not(target_os = "linux"))]

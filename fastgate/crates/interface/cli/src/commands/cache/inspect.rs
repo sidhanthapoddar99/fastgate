@@ -145,7 +145,8 @@ pub(super) fn prune(
         false => ("Would remove", How::Preview),
     };
     let (mut text, mut rows) = (String::new(), serde_json::Map::new());
-    let projects = if cfg!(target_os = "macos") {
+    let builds_only = fastgate_lang_rust::builds::old::CLEANS && !maintenance::PRUNES_RESULTS;
+    let projects = if builds_only {
         text.push_str(
             "On macOS, fastgate can clean builds but cannot prune saved results or traces yet.\n",
         );
@@ -183,7 +184,7 @@ pub(super) fn prune(
             0 => String::new(),
             count => format!(" and {count} cache traces"),
         };
-        if !cfg!(target_os = "macos") {
+        if !builds_only {
             let _ = writeln!(
                 text,
                 "{id} — {action} {} results passes{traces} ({} bytes).",
