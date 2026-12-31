@@ -339,11 +339,11 @@ python3 -c '
 import glob, os, subprocess, sys, time
 p = subprocess.Popen([\"sleep\", \"300\"], start_new_session=True)
 open(sys.argv[1], \"w\").write(str(p.pid))
-launch = os.path.join(os.path.dirname(sys.argv[1]), \"queue\", \"launch\")
+notes = os.path.join(os.path.dirname(sys.argv[1]), \"queue\", \"**\", \"launch\", \"*.members\", \"members.json\")
 needle = f\"\\\"pid\\\":{p.pid}\"
 deadline = time.monotonic() + 15.0
 while time.monotonic() < deadline:
-    for path in glob.glob(os.path.join(launch, \"*.members\", \"members.json\")):
+    for path in glob.glob(notes, recursive=True):
         try:
             if needle in open(path).read():
                 sys.exit(0)
@@ -362,7 +362,7 @@ exec sleep 300
         let files = [("test.sh", test), ("cases/one.txt", "one")];
         let place = Place::of(COPIED, EACH_BOUNDARY, &files);
         let killed = place.fastgate(&["run", "api.a"], &[]);
-        assert_eq!(killed.status.code(), None, "a signal ended it");
+        assert_eq!(killed.status.code(), None, "no signal ended it: {killed:?}");
         assert!(goes_on(&place), "detached sleeper outlived kill -9");
         collected(&place);
         assert!(!goes_on(&place), "gc ended the detached sleeper via ledger");
