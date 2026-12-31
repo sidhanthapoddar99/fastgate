@@ -1,6 +1,9 @@
 //! A ready target that reuses its pass settles without a worker. One drawn for a verification
 //! sample always runs fresh.
 
+mod handoff;
+pub(super) use handoff::Handoff;
+
 use super::super::super::again;
 use super::super::{Failure, Home, Work, fault, reports};
 use super::{Batch, Driver, Settled};
@@ -160,7 +163,9 @@ impl Driver<'_, '_> {
         }
         verdicts.draw_test_samples();
         let mut recipients = BTreeSet::new();
+        let mut watch_recipients = BTreeSet::new();
         for (name, _) in asked.iter().filter(|_| first) {
+            watch_recipients.insert(name.clone());
             let id = JobId::Target(name.clone());
             if batch.graph.state(&id) == Some(State::Ready) && accepts_handoff(planned, &id) {
                 recipients.insert(name.clone());
@@ -177,11 +182,18 @@ impl Driver<'_, '_> {
         let starts = look.starts(decided.snapshots, &mut verdicts);
         batch.starts.extend(starts);
         let reports = self.ready_reports(planned, dir, &mut verdicts, decided.reused);
-        for (id, _) in &reports {
+        let reused_ids: BTreeSet<&JobId> = reports.iter().map(|(id, _)| id).collect();
+        for id in &reused_ids {
             recipients.remove(id.run_name());
+            watch_recipients.remove(id.run_name());
+        }
+        // When at most one job in the whole run can still start fresh (counting later waves and
+        // parts too), skip the shared listing so that one check lists by itself.
+        if unsettled_jobs(&batch.graph, &reused_ids) < 2 {
+            watch_recipients.clear();
         }
         if first {
-            batch.handoff = Handoff::export(self.lease, &verdicts, &recipients);
+            batch.handoff = Handoff::export(self.lease, &verdicts, &recipients, &watch_recipients);
         }
         batch.waited.learn(&verdicts.waited());
         let notes = verdicts.keep_reused();
@@ -406,61 +418,23 @@ impl Driver<'_, '_> {
     }
 }
 
+/// Counts jobs in `graph` that can still start fresh, excluding those just reused in `reused`.
+fn unsettled_jobs(
+    graph: &fastgate_run::session::graph::Graph<RunId>,
+    reused: &BTreeSet<&JobId>,
+) -> usize {
+    graph
+        .nodes()
+        .filter(|id| {
+            matches!(graph.state(id), Some(State::Ready | State::Submitted)) && !reused.contains(id)
+        })
+        .count()
+}
+
 /// The note `notes` keeps for `name` alone, as the run of that one target would show it.
 fn only(notes: &Notes, name: &str) -> Notes {
     let kept = notes.get_key_value(name);
     kept.map(|(name, note)| (name.clone(), note.clone()))
         .into_iter()
         .collect()
-}
-
-/// The files that the coordinator's look hands its workers. They go when this drops, whatever ends
-/// the run.
-pub(super) struct Handoff {
-    /// What `cargo metadata` answered.
-    pub(super) metadata: Option<verdict_cache::Handed>,
-    /// The looks at the targets and at the checkout. They serve the first workers alone, because
-    /// those may change a file.
-    pub(super) looks: Option<verdict_cache::Handed>,
-}
-
-impl Handoff {
-    /// What `verdicts` hands the workers of `recipients` under `lease`. On any failure a worker
-    /// asks and looks for itself.
-    fn export(
-        lease: &fastgate_queue::Lease,
-        verdicts: &verdict_cache::Run<'_>,
-        recipients: &BTreeSet<String>,
-    ) -> Option<Self> {
-        if recipients.is_empty() {
-            return None;
-        }
-        let shared = verdicts.shared_metadata();
-        let looks = verdicts.before_handoff_for(|name| recipients.contains(name));
-        Some(Self {
-            metadata: (!shared.is_empty())
-                .then(|| write_shared_metadata(lease, &shared))
-                .flatten(),
-            looks: looks.and_then(|looks| write_before_handoff(lease, &looks)),
-        })
-    }
-}
-
-fn write_shared_metadata(
-    lease: &fastgate_queue::Lease,
-    shared: &verdict_cache::SharedMetadata,
-) -> Option<verdict_cache::Handed> {
-    let _span = fastgate_base::trace::span("cache_export_metadata");
-    let mut writer =
-        fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
-    serde_json::to_writer(&mut writer, shared).ok()?;
-    verdict_cache::Handed::write(lease.hand_over().ok()?, &writer.buf).ok()
-}
-
-fn write_before_handoff(
-    lease: &fastgate_queue::Lease,
-    handoff: &verdict_cache::BeforeHandoff,
-) -> Option<verdict_cache::Handed> {
-    let _span = fastgate_base::trace::span("cache_export_before");
-    verdict_cache::Handed::write(lease.hand_over().ok()?, &handoff.to_bytes()?).ok()
 }

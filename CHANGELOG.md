@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Many checks at once no longer flood each other's file watch.** On Linux, a run with more than one check now lists ignored folders once and shares that listing with every check, and each check splits its watches across two kernel event queues. When the kernel's event queue still overflows, FG2051 names `fs.inotify.max_queued_events`.
+
 ## 0.10.10
 
 - **Services now work on macOS**, such as a test database in Docker. A config that works on Linux works there unchanged: the service stays on between runs, each test gets its own copy with `refresh: each-test`, and `cleanup` ends it. Before, only a program with `background: true` worked.

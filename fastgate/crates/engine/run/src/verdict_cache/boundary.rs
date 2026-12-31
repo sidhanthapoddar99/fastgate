@@ -15,7 +15,7 @@ pub(super) use audit::Steps;
 pub use audit::{Audit, Unclaimed};
 pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
-pub(super) use watch::Watch;
+pub(super) use watch::{Watch, collect_listing};
 
 use super::{Pending, Run, always_runs, reach::starts};
 use crate::session::TargetReport;
@@ -298,9 +298,13 @@ impl Run<'_> {
 
     /// The target starts: its planned watch begins.
     pub(crate) fn target_starts(&mut self, target: &str) {
+        if !matches!(self.watch_for(target), Some(Watch::Planned(_))) {
+            return;
+        }
+        let listing = self.watch_listing.load();
         if let Some(watch @ Watch::Planned(_)) = self.watch_for(target) {
             let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
-            watch.advance(watch::Moment::Start);
+            watch.advance(watch::Moment::Start(listing.as_deref()));
         }
     }
 

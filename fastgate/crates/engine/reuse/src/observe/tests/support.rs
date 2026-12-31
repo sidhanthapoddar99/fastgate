@@ -58,6 +58,7 @@ pub(super) fn arm(root: &Path) -> Observer {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     })
 }
 

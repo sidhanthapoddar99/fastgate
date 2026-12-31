@@ -33,12 +33,20 @@ impl Watch {
             Self::Armed(_, entries) | Self::Ended(_, entries) => entries,
         }
     }
+
+    pub(in crate::verdict_cache) fn plan_ref(&self) -> Option<&Plan> {
+        match self {
+            Self::Planned(plan) => Some(plan),
+            Self::Idle | Self::Armed(..) | Self::Ended(..) => None,
+        }
+    }
 }
 
-/// What moves a watch: its target starts or ends.
+/// What moves a watch: its target starts (optionally with a coordinator-collected folder listing)
+/// or ends.
 #[derive(Clone, Copy)]
-pub(in crate::verdict_cache) enum Moment {
-    Start,
+pub(in crate::verdict_cache) enum Moment<'a> {
+    Start(Option<&'a observe::Listing>),
     End,
 }
 
@@ -216,11 +224,11 @@ impl Watch {
 
     /// A planned watch starts with its target; a running one ends with it. Any other pair moves
     /// nothing.
-    pub(in crate::verdict_cache) fn advance(&mut self, moment: Moment) {
+    pub(in crate::verdict_cache) fn advance(&mut self, moment: Moment<'_>) {
         *self = match (std::mem::take(self), moment) {
-            (Self::Planned(plan), Moment::Start) => {
+            (Self::Planned(plan), Moment::Start(listing)) => {
                 let entries = plan.entries.clone();
-                Self::Armed(plan.arm(), entries)
+                Self::Armed(plan.arm(listing), entries)
             }
             (Self::Armed(observer, entries), Moment::End) => {
                 Self::Ended(observer.finish(), entries)
@@ -240,32 +248,39 @@ impl Watch {
 }
 
 impl Plan {
+    fn prunes(&self, folder: &Path) -> bool {
+        if let Some(listed) = &self.listed {
+            return wide_prune(listed, &self.outputs, folder);
+        }
+        let makes_all = |at: &Path| (self.makes)(&at.join(ANY));
+        // A folder below the one in which an output of a recipe begins.
+        let below = makes_all(folder) && (self.makes)(&folder.with_file_name(ANY));
+        if below {
+            // A package manager, a build or another tool keeps files of its own under these names.
+            let owned = |at: &Path| {
+                let name = at.file_name().and_then(|name| name.to_str());
+                name.is_some_and(|name| {
+                    matches!(name, "node_modules" | "target") || cache_name(name)
+                })
+            };
+            return folder.ancestors().any(|at| owned(at) && makes_all(at));
+        }
+        !makes_all(folder) && self.outputs.prune_ignored(folder)
+    }
+
     /// One `symlink_metadata` per entry says whether it is a folder to enter or a single file.
     /// Every folder below an ignored entry is ignored too, so the outputs of ignored paths prune
     /// it; a wide watch asks [`wide_prune`] instead. A folder whose listing shows a cache tag is
     /// asked once whether the tag is a real one.
-    fn arm(self) -> Observer {
-        let (outputs, makes, listed) = (self.outputs, self.makes, self.listed);
-        let makes_all = |folder: &Path| makes(&folder.join(ANY));
-        // A folder below the one in which an output of a recipe begins.
-        let below = |folder: &Path| makes_all(folder) && makes(&folder.with_file_name(ANY));
-        // A package manager, a build or another tool keeps files of its own under these names.
-        let owned = |at: &Path| {
-            let name = at.file_name().and_then(|name| name.to_str());
-            name.is_some_and(|name| matches!(name, "node_modules" | "target") || cache_name(name))
-        };
-        let prune = |folder: &Path| match &listed {
-            Some(listed) => wide_prune(listed, &outputs, folder),
-            None if below(folder) => folder.ancestors().any(|at| owned(at) && makes_all(at)),
-            None => !makes_all(folder) && outputs.prune_ignored(folder),
-        };
+    fn arm(self, listing: Option<&observe::Listing>) -> Observer {
+        let prune = |folder: &Path| self.prunes(folder);
         let (mut roots, mut files) = (Vec::new(), Vec::new());
-        for entry in self.entries {
-            match std::fs::symlink_metadata(&entry) {
-                Ok(meta) if meta.is_dir() && (listed.is_some() || !prune(&entry)) => {
-                    roots.push(entry);
+        for entry in &self.entries {
+            match std::fs::symlink_metadata(entry) {
+                Ok(meta) if meta.is_dir() && (self.listed.is_some() || !prune(entry)) => {
+                    roots.push(entry.clone());
                 }
-                Ok(meta) if meta.is_file() => files.push(entry),
+                Ok(meta) if meta.is_file() => files.push(entry.clone()),
                 _ => {}
             }
         }
@@ -277,12 +292,44 @@ impl Plan {
                 name: CACHE_TAG,
                 marks: &tagged,
             }),
+            listing: self.listed.is_none().then_some(listing).flatten(),
         };
-        match listed {
+        match self.listed {
             Some(_) => Observer::arm_wide(watched),
             None => Observer::arm(watched),
         }
     }
+}
+
+/// Lists the union of all folders that any of `plans` would watch, bounded by [`observe::FOLDERS`].
+/// A subfolder is pruned only when every plan prunes it.
+pub(in crate::verdict_cache) fn collect_listing(plans: &[&Plan]) -> Option<observe::Listing> {
+    if !observe::AVAILABLE || plans.is_empty() {
+        return None;
+    }
+    let _span = fastgate_base::trace::span("cache_collect_watch_listing");
+    let mut accepted = std::collections::HashSet::new();
+    let mut roots = Vec::new();
+    for plan in plans {
+        for entry in &plan.entries {
+            if accepted.contains(entry) || plan.prunes(entry) {
+                continue;
+            }
+            accepted.insert(entry);
+            if std::fs::symlink_metadata(entry).is_ok_and(|meta| meta.is_dir()) {
+                roots.push(entry.clone());
+            }
+        }
+    }
+    if roots.is_empty() {
+        return None;
+    }
+    let prune = |folder: &Path| plans.iter().all(|plan| plan.prunes(folder));
+    let cache = Some(Marker {
+        name: CACHE_TAG,
+        marks: &tagged,
+    });
+    observe::Listing::collect(&roots, &prune, cache, observe::FOLDERS)
 }
 
 /// A tool root or a cache tag may shelter source or generated inputs next

@@ -14,6 +14,7 @@ use super::{
     FOLDERS, Gap, Observed, Observer, Watched, linux::before_now, table::Table, walk::walk,
 };
 
+mod listing;
 mod marked;
 mod replace;
 mod single;
@@ -147,6 +148,7 @@ fn subfolders_are_seen_pruned_and_linked_ones_are_not() {
         files: &[],
         prune: &|path| path.ends_with("pruned"),
         cache: None,
+        listing: None,
     });
     read(&seen);
     read(&pruned);
@@ -176,6 +178,7 @@ fn hard_links_symbolic_links_and_missing_roots_are_harmless() {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     });
     read(&linked);
     read(&root.join("s"));
@@ -199,6 +202,7 @@ fn folders_past_the_bound_are_one_gap() {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     };
     let observer = Observer::arm_bounded(watched, 3);
     read(&top);
@@ -264,13 +268,19 @@ fn overflow_is_a_gap_and_earlier_results_stand() {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     };
-    walk(&inotify, &watched, FOLDERS, &mut table, &mut gaps);
-    let wd = *table.folders.keys().next().unwrap();
-    table.record(wd, ReadFlags::OPEN | ReadFlags::ACCESS, Some(c"a"));
-    table.record(-1, ReadFlags::QUEUE_OVERFLOW, None);
+    walk(&[inotify], &watched, FOLDERS, &mut table, &mut gaps);
+    let key = *table.folders.keys().next().unwrap();
+    table.record(
+        key.queue,
+        key.wd,
+        ReadFlags::OPEN | ReadFlags::ACCESS,
+        Some(c"a"),
+    );
+    table.record(0, -1, ReadFlags::QUEUE_OVERFLOW, None);
     put(&b, "B");
-    table.record(wd, ReadFlags::ACCESS, Some(c"b"));
+    table.record(key.queue, key.wd, ReadFlags::ACCESS, Some(c"b"));
     let mut observed = Observed {
         before,
         ..Observed::default()
@@ -407,6 +417,7 @@ fn file_created_during_walk_after_its_folder_is_watched_still_lands_in_came() {
         files: &[],
         prune: &|_| false,
         cache: None,
+        listing: None,
     };
     let mut table = Table::default();
     let mut observed = Observed {
@@ -415,7 +426,7 @@ fn file_created_during_walk_after_its_folder_is_watched_still_lands_in_came() {
     };
     let mut created = false;
     super::walk::walk_with(
-        &fd,
+        &[fd],
         &watched,
         FOLDERS,
         &mut table,

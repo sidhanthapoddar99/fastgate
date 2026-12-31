@@ -267,7 +267,7 @@ impl Run<'_> {
     pub fn step_starts(&mut self) {
         if let Some(plan) = &self.stepped.plan {
             self.stepped.now = Watch::Planned(plan.clone());
-            self.stepped.now.advance(Moment::Start);
+            self.stepped.now.advance(Moment::Start(None));
         }
     }
 

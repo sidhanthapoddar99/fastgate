@@ -37,6 +37,7 @@ fn a_marked_cache_folder_gets_no_watch_and_only_folders_with_the_name_are_asked(
             name: "MARK",
             marks: &marks,
         }),
+        listing: None,
     });
     for path in [&plain, &cache, &deep, &fake] {
         read(path);
@@ -64,6 +65,7 @@ fn a_marked_root_gets_no_watch() {
             name: "MARK",
             marks: &|_| true,
         }),
+        listing: None,
     });
     read(&file);
     let observed = observer.finish();

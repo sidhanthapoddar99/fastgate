@@ -25,6 +25,9 @@ use std::{
 
 pub const AVAILABLE: bool = cfg!(target_os = "linux");
 
+/// The reason carried by [`Gap::Lost`] when the kernel's inotify event queue overflowed.
+pub const QUEUE_OVERFLOW: &str = "the kernel's event queue overflowed";
+
 /// Folders an observer watches at most. More than this is a gap, not a failure.
 pub const FOLDERS: usize = 4096;
 
@@ -128,6 +131,8 @@ pub struct Watched<'a> {
     pub prune: &'a dyn Fn(&Path) -> bool,
     /// Ordinary watches skip marked caches. An audit records them and continues.
     pub cache: Option<Marker<'a>>,
+    /// Pre-listed folder entries from the coordinator, checked against each folder's change time.
+    pub listing: Option<&'a Listing>,
 }
 
 /// A file whose name in a folder's listing asks `marks` whether the folder is a cache. A folder
@@ -187,6 +192,9 @@ pub fn with_output_folders(_: Vec<PathBuf>, arm: impl FnOnce()) {
     arm();
 }
 
+mod listing;
+pub use listing::{Listing, MAX_BYTES as LISTING_MAX_BYTES};
+
 #[cfg(target_os = "linux")]
 mod drain;
 #[cfg(target_os = "linux")]
@@ -212,6 +220,7 @@ mod tests {
             files: std::slice::from_ref(&file),
             prune: &|_| false,
             cache: None,
+            listing: None,
         });
         std::fs::read(&file).unwrap();
         let observed = observer.finish();

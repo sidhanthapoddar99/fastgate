@@ -47,6 +47,11 @@ impl Armed {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn queues(&self) -> usize {
+        self.running.as_ref().map_or(0, |running| running.queues)
+    }
+
     pub(super) fn finish(self) -> Observed {
         let Self {
             mut observed,
@@ -75,7 +80,8 @@ pub(super) fn before_now() -> (i64, i64) {
 }
 
 /// Lists and watches the folders, then starts the reader. Nothing to watch opens no inotify
-/// instance, and no folder watched starts no thread.
+/// instance, and no folder watched starts no thread. Ordinary watches open two inotify instances
+/// and distribute folders across both so a burst on one queue is half as likely to overflow.
 fn start(
     watched: Watched<'_>,
     bound: usize,
@@ -86,17 +92,21 @@ fn start(
     if !wide && watched.roots.is_empty() && watched.files.is_empty() {
         return Ok(None);
     }
-    let inotify = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
+    let first = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
         .map_err(|error| format!("inotify_init1: {error}"))?;
+    let mut queues = vec![first];
+    if !wide && let Ok(second) = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK) {
+        queues.push(second);
+    }
     let mut table = Table::default();
     if wide {
         table.wide = true;
-        *directories = walk::wide::arm(&inotify, &watched, bound, &mut table, observed);
+        *directories = walk::wide::arm(&queues[0], &watched, bound, &mut table, observed);
     } else {
-        walk::walk(&inotify, &watched, bound, &mut table, &mut observed.gaps);
+        walk::walk(&queues, &watched, bound, &mut table, &mut observed.gaps);
     }
     walk::files(
-        &inotify,
+        &queues,
         watched.files,
         bound,
         &mut table,
@@ -105,11 +115,13 @@ fn start(
     if table.folders.is_empty() {
         return Ok(None);
     }
-    reader(inotify, table, wide).map(Some)
+    reader(queues, table, wide).map(Some)
 }
 
 /// The audit may launch a busy target immediately. Wait for its reader to be ready to drain.
-fn reader(inotify: OwnedFd, table: Table, wide: bool) -> Result<Running, String> {
+fn reader(queues: Vec<OwnedFd>, table: Table, wide: bool) -> Result<Running, String> {
+    #[cfg(test)]
+    let count = queues.len();
     let stop = eventfd(0, EventfdFlags::CLOEXEC).map_err(|error| format!("eventfd: {error}"))?;
     let signal = stop
         .try_clone()
@@ -117,7 +129,7 @@ fn reader(inotify: OwnedFd, table: Table, wide: bool) -> Result<Running, String>
     let (ready, started) = wide.then(|| mpsc::sync_channel(0)).unzip();
     let thread = thread::Builder::new()
         .name("fastgate-observe".to_owned())
-        .spawn(move || drain(inotify, stop, table, ready))
+        .spawn(move || drain(queues, stop, table, ready))
         .map_err(|error| format!("starting a thread: {error}"))?;
     if let Some(started) = started {
         started
@@ -127,12 +139,16 @@ fn reader(inotify: OwnedFd, table: Table, wide: bool) -> Result<Running, String>
     Ok(Running {
         signal,
         thread: Some(thread),
+        #[cfg(test)]
+        queues: count,
     })
 }
 
 struct Running {
     signal: OwnedFd,
     thread: Option<JoinHandle<Table>>,
+    #[cfg(test)]
+    queues: usize,
 }
 
 impl Running {

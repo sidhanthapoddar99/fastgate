@@ -5,18 +5,20 @@ use std::{
     ffi::{OsStr, OsString},
     fs, io,
     mem::MaybeUninit,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 use rustix::{
-    fd::AsFd,
+    fd::{AsFd, OwnedFd},
     fs::inotify::{self, WatchFlags},
     io::Errno,
 };
 
 use super::{
     Gap, Marker, Watched, drain,
-    table::{Folder, Seen, Table},
+    listing::{EntryKind, Listing},
+    table::{Folder, Seen, Table, WatchKey},
 };
 
 #[cfg(test)]
@@ -45,17 +47,17 @@ const DRAIN_EVERY: usize = 128;
 /// listed so no file created during the walk can slip past both the listing and CREATE events.
 /// Our own `read_dir` events are drained while ignoring directory reads before the reader starts.
 pub(super) fn walk(
-    inotify: impl AsFd,
+    queues: &[OwnedFd],
     watched: &Watched<'_>,
     bound: usize,
     table: &mut Table,
     gaps: &mut Vec<Gap>,
 ) {
-    walk_with(inotify, watched, bound, table, gaps, &mut |_| {});
+    walk_with(queues, watched, bound, table, gaps, &mut |_| {});
 }
 
 pub(super) fn walk_with(
-    inotify: impl AsFd,
+    queues: &[OwnedFd],
     watched: &Watched<'_>,
     bound: usize,
     table: &mut Table,
@@ -74,6 +76,7 @@ pub(super) fn walk_with(
     found(watched.roots.to_vec(), &mut queue);
     let mut buf = vec![MaybeUninit::<u8>::uninit(); drain::BUFFER];
     let mut since_drain = 0_usize;
+    let mut next_queue = 0_usize;
     table.ignoring_dir_reads = true;
     while let Some(path) = queue.pop_front() {
         if table.folders.len() == bound {
@@ -83,25 +86,34 @@ pub(super) fn walk_with(
             });
             break;
         }
-        let Some(children) = watch_then_list(&inotify, path, watched, table, gaps, after_folder)
-        else {
+        let q = next_queue % queues.len();
+        next_queue = next_queue.wrapping_add(1);
+        let Some(children) = watch_then_list(
+            (&queues[q], q as u8),
+            path,
+            watched,
+            table,
+            gaps,
+            after_folder,
+        ) else {
             continue;
         };
         found(children, &mut queue);
         since_drain += 1;
         if since_drain >= DRAIN_EVERY {
-            drain::drain_now(&inotify, &mut buf, table);
+            drain::drain_all(queues, &mut buf, table);
             since_drain = 0;
         }
     }
-    drain::drain_now(&inotify, &mut buf, table);
+    drain::drain_all(queues, &mut buf, table);
     table.ignoring_dir_reads = false;
 }
 
-/// Watches `path` first, then lists it. A vanished, unreadable, or marked-cache folder has its
-/// watch removed again so it leaves no stale descriptor in `table`.
+/// Watches `path` first, then checks the handed listing against its change time or lists it.
+/// A vanished, unreadable, or marked-cache folder has its watch removed again so it leaves no
+/// stale descriptor in `table`.
 fn watch_then_list(
-    inotify: impl AsFd,
+    (inotify, queue): (impl AsFd, u8),
     path: PathBuf,
     watched: &Watched<'_>,
     table: &mut Table,
@@ -119,11 +131,12 @@ fn watch_then_list(
             return None;
         }
     };
-    if table.folders.contains_key(&wd) {
+    let key = WatchKey { queue, wd };
+    if table.folders.contains_key(&key) {
         return None;
     }
     table.folders.insert(
-        wd,
+        key,
         Folder {
             path: path.clone(),
             files: HashMap::new(),
@@ -133,12 +146,13 @@ fn watch_then_list(
             listed_children: BTreeSet::new(),
         },
     );
-    let Some((files, mut children)) = list(&path, gaps, None) else {
-        remove_watch(&inotify, wd, table);
+    let entries = cached_entries(&path, watched.listing).or_else(|| list(&path, gaps, None));
+    let Some((files, mut children)) = entries else {
+        remove_watch(&inotify, key, table);
         return None;
     };
     if marked(&path, &files, watched.cache) {
-        remove_watch(&inotify, wd, table);
+        remove_watch(&inotify, key, table);
         return None;
     }
     let dirs: HashSet<OsString> = children
@@ -146,7 +160,7 @@ fn watch_then_list(
         .filter_map(|sub| sub.file_name().map(OsStr::to_owned))
         .collect();
     children.retain(|sub| !(watched.prune)(sub));
-    if let Some(folder) = table.folders.get_mut(&wd) {
+    if let Some(folder) = table.folders.get_mut(&key) {
         folder.files = files;
         folder.dirs = dirs;
     }
@@ -154,9 +168,39 @@ fn watch_then_list(
     Some(children)
 }
 
-fn remove_watch(inotify: impl AsFd, wd: i32, table: &mut Table) {
-    let _ = inotify::remove_watch(inotify.as_fd(), wd);
-    table.folders.remove(&wd);
+/// Uses the coordinator's listing for `path` only if its change time now (after `add_watch`)
+/// equals the listing's and lies before the moment the listing began.
+fn cached_entries(
+    path: &Path,
+    listing: Option<&Listing>,
+) -> Option<(HashMap<OsString, Seen>, Vec<PathBuf>)> {
+    let listing = listing?;
+    let cached = listing.get(path)?;
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    let now = (meta.ctime(), meta.ctime_nsec());
+    if now != cached.changed || now >= listing.before() {
+        return None;
+    }
+    let mut files = HashMap::new();
+    let mut children = Vec::new();
+    for (name, kind) in &cached.entries {
+        match kind {
+            EntryKind::File => {
+                files.insert(name.clone(), Seen::default());
+            }
+            EntryKind::Dir => children.push(path.join(name)),
+            EntryKind::Other => {}
+        }
+    }
+    Some((files, children))
+}
+
+fn remove_watch(inotify: impl AsFd, key: WatchKey, table: &mut Table) {
+    let _ = inotify::remove_watch(inotify.as_fd(), key.wd);
+    table.folders.remove(&key);
 }
 
 fn visit(
@@ -201,7 +245,7 @@ fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Ve
     };
     match inotify::add_watch(inotify.as_fd(), &folder.path, events) {
         Ok(wd) => {
-            let Entry::Vacant(entry) = table.folders.entry(wd) else {
+            let Entry::Vacant(entry) = table.folders.entry(WatchKey { queue: 0, wd }) else {
                 if table.wide {
                     gaps.push(Gap::Folder {
                         folder: folder.path,
@@ -225,13 +269,22 @@ fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Ve
 /// says whether it is a regular file at arming; anything else, a missing file included, is
 /// skipped without a gap, as a listing would skip it.
 pub(super) fn files(
-    inotify: impl AsFd,
+    queues: &[OwnedFd],
     files: &[PathBuf],
     bound: usize,
     table: &mut Table,
     gaps: &mut Vec<Gap>,
 ) {
+    if files.is_empty() {
+        return;
+    }
+    let mut by_path: HashMap<PathBuf, WatchKey> = table
+        .folders
+        .iter()
+        .map(|(&key, folder)| (folder.path.clone(), key))
+        .collect();
     let mut more = 0;
+    let mut next_queue = 0_usize;
     for path in files {
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             continue;
@@ -239,14 +292,22 @@ pub(super) fn files(
         if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()) {
             continue;
         }
-        let known = |table: &Table| table.folders.values().any(|seen| seen.path == folder);
-        if table.folders.len() >= bound && !known(table) {
+        if let Some(&key) = by_path.get(folder)
+            && let Some(seen) = table.folders.get_mut(&key)
+        {
+            seen.files.entry(name.to_owned()).or_default();
+            continue;
+        }
+        if table.folders.len() >= bound {
             more += 1;
             continue;
         }
-        match inotify::add_watch(inotify.as_fd(), folder, EVENTS) {
+        let q = next_queue % queues.len();
+        next_queue = next_queue.wrapping_add(1);
+        match inotify::add_watch(queues[q].as_fd(), folder, EVENTS) {
             Ok(wd) => {
-                let seen = table.folders.entry(wd).or_insert_with(|| Folder {
+                let key = WatchKey { queue: q as u8, wd };
+                let seen = table.folders.entry(key).or_insert_with(|| Folder {
                     path: folder.to_path_buf(),
                     files: HashMap::new(),
                     dirs: HashSet::new(),
@@ -255,6 +316,7 @@ pub(super) fn files(
                     listed_children: BTreeSet::new(),
                 });
                 seen.files.entry(name.to_owned()).or_default();
+                by_path.insert(folder.to_path_buf(), key);
             }
             Err(error) => gaps.push(watch_error(folder.to_path_buf(), error)),
         }
