@@ -601,7 +601,9 @@ impl Call {
             .map(|cap| super::write_cap::Meter::start(cap, units.as_ref().map(|[slice, _]| slice)))
             .transpose()?;
         let unit = match self.tree {
-            Tree::Group => crate::machine::handoff::lease_unit(|| self.lease_ask(store), opening)?,
+            Tree::Group => {
+                crate::machine::handoff::lease_unit(|| self.lease_ask(store, &record), opening)?
+            }
             Tree::Slice(_) | Tree::Child => None,
         };
         Ok(Some(Resources {
@@ -616,16 +618,21 @@ impl Call {
         }))
     }
 
-    /// What the run's unit is asked for, read from the run's lease.
-    fn lease_ask(&self, store: &Store) -> Result<crate::machine::units::LeaseAsk, String> {
+    /// What the run's unit is asked for, read from the run's lease and its launch record.
+    fn lease_ask(
+        &self,
+        store: &Store,
+        record: &LaunchRecord,
+    ) -> Result<crate::machine::units::LeaseAsk, String> {
         let lease = store
             .read_lease(&store.lease_path(&self.registration.run))
             .map_err(|d| d.cause)?
             .filter(|lease| lease.ticket.registration() == self.registration)
             .ok_or("the launch lease disappeared")?;
+        let memory = record.runner_memory(&lease).map_err(|d| d.cause)?;
         Ok(crate::machine::units::LeaseAsk {
             registration: format!("{}.{}", self.registration.run, self.registration.seq),
-            memory: lease.grant.memory,
+            memory,
             class: super::cpu_class(lease.ticket.who.class, self.options.low),
         })
     }
@@ -1091,5 +1098,46 @@ mod tests {
         v.retain(|a| a != "--");
         assert!(Call::parse(&v).is_none(), "no `--`");
         assert!(Tree::parse("slice:relative".as_ref()).is_none());
+    }
+
+    #[test]
+    fn lease_ask_subtracts_reserved_external_memory() {
+        let root = tempfile::tempdir().expect("temp");
+        let store = Store::at(&root.path().join("queue")).expect("store");
+        let run = RunId::new("ext-budget").expect("id");
+        let mut queue = crate::launch::tests::fixture_queue(&store);
+        queue.scopes = false;
+        assert!(queue.enclosing_for_run(false).unwrap().is_none());
+        let lease = queue
+            .admit(
+                crate::ticket::fixture(run.clone(), root.path(), "p", "t", 1, 512 << 20),
+                fastgate_schedule::Wait::No,
+                &mut |_| {},
+            )
+            .expect("lease");
+        let reg = lease.registration();
+        let mut record = store.registered_launch(&reg).expect("record");
+        record.registered = Some(reg.seq);
+        record.slice_dir = Some(root.path().join("slice"));
+        record.external_memory = std::num::NonZeroU64::new(128 << 20);
+        let call = Call {
+            ack: root.path().join("ext-budget+1.ack"),
+            cancel: store.cancel_path(&run),
+            registration: reg,
+            watch: None,
+            tree: Tree::Group,
+            startup: StartTimers::begin(StartWindow::No),
+            options: Options {
+                foreground: None,
+                memory_high: MemoryHigh::Unlimited,
+                scope_memory: None,
+                write_cap: None,
+                low: false,
+            },
+            executable: vec!["fastgate".into()],
+            command: vec!["true".into()],
+        };
+        let ask = call.lease_ask(&store, &record).expect("lease ask");
+        assert_eq!(ask.memory, 384 << 20);
     }
 }
