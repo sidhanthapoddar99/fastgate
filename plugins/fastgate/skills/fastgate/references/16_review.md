@@ -14,6 +14,7 @@ A stage is a unit of the plan that ends in a working state. The project's tracke
 
 | Pass | Industry name | We call it | Offer when | Runs through |
 |---|---|---|---|---|
+| A fresh agent reads one change | Code review | the change review | an agent has finished a change of more than about 150 lines | a new session that did not write the change (§ The change review) |
 | A second model reads and runs the change | Independent code review | the adversarial review | a stage closes | a second model in its own shell. It runs the code, because reading alone misses what only a run shows |
 | A peer reads the pull request | Peer review | the PR review | a second contributor exists | the pull request on the repository's host. The adversarial review does not replace it, because a colleague and a model catch different things |
 | The repository is compared against its brief | Architecture review | the audit | a stage closes, or the user asks whether the repository still follows its rules | the project's own structure audit. Its repository contract check, such as a `custom` with `type: check`, is its first row |
@@ -22,6 +23,25 @@ A stage is a unit of the plan that ends in a working state. The project's tracke
 | Licences of dependencies are checked | Licence compliance | the licence review | a package is about to be published, or a customer asks | `bunx license-checker`, `uv pip list --format json` with its licence field, `cargo deny check licenses` |
 | The agent brief is checked | no common name | the instruction review | `AGENTS.md` or `CLAUDE.md` changed | an instruction-writing rubric, run by a fresh agent |
 | Hidden phases in flags, columns and call order are found | State machine audit | the state machine scan | stuck states or lost work keep coming back in fixes, or a stage closes on code that keeps state between calls | `17_state-machines.md` § Scanning a code base: one agent below about 30,000 source lines, a lead with scanners above. Read only: it proposes conversions and changes no code |
+
+## The change review
+
+Code that an agent wrote often looks finished and is wrong inside: it says "done" after a failed step, a failed read looks like an empty list, or two places decide the same thing differently. No linter knows what the code is meant to do, so few of these faults turn a check red. A fresh agent finds them by reading. In a trial on 12 changes of 150 to 600 lines, 42 of the 45 problems such agents reported were true and worth fixing, for about 50,000 tokens per change.
+
+Give the agent this text and nothing about what you expect, because it looks for what you name:
+
+```text
+Review the change <commit> in <folder>, as a careful colleague of its author would.
+- Read the change. Follow it into the code around it as far as you need.
+- Report real problems that it brings in or touches and that a careful owner would repair.
+  No taste, no style, no harm that can hardly happen.
+- Report only what you have seen in the code yourself. At most 8, the most important first.
+  Fewer is fine, and none is an honest answer.
+- For each one: the file, the line, what goes wrong, and when it happens.
+Only read. Change nothing.
+```
+
+Check each find in the code before you repair it, and add a test that is red without the repair.
 
 ## Rules
 
