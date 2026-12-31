@@ -140,17 +140,30 @@ pub(super) fn prune(
 ) -> Result<Outcome, Failure> {
     let global =
         fastgate_workspace::config::load_global(home.map_or(path, Home::root)).map_err(Failure)?;
-    let projects = home
-        .map(|home| maintenance::prune(home, project, policy(&global.global.retention), apply))
-        .transpose()
-        .map_err(|error| fault("prune", error))?
-        .unwrap_or_default();
     let (action, how) = match apply {
         true => ("Removed", How::Whole),
         false => ("Would remove", How::Preview),
     };
-    let rule = old_builds::by_hand(&global.global.retention);
     let (mut text, mut rows) = (String::new(), serde_json::Map::new());
+    let builds_only = fastgate_lang_rust::builds::old::CLEANS && !maintenance::PRUNES_RESULTS;
+    let projects = if builds_only {
+        text.push_str(
+            "On macOS, fastgate can clean builds but cannot prune saved results or traces yet.\n",
+        );
+        let ids = home
+            .map(|home| home.projects_in(Area::Cache))
+            .transpose()?
+            .unwrap_or_default();
+        ids.into_iter()
+            .filter(|id| project.is_none_or(|asked| asked == id))
+            .map(|id| (id.as_str().to_owned(), maintenance::Pruned::default()))
+            .collect()
+    } else {
+        home.map(|home| maintenance::prune(home, project, policy(&global.global.retention), apply))
+            .transpose()
+            .map_err(|error| fault("prune", error))?
+            .unwrap_or_default()
+    };
     let mut stayed = Vec::new();
     let all = home.map_or_else(PathBuf::new, |home| home.path(Area::Cache));
     let mut turn = home
@@ -171,11 +184,13 @@ pub(super) fn prune(
             0 => String::new(),
             count => format!(" and {count} cache traces"),
         };
-        let _ = writeln!(
-            text,
-            "{id} — {action} {} results passes{traces} ({} bytes).",
-            old.passes, old.bytes
-        );
+        if !builds_only {
+            let _ = writeln!(
+                text,
+                "{id} — {action} {} results passes{traces} ({} bytes).",
+                old.passes, old.bytes
+            );
+        }
         let project = ProjectId::explicit(id)?;
         let builds = home
             .map(|home| builds(home, &project))
@@ -221,14 +236,15 @@ pub(super) fn prune(
             text.push_str("  Kept artifacts in use or with unverified retirement.\n");
         }
     }
-    if let Some(turn) = turn {
+    if let Some(turn) = &mut turn {
         turn.keep(look);
     }
     // The checkout around the current folder may be another project's than the one that was named.
     let mut builds = match project {
-        None => old_builds::prune(&mut text, apply, rule),
+        None => old_builds::prune(&mut text, apply, &global.global.retention),
         Some(_) => Vec::new(),
     };
+    drop(turn);
     let faults = builds
         .iter_mut()
         .flat_map(|it| std::mem::take(&mut it.failed));

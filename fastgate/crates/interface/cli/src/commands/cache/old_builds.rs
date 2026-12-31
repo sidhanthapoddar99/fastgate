@@ -143,10 +143,11 @@ pub(super) fn status(text: &mut String, builds: &[Builds], rule: Rule) -> Vec<Si
 
 /// Removes the old versions in the checkout around the current folder, or without `apply` only says
 /// what would go. A lane's go with the lane.
-pub(super) fn prune(text: &mut String, apply: bool, rule: Rule) -> Vec<Cleaned> {
+pub(super) fn prune(text: &mut String, apply: bool, set: &RetentionSection) -> Vec<Cleaned> {
     let mut all = Vec::new();
+    let rule = by_hand(set);
     for folder in here() {
-        let cleaned = if apply {
+        let mut cleaned = if apply {
             folder.clean(None, rule)
         } else {
             let size = folder.size(rule);
@@ -157,13 +158,22 @@ pub(super) fn prune(text: &mut String, apply: bool, rule: Rule) -> Vec<Cleaned> 
                 ..Cleaned::default()
             }
         };
+        let trimmed = folder.trim(set.checkout_builds, None, apply, None);
+        let (size, trim) = (trimmed.size, trimmed.cleaned);
+        cleaned.busy |= trim.busy;
+        cleaned.unfinished |= trim.unfinished;
+        cleaned.failed.extend(trim.failed);
+        cleaned.versions += if apply {
+            trim.versions
+        } else {
+            size.old_versions
+        };
+        cleaned.bytes += if apply { trim.bytes } else { size.old_bytes };
         if cleaned.versions > 0 {
             let did = if apply { "Removed" } else { "Would remove" };
             let (count, bytes) = (cleaned.versions, cleaned.bytes);
             let folder = &cleaned.folder;
-            *text += &format!(
-                "{did} {count} old versions of incremental Rust builds in {folder} ({bytes} bytes).\n"
-            );
+            *text += &format!("{did} {count} old Rust builds in {folder} ({bytes} bytes).\n");
         }
         if cleaned.busy {
             let folder = &cleaned.folder;
@@ -184,4 +194,26 @@ fn line(size: &Size) -> String {
         ..
     } = size;
     format!("Rust builds in {folder} — {bytes} bytes, {old_bytes} of them old")
+}
+
+/// What a person reads when a build folder is too large to measure after an answer.
+pub(super) fn unmeasured(folder: &str) -> String {
+    format!(
+        "{folder} is too large to measure after a run, so nothing there was trimmed. Run fastgate cache prune --apply to trim it."
+    )
+}
+
+/// The size is from before cleanup. A soft limit never forces the newest unit out.
+pub(super) fn large(size: &Size, cleaned: &Cleaned, limit: u64) -> String {
+    let bytes = format::bytes(size.bytes);
+    let folder = &size.folder;
+    let space = format!("removed {} of older copies", format::bytes(cleaned.bytes));
+    let over = if size.bytes.saturating_sub(cleaned.bytes) > limit {
+        " Still above the limit."
+    } else {
+        ""
+    };
+    format!(
+        "Rust builds in {folder} used {bytes}, {space}.{over} Run cargo clean --workspace to free more."
+    )
 }

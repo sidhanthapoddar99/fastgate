@@ -62,7 +62,7 @@ pub(super) struct Offer {
 /// What this machine can offer and what it has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Machine {
-    /// Whether old Rust builds can be cleaned here: Linux only.
+    /// Whether old Rust builds can be cleaned here: Linux and macOS.
     pub(super) cleans_builds: bool,
     /// The whole GiB of memory disk to offer for Rust builds, when there is room for it.
     pub(super) ram_gib: Option<u64>,

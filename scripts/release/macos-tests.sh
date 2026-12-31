@@ -39,7 +39,8 @@ group fastgate-graph --lib
 group fastgate-cache --lib graph::
 group fastgate-run --lib session::resources verdict_cache::decide_tests::resources
 group fastgate-workspace --lib form::lower::resource
-group fastgate --bin fastgate commands::resources
+group fastgate-lang-rust --lib builds::old
+group fastgate --bin fastgate commands::resources commands::cache::daily::checkout
 group fastgate --test integration
 (( failed == 0 )) || { echo "✗ a macOS test failed, or a group ran none" >&2; exit 1; }
 echo "✓ the macOS tests pass on $(uname -sm)"

@@ -27,6 +27,7 @@ retention:                          # how long the store keeps things
   max-trace-bytes: 268435456        # old history, for each project
   history-days: 90                  # runs and what failed, for `fastgate analyze`; 7 to 365
   cache-days: 30                    # what a later run makes again, when nobody used it; 1 to 30
+  checkout-builds: 40GiB            # per Cargo build folder in a checkout, 0 or never turns it off
   old-builds-after-days: 2          # old incremental Rust builds; 0 switches this off
   old-builds-keep: 8                # so many of each crate always stay
   listed-runs: 1000                 # runs that the live view reads at once

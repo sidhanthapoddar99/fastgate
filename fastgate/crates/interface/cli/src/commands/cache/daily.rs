@@ -3,13 +3,15 @@
 //! that Cargo keeps, old temporary projects, run graphs that nobody needs or that hold far too much,
 //! and the passes, logs and history that are too old.
 //! What takes the most memory or room comes first, and what one answer has no time for is for the
-//! next. One small file says when that was, and a command that finds a look done today does nothing
-//! more. A look that could not say so would come again after every answer, so without that file is
-//! none.
+//! next. One small file keeps the daily check and the more frequent size check apart. Without
+//! that file, a look would repeat after every answer, so skip it when the file cannot be written.
 
-use super::old_builds::{Builds, automatic, cargo_runs, removed, rest};
+mod checkout;
+
+use super::old_builds::{Builds, automatic, cargo_runs, rest};
 use super::{by_days, old_servers};
 use crate::frame::spec::Ctx;
+use checkout::{Checked, own_versions};
 use fastgate_analytics::insights::Configured;
 use fastgate_base::format;
 use fastgate_base::fs::atomic;
@@ -49,6 +51,8 @@ struct Day {
     checkouts: BTreeSet<String>,
     /// What it saw of each build folder.
     folders: Notes,
+    #[serde(default)]
+    sizes: BTreeMap<String, Checked>,
 }
 
 impl Day {
@@ -100,8 +104,8 @@ impl Turn {
         std::mem::take(&mut self.day.folders)
     }
 
-    /// Keeps what a look saw of the build folders.
-    pub(super) fn keep(mut self, look: Look) {
+    /// Keeps what a look saw of the build folders without releasing the lock.
+    pub(super) fn keep(&mut self, look: Look) {
         self.day.folders = look.into_notes();
         self.write();
     }
@@ -183,12 +187,15 @@ impl AfterAnswer {
     /// The look of the day, when it is due, with a line for each thing that went.
     fn look(&self) -> Vec<String> {
         let day = Day::read(&self.home);
-        if !day.is_over() && !self.is_new(&day) {
+        if !day.is_over() && !self.is_new(&day) && !self.size_due(&day) {
             return Vec::new();
         }
         let Some(set) = self.settings() else {
             return Vec::new();
         };
+        if !day.is_over() && !self.is_new(&day) && set.checkout_builds == 0 {
+            return Vec::new();
+        }
         // Another command that looks now does it for this one too.
         let Some(mut turn) = Turn::take(&self.home, false) else {
             return Vec::new();
@@ -202,21 +209,17 @@ impl AfterAnswer {
         let ended = every && whole_home(&self.home, &mut turn, &set, until, &mut said);
         if ended {
             turn.day.checkouts.clear();
+            let now = now_ms();
+            turn.day
+                .sizes
+                .retain(|_, check| check.pending_delete || now.abs_diff(check.at) < 30 * DAY_MS);
         }
-        let (rule, how) = (automatic(&set), How::Until(until));
-        if (every || here) && rule.is_none_or(|rule| self.own_versions(rule, how, &mut said)) {
-            turn.day.checkouts.insert(name(&self.root));
-        }
+        self.checkout(&mut turn.day, every || here, &set, until, &mut said);
         if ended {
             turn.day.at = now_ms();
         }
         turn.write();
         said
-    }
-
-    /// Whether a run here builds with Cargo, and nobody cleaned this checkout since the last look.
-    fn is_new(&self, day: &Day) -> bool {
-        !self.runs.is_empty() && !day.checkouts.contains(&name(&self.root))
     }
 
     /// How long the global settings keep what. Nothing goes when they cannot be read.
@@ -236,24 +239,11 @@ impl AfterAnswer {
             let rules = (rule, by_days::kept(&set));
             every_project(&cache, &mut turn, rules, How::Whole, &mut said);
             turn.write();
-            self.own_versions(rule, How::Whole, &mut said);
+            let folders = old::of_checkout(&self.root, &self.runs);
+            own_versions(&folders, rule, How::Whole, &mut said);
             said.extend(unused_longest(&cache, low));
         }
         said
-    }
-
-    /// Removes the old versions in the checkout, and says whether that came to its end.
-    fn own_versions(&self, rule: Rule, how: How, said: &mut Vec<String>) -> bool {
-        let mut ended = true;
-        let folders = old::of_checkout(&self.root, &self.runs);
-        for folder in folders.iter().filter(|folder| folder.due()) {
-            let cleaned = folder.clean(how.until(), rule);
-            ended &= !cleaned.unfinished && !cleaned.busy;
-            if cleaned.versions > 0 {
-                said.push(removed(&cleaned));
-            }
-        }
-        ended
     }
 }
 

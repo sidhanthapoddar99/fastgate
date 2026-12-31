@@ -67,3 +67,15 @@ fn the_days_of_the_history_and_of_the_passes_stay_in_their_ranges_and_only_this_
         );
     }
 }
+
+#[test]
+fn checkout_builds_take_bytes_or_a_size_and_can_be_turned_off() {
+    assert_eq!(kept("").unwrap().checkout_builds, 40 << 30);
+    for (value, bytes) in [("0", 0), ("never", 0), ("1024", 1024), ("1.5GiB", 3 << 29)] {
+        let set = kept(&format!("checkout-builds: {value}")).unwrap();
+        assert_eq!(set.checkout_builds, bytes);
+    }
+    for value in ["-1", "10%", "4GB", "false"] {
+        assert!(kept(&format!("checkout-builds: {value}")).is_err());
+    }
+}

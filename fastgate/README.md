@@ -285,7 +285,33 @@ Two settings in the home's `fastgate.yaml` say how many days fastgate keeps what
 `fastgate projects` shows what the next cleanup would remove. The `max-pass-bytes` limit
 applies to files eligible for manual pruning. Graphs have their own retention.
 
-On Linux, a run, a gate or a lint also cleans Cargo's `incremental` folders, at
+### Rust build folders
+
+On local Linux and macOS disks, fastgate checks for growth after a Rust run or gate, at most
+once every 15 minutes per checkout. It walks the Cargo build folder only when its layout
+changed since the last look, without holding Cargo's locks during the walk. A large folder
+gets one warning a day.
+To change the limit for this machine, put this in `~/.fastgate/fastgate.yaml`.
+
+```yaml
+retention:
+  checkout-builds: 40GiB
+```
+
+Above that limit fastgate tries to get back to 80% of it. It removes older copies of your
+crates, even from plain Cargo. Copies from older compilers go first. It keeps the newest
+copy per package, target, kind and profile and the units fastgate saw in the last day.
+Cargo leaves no use time for a fresh unit. Switching features may mean compiling again.
+Besides compiling again, a plain `cargo test` that runs at that moment can fail to start
+an older test program, and a second start repairs it.
+
+Dependencies, build scripts and older layouts with separate fingerprints stay. A busy
+folder waits for a later look. These rules can leave the folder above the limit.
+Run `fastgate cache prune` to preview or add `--apply` to clean now. On macOS this skips
+saved results and traces. For more space, `cargo clean --workspace` removes even the newest
+workspace builds. Use `0` or `never` to turn off size checks and trimming completely.
+
+A run, a gate or a lint also cleans Cargo's `incremental` folders, at
 most once a day for each build folder: the checkout's own, when it lies in the checkout, and
 the build lanes and lint folders of every project. It removes a crate's version when no build wrote it for two
 days, the profile was built in on two later days, and eight newer versions of that crate are there.

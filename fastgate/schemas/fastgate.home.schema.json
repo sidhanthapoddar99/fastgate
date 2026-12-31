@@ -41,6 +41,7 @@
         "max-trace-bytes": 67108864,
         "history-days": 90,
         "cache-days": 30,
+        "checkout-builds": 42949672960,
         "old-builds-after-days": 2,
         "old-builds-keep": 8,
         "listed-runs": 1000
@@ -232,15 +233,31 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "For how many days without use fastgate keeps what a later run would only make again: stored\npasses, the logs and reports of runs, and the build folders in fastgate's home. A day more\nfor a project's run graph. The newest pass of each target stays until it is 30 days old. A\nproject's own `target/` or `node_modules` is never touched. It cannot be more than 30,\nbecause no pass answers for longer.",
+          "description": "For how many days without use fastgate keeps what a later run would only make again: stored\npasses, the logs and reports of runs, and the build folders in fastgate's home. A day more\nfor a project's run graph. The newest pass of each target stays until it is 30 days old. A\nproject's own build folders have separate rules. It cannot be more than 30,\nbecause no pass answers for longer.",
           "maximum": 30,
           "default": 30
+        },
+        "checkout-builds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "const": "never"
+            },
+            {
+              "type": "string",
+              "pattern": "^([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
+            }
+          ],
+          "description": "Soft limit per Cargo build folder in a checkout on Linux and macOS. Above it, remove\nolder copies of workspace units. Keep the newest of each kind and recent builds.\nUse bytes, a size such as 40GiB, or 0 or never to turn the limit off. Normal: 40GiB."
         },
         "old-builds-after-days": {
           "type": "integer",
           "format": "uint32",
           "minimum": 0,
-          "description": "After a run, a gate or a lint on Linux, remove incremental copies unused for this many\ndays in checkouts and lint builds. Shared Rust build lanes use a separate rule. They\nkeep units used in the last five days on which the lane compiled code. Zero turns off\nautomatic cleanup of both kinds and of unused build folders in fastgate's home.",
+          "description": "After a run, a gate or a lint on Linux and macOS, remove incremental copies unused for this many\ndays in checkouts and lint builds. Shared Rust build lanes use a separate rule. They\nkeep units used in the last five days on which the lane compiled code. Zero turns off\nautomatic cleanup of both kinds and of unused build folders in fastgate's home.",
           "maximum": 30,
           "default": 2
         },

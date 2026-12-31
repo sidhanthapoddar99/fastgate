@@ -1,3 +1,4 @@
+mod checkout;
 mod days;
 
 use super::*;
@@ -18,12 +19,15 @@ const RULE: Rule = Rule {
 /// A checkout whose build folder holds versions of any age.
 struct Fixture {
     root: tempfile::TempDir,
+    /// Canonical path of `root` so macOS `/var` -> `/private/var` matches `of_workspace`.
+    dir: PathBuf,
 }
 
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("a checkout");
-        let fixture = Self { root };
+        let dir = fastgate_base::path::canonical(root.path()).expect("canonical checkout");
+        let fixture = Self { root, dir };
         fixture.write("Cargo.toml", "[package]\nname = 'fixture'\n");
         fixture.write("target/CACHEDIR.TAG", TAG_TEXT);
         fixture.profile("debug", &CARGO_LOCKS);
@@ -31,7 +35,7 @@ impl Fixture {
     }
 
     fn path(&self, below: &str) -> PathBuf {
-        self.root.path().join(below)
+        self.dir.join(below)
     }
 
     fn write(&self, below: &str, text: &str) -> PathBuf {
@@ -327,7 +331,7 @@ fn a_link_in_the_place_of_the_folder_for_removals_is_not_followed() {
 fn incremental_build(fixture: &Fixture) -> Command {
     let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
     cargo
-        .current_dir(fixture.root.path())
+        .current_dir(&fixture.dir)
         .args(["build", "--offline"])
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")

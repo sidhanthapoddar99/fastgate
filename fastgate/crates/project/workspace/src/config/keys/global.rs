@@ -24,11 +24,17 @@ pub struct RetentionSection {
     /// For how many days without use fastgate keeps what a later run would only make again: stored
     /// passes, the logs and reports of runs, and the build folders in fastgate's home. A day more
     /// for a project's run graph. The newest pass of each target stays until it is 30 days old. A
-    /// project's own `target/` or `node_modules` is never touched. It cannot be more than 30,
+    /// project's own build folders have separate rules. It cannot be more than 30,
     /// because no pass answers for longer.
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 30)))]
     pub cache_days: u32,
-    /// After a run, a gate or a lint on Linux, remove incremental copies unused for this many
+    /// Soft limit per Cargo build folder in a checkout on Linux and macOS. Above it, remove
+    /// older copies of workspace units. Keep the newest of each kind and recent builds.
+    /// Use bytes, a size such as 40GiB, or 0 or never to turn the limit off. Normal: 40GiB.
+    #[serde(deserialize_with = "checkout_limit")]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "limit_schema"))]
+    pub checkout_builds: u64,
+    /// After a run, a gate or a lint on Linux and macOS, remove incremental copies unused for this many
     /// days in checkouts and lint builds. Shared Rust build lanes use a separate rule. They
     /// keep units used in the last five days on which the lane compiled code. Zero turns off
     /// automatic cleanup of both kinds and of unused build folders in fastgate's home.
@@ -44,6 +50,32 @@ pub struct RetentionSection {
     /// every command of `history-days`, however many this is.
     #[cfg_attr(feature = "schema", schemars(range(min = 100, max = 10_000)))]
     pub listed_runs: u32,
+}
+
+fn checkout_limit<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Limit {
+        Bytes(u64),
+        Text(String),
+    }
+    match Limit::deserialize(input)? {
+        Limit::Bytes(bytes) => Ok(bytes),
+        Limit::Text(text) if text == "never" => Ok(0),
+        Limit::Text(text) => super::resource::memory(&text)
+            .ok_or_else(|| serde::de::Error::custom("use bytes, a size such as 40GiB, 0 or never")),
+    }
+}
+
+#[cfg(feature = "schema")]
+fn limit_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "anyOf": [
+            {"type": "integer", "minimum": 0},
+            {"const": "never"},
+            {"type": "string", "pattern": super::resource::MEMORY_PATTERN}
+        ]
+    })
 }
 
 /// The days `history-days` takes.
@@ -65,6 +97,7 @@ impl Default for RetentionSection {
             max_trace_bytes: 64 << 20,
             history_days: 90,
             cache_days: 30,
+            checkout_builds: 40 << 30,
             old_builds_after_days: 2,
             old_builds_keep: 8,
             listed_runs: 1_000,
