@@ -220,7 +220,14 @@ fn memory_admission_reclaims_a_package_tree_only_after_its_reader_leaves() {
     let store = &pair.current.store;
     let notes = pair.old.join("target/workspace/lib");
     let reader = packages::reader(&notes, pair.root.path()).unwrap();
-    assert!(!crate::builds::idle_for_admission(store, UNIT, None, None));
+    let mut running = std::sync::Weak::new();
+    assert!(!crate::builds::idle_for_admission(
+        store,
+        UNIT,
+        None,
+        None,
+        &mut running
+    ));
     assert!(notes.is_dir());
     packages::tests::finish_compiler(reader);
     assert_eq!(crate::builds::idle_bytes(store), OLD);
@@ -230,7 +237,8 @@ fn memory_admission_reclaims_a_package_tree_only_after_its_reader_leaves() {
         store,
         OLD + UNIT,
         None,
-        None
+        None,
+        &mut running
     ));
     assert!(!pair.old.exists());
     assert!(pair.current.directory().is_dir());
@@ -318,7 +326,8 @@ fn admission_publishes_outside_the_read_cutoff() {
         &pair.current.store,
         UNIT,
         None,
-        Some(stage)
+        Some(stage),
+        &mut Default::default()
     ));
     assert!(pair.root.path().join("published").exists());
     assert!(!pair.old.exists());
@@ -358,8 +367,9 @@ fn clearing_waits_for_the_compilers_catalogue_transaction() {
     assert!(pair.current.directory().is_dir());
 }
 
-#[test]
-fn retry_keeps_the_combined_value_of_a_partially_saved_package() {
+mod admission;
+
+fn siblings() -> Pair {
     let pair = Pair::new();
     let mut entry = disk::entry(&pair.old, &pair.current.boot).unwrap();
     let pool = entry.packages.as_mut().unwrap();
@@ -377,6 +387,12 @@ fn retry_keeps_the_combined_value_of_a_partially_saved_package() {
     entry.retained = OLD * 2;
     entry.idle = Some(OLD * 2);
     disk::save(&pair.old, &entry).unwrap();
+    pair
+}
+
+#[test]
+fn retry_keeps_the_combined_value_of_a_partially_saved_package() {
+    let pair = siblings();
     let stage = |ram: &Path,
                  disk: &Path,
                  _: &std::sync::atomic::AtomicU64|
