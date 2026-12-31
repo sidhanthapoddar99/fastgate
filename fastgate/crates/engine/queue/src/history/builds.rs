@@ -1,5 +1,5 @@
 //! Compiler demand stays separate from the queue's selection histories.
-use super::{Class, MeasuredRun, Store, push_sample, update_peaks};
+use super::{Class, KEEP, MeasuredRun, Store, push_sample, update_peaks};
 
 const SERIES: &str = "cargo-disk-v1-";
 
@@ -11,7 +11,7 @@ impl Store {
         sample: MeasuredRun,
     ) -> fastgate_diag::Result<()> {
         let path = self.peaks_file(project, &format!("{SERIES}{jobs}"), Class::Suite);
-        update_peaks(&path, |peaks| push_sample(peaks, sample.0))
+        update_peaks(&path, |peaks| push_sample(peaks, sample.0, KEEP))
     }
 
     pub fn build_peak(&self, project: &str, jobs: u32) -> Option<u64> {
