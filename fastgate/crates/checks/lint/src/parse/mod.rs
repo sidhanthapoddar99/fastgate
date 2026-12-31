@@ -84,6 +84,7 @@ pub(crate) fn read_native(
     tool: Tool,
     out: &Output,
     place: Place<'_>,
+    supplied: &[String],
 ) -> Result<NativeReport, String> {
     let code = out
         .code
@@ -98,7 +99,7 @@ pub(crate) fn read_native(
     let report = match crate::tools::report(tool, exit, code, out, place) {
         Some(read) => read?,
         None => match crate::language::of(tool) {
-            Some(language) => language.report(tool, out, place)?,
+            Some(language) => language.report(tool, out, place, supplied)?,
             None => Err(format!("{} is a tool this build cannot run", tool.name())),
         },
     }

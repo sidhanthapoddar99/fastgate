@@ -623,3 +623,34 @@ fn read_count(file: &Path, peer: &mut Bg) -> usize {
     });
     count.expect("the peer's width")
 }
+
+/// The same twelve Rust cases go through the watch of one target, then through
+/// the coordinator of two. Eight threads come back while four cases are held.
+#[test]
+fn one_and_two_rust_targets_grow_on_the_same_release() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let tests = names('t');
+    let cases = &tests[..12];
+    let (left, right) = cases.split_at(6);
+    for groups in [&[("one", cases)][..], &[("one", left), ("two", right)]] {
+        let mut machine = Machine::new("keep");
+        machine.env = vec![("FG_TEST_COLD_MEMORY_MIB", "24576")];
+        machine.rust_targets(groups, "", "");
+        let held = machine.holds("other", "8");
+        let mut run = machine.start(&["run", "--no-cache", "--json"]);
+        let count = || {
+            cases
+                .iter()
+                .filter(|name| machine.sign(&format!("{name}.on")).is_file())
+                .count()
+        };
+        until_beside(&mut run, "the first four cases", || count() >= 4);
+        assert_eq!(count(), 4, "{groups:?}");
+        drop(held);
+        until_beside(&mut run, "all twelve cases", || count() == 12);
+        machine.end(cases);
+        passed(run);
+    }
+}

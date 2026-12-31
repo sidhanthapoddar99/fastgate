@@ -85,10 +85,7 @@ fn recipe_or_resource_reads(loaded: &Loaded, root: &str, absolute: &Path) -> boo
             .commands()
             .chain(ends)
             .flat_map(|cmd| cmd.run.value.iter());
-        let env = spec
-            .service
-            .iter()
-            .flat_map(|service| service.env.values().map(|v| &v.value));
+        let env = spec.service.env.values().map(|v| &v.value);
         words
             .chain(env)
             .any(|word| mentions_tree(&loaded.root, word, absolute, root))

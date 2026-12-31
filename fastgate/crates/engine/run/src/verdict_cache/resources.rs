@@ -124,7 +124,7 @@ impl Run<'_> {
             if spec.cache.is_some() {
                 return Err("cache: never".into());
             }
-            let service = spec.service.as_ref().ok_or("it is no service")?;
+            let service = &spec.service;
             let kept = service
                 .keep
                 .iter()
@@ -169,11 +169,8 @@ pub(crate) fn ending_files(
     name: &str,
 ) -> Result<Vec<PathBuf>, String> {
     let mut spec = loaded.project.resource[name].value.clone();
-    let Some(service) = &mut spec.service else {
-        return Ok(Vec::new());
-    };
     // A path in a variable stays the one in the checkout.
-    service.env.clear();
+    spec.service.env.clear();
     if spec.release.is_none() && spec.stop.is_empty() {
         return Ok(Vec::new());
     }

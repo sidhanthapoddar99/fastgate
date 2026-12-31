@@ -9,10 +9,7 @@ use fastgate_cache::files::Files;
 use fastgate_diag::Location;
 use fastgate_workspace::config::{
     Loaded,
-    keys::{
-        resource::{Bindings, ResourceDef},
-        service::ServiceDef,
-    },
+    keys::resource::{Bindings, ResourceDef},
 };
 use fastgate_workspace::select::{Pattern, matcher::PatternSet};
 use std::{
@@ -46,20 +43,13 @@ impl Inputs {
             reads,
             ..Self::default()
         };
-        if let Some(service) = &spec.service {
-            this.service(root, spec, service, scripts);
-        }
+        this.service(root, spec, scripts);
         this
     }
 
     /// Every command of a service, also the one that ends it, and its `env`.
-    fn service(
-        &mut self,
-        root: &Path,
-        spec: &ResourceDef,
-        service: &ServiceDef,
-        mut scripts: Option<&mut Scripts>,
-    ) {
+    fn service(&mut self, root: &Path, spec: &ResourceDef, mut scripts: Option<&mut Scripts>) {
+        let service = &spec.service;
         let project = root.to_string_lossy();
         let ends = spec.release.iter().flat_map(|lines| &lines.value);
         for cmd in spec.commands().chain(ends) {

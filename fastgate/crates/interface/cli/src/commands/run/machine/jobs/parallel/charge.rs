@@ -128,11 +128,18 @@ impl Charge {
         let width = batch.width;
         if released || self.over.is_none_or(|last| held < last) {
             self.looked = Instant::now();
-            let before = driver.lease.runner_memory();
-            batch.width = events.adjust(driver.lease, Use { width, wanted }, |next| {
-                batch.suites.width(Some(next)).map_err(super::fault)
-            })?;
-            held = widened(driver, batch, before)?;
+            let mut allowance = batch.allowance()?;
+            let adjusted = events.adjust_table(
+                driver.lease,
+                wanted,
+                &|| true,
+                batch.suites.opened().map_err(super::fault)?,
+                &mut batch.width,
+                &mut allowance,
+            );
+            batch.allowance = Some(allowance);
+            batch.peak_width = batch.peak_width.max(batch.width);
+            held = adjusted?;
         }
         if events.lends() {
             self.over = still_charged(held, width.max(self.over.unwrap_or(0)), batch.width);
@@ -165,19 +172,6 @@ impl Charge {
             })
             .map(drop)
     }
-}
-
-/// The run's work may use its new width, and what the run got more than `before` of memory. The
-/// threads its work uses now.
-fn widened(driver: &Driver<'_, '_>, batch: &mut Batch, before: u64) -> Result<u32, Failure> {
-    let more = driver.lease.runner_memory().saturating_sub(before);
-    if let Some(allowance) = batch.allowance.as_mut().filter(|_| more > 0) {
-        *allowance = allowance.raised(more, batch.width);
-        batch.suites.raise(*allowance).map_err(super::fault)?;
-    }
-    batch.peak_width = batch.peak_width.max(batch.width);
-    let width = Some(batch.width);
-    batch.suites.width(width).map_err(super::fault)
 }
 
 /// The threads a run stays charged for when they are more than its `width`: those it holds, of the

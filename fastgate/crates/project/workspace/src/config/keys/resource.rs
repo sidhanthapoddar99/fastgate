@@ -63,11 +63,10 @@ pub struct ResourceDef {
     pub ready: Vec<ResourceCommand>,
     /// An explicit empty list leaves only supervisor-owned state to retire.
     pub stop: Vec<ResourceCommand>,
-    /// What only a service of the new files has. `prepare` holds its `run`, `ready` and `start` its
-    /// `ready` and `refresh`, `stop` the `cleanup` of one copy and `release` its own `cleanup`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The service behind these commands. `prepare` holds its `run`, `start` its `refresh`,
+    /// `stop` the cleanup of one copy and `release` the cleanup of the service.
     #[cfg_attr(feature = "schema", schemars(skip))]
-    pub service: Option<super::service::ServiceDef>,
+    pub service: super::service::ServiceDef,
 }
 
 /// Files in this directory can call one another. Every resource depends
@@ -78,8 +77,7 @@ impl ResourceDef {
     /// Whether the project has said which files its commands open beside those that they name. An
     /// empty `reads` says it too.
     pub fn says_reads(&self) -> bool {
-        let service = self.service.as_ref();
-        service.is_none_or(|service| service.has_reads)
+        self.service.has_reads
     }
 
     pub fn input_patterns(&self, root: &std::path::Path) -> Vec<crate::select::Pattern> {
@@ -98,7 +96,7 @@ impl ResourceDef {
     /// The placeholders every command of this resource has, whatever its phase.
     pub fn bindings(&self) -> Bindings<'_> {
         Bindings {
-            values: self.service.as_ref().map(|service| &service.args),
+            values: Some(&self.service.args),
             ..Default::default()
         }
     }
@@ -184,10 +182,8 @@ impl crate::config::keys::project::ProjectFile {
                 return;
             }
             out.push(key.as_str());
-            if let Some(service) = &at.value.service {
-                for dep in &service.depends_on {
-                    visit(project, &dep.value, seen, out);
-                }
+            for dep in &at.value.service.depends_on {
+                visit(project, &dep.value, seen, out);
             }
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -231,18 +227,19 @@ impl crate::config::Loaded {
             .any(|name| self.project.resource[name].value.share == Share::Run)
     }
 
-    /// What the service `name` is charged: the machine's `container-memory`, or fastgate's own
-    /// number without one, raised when an earlier start of this service was killed for memory.
+    /// A service with only `refresh` uses no container. With `run`, the charge is the
+    /// larger of the machine's setting and the size learned after a memory kill.
     pub fn resource_memory(&self, name: &str) -> u64 {
+        const NOTHING_STARTED: u64 = 1 << 20;
+        const STARTED: u64 = 3 << 30;
         let spec = &self.project.resource[name].value;
-        let set = self.container_memory();
-        let base = spec.service_memory(set).or(set).unwrap_or(1 << 30);
-        if spec.service.is_some() && spec.prepare.is_empty() {
-            return base;
+        if spec.prepare.is_empty() {
+            return NOTHING_STARTED;
         }
+        let base = self.container_memory().unwrap_or(STARTED);
         let remembered = self
             .service_memory
-            .get(self.shown(name))
+            .get(&spec.service.name)
             .copied()
             .unwrap_or(0);
         base.max(remembered)

@@ -61,6 +61,8 @@ pub(crate) enum Role {
     Covered = 35,
     /// A test program that it ran.
     Ran = 36,
+    LeftOut = 37,
+    Unreported = 38,
 }
 
 impl Kind {
@@ -118,6 +120,8 @@ impl Role {
             Self::Failed,
             Self::Covered,
             Self::Ran,
+            Self::LeftOut,
+            Self::Unreported,
         ];
         all.into_iter().find(|role| *role as u8 == number)
     }
@@ -200,6 +204,8 @@ fn a_number_keeps_its_meaning() {
         (R::Failed, 34),
         (R::Covered, 35),
         (R::Ran, 36),
+        (R::LeftOut, 37),
+        (R::Unreported, 38),
     ];
     let says = [
         (Says::Key, 1),

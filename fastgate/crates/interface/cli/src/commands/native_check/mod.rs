@@ -317,10 +317,12 @@ fn outcome(
     } else {
         report.field("lint_credit", &credited)
     };
-    let report = if waived.is_empty() {
+    let report = if waived.count == 0 {
         report
     } else {
-        report.field("waived", &waived)
+        report
+            .field("waived", &waived.shown)
+            .field("waived_count", waived.count)
     };
     let report = if no_tool.is_empty() {
         report
@@ -349,7 +351,7 @@ fn human_text(
     results: &[UnitResult],
     (credited, waived): (
         &std::collections::BTreeMap<String, Vec<String>>,
-        &[coverage::Waived],
+        &coverage::Waivers,
     ),
 ) -> fastgate_diag::Result<String> {
     if output == Output::Json {
@@ -363,7 +365,11 @@ fn human_text(
         results_text(kind, results, output == Output::Agent)?
     };
     text.push_str(&coverage::credit_text(kind.name(), credited));
-    text.push_str(&coverage::waived_text(kind.name(), waived));
+    text.push_str(&coverage::waived_text(
+        kind.name(),
+        &waived.shown,
+        waived.count,
+    ));
     Ok(text)
 }
 

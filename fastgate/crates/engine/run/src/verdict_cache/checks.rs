@@ -9,6 +9,7 @@ use crate::language::PassInputs;
 use crate::session::{Report, TargetReport};
 use crate::verdict::TargetStatus;
 use fastgate_cache::declared::Opens;
+use fastgate_cache::graph::CheckFiles;
 use fastgate_cache::ordinary::{Cases, PassCounts};
 use fastgate_reuse::compiled::CompiledInputs;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -35,7 +36,7 @@ pub struct Checked {
 
 /// The files that a check covered, and every one that its tool says it read.
 pub struct Coverage {
-    pub covered: BTreeSet<String>,
+    pub files: CheckFiles,
     pub read: BTreeSet<String>,
     /// What its build read, for a tool that is a build. Its result gets a stamp for each of these
     /// that the key does not hold.
@@ -79,13 +80,12 @@ impl<'a> Run<'a> {
         if check.status != TargetStatus::Passed {
             return None;
         }
-        let covered = &self.coverage.get(&check.name)?.covered;
+        let files = &self.coverage.get(&check.name)?.files;
         let counts = PassCounts {
-            passed: NonZeroUsize::new(covered.len())?,
+            passed: NonZeroUsize::new(files.supplied())?,
             skipped: 0,
         };
-        let cases = serde_json::to_string(covered).ok()?;
-        Some(VerdictPass::new(self.run_id, counts, Cases::named(cases)))
+        Some(VerdictPass::new(self.run_id, counts, named(files)?))
     }
 
     /// A place that the check says it read or searched and that its key, taken at `before`, does not
@@ -117,7 +117,9 @@ impl<'a> Run<'a> {
                 || check.inputs.files.iter().any(|file| file == path)
                 || built.contains(path)
         };
-        let covered = over.covered.iter().map(|path| self.loaded.root.join(path));
+        // A tool that said nothing could have opened every file it was given.
+        let possible = over.files.covered.iter().chain(&over.files.unknown);
+        let covered = possible.map(|path| self.loaded.root.join(path));
         // Built again from its parts, a path has one spelling.
         let read = over
             .read
@@ -133,7 +135,23 @@ impl<'a> Run<'a> {
     }
 }
 
-/// The files that a reused pass covered, from its record.
-pub fn covered(cases: &str) -> Option<BTreeSet<String>> {
+/// Keep a plain list when every file was checked, including for project-file tools.
+pub(super) fn named(files: &CheckFiles) -> Option<Cases> {
+    let names = if files.left_out.is_empty() && files.unknown.is_empty() {
+        serde_json::to_string(&files.covered)
+    } else {
+        serde_json::to_string(files)
+    };
+    names.ok().map(Cases::named)
+}
+
+/// What a reused check reported about each file.
+pub fn checked_files(cases: &str) -> Option<CheckFiles> {
+    if cases.starts_with('[') {
+        return Some(CheckFiles {
+            covered: serde_json::from_str(cases).ok()?,
+            ..CheckFiles::default()
+        });
+    }
     serde_json::from_str(cases).ok()
 }

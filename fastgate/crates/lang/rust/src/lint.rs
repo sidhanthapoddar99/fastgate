@@ -25,7 +25,13 @@ pub(crate) fn argv(tool: Tool, threads: usize) -> Argv {
     match tool {
         Tool::Clippy => clippy_argv(ClippyOptions::default(), threads),
         _ => Argv {
-            head: owned(&["--check", "--files-with-diff", "--color", "never"]),
+            head: owned(&[
+                "--check",
+                "--files-with-diff",
+                "--verbose",
+                "--color",
+                "never",
+            ]),
             tail: owned(&["--config", "skip_children=true"]),
             threads: Vec::new(),
             env: Vec::new(),
@@ -145,14 +151,12 @@ impl Language for Rust<'_> {
         tool: Tool,
         out: &Output,
         place: Place<'_>,
+        supplied: &[String],
     ) -> Result<Result<Report, String>, String> {
         if tool == Tool::Clippy {
             return Ok(Err("Cargo evidence requires its workspace inventory".into()));
         }
-        Ok(Ok(Report {
-            findings: crate::rustfmt::report::read(out, place)?,
-            ..Report::default()
-        }))
+        Ok(crate::rustfmt::report::read(out, place, supplied))
     }
 
     fn configs(
@@ -271,6 +275,7 @@ mod tests {
             [
                 "--check",
                 "--files-with-diff",
+                "--verbose",
                 "--color",
                 "never",
                 "--config",

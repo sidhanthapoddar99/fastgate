@@ -285,8 +285,38 @@ fn a_format_check_whose_files_are_all_left_out_by_except_is_no_check() {
     assert!(!loaded.config.checks.contains_key("ctl.format"));
     assert!(loaded.checks_for("format", Some("ctl")).is_empty());
     assert!(loaded.absent().iter().all(|a| a.boundary != "ctl"));
+}
 
-    // Rust format (`rustfmt`) also drops its check when `except` leaves no `.rs` file.
+#[test]
+fn rustfmt_without_exceptions_keeps_the_whole_workspace() {
+    let loaded = workspace(&[CORE, ("outside.rs", "")]).loaded();
+    let unit = &loaded.config.checks["core.format"].unit;
+    assert!(unit.paths.is_empty(), "{:?}", unit.paths);
+    assert!(unit.args.is_empty(), "{:?}", unit.args);
+}
+
+#[test]
+fn rustfmt_takes_only_the_exception_from_the_whole_root() {
+    let core = format!("{}format: {{ except: [core/src/skip.rs] }}\n", CORE.1);
+    let loaded = workspace(&[(CORE.0, &core), ("core/src/skip.rs", "")]).loaded();
+    let unit = &loaded.config.checks["core.format"].unit;
+    assert_eq!(unit.paths, [".", "!core/src/skip.rs"]);
+}
+
+#[test]
+fn rustfmt_joins_boundaries_before_applying_their_exceptions() {
+    let core = format!("{}format: {{ except: [core/src/made/**] }}\n", CORE.1);
+    let loaded = workspace(&[API, (CORE.0, &core), ("core/src/made/skip.rs", "")]).loaded();
+    for boundary in ["api", "core"] {
+        let checks = loaded.checks_for("format", Some(boundary));
+        assert_eq!(Vec::from_iter(checks), ["format.rust"]);
+    }
+    let unit = &loaded.config.checks["format.rust"].unit;
+    assert_eq!(unit.paths, [".", "!core/src/made"]);
+}
+
+#[test]
+fn rustfmt_has_no_unit_when_every_source_is_excepted() {
     let api = "language: rust\npaths: [api/**]\ntest: false\nlint: false\ntypecheck: false\n\
                format: { except: [api/**] }\n";
     let rust = workspace(&[(".fastgate/boundaries/api.yaml", api)]).loaded();

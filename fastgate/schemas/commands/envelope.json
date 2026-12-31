@@ -628,7 +628,8 @@
         "skipped_units": { "type": "array", "items": { "type": "string" } },
         "checkers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each TypeScript type-check unit's checker: bun check with its version, the Bun's path and where it came from (the pin file, or PATH), or tsc and why." },
         "lint_credit": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "In a gate's typecheck rung: each lint unit whose verified pass, such as Clippy's, covered changed source files that no unit of the rung covered, with those files. A whole run lists the unit with no files when the rung has no unit of its own." },
-        "waived": { "type": "array", "items": { "type": "object", "required": ["path", "rule"], "additionalProperties": false, "properties": { "path": { "type": "string" }, "rule": { "type": "string" } } }, "description": "In a gate's lint or typecheck rung: each changed source that no unit checked and that a person left out, with `except` or by turning the check off, with the glob. Absent when the rung left nothing out." },
+        "waived": { "type": "array", "maxItems": 100, "items": { "type": "object", "required": ["path", "rule"], "additionalProperties": false, "properties": { "path": { "type": "string" }, "rule": { "type": "string" } } }, "description": "Up to 100 unchecked files with the glob or tool that left each one out. Absent when the rung left nothing out." },
+        "waived_count": { "$ref": "#/$defs/check-count", "description": "The full number of files left unchecked, including those beyond the first 100 in waived." },
         "without_tool": { "$ref": "#/$defs/without-tool", "description": "In a lone `fastgate lint` or `fastgate typecheck`: each boundary with changed code that has no such check, because its tool or project file is missing. Absent when there are none." },
         "lease": { "type": ["string", "null"], "description": "The grant the check ran under. Null, with `threads` and `memory_bytes`, when stored passes answered every unit, because the check then asked for none." },
         "threads": { "type": ["integer", "null"], "minimum": 1 },
@@ -815,8 +816,9 @@
         "status": { "enum": ["passed", "failed", "not-run"] },
         "version": { "type": ["string", "null"] },
         "findings": { "type": "array", "items": { "$ref": "#/$defs/native-finding" } },
-        "files": { "$ref": "#/$defs/check-count" },
-        "checked": { "$ref": "#/$defs/check-count" },
+        "files": { "$ref": "#/$defs/check-count", "description": "Files supplied to the tool or selected by its project file." },
+        "checked": { "$ref": "#/$defs/check-count", "description": "Files the tool reported checking." },
+        "unknown": { "$ref": "#/$defs/check-count", "description": "Files for which the tool did not say what it checked. Absent when none." },
         "cached": {
           "$ref": "#/$defs/check-count",
           "description": "How many modules mypy took from the cache it keeps between runs, the standard library's among them. Absent when none."

@@ -42,6 +42,16 @@ fn the_worker_seal_distinguishes_the_default_service_size_from_one_gib() {
 }
 
 #[test]
+fn a_service_that_only_refreshes_never_pays_for_a_container() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = [("db", "refresh: { run: ['true'] }, reads: []")];
+    let checks: [(&str, &[&str]); 1] = [("use_db", &["db"])];
+    let mut loaded = project(dir.path(), "2GiB", &services, (COMMAND, &checks));
+    loaded.service_memory.insert("store.db".into(), 4 << 30);
+    assert_eq!(loaded.resource_memory("store.db"), 1 << 20);
+}
+
+#[test]
 fn only_a_check_that_uses_a_service_claims_one() {
     let dir = tempfile::tempdir().unwrap();
     let loaded = loaded(dir.path(), "3GiB");

@@ -172,9 +172,7 @@ pub(super) fn service_overlap(
         if key.contains(' ') {
             continue;
         }
-        let Some(service) = &res.value.service else {
-            continue;
-        };
+        let service = &res.value.service;
         if service.writes.is_empty() {
             continue;
         }

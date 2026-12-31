@@ -8,8 +8,49 @@ use crate::parse::{Report, Warnings};
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
 use fastgate_diag::findings::finding::{Level, Place};
-use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
-use fastgate_workspace::check::{Discovery, Unit};
+use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, Reported, UnitResult};
+use fastgate_workspace::check::{Discovery, Language, Unit};
+use std::borrow::Cow;
+
+/// A native walk can also find files Git never listed. Keep those verified inputs.
+pub(crate) struct Inventory<'a> {
+    supplied: Cow<'a, [String]>,
+    read: &'a [String],
+}
+
+impl<'a> Inventory<'a> {
+    pub(crate) fn project(read: &'a [String]) -> Self {
+        Self {
+            supplied: Cow::Borrowed(read),
+            read,
+        }
+    }
+
+    pub(crate) fn discovered(
+        unit: &Unit,
+        paths: &Paths,
+        scope: Scope<'_>,
+        read: &'a [String],
+    ) -> Self {
+        let mut inventory = Self::project(read);
+        let language = unit.tool.language();
+        let matches = |file: &str| match Language::of_path(file) {
+            Some(Language::JavaScript) => language == Some(Language::TypeScript),
+            Some(found) => Some(found) == language,
+            None => false,
+        };
+        // Both lists are sorted. Most runs need no second copy of the native list.
+        let mut listed = read.iter().peekable();
+        for path in &paths.tree {
+            while listed.next_if(|item| *item < path).is_some() {}
+            let known = listed.next_if(|item| *item == path).is_some();
+            if !known && scope.allows(path) && matches(path) {
+                inventory.supplied.to_mut().push(path.clone());
+            }
+        }
+        inventory
+    }
+}
 
 pub(super) fn run(
     unit: &Unit,
@@ -25,23 +66,33 @@ pub(super) fn run(
     }
     let mut files = checked_files(unit, ctx, argv, paths)?;
     files.retain(|file| scope.allows(file));
-    if files.is_empty() {
+    let inventory = Inventory::discovered(unit, paths, scope, &files);
+    if inventory.supplied.is_empty() {
         return Ok(None);
     }
+    if files.is_empty() {
+        // The listing succeeded but left out every changed source. Never run on an empty argv.
+        let listed = invoke::Checked {
+            report: Report::default(),
+            exit: InvocationExit::Clean,
+        };
+        return record(unit, result, inventory, listed, &[]).map(Some);
+    }
     watch.require_sources(unit, ctx, paths, &files)?;
-    check_selected(unit, ctx, argv, files, result).map(Some)
+    check_selected(unit, ctx, argv, inventory, result).map(Some)
 }
 
 fn check_selected(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
-    files: Vec<String>,
+    inventory: Inventory<'_>,
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
-    let batches = by_file::chunks(&files);
+    let files = inventory.read;
+    let batches = by_file::chunks(files);
     if batches.len() == 1 {
-        let checked = check_native(unit, ctx, argv, &files, |report| {
+        let checked = check_native(unit, ctx, argv, files, |report| {
             if report
                 .findings
                 .iter()
@@ -52,7 +103,7 @@ fn check_selected(
                 Ok(Warnings::default())
             }
         })?;
-        return verified(unit, ctx, result, files, checked, &[]);
+        return verified(unit, ctx, result, inventory, checked, &[]);
     }
     let warnings = crate::tools::warning_policy(unit, ctx, argv, &files[0])?;
     let mut report = Report::default();
@@ -72,7 +123,7 @@ fn check_selected(
             }));
     }
     let checked = combined(unit, ctx, warnings, report)?;
-    record(unit, result, files, checked, &[])
+    record(unit, result, inventory, checked, &[])
 }
 
 fn combined(
@@ -114,36 +165,35 @@ pub(crate) fn verified(
     unit: &Unit,
     ctx: &Ctx<'_>,
     result: &UnitResult,
-    files: Vec<String>,
+    inventory: Inventory<'_>,
     checked: invoke::Checked,
     dependencies: &[String],
 ) -> invoke::Result<Evidence> {
-    if checked.outside(unit, ctx, &files, dependencies)? {
+    if checked.outside(unit, ctx, inventory.read, dependencies)? {
         return Ok(Evidence::outside_batch(
             result.clone(),
             checked.report.findings,
         ));
     }
-    verify_count(unit, &files, &checked.report)?;
-    record(unit, result, files, checked, dependencies)
+    verify_count(unit, inventory.read, &checked.report)?;
+    record(unit, result, inventory, checked, dependencies)
 }
 
 fn record(
     unit: &Unit,
     result: &UnitResult,
-    files: Vec<String>,
+    inventory: Inventory<'_>,
     checked: invoke::Checked,
     dependencies: &[String],
 ) -> invoke::Result<Evidence> {
     let report = checked.report;
-    let mut evidence = Evidence::files(result.clone(), &files);
+    let mut evidence = Evidence::files(result.clone(), &inventory.supplied);
     evidence
         .record_invocation(Invocation {
             unit: (&unit.name, unit.tool.name()),
             exit: checked.exit,
-            supplied: &files,
-            checked: &files,
-            excluded: &[],
+            supplied: &inventory.supplied,
+            reported: Reported::Files(inventory.read),
             dependencies,
             findings: report.findings,
         })
@@ -188,7 +238,7 @@ fn listed_files(
 ) -> invoke::Result<Vec<String>> {
     let args = match unit.tool.discovery() {
         Discovery::Lists(words) => discovery_args(words, unit, grant, paths),
-        _ => return Ok(paths.tree.clone()),
+        _ => return Err(invoke::unreadable(unit, "has no file listing")),
     };
     let out = invoke::call(unit, ctx, &args, &grant.env)?;
     if out.code != Some(0) {

@@ -59,7 +59,7 @@ pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::started;
 pub use boundary::{Audit, Unclaimed, compiled_warning, ctest_warning, platform_warning};
-pub use checks::{Check, Checked, Coverage, covered};
+pub use checks::{Check, Checked, Coverage, checked_files};
 pub use decide::{Decided, Reused};
 pub use filtered::Filters;
 pub use handoff::{BeforeHandoff, Handed, SealedFile};

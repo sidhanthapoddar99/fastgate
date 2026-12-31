@@ -2,8 +2,8 @@
 
 use crate::inputs::{self, Paths};
 use crate::run::{
-    Ctx, Watch, invoke,
-    whole::{operands, verified},
+    Ctx, Scope, Watch, invoke,
+    whole::{Inventory, operands, verified},
 };
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
@@ -56,7 +56,8 @@ pub(crate) fn run(
         .filter(|name| watch.before.has_file(name))
         .cloned()
         .collect();
-    let mut evidence = verified(unit, ctx, result, sources, report, &configs)?;
+    let inventory = Inventory::discovered(unit, paths, Scope::Full, &sources);
+    let mut evidence = verified(unit, ctx, result, inventory, report, &configs)?;
     evidence.witness(searched);
     Ok(evidence)
 }

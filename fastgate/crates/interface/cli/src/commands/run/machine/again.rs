@@ -274,14 +274,7 @@ fn known_writer(loaded: &Loaded, report: &Report, path: &str) -> Option<String> 
             continue;
         };
         for svc_id in loaded.resource_closure(&run.resources) {
-            let Some(svc) = loaded
-                .project
-                .resource
-                .get(&svc_id)
-                .and_then(|r| r.value.service.as_ref())
-            else {
-                continue;
-            };
+            let svc = &loaded.project.resource[&svc_id].value.service;
             let patterns: Vec<Pattern> = svc
                 .writes
                 .iter()

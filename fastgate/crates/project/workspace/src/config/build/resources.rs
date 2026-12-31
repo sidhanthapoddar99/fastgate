@@ -3,7 +3,6 @@
 use crate::config::de::Sourced;
 use crate::config::keys::project::{ProjectFile, TargetDef};
 use crate::config::keys::resource::ResourceDef;
-use crate::config::keys::service::Refresh;
 use crate::select::{Pattern, model::exact};
 use fastgate_base::path::project_path;
 use fastgate_diag::{Diagnostic, codes::config as code};
@@ -12,17 +11,14 @@ use std::path::Path;
 
 pub(super) fn check(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     for def in file.resource.values() {
-        if let Some(service) = &def.value.service {
-            super::services::check(file, def, service, faults);
-        }
+        super::services::check(file, def, faults);
     }
 }
 
 /// The secrets that the services of `file` have in plain words.
 pub(super) fn open_secrets(file: &ProjectFile) -> BTreeSet<String> {
-    let services = file.resource.values();
-    let services = services.filter_map(|def| def.value.service.as_ref());
-    let vars = services.flat_map(|service| {
+    let vars = file.resource.values().flat_map(|def| {
+        let service = &def.value.service;
         let env = service.env.iter().map(|(k, v)| (k, &v.value));
         env.chain(&service.args)
     });
@@ -78,26 +74,25 @@ pub(super) fn references(
 pub(in crate::config) fn surprises(file: &ProjectFile) -> Vec<Diagnostic> {
     let used = used_services(file);
     let services = file.resource.values();
-    let services = services.filter_map(|def| Some((def, def.value.service.as_ref()?)));
     // Each way that a group asks for a service has a definition, and the plain one comes first.
     let copied: BTreeSet<_> = services
         .clone()
-        .filter(|(_, service)| service.refresh == Refresh::EachTest)
-        .map(|(_, service)| &service.name)
+        .filter(|def| def.value.each_test())
+        .map(|def| &def.value.service.name)
         .collect();
     let mut told = BTreeSet::new();
     let mut found = Vec::new();
-    for (def, service) in services.filter(|(_, service)| told.insert(&service.name)) {
-        found.extend(super::services::surprises(
-            def,
-            service,
-            copied.contains(&service.name),
-        ));
-        if !used.contains(service.name.as_str()) {
+    for def in services {
+        let name = &def.value.service.name;
+        if !told.insert(name) {
+            continue;
+        }
+        found.extend(super::services::surprises(def, copied.contains(name)));
+        if !used.contains(name.as_str()) {
             found.push(def.source.place(
                 Diagnostic::warning(
                     &code::UNUSED_RESOURCE,
-                    format!("no test target uses resource `{}`", service.name),
+                    format!("no test target uses resource `{name}`"),
                 ),
                 &def.key,
             ));
@@ -117,7 +112,6 @@ fn used_services(file: &ProjectFile) -> BTreeSet<&str> {
         .map(|name| name.value.as_str());
     file.service_closure(asked)
         .into_iter()
-        .filter_map(|key| file.resource[key].value.service.as_ref())
-        .map(|service| service.name.as_str())
+        .map(|key| file.resource[key].value.service.name.as_str())
         .collect()
 }

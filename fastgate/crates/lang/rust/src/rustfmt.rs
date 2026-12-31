@@ -5,7 +5,7 @@ pub mod report;
 use crate::inputs::{self as configs, FormatFolder as Folder, FormatWalk};
 use crate::metadata::lint::{Metadata as Workspace, Package};
 use fastgate_base::parallel;
-use fastgate_diag::findings::result::{Evidence, Invocation, UnitResult};
+use fastgate_diag::findings::result::{Evidence, Invocation, Reported, UnitResult};
 use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::{self, Paths};
 use fastgate_lint::run::{Ctx, Scope, Watch, by_file, invoke};
@@ -53,20 +53,15 @@ pub fn run(
             .ensure_covered(unit, &all)
             .map_err(|why| invoke::unreadable(unit, &why))?;
     }
-    let mut groups = BTreeMap::<Option<String>, Vec<String>>::new();
-    let mut workspaces = Vec::new();
-    let sources =
-        sources(unit, ctx.root, &all, scope).map_err(|why| invoke::unreadable(unit, &why))?;
-    for input in sources {
-        let source = ctx.root.join(&input.path);
-        let edition = input.edition.resolve(unit, ctx, &source, &mut workspaces)?;
-        groups.entry(edition).or_default().push(input.path);
-    }
+    let groups = by_edition(unit, ctx, &all, scope)?;
     let files: Vec<_> = groups.values().flatten().cloned().collect();
     if files.is_empty() {
         return Ok(None);
     }
     watch.require(unit, ctx, &files)?;
+    if let Some(budget) = ctx.control.report_budget {
+        budget.allow_extra(report::allowance(ctx.root, &files));
+    }
     let mut evidence = Evidence::files(result.clone(), &files);
     // Calls can only run side by side in a session that tells their processes apart.
     let overlap = ctx.control.session.is_some_and(Session::can_overlap);
@@ -82,15 +77,27 @@ pub fn run(
         call(unit, ctx, *edition, batch)
     })?;
     for ((_, batch), checked) in batches.iter().zip(checked) {
-        if checked.outside(unit, ctx, batch, &[])? {
-            return Ok(Some(Evidence::outside_batch(
-                result.clone(),
-                checked.report.findings,
-            )));
-        }
         record(unit, batch, checked, &mut evidence)?;
     }
     Ok(Some(evidence))
+}
+
+fn by_edition(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    files: &[String],
+    scope: Scope<'_>,
+) -> invoke::Result<BTreeMap<Option<String>, Vec<String>>> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    let mut workspaces = Vec::new();
+    let sources =
+        sources(unit, ctx.root, files, scope).map_err(|why| invoke::unreadable(unit, &why))?;
+    for input in sources {
+        let source = ctx.root.join(&input.path);
+        let edition = input.edition.resolve(unit, ctx, &source, &mut workspaces)?;
+        groups.entry(edition).or_default().push(input.path);
+    }
+    Ok(groups)
 }
 
 /// The answer of `check` for each batch, or the fault of one. Nothing starts after a fault. A batch
@@ -171,7 +178,7 @@ fn call(
         .filter_map(|file| unit.from_root(file))
         .map(fastgate_workspace::check::paths::word)
         .collect();
-    invoke::check_words(unit, ctx, &argv.words(&options, &operands))
+    invoke::check_words(unit, ctx, &argv.words(&options, &operands), batch)
 }
 
 fn record(
@@ -185,8 +192,10 @@ fn record(
             unit: (&unit.name, unit.tool.name()),
             exit: checked.exit,
             supplied: batch,
-            checked: batch,
-            excluded: &[],
+            reported: match checked.report.checked {
+                Some(_) => Reported::Files(&checked.report.sources),
+                None => Reported::Unknown,
+            },
             dependencies: &[],
             findings: checked.report.findings,
         })

@@ -40,7 +40,7 @@ impl Summary {
                 .iter()
                 .filter(|f| f.level == Level::Warning)
                 .count();
-            s.files += r.files();
+            s.files += r.checked();
         }
         s
     }
@@ -191,13 +191,24 @@ pub fn from_cache(modules: u64) -> String {
     format!("{modules} modules from its own cache")
 }
 
+/// A silent batch alongside a batch that named its files must not hide either count.
+pub fn unknown_text(tool: &str, checked: usize, unknown: usize) -> String {
+    if checked == 0 {
+        format!(", {unknown} files, {tool} didn't say which it read")
+    } else {
+        format!(", {checked} files checked, {tool} didn't say which of {unknown} others it read")
+    }
+}
+
 fn unit_line(r: &UnitResult) -> String {
     let tool = match &r.version {
         Some(v) => format!("{} {v}", r.tool),
         None => r.tool.clone(),
     };
-    let mut files = if r.files() > 0 {
-        format!(", {} files", r.files())
+    let mut files = if !r.unknown().is_empty() {
+        unknown_text(r.tool(), r.checked(), r.unknown().len())
+    } else if r.files() > 0 {
+        format!(", {} files", r.checked())
     } else {
         String::new()
     };
@@ -245,7 +256,7 @@ mod tests {
     }
 
     fn results() -> Vec<UnitResult> {
-        use crate::findings::result::{Evidence, Invocation, InvocationExit};
+        use crate::findings::result::{Evidence, Invocation, InvocationExit, Reported};
 
         let files = ["a.py".into(), "b.py".into(), "c.py".into(), "d.py".into()];
         let mut ruff = Evidence::files(UnitResult::new("api-ruff", "ruff"), &files);
@@ -253,8 +264,7 @@ mod tests {
             unit: ("api-ruff", "ruff"),
             exit: InvocationExit::Findings,
             supplied: &files,
-            checked: &files,
-            excluded: &[],
+            reported: Reported::Files(&files),
             dependencies: &[],
             findings: vec![
                 finding("b.py", 9, Level::Error, "late"),
@@ -269,8 +279,7 @@ mod tests {
             unit: ("api-mypy", "mypy"),
             exit: InvocationExit::Findings,
             supplied: &files,
-            checked: &files,
-            excluded: &[],
+            reported: Reported::Files(&files),
             dependencies: &[],
             findings: vec![finding("b.py", 1, Level::Error, "early")],
         })

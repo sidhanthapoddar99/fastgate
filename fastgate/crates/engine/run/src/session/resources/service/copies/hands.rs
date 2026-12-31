@@ -27,12 +27,11 @@ pub(super) struct Hand<'a> {
 impl<'a> Hand<'a> {
     pub(super) fn new(batch: &'a Batch<'a>, shelf: &'a Shelf) -> Self {
         let spec = &batch.loaded.project.resource[&shelf.name].value;
-        let service = spec.service.as_ref().expect("a shelf belongs to a service");
         Self {
             batch,
             shelf,
             spec,
-            service,
+            service: &spec.service,
         }
     }
 

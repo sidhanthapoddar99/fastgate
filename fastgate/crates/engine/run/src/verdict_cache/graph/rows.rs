@@ -82,7 +82,7 @@ impl Run<'_> {
                 return Err("its report does not name all that it rests on");
             }
             None => match self.coverage.get(name) {
-                Some(over) => (End::Red, Things::covered(&over.covered), true),
+                Some(over) => (End::Red, Things::checked(&over.files), true),
                 None => found_red(target)?,
             },
         };
@@ -172,7 +172,7 @@ impl Run<'_> {
 
     fn found_green(&self, target: &str, proved: &Proved) -> (End, Things, bool) {
         if let Some(over) = self.coverage.get(target) {
-            return (End::Green, Things::covered(&over.covered), true);
+            return (End::Green, Things::checked(&over.files), true);
         }
         let (names, counts) = (&proved.names, &proved.pass.counts);
         let complete =

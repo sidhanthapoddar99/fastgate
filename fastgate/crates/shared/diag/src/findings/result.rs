@@ -3,7 +3,7 @@
 use super::finding::{Finding, Level};
 use crate::{Diagnostic, ExitClass, Severity, codes::lint};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// One unit's verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -39,7 +39,10 @@ pub struct UnitResult {
     pub version: Option<String>,
     findings: Vec<Finding>,
     files: usize,
-    checked: usize,
+    #[serde(serialize_with = "count")]
+    checked: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty", serialize_with = "count")]
+    unknown: BTreeSet<String>,
     /// How many modules mypy took from the cache it keeps between runs, the standard library's
     /// among them.
     #[serde(skip_serializing_if = "is_zero")]
@@ -63,7 +66,7 @@ pub struct UnitResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waited_for_build_in: Option<String>,
     #[serde(skip)]
-    covered_paths: BTreeSet<String>,
+    left_out: BTreeSet<String>,
     #[serde(skip)]
     input_witness: BTreeSet<String>,
     #[serde(skip)]
@@ -73,6 +76,10 @@ pub struct UnitResult {
 #[derive(Debug, Clone, Serialize)]
 struct Reused {
     origin: String,
+}
+
+fn count<S: serde::Serializer>(files: &BTreeSet<String>, out: S) -> Result<S::Ok, S::Error> {
+    files.len().serialize(out)
 }
 
 fn is_zero(count: &usize) -> bool {
@@ -88,7 +95,8 @@ impl UnitResult {
             version: None,
             findings: Vec::new(),
             files: 0,
-            checked: 0,
+            checked: BTreeSet::new(),
+            unknown: BTreeSet::new(),
             cached: 0,
             reused: None,
             cache: None,
@@ -97,19 +105,25 @@ impl UnitResult {
             start_wait: None,
             stale_build_guard: None,
             waited_for_build_in: None,
-            covered_paths: BTreeSet::new(),
+            left_out: BTreeSet::new(),
             input_witness: BTreeSet::new(),
             problems: Vec::new(),
         }
     }
 
-    /// The result of a check that the pass of run `origin` answers, which covered `covered` and
-    /// found nothing.
-    pub fn from_pass(mut self, origin: &str, covered: BTreeSet<String>) -> Self {
+    /// A stored pass preserves what the tool said, including any gaps.
+    pub fn from_pass(
+        mut self,
+        origin: &str,
+        covered: BTreeSet<String>,
+        left_out: BTreeSet<String>,
+        unknown: BTreeSet<String>,
+    ) -> Self {
         self.status = Status::Passed;
-        self.files = covered.len();
-        self.checked = covered.len();
-        self.covered_paths = covered;
+        self.files = covered.len() + left_out.len() + unknown.len();
+        self.checked = covered;
+        self.left_out = left_out;
+        self.unknown = unknown;
         self.reused = Some(Reused {
             origin: origin.to_owned(),
         });
@@ -148,12 +162,20 @@ impl UnitResult {
     }
 
     pub fn checked(&self) -> usize {
-        self.checked
+        self.checked.len()
     }
 
     /// The source paths this invocation proved it checked.
     pub fn covered_paths(&self) -> &BTreeSet<String> {
-        &self.covered_paths
+        &self.checked
+    }
+
+    pub fn left_out(&self) -> &BTreeSet<String> {
+        &self.left_out
+    }
+
+    pub fn unknown(&self) -> &BTreeSet<String> {
+        &self.unknown
     }
 
     /// Inputs independently reported by the checker, including files outside source coverage.
@@ -180,13 +202,18 @@ pub enum InvocationExit {
     Findings,
 }
 
+/// Silence says nothing about which files the tool skipped.
+pub enum Reported<'a> {
+    Files(&'a [String]),
+    Unknown,
+}
+
 /// Coverage and findings from a tool invocation or a set of checked chunks.
 pub struct Invocation<'a> {
     pub unit: (&'a str, &'a str),
     pub exit: InvocationExit,
     pub supplied: &'a [String],
-    pub checked: &'a [String],
-    pub excluded: &'a [String],
+    pub reported: Reported<'a>,
     pub dependencies: &'a [String],
     pub findings: Vec<Finding>,
 }
@@ -198,12 +225,10 @@ pub enum BatchError {
     Outside(String),
 }
 
-/// Evidence is owned by the unit it measures. Each requested input needs a check or exclusion.
+/// Each requested input must belong to exactly one completed batch.
 pub struct Evidence {
     unit: UnitResult,
-    expected: BTreeSet<String>,
-    answered: BTreeSet<String>,
-    checked: BTreeSet<String>,
+    pending: HashSet<String>,
     findings: Vec<Finding>,
     kind: EvidenceKind,
 }
@@ -257,12 +282,11 @@ impl Evidence {
         evidence
     }
 
-    fn new(unit: UnitResult, paths: &[String], kind: EvidenceKind) -> Self {
+    fn new(mut unit: UnitResult, paths: &[String], kind: EvidenceKind) -> Self {
+        unit.files = paths.len();
         Self {
             unit,
-            expected: paths.iter().cloned().collect(),
-            answered: BTreeSet::new(),
-            checked: BTreeSet::new(),
+            pending: paths.iter().cloned().collect(),
             findings: Vec::new(),
             kind,
         }
@@ -283,41 +307,48 @@ impl Evidence {
                 "the invocation exit disagrees with the unit or findings",
             ));
         }
-        self.observe(
-            invocation.supplied,
-            invocation.checked,
-            invocation.excluded,
-            invocation.dependencies,
-            invocation.findings,
-        )
+        self.observe(invocation)
     }
 
-    fn observe(
-        &mut self,
-        files: &[String],
-        checked: &[String],
-        excluded: &[String],
-        dependencies: &[String],
-        findings: Vec<Finding>,
-    ) -> Result<(), BatchError> {
-        let batch: BTreeSet<_> = files.iter().map(String::as_str).collect();
-        let observed: BTreeSet<_> = checked.iter().chain(excluded).map(String::as_str).collect();
-        if batch.len() != files.len()
-            || !batch
-                .iter()
-                .all(|f| self.expected.contains(*f) && !self.answered.contains(*f))
-            || observed.len() != checked.len() + excluded.len()
-            || observed != batch
-        {
-            return Err(BatchError::Invalid(
-                "a batch contains an unexpected, repeated, or unaccounted input",
-            ));
+    fn observe(&mut self, invocation: Invocation<'_>) -> Result<(), BatchError> {
+        let files = invocation.supplied;
+        let mut remaining: HashSet<_> = files.iter().collect();
+        if remaining.len() != files.len() || files.iter().any(|p| !self.pending.contains(p)) {
+            return Err(BatchError::Invalid("unexpected or repeated input"));
         }
-        findings_fit(checked, dependencies, None, &findings, |_| false)?;
-        self.answered.extend(files.iter().cloned());
-        self.checked.extend(checked.iter().cloned());
-        self.findings.extend(findings);
+        let (read, others) = match invocation.reported {
+            Reported::Files(read) => (read, &mut self.unit.left_out),
+            Reported::Unknown => (&[][..], &mut self.unit.unknown),
+        };
+        for file in read {
+            if !remaining.remove(file) {
+                return Err(BatchError::Invalid(
+                    "unexpected or repeated file in the report",
+                ));
+            }
+        }
+        findings_fit(
+            read,
+            invocation.dependencies,
+            None,
+            &invocation.findings,
+            |_| false,
+        )?;
+        for path in files {
+            let owned = self.pending.take(path).expect("verified input");
+            if remaining.contains(path) {
+                others.insert(owned);
+            } else {
+                self.unit.checked.insert(owned);
+            }
+        }
+        self.findings.extend(invocation.findings);
         Ok(())
+    }
+
+    /// The formatter uses the same answer to group files on the next run.
+    pub fn left_out(&self) -> &BTreeSet<String> {
+        &self.unit.left_out
     }
 
     pub fn witness(&mut self, paths: impl IntoIterator<Item = String>) {
@@ -331,9 +362,6 @@ impl Evidence {
     pub fn finish(self) -> UnitResult {
         let mut unit = self.unit;
         unit.status = Status::NotRun;
-        unit.files = self.expected.len();
-        unit.checked = self.checked.len();
-        unit.covered_paths = self.checked;
         unit.findings = self.findings;
         unit.findings.sort_by(|a, b| {
             (&a.file, a.line, a.column, a.level).cmp(&(&b.file, b.line, b.column, b.level))
@@ -341,13 +369,14 @@ impl Evidence {
         if unit.problems.iter().any(stopping) {
             return unit;
         }
-        if self.answered != self.expected {
+        let accounted = unit.checked() + unit.left_out.len() + unit.unknown.len();
+        if !self.pending.is_empty() || accounted != unit.files {
             return unit.not_run(Diagnostic::error(
                 &lint::TOOL_OUTPUT,
                 "the report did not account for all supplied files",
             ));
         }
-        if self.kind == EvidenceKind::NativeSources && unit.checked == 0 {
+        if self.kind == EvidenceKind::NativeSources && unit.files == 0 {
             return unit.not_run(Diagnostic::error(
                 &lint::NO_FILES,
                 "the tool checked no file",

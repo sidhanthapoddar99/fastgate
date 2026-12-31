@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A run with one Rust target now retries after a brief write failure so its tests can use the extra threads and memory the run was granted.
+- Lint, format and type checks now name files a tool skipped, even when a saved pass answers. If the tool didn't say which files it read, fastgate says so and keeps the pass.
+
 ## 0.10.8
 
 - `fastgate inspect` checks the rules you write in `.fastgate/rules/*.yaml`, such as requiring `./clippy.toml` beside every matching `Cargo.toml`. Use `fastgate inspect --rules <path>` to see which rules apply before editing a file.

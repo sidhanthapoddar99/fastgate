@@ -80,9 +80,7 @@ fn service_reads(
     for asked in def.value.resources.as_deref().unwrap_or_default() {
         for key in file.service_closure([asked.value.as_str()]) {
             let res = &file.resource[key];
-            let Some(service) = &res.value.service else {
-                continue;
-            };
+            let service = &res.value.service;
             let found = res.value.inputs.iter().find_map(|input| {
                 if input.value.starts_with('!') {
                     return None;

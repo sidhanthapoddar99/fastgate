@@ -120,10 +120,12 @@ impl Things {
         self
     }
 
-    /// The files that a check covered.
-    pub fn covered(files: &BTreeSet<String>) -> Self {
+    /// Each file keeps its role so a reused pass credits only those the tool read.
+    pub fn checked(files: &CheckFiles) -> Self {
         let mut found = Self::default();
-        found.add(Role::Covered, Kind::File, files);
+        found.add(Role::Covered, Kind::File, &files.covered);
+        found.add(Role::LeftOut, Kind::File, &files.left_out);
+        found.add(Role::Unreported, Kind::File, &files.unknown);
         found
     }
 
@@ -138,6 +140,21 @@ impl Things {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+/// The supplied files, split by what the check reported.
+#[derive(Default, Serialize, Deserialize)]
+pub struct CheckFiles {
+    pub covered: BTreeSet<String>,
+    pub left_out: BTreeSet<String>,
+    pub unknown: BTreeSet<String>,
+}
+
+impl CheckFiles {
+    /// A native pass accounts for every supplied file, even if the tool named none.
+    pub fn supplied(&self) -> usize {
+        self.covered.len() + self.left_out.len() + self.unknown.len()
     }
 }
 

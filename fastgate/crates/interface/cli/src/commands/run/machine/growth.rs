@@ -6,11 +6,11 @@
 //! starts. On a machine that lends its reserve the run borrows threads in the same way, and gives
 //! them back when another run comes.
 
-use super::{Failure, Place, Reserved, Work, fault, growth_limits, is_rust, owns_grant};
+use super::{Place, Reserved, Work, growth_limits, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
-use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
+use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN};
 use fastgate_queue::run_table::Turns;
 use fastgate_schedule::run_table::Allowance;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -126,39 +126,27 @@ impl Grows<'_> {
     /// Takes what is free at each word of `told` and gives it to the target, until the run ends or
     /// has all it could use. A run that borrows goes on, because others may come.
     fn until_ended(mut self, told: &mpsc::Receiver<Told>, ended: &AtomicBool) {
-        let lends = self.events.lends();
         let runs = || !ended.load(Ordering::Acquire);
-        let mut more = true;
-        while more && next(told, ended, LOOKS_AGAIN, || self.over()) {
-            let before = self.lease.runner_memory();
-            self.width = self.adjusted(&runs);
+        while next(told, ended, LOOKS_AGAIN, || self.over()) {
+            // Do not expand a tail with unused slots. Keep listening for later work.
+            let wanted = match self.turns.quiet_width() {
+                Ok(None) => self.most,
+                Ok(Some(_)) | Err(_) => self.width,
+            };
+            let adjusted = self.events.adjust_table(
+                self.lease,
+                wanted,
+                &runs,
+                &self.turns,
+                &mut self.width,
+                &mut self.allowance,
+            );
             self.peak.fetch_max(self.width, Ordering::AcqRel);
-            let memory = self.lease.runner_memory().saturating_sub(before);
-            let raised = self.allowance.raised(memory, self.width);
-            if memory > 0 && self.turns.raise(raised).is_ok() {
-                self.allowance = raised;
+            // Even at the ceiling the work may not have heard about the last grant.
+            if full(self.width, self.most, self.events.lends(), adjusted.is_ok()) {
+                break;
             }
-            // A table that cannot be written stops the run at its next launch.
-            let _ = self.turns.width(Some(self.width));
-            more = lends || self.width < self.most;
         }
-    }
-
-    /// The width of the run from now on. What it borrowed and no longer may use goes back to the queue
-    /// as the cases on it end.
-    fn adjusted(&self, runs: &dyn Fn() -> bool) -> u32 {
-        // Do not expand a tail with unused slots. Keep listening for later work.
-        let wanted = match self.turns.quiet_width() {
-            Ok(None) => self.most,
-            Ok(Some(_)) | Err(_) => self.width,
-        };
-        let now = Use {
-            width: self.width,
-            wanted,
-        };
-        let settle = |next| self.turns.width(Some(next)).map_err(fault);
-        let next: Result<u32, Failure> = self.events.adjust_while(self.lease, now, runs, settle);
-        next.unwrap_or(self.width)
     }
 
     /// The threads that work still uses beyond the run's width. Only a run that borrows gives some
@@ -170,6 +158,11 @@ impl Grows<'_> {
         let used = self.turns.width(None);
         used.map_or(0, |used| used.saturating_sub(self.width))
     }
+}
+
+/// A run that can borrow must listen for other runs even at its ceiling.
+fn full(width: u32, most: u32, lends: bool, written: bool) -> bool {
+    written && !lends && width >= most
 }
 
 /// Waits until it is worth another look, or gives `false` once the run's targets `ended`: a change
@@ -205,6 +198,14 @@ fn next(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reaching_the_ceiling_still_needs_a_successful_table_change() {
+        assert!(full(2, 2, false, true));
+        assert!(!full(2, 2, false, false), "the table still needs the grant");
+        assert!(!full(2, 2, true, true), "borrowed threads can go back");
+        assert!(!full(1, 2, false, true), "another thread could come free");
+    }
 
     #[test]
     fn a_change_told_before_the_end_and_not_looked_at_yet_gets_no_look() {

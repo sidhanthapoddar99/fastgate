@@ -154,7 +154,7 @@ pub(super) fn read(
 fn invalid() -> Unknown {
     Unknown {
         why: "Betterleaks did not return a complete, readable report.".into(),
-        way_out: "Use Betterleaks version 2 or newer and check the change again.".into(),
+        way_out: "Use Betterleaks version 2.0.2 or newer and check the change again.".into(),
     }
 }
 

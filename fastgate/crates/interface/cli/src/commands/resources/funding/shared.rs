@@ -27,8 +27,7 @@ impl<'a> Sharing<'a> {
         loaded: &'a Loaded,
         name: &'a str,
     ) -> Option<Result<Self>> {
-        loaded.service(name)?;
-        let made = loaded.project.resource[name].value.made();
+        let made = loaded.project.resource.get(name)?.value.made();
         let made = made.ok_or_else(|| "cannot tell what a service is made of".to_owned());
         Some(made.map(|made| Self { loaded, name, made }))
     }

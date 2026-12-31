@@ -42,6 +42,24 @@ fn a_launcher_cannot_supply_a_whole_unit_tool_or_its_operands() {
 }
 
 #[test]
+fn a_python_walk_only_credits_the_sources_it_names() {
+    for tool in [Tool::Mypy, Tool::Ty] {
+        let files = [
+            ("app/pkg/a.py", "pass\n"),
+            ("app/pkg/b.py", "pass\n"),
+            ("app/pkg/notes.txt", ""),
+            ("app/other.py", ""),
+        ];
+        let p = Project::new(tool, &files);
+        let result = p.run(&p.unit(tool, &["pkg"], &[]));
+        assert_eq!(result.status(), Status::Passed, "{result:?}");
+        assert_eq!((result.files(), result.checked()), (2, 1));
+        assert_eq!(result.left_out().len(), 1);
+        assert!(result.left_out().contains("app/pkg/b.py"));
+    }
+}
+
+#[test]
 fn one_mypy_root_record_cannot_name_two_supplied_paths() {
     let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", ""), ("app/pkg/b.py", "")]);
     let fake = common::fake(Tool::Mypy).replace("path='pkg/a.py'", r"path='pkg/a.py\x0apkg/b.py'");

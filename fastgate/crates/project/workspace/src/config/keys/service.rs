@@ -24,7 +24,7 @@ pub enum Refresh {
     EachTest,
 }
 
-/// The part of a [`ResourceDef`] that only a service has.
+/// The settings of a service and the way a group uses it.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ServiceDef {
@@ -149,54 +149,32 @@ fn resolve(
     Ok(value)
 }
 
-/// What a service needs of memory when none of its commands starts anything that stays.
-const NOTHING_STARTED: u64 = 1 << 20;
-
-/// What a service that starts something gets when the machine's settings do not say it.
-const STARTED: u64 = 3 << 30;
-
 impl ResourceDef {
-    /// The definition without what a group asks of it: what its running service was made with.
-    fn made_with(&self) -> Option<Self> {
+    /// The text shared by definitions of one running service, without what a group asks of it.
+    pub fn made(&self) -> Option<String> {
         let mut made = self.clone();
         made.share = Default::default();
-        let service = made.service.as_mut()?;
+        let service = &mut made.service;
         service.refresh = Refresh::default();
         (service.at_once, service.group_at_once, service.limit_ms) = (None, None, None);
-        Some(made)
-    }
-
-    /// The text of [`Self::made_with`], which two definitions of one running service share.
-    pub fn made(&self) -> Option<String> {
-        serde_json::to_string(&self.made_with()?).ok()
-    }
-
-    /// What one running service is charged, when `set` is what the machine's settings say.
-    pub(super) fn service_memory(&self, set: Option<u64>) -> Option<u64> {
-        self.service.as_ref()?;
-        Some(match self.prepare.is_empty() {
-            true => NOTHING_STARTED,
-            false => set.unwrap_or(STARTED),
-        })
+        serde_json::to_string(&made).ok()
     }
 
     /// Whether each test gets a copy of its own.
     pub fn each_test(&self) -> bool {
-        let service = self.service.as_ref();
-        service.is_some_and(|service| service.refresh == Refresh::EachTest)
+        self.service.refresh == Refresh::EachTest
     }
 
     /// Whether each `refresh` makes data of its own, beside what others use. Only then can runs
     /// share the service while one of them asks for it fresh.
     pub fn copies_itself(&self) -> bool {
-        let each = |service: &ServiceDef| service.several || service.refresh == Refresh::EachTest;
-        self.service.as_ref().is_some_and(each) || !self.stop.is_empty()
+        self.service.several || self.each_test() || !self.stop.is_empty()
     }
 }
 
 impl crate::config::Loaded {
     pub fn service(&self, name: &str) -> Option<&ServiceDef> {
-        self.project.resource.get(name)?.value.service.as_ref()
+        self.project.resource.get(name).map(|at| &at.value.service)
     }
 
     /// What people call the resource or service `name`.

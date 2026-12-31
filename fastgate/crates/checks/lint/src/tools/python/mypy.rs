@@ -2,8 +2,8 @@
 
 use crate::inputs::{self, Paths};
 use crate::run::{
-    Ctx, Watch, invoke,
-    whole::{operands, verified},
+    Ctx, Scope, Watch, invoke,
+    whole::{Inventory, operands, verified},
 };
 use crate::tool::Argv;
 use fastgate_base::fs::inspect::{self, Identity};
@@ -76,7 +76,8 @@ pub(crate) fn run(
             ))
         })
         .collect();
-    let mut evidence = verified(unit, ctx, &result, files, report, &deps)?;
+    let inventory = Inventory::discovered(unit, paths, Scope::Full, &files);
+    let mut evidence = verified(unit, ctx, &result, inventory, report, &deps)?;
     evidence.witness(witness);
     Ok(evidence)
 }

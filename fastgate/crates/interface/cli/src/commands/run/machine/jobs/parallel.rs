@@ -219,7 +219,7 @@ fn kept(width: u32, granted: u32, borrows: bool) -> u32 {
 
 /// The part of the run's `threads` for the cases of each of `targets` Rust targets. A case may call
 /// Cargo itself, and those of every target may do so at once.
-fn part(threads: u32, targets: usize) -> u32 {
+fn threads_per_rust_target(threads: u32, targets: usize) -> u32 {
     (threads / u32::try_from(targets).unwrap_or(u32::MAX).max(1)).max(1)
 }
 
@@ -862,7 +862,7 @@ impl Driver<'_, '_> {
         ready.take(more).map(named).collect()
     }
 
-    /// The [`part`] of a Rust target that starts now, beside those that run or still wait.
+    /// The share of a Rust target that starts now, beside those that run or still wait.
     fn rust_part(&self, batch: &Batch) -> u32 {
         let left = |id: &&JobId| {
             let state = batch.graph.state(id);
@@ -872,7 +872,7 @@ impl Driver<'_, '_> {
             true => batch.graph.nodes().filter(left).count(),
             false => 1,
         };
-        part(self.kept(batch), targets)
+        threads_per_rust_target(self.kept(batch), targets)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {

@@ -16,24 +16,14 @@ fn external<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) -> Optio
     jobs.flat_map(|id| loaded.resource_closure(&loaded.config.runs[id.run_name()].resources))
         .find_map(|name| {
             let spec = &loaded.project.resource[&name].value;
-            let key = if spec.release.is_some() {
-                "release"
-            } else if !spec.stop.is_empty() {
-                "stop"
-            } else {
+            if spec.release.is_none() && spec.stop.is_empty() {
                 return None;
-            };
-            if let Some(service) = &spec.service {
-                return Some(format!(
-                    "`{}` needs Linux with systemd, because it stays on after the run. Here, give \
-                     the line of its `run` that starts it `background: true`, and take `refresh` \
-                     out: then it ends with the run, and all its tests share it",
-                    service.name
-                ));
             }
             Some(format!(
-                "resource `{name}` has `{key}` commands, which need Linux with systemd. Here, use \
-                 files or a `background` server with `stop: []`"
+                "`{}` needs Linux with systemd, because it stays on after the run. Here, give \
+                 the line of its `run` that starts it `background: true`, and take `refresh` \
+                 out: then it ends with the run, and all its tests share it",
+                spec.service.name
             ))
         })
 }

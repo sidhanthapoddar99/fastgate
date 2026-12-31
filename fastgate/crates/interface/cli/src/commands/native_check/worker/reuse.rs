@@ -376,11 +376,16 @@ impl<'a> Ground<'a> {
         let decided = verdicts.decide_all(&asked);
         let mut units = Vec::new();
         for (name, (pass, _)) in &decided.reused {
-            match verdict_cache::covered(&decided.cases[name]) {
-                Some(covered) => {
+            match verdict_cache::checked_files(&decided.cases[name]) {
+                Some(files) => {
                     let unit = &self.loaded.config.checks[name].unit;
                     let result = UnitResult::new(name, unit.tool.name());
-                    let mut result = result.from_pass(&pass.origin, covered);
+                    let mut result = result.from_pass(
+                        &pass.origin,
+                        files.covered,
+                        files.left_out,
+                        files.unknown,
+                    );
                     result.version = Some(unit.version.clone()).filter(|pin| !pin.is_empty());
                     units.push(result);
                 }
@@ -554,17 +559,25 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
 }
 
 /// What a fresh check showed. One with a finding of any level proves no pass.
-pub(super) fn checked(unit: &UnitResult) -> Checked {
+pub(super) fn status(unit: &UnitResult) -> TargetStatus {
     let quiet = unit.findings().is_empty() && unit.problems().is_empty();
-    let status = match unit.status() {
+    match unit.status() {
         Status::NotRun => TargetStatus::NotRun,
         Status::Passed if quiet => TargetStatus::Passed,
         Status::Passed | Status::Failed => TargetStatus::Failed,
-    };
+    }
+}
+
+pub(super) fn checked(unit: &UnitResult) -> Checked {
+    let status = status(unit);
     // A tool that broke off covered nothing, whatever it had found by then.
-    let ended = status != TargetStatus::NotRun && !unit.covered_paths().is_empty();
+    let ended = status != TargetStatus::NotRun && unit.files() > 0;
     let coverage = ended.then(|| Coverage {
-        covered: unit.covered_paths().clone(),
+        files: fastgate_cache::graph::CheckFiles {
+            covered: unit.covered_paths().clone(),
+            left_out: unit.left_out().clone(),
+            unknown: unit.unknown().clone(),
+        },
         read: unit.input_witness().clone(),
         built: None,
     });
