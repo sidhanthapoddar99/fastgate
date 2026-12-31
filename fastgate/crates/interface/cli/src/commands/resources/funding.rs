@@ -6,7 +6,7 @@ use fastgate_diag::Result;
 use fastgate_queue::{Lease, Queue};
 use fastgate_run::session::resource_order::{Claim, Order, requests, selected};
 use fastgate_schedule::Request;
-use fastgate_workspace::config::keys::resource::ServiceMemory;
+use fastgate_workspace::config::keys::resource::{DEFAULT_SERVICE_MEMORY, ServiceMemory};
 use fastgate_workspace::config::{JobId, Loaded, RunKind};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -229,6 +229,7 @@ impl Budget {
                         fixed: loaded.container_memory().is_some(),
                         name: loaded.shown(name).to_owned(),
                         limit,
+                        reservation: loaded.resource_initial_reservation(name),
                     },
                 );
                 if request.ask.shared_memory.insert(id, *bytes).is_some() {
@@ -248,6 +249,7 @@ impl Budget {
                     fixed: loaded.container_memory().is_some(),
                     name: name.clone(),
                     limit,
+                    reservation: None,
                 },
             );
         }
@@ -353,8 +355,10 @@ pub(in crate::commands) fn inherit(loaded: &Loaded, lease: &Lease) {
         sizes.insert(
             service.name.clone(),
             ServiceMemory {
+                start: None,
                 limit: Some(service.limit),
                 reservation: ask.shared_memory.get(id).copied(),
+                initial: service.reservation,
             },
         );
     }
@@ -369,6 +373,26 @@ pub(in crate::commands) fn load_service_memory(
     store: &fastgate_queue::Store,
     project: &str,
 ) {
+    load_service_memory_with(
+        loaded,
+        names,
+        filter,
+        store,
+        project,
+        fastgate_exec::isolation::host::MEASURES_CONTAINER_MEMORY,
+        || fastgate_queue::machine_memory().ok(),
+    );
+}
+
+fn load_service_memory_with(
+    loaded: &Loaded,
+    names: &[String],
+    filter: Option<&fastgate_run::contract::Filter>,
+    store: &fastgate_queue::Store,
+    project: &str,
+    measures: bool,
+    probe: impl Fn() -> Option<u64>,
+) {
     if loaded.project.resource.is_empty() {
         return;
     }
@@ -377,8 +401,9 @@ pub(in crate::commands) fn load_service_memory(
         .flat_map(|name| loaded.config.graph.leaves(name).into_iter().flatten())
         .filter(|leaf| selected(loaded, &leaf.id, filter))
         .flat_map(|leaf| &loaded.config.runs[leaf.id.run_name()].resources);
+    let setting = loaded.container_memory();
     let memory = std::cell::OnceCell::new();
-    let machine = || *memory.get_or_init(|| fastgate_queue::machine_memory().ok());
+    let machine = || *memory.get_or_init(&probe);
     let mut sizes = lock(&loaded.service_memory);
     for key in loaded
         .project
@@ -388,10 +413,25 @@ pub(in crate::commands) fn load_service_memory(
         if sizes.contains_key(name) {
             continue;
         }
+        let spec = &loaded.project.resource[key].value;
+        let start = (setting.is_none() && measures && spec.measurable())
+            .then(machine)
+            .flatten()
+            .map(fastgate_queue::history::service_start_memory);
         let (limit, reservation) = store
             .service_budget(project, name, machine)
             .unwrap_or_default();
-        sizes.insert(name.to_owned(), ServiceMemory { limit, reservation });
+        let initial = (limit.is_none() && start.is_some_and(|s| s > DEFAULT_SERVICE_MEMORY))
+            .then_some(DEFAULT_SERVICE_MEMORY);
+        sizes.insert(
+            name.to_owned(),
+            ServiceMemory {
+                start,
+                limit,
+                reservation,
+                initial,
+            },
+        );
     }
 }
 

@@ -113,6 +113,10 @@ pub struct Service {
     pub fixed: bool,
     pub name: String,
     pub limit: u64,
+    /// The initial reservation before ten runs teach the queue a smaller one. Absent in leases
+    /// from an older fastgate or when the full limit is reserved, in which case `limit` counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation: Option<u64>,
 }
 
 /// What a run asks for. Threads are a range, because a runner fixes its width when it starts:

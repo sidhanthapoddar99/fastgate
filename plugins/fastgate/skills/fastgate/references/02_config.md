@@ -162,7 +162,7 @@ If fastgate warns about an old settings file beside `fastgate.yaml`, keep that f
 | `retention` | `max-pass-bytes` (512 MiB for each project), `max-trace-bytes`, `history-days` (`90`), `cache-days` (`30`), `checkout-builds` (`40GiB` per folder, `0` or `never` disables the limit), `old-builds-after-days` (`2`; `0` never), `old-builds-keep` (`8`), `listed-runs` (`1000`). `04_reuse.md` § Cleaning up |
 | `log` | `enabled`, and `dir` below the home's `logs/` |
 | `vulnerabilities` | `enabled`, `refresh-days`, `npm-malware`, § Known vulnerabilities |
-| `resources` | `container-memory` sets the base hard limit and reserves that full amount. When unset, the queue starts at 3 GiB and learns the reservation from recent local service peaks |
+| `resources` | `container-memory` sets the base hard limit and reserves that full amount. When unset, a measurable local service starts on Linux with a quarter of the machine's memory (3 GiB to 6 GiB) as its hard limit while the queue reserves 3 GiB until ten runs teach it a smaller reservation; every other service starts at 3 GiB for both |
 
 `~/.fastgate/languages/rust.yaml` takes `target-dir` and `share-builds`, and no other language has a file there.
 

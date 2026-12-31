@@ -332,7 +332,7 @@
       "properties": {
         "container-memory": {
           "type": "string",
-          "description": "A positive binary size such as 512MiB. Defaults to 3GiB.",
+          "description": "A positive binary size such as 512MiB. Defaults to 3GiB, or a quarter of the machine's memory (3GiB to 6GiB) for a measurable local service while reserving 3GiB until ten runs are measured.",
           "pattern": "^([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
         }
       },

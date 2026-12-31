@@ -74,6 +74,17 @@ pub struct ResourceDef {
 pub const SCRIPTS: &str = ".fastgate/resources/scripts";
 
 impl ResourceDef {
+    /// Whether fastgate can identify and measure a local container for this service: it stays up
+    /// behind a `release` command and asks for a generated `name`.
+    pub fn measurable(&self) -> bool {
+        self.release.is_some()
+            && self
+                .service
+                .request
+                .values()
+                .any(|kind| kind.value == super::recipe::Requested::Name)
+    }
+
     /// Whether the project has said which files its commands open beside those that they name. An
     /// empty `reads` says it too.
     pub fn says_reads(&self) -> bool {
@@ -149,7 +160,7 @@ pub(super) const MEMORY_PATTERN: &str =
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Limits {
-    /// A positive binary size such as 512MiB. Defaults to 3GiB.
+    /// A positive binary size such as 512MiB. Defaults to 3GiB, or a quarter of the machine's memory (3GiB to 6GiB) for a measurable local service while reserving 3GiB until ten runs are measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
@@ -196,11 +207,21 @@ impl crate::config::keys::project::ProjectFile {
     }
 }
 
+/// The default hard limit of a non-measurable service, and the initial reservation of a service
+/// before ten runs teach the queue a smaller one.
+pub const DEFAULT_SERVICE_MEMORY: u64 = 3 << 30;
+
 /// One service's memory amounts from its lease or, before admission, its history.
 #[derive(Debug, Default)]
 pub struct ServiceMemory {
+    /// The default hard limit from this computer's memory before any kill, for a measurable
+    /// service.
+    pub start: Option<u64>,
     pub limit: Option<u64>,
     pub reservation: Option<u64>,
+    /// The reservation before ten runs teach the queue a smaller one, when less than the hard
+    /// limit.
+    pub initial: Option<u64>,
 }
 
 impl crate::config::Loaded {
@@ -235,27 +256,60 @@ impl crate::config::Loaded {
             .any(|name| self.project.resource[name].value.share == Share::Run)
     }
 
-    fn resource_budget(&self, name: &str) -> (u64, u64) {
+    fn resource_budget_for(&self, spec: &ResourceDef, known: Option<&ServiceMemory>) -> (u64, u64) {
         const NOTHING_STARTED: u64 = 1 << 20;
-        const STARTED: u64 = 3 << 30;
-        let spec = &self.project.resource[name].value;
         if spec.prepare.is_empty() {
             return (NOTHING_STARTED, NOTHING_STARTED);
         }
         let setting = self.container_memory();
-        let sizes = fastgate_base::sync::lock(&self.service_memory);
-        let known = sizes.get(&spec.service.name);
-        let remembered = known.and_then(|s| s.limit).unwrap_or_default();
-        let limit = setting.unwrap_or(STARTED).max(remembered);
+        let remembered = known.and_then(|s| s.limit);
+        let base = setting
+            .or_else(|| {
+                spec.measurable()
+                    .then(|| known.and_then(|s| s.start))
+                    .flatten()
+            })
+            .unwrap_or(DEFAULT_SERVICE_MEMORY);
+        let limit = base.max(remembered.unwrap_or_default());
         let charge = if spec.release.is_none() || setting.is_some() {
             limit
         } else {
+            let unlearned = known
+                .and_then(|s| s.initial)
+                .or_else(|| remembered.is_none().then_some(DEFAULT_SERVICE_MEMORY))
+                .unwrap_or(limit);
             known
                 .and_then(|s| s.reservation)
-                .unwrap_or(limit)
+                .unwrap_or(unlearned)
                 .min(limit)
         };
         (limit, charge)
+    }
+
+    fn resource_budget(&self, name: &str) -> (u64, u64) {
+        let spec = &self.project.resource[name].value;
+        let sizes = fastgate_base::sync::lock(&self.service_memory);
+        self.resource_budget_for(spec, sizes.get(&spec.service.name))
+    }
+
+    /// What the queue reserves before ten runs teach it a smaller one, when less than the hard
+    /// limit. `None` when the full limit is reserved (explicit setting, remembered kill, or a
+    /// limit no larger than [`DEFAULT_SERVICE_MEMORY`]).
+    pub fn resource_initial_reservation(&self, name: &str) -> Option<u64> {
+        let spec = &self.project.resource[name].value;
+        if spec.prepare.is_empty() || spec.release.is_none() || self.container_memory().is_some() {
+            return None;
+        }
+        let sizes = fastgate_base::sync::lock(&self.service_memory);
+        let known = sizes.get(&spec.service.name);
+        let (limit, _) = self.resource_budget_for(spec, known);
+        let initial = known.and_then(|s| s.initial).or_else(|| {
+            known
+                .and_then(|s| s.limit)
+                .is_none()
+                .then_some(DEFAULT_SERVICE_MEMORY)
+        })?;
+        (initial < limit).then_some(initial)
     }
 
     /// What the service itself may use, including any increase after a memory kill.

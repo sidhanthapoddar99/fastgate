@@ -46,6 +46,7 @@ fn borrower_at(store: &Store, name: &str, count: u64, reserved: Option<u64>) -> 
                 name: "db".into(),
                 limit: COST,
                 fixed: charge == COST,
+                reservation: None,
             },
         );
     }

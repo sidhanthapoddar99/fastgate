@@ -17,6 +17,7 @@
 - **A waiting type check no longer stops for ignored files that `tsc` doesn't read** (FG9013), such as a JSON log that a test writes. In Cargo's build folder they don't stop a running one either. A write to another ignored folder while `tsc` runs still does, and the message names the file. A file that `tsc` reads always counts, ignored or not.
 - A Rust test run no longer stores a pass when the compiler changed and changed back during that run and Cargo was slow to say which one it used. This was rare and needed a busy computer.
 - **RAM build reports now say how many crate builds actually ran in RAM.** When a run gets a RAM folder, `fastgate run --json` includes `ram_builds.units` and `ram_builds.units_in_ram`, and `build_placement_reason` names the top reasons when some crate builds fell back to disk. When zero crate builds and zero outputs used RAM, `build_placement` reports `disk` (or `lane`) instead of `ram`.
+- **A service starts with room to grow.** On Linux, a local service with `cleanup` and a `name` request may use a quarter of the machine's memory, at least 3 GiB and at most 6 GiB. Before, every service was ended at 3 GiB until fastgate had seen that happen once. The queue still reserves 3 GiB for it, so as many runs start as before, and it counts what a service uses beyond that. A `container-memory` in the home file works as before.
 
 ## 0.10.10
 

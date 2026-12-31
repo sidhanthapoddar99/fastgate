@@ -48,12 +48,18 @@ fn reservation(
     if service.fixed {
         return service.limit;
     }
-    learned().unwrap_or(service.limit).min(service.limit)
+    let unlearned = service.reservation.unwrap_or(service.limit);
+    learned().unwrap_or(unlearned).min(service.limit)
 }
 
 /// In a snapshot the borrowers still pay their whole reservations. The server pays for any
-/// excess exactly once, even while no one borrows it. A lost reading restores its hard limit.
+/// excess exactly once, even while no one borrows it. While the containers are not known yet,
+/// the reservation counts; once known, a lost reading restores the hard limit.
 pub(in crate::store) fn account(store: &Store, lease: &mut Lease, record: &super::LaunchRecord) {
+    account_at(store, lease, record, Path::new(crate::machine::CGROUP_ROOT));
+}
+
+fn account_at(store: &Store, lease: &mut Lease, record: &super::LaunchRecord, cgroup_root: &Path) {
     if !lease.kept_service() {
         return;
     }
@@ -64,20 +70,21 @@ pub(in crate::store) fn account(store: &Store, lease: &mut Lease, record: &super
     if let Some(fixed) = record.service_fixed {
         service.fixed = fixed;
     }
-    let ids = record.containers.as_deref().unwrap_or_default();
     let floor = reservation(service, || {
-        if ids.is_empty() {
-            return None;
-        }
+        // Nothing is learned from a service whose containers are not known.
+        record.containers.as_deref().filter(|ids| !ids.is_empty())?;
         store.service_reservation(
             &lease.ticket.who.project,
             &service.name,
             record.service_reading.as_ref(),
         )
     });
-    let charge = usage(Path::new(crate::machine::CGROUP_ROOT), ids, floor)
-        .unwrap_or(service.limit)
-        .max(floor);
+    let charge = match record.containers.as_deref() {
+        None => floor,
+        Some(ids) => usage(cgroup_root, ids, floor)
+            .unwrap_or(service.limit)
+            .max(floor),
+    };
     lease.grant.memory = charge;
     *lease
         .ticket
@@ -200,6 +207,17 @@ fn idle_service_keeps_the_explicit_or_unlearned_limit() {
             if fixed { 4 << 30 } else { 400 << 20 }
         );
     }
+    let with_start: Service = serde_json::from_value(
+        serde_json::json!({"name":"db","limit":6u64<<30,"reservation":3u64<<30}),
+    )
+    .unwrap();
+    assert_eq!(reservation(&with_start, || None), 3 << 30);
+    assert_eq!(reservation(&with_start, || Some(400 << 20)), 400 << 20);
+    let fixed_start = Service {
+        fixed: true,
+        ..with_start
+    };
+    assert_eq!(reservation(&fixed_start, || None), 6 << 30);
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -269,6 +287,122 @@ mod tests {
         assert_eq!(
             usage(dir.path(), &[ids[0].clone(), "b".repeat(64)], 0),
             None
+        );
+    }
+
+    fn kept_lease(id: &str, project: &str, limit: u64, res: Option<u64>) -> Lease {
+        let mut ticket = Ticket::fixture(id, 0, 0);
+        ticket.who.project = project.into();
+        ticket.ask.shared_memory.insert(id.into(), limit);
+        ticket.ask.services.insert(
+            id.into(),
+            fastgate_schedule::model::Service {
+                fixed: false,
+                name: "store.db".into(),
+                limit,
+                reservation: res,
+            },
+        );
+        Lease {
+            ticket,
+            grant: fastgate_schedule::model::Grant {
+                reserve: None,
+                threads: 0,
+                memory: limit,
+                at_ms: 0,
+                order: None,
+            },
+            kept: None,
+        }
+    }
+
+    fn write_cgroup(root: &Path, id: &str, max: u64, anon: u64) {
+        let group = root.join(format!("system.slice/docker-{id}.scope"));
+        std::fs::create_dir_all(&group).unwrap();
+        std::fs::write(group.join("memory.min"), "0").unwrap();
+        std::fs::write(group.join("memory.low"), "0").unwrap();
+        std::fs::write(group.join("memory.max"), max.to_string()).unwrap();
+        std::fs::write(group.join("memory.current"), anon.to_string()).unwrap();
+        std::fs::write(
+            group.join("memory.stat"),
+            format!("anon {anon}\nfile 0\nshmem 0\nfile_mapped 0\nunevictable 0\nactive_file 0\ninactive_file 0\nfile_dirty 0\nfile_writeback 0\n"),
+        )
+        .unwrap();
+    }
+
+    fn admits_next(a: &Lease, b: &Lease, need: u64) -> bool {
+        use fastgate_schedule::schedule::{Live, Patience, Verdict, Waiter};
+        const GIB: u64 = 1 << 30;
+        let machine = fastgate_schedule::model::Machine::fixed(8, 10 * GIB, 10 * GIB);
+        let mut limits = fastgate_schedule::model::Limits::fixture(0);
+        limits.reserve_memory = Some(fastgate_base::amount::Amount::Count(0));
+        limits.memory_floor = fastgate_base::amount::Amount::Count(0);
+        let budget = limits.budget(&machine).unwrap();
+        let live = [a.clone(), b.clone()].map(|lease| Live {
+            lease,
+            memory_now: None,
+            held: 0,
+            in_limits: 0,
+            promised: None,
+            remaining_threads: None,
+            cpu_threads: None,
+            age_ms: 0,
+            grown_ms: None,
+            narrowed_at_ms: None,
+            slice: None,
+        });
+        let next = Waiter {
+            ticket: Ticket::fixture("next", 1, need),
+            bounds: Vec::new(),
+            patience: Patience::None,
+        };
+        let plan = fastgate_schedule::schedule::plan(&budget, &machine, &live, &[next], 0);
+        plan.entries
+            .iter()
+            .any(|(_, v)| matches!(v, Verdict::Granted { .. }))
+    }
+
+    #[test]
+    fn account_charges_reservation_until_known_and_raises_when_a_server_grows_to_5_gib() {
+        const GIB: u64 = 1 << 30;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(&dir.path().join("q")).unwrap();
+        let cgroups = dir.path().join("cg");
+        let cid = "a".repeat(64);
+        write_cgroup(&cgroups, &cid, 6 * GIB, 2 * GIB);
+
+        // Containers unknown (None): reservation counts (3 GiB), older lease counts limit (6 GiB).
+        let mut s1 = kept_lease("svc1", "p1", 6 * GIB, Some(3 * GIB));
+        let mut s2 = kept_lease("svc2", "p2", 6 * GIB, Some(3 * GIB));
+        let mut legacy = kept_lease("old", "p3", 6 * GIB, None);
+        let mut rec = crate::store::LaunchRecord::admitted();
+        account_at(&store, &mut s1, &rec, &cgroups);
+        account_at(&store, &mut s2, &rec, &cgroups);
+        account_at(&store, &mut legacy, &rec, &cgroups);
+        assert_eq!(
+            (s1.grant.memory, s2.grant.memory, legacy.grant.memory),
+            (3 * GIB, 3 * GIB, 6 * GIB)
+        );
+
+        // Known but empty/unreadable containers restore the hard limit (6 GiB).
+        rec.containers = Some(vec![]);
+        let mut unreadable = kept_lease("bad", "p4", 6 * GIB, Some(3 * GIB));
+        account_at(&store, &mut unreadable, &rec, &cgroups);
+        assert_eq!(unreadable.grant.memory, 6 * GIB);
+
+        // Two servers at 3 GiB each fit on 10 GiB with a 3 GiB next run; when s1 grows to 5 GiB,
+        // the next run that needs 3 GiB waits.
+        rec.containers = Some(vec![cid.clone()]);
+        account_at(&store, &mut s1, &rec, &cgroups);
+        assert_eq!(s1.grant.memory, 3 * GIB);
+        assert!(admits_next(&s1, &s2, 3 * GIB), "3 + 3 + 3 <= 10 GiB fits");
+
+        write_cgroup(&cgroups, &cid, 6 * GIB, 5 * GIB);
+        account_at(&store, &mut s1, &rec, &cgroups);
+        assert_eq!(s1.grant.memory, 5 * GIB);
+        assert!(
+            !admits_next(&s1, &s2, 3 * GIB),
+            "5 + 3 + 3 > 10 GiB must wait"
         );
     }
 }

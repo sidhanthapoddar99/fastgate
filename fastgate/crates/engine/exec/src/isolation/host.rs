@@ -53,6 +53,11 @@ pub const HOLDS_WRITE_CAP: bool = cfg!(target_os = "linux");
 /// private folder is unused, and Windows starts no copies.
 pub const COPIES_SHARE_GRANT: bool = cfg!(target_os = "macos");
 
+/// Whether this host can measure a container's memory from the local cgroup tree, so a service may
+/// start with a hard limit above its initial reservation. On macOS containers run in a VM whose
+/// memory cannot be read here, and Windows runs no services.
+pub const MEASURES_CONTAINER_MEMORY: bool = cfg!(target_os = "linux");
+
 /// Whether what a killed run started runs on here until another fastgate ends it. On Linux systemd
 /// ends it, and on Windows the kernel.
 pub const LEFTOVERS_RUN_ON: bool = cfg!(target_os = "macos");

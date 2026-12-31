@@ -229,6 +229,7 @@ fn a_growing_service_counts_once_at_the_larger_size_in_either_order() {
                 fixed: false,
                 name: "db".into(),
                 limit: 30 * GIB,
+                reservation: None,
             },
         );
         t.ask.shared_memory.insert("x".into(), size * GIB);

@@ -262,6 +262,15 @@ pub fn service_memory_cap(machine_memory: u64) -> u64 {
     }
 }
 
+/// The default hard limit of a measurable local service before any kill: a quarter of
+/// `machine_memory`, at least 3 GiB and at most 6 GiB, rounded down to whole MiB like
+/// [`service_memory_cap`].
+pub fn service_start_memory(machine_memory: u64) -> u64 {
+    const MIN: u64 = 3 << 30;
+    const MAX: u64 = 6 << 30;
+    service_memory_cap(machine_memory).clamp(MIN, MAX)
+}
+
 fn next_service_memory(stopped_at: u64, machine_memory: u64) -> u64 {
     stopped_at
         .saturating_mul(2)
@@ -663,5 +672,15 @@ mod tests {
         assert_eq!(killed(256), 512 * mib);
         assert_eq!(killed(512), 512 * mib, "one quarter of the machine");
         assert_eq!(budget(), (Some(512 * mib), None));
+    }
+
+    #[test]
+    fn start_memory_is_a_quarter_of_the_machine_between_3_and_6_gib() {
+        let gib = 1u64 << 30;
+        assert_eq!(service_start_memory(64 * gib), 6 * gib);
+        assert_eq!(service_start_memory(24 * gib), 6 * gib);
+        assert_eq!(service_start_memory(16 * gib), 4 * gib);
+        assert_eq!(service_start_memory(12 * gib), 3 * gib);
+        assert_eq!(service_start_memory(8 * gib), 3 * gib);
     }
 }

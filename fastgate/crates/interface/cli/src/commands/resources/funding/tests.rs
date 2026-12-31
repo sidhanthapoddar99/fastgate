@@ -194,6 +194,8 @@ fn backtrack_after_a_required_first_consumer() {
 
 mod bound;
 mod files;
+#[cfg(all(test, target_os = "linux"))]
+mod grow;
 mod room;
 mod start;
 mod threads;
