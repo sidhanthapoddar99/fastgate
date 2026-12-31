@@ -100,18 +100,18 @@ fn an_entry_has_its_time_and_under_it_each_suggestion_with_its_state_and_command
 #[test]
 fn what_is_left_out_is_counted_and_all_lists_it() {
     let one = change("web: review its slowest cases", Ok(90_000), &[]);
-    let mut aside = change("api: find what made it slower", Err(NoTime::Older), &[]);
+    let mut aside = change("api: find why its time varies", Err(NoTime::Unknown), &[]);
     aside.left_out = Some(Aside::NoGain);
     let list = list(vec![one, aside], Vec::new());
     let said = text(&list, false, "1.1.0");
-    assert!(!said.contains("api:") && !said.contains("older"), "{said}");
+    assert!(!said.contains("api:") && !said.contains("unknown"), "{said}");
     let says = "left out: 1 with no measured gain. `fastgate improve --all` lists them\n";
     assert!(said.contains(says), "{said}");
     let said = text(&list, true, "1.1.0");
     let at = |what: &str| said.find(what).unwrap_or_else(|| panic!("{what}: {said}"));
     assert!(at("web:") < at("left out: 1 with no measured gain:\n"));
-    assert!(at("gain:\n") < at("   older  api: find what made it slower\n"));
-    assert!(said.contains(OLDER), "{said}");
+    assert!(at("gain:\n") < at(" unknown  api: find why its time varies\n"));
+    assert!(said.ends_with(TIMES), "{said}");
 }
 
 #[test]

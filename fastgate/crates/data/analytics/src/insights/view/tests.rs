@@ -26,9 +26,9 @@ fn gate(home: &Home, project: &str, (id, at): (&str, i64), wall_ms: u64) {
     keep(&mut Store::open(home).expect("a store"), &gate);
 }
 
-/// Six gates of `project`, the last three of them slower.
-fn slower(home: &Home, project: &str) {
-    for (n, wall_ms) in (0..).zip([2_000, 2_000, 2_000, 3_000, 3_000, 3_000]) {
+/// Six gates of `project` with a p95 more than twice the median.
+fn varied(home: &Home, project: &str) {
+    for (n, wall_ms) in (0..).zip([2_000, 2_000, 2_000, 2_000, 5_000, 5_000]) {
         gate(
             home,
             project,
@@ -50,8 +50,8 @@ fn a_view_shows_what_a_look_would_find_and_writes_nothing() {
     let mut view = View::default();
     let none = view.read(home.root(), None, &|_| None).expect("read");
     assert!(none.is_empty());
-    slower(&home, "p");
-    slower(&home, "q");
+    varied(&home, "p");
+    varied(&home, "q");
     let asked = Cell::new(0);
     let config = |worktree: &Path| {
         assert_eq!(worktree, Path::new("/w"));
@@ -61,7 +61,7 @@ fn a_view_shows_what_a_look_would_find_and_writes_nothing() {
     let first = view.read(home.root(), None, &config).expect("read");
     let names: Vec<&str> = first.iter().map(|one| one.project.as_str()).collect();
     assert_eq!(names, ["p", "q"]);
-    assert_eq!(codes(&first[0]), ["FG6914"]);
+    assert_eq!(codes(&first[0]), ["FG6915"]);
     let [entry] = &first[0].tracked[..] else {
         panic!("{:?}", first[0].tracked)
     };
@@ -89,7 +89,7 @@ fn a_view_shows_what_a_look_would_find_and_writes_nothing() {
 fn a_view_calls_one_fixed_when_enough_gates_ended_without_it() {
     let dir = tempfile::tempdir().expect("temp");
     let home = Home::fixture(dir.path());
-    slower(&home, "p");
+    varied(&home, "p");
     let project = ProjectId::explicit("p").expect("an ID");
     refresh(&home, &project, Configured::default()).expect("a look");
     let mut view = View::default();
@@ -98,7 +98,7 @@ fn a_view_calls_one_fixed_when_enough_gates_ended_without_it() {
             &home,
             "p",
             (&format!("later{gates}"), 60_000 + i64::from(gates) * 10_000),
-            2_000,
+            5_000,
         );
         let current = view.read(home.root(), None, &|_| None).expect("read");
         (codes(&current[0]).len(), current[0].tracked[0].status)

@@ -1,13 +1,7 @@
-//! Changes over time and resource pressure for targets, cases and native units.
+//! Timing variation and resource pressure for targets, cases and native units.
 
 use super::*;
 
-/// Three runs on each side keep a one-off slow sample out of the trend.
-const TREND_WINDOW: usize = 3;
-/// A quarter above the older median is a visible regression.
-const TREND_MIN_GROWTH_BP: u64 = 2_500;
-/// Sub-half-second noise is rarely worth changing the test.
-const TREND_MIN_GROWTH_MS: u64 = 500;
 /// Avoid calling a couple of contrasting attempts a distribution.
 const VARIANCE_MIN_SAMPLES: usize = 5;
 /// A p95 of at least twice the median is a large swing.
@@ -30,15 +24,12 @@ const CASE_LOG_MIN_GROWTH_BYTES: u64 = 16 * 1024;
 const MEMORY_NEAR_CAP_BP: u64 = 8_500;
 
 pub(super) fn detect(target: &Target, found: &mut Vec<Insight>) {
-    found.extend(trend(target, None, &target.own));
     found.extend(variance(target, None, &target.own));
     found.extend(logs(target, None, &target.log_bytes));
     found.extend(memory(target));
-    for test in [trend, variance] {
-        found.extend(strongest_case(target, |case| {
-            test(target, Some(&case.name), &Own::exact(&case.timings_ms))
-        }));
-    }
+    found.extend(strongest_case(target, |case| {
+        variance(target, Some(&case.name), &Own::exact(&case.timings_ms))
+    }));
     found.extend(strongest_case(target, |case| {
         logs(target, Some(&case.name), &case.log_bytes)
     }));
@@ -50,35 +41,6 @@ fn strongest_case(target: &Target, signal: impl Fn(&Case) -> Option<Insight>) ->
         .iter()
         .filter_map(signal)
         .max_by(|a, b| a.strength.cmp(&b.strength).then(a.subject.cmp(&b.subject)))
-}
-
-/// A target that waited longer for others did not get slower, so the least that the recent runs can
-/// have taken is held against the most that the older ones can have.
-fn trend(target: &Target, subject: Option<&str>, own: &Own) -> Option<Insight> {
-    let recent = median(own.least_ms.get(..TREND_WINDOW)?)?;
-    let older = median(own.most_ms.get(TREND_WINDOW..2 * TREND_WINDOW)?)?;
-    let growth = recent.checked_sub(older)?;
-    let rate = basis_points(growth, older)?;
-    (growth >= TREND_MIN_GROWTH_MS && rate >= TREND_MIN_GROWTH_BP).then(|| {
-        Insight::new(
-            TREND,
-            target.unit(),
-            subject,
-            [
-                ("recent_median_ms", recent),
-                ("older_median_ms", older),
-                ("growth_bp", rate),
-                ("runs_per_window", count(TREND_WINDOW)),
-            ],
-            rate,
-            format!(
-                "Investigate the slowdown in {}. The recent median rose from {} to {}.",
-                printable(subject.unwrap_or(&target.name)),
-                seconds(older),
-                seconds(recent),
-            ),
-        )
-    })
 }
 
 fn variance(target: &Target, subject: Option<&str>, own: &Own) -> Option<Insight> {

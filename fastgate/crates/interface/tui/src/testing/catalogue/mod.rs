@@ -108,7 +108,7 @@ fn general() -> Vec<Entry> {
     let insights = entry(
         MACHINE,
         (top, "show-insights"),
-        "Show hints after a run, such as a test that got slower.",
+        "Show hints after a run, such as a check whose time varies widely.",
         Kind::Flag,
         Some("true"),
     );

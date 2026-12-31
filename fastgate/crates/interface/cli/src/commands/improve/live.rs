@@ -4,9 +4,8 @@
 use super::DAYS;
 use crate::commands::analyze::live::every_finding;
 use crate::frame::spec::Failure;
-use fastgate_analytics::commands::{self, Command};
+use fastgate_analytics::commands;
 use fastgate_analytics::insights::{self, Current, Insight, View, track};
-use fastgate_analytics::local_time;
 use fastgate_analyze::{Cost, NoTime, Read, TargetCosts};
 use fastgate_diag::{Diagnostic, codes::home::HOME_IO};
 use fastgate_status::{Tracked, advice::configured_at};
@@ -43,11 +42,15 @@ pub(super) fn read(project: Option<&str>) -> Result<(Improved, Period), Failure>
         tracked,
     } in found
     {
-        let followed: Vec<Tracked> = tracked.into_iter().map(Tracked::from).collect();
-        let own: Vec<&Command> = runs.iter().filter(|run| run.project == of).collect();
-        let times = times((&followed, &snapshot.suggestions), own, period.0)?;
-        let keys = followed.into_iter().map(|entry| (of.clone(), entry.key));
-        improved.wins.extend(keys.zip(times));
+        if tracked.is_empty() {
+            continue;
+        }
+        let own: Vec<_> = runs.iter().filter(|run| run.project == of).collect();
+        let costs = TargetCosts::of(&own);
+        for entry in tracked.into_iter().map(Tracked::from) {
+            let won = time(&costs, &entry, &snapshot.suggestions);
+            improved.wins.insert((of.clone(), entry.key), won);
+        }
     }
     Ok((improved, period))
 }
@@ -74,28 +77,12 @@ fn until_now() -> Period {
     (since, now.saturating_add(1))
 }
 
-/// What each of a project's suggestions can win in milliseconds, by the rules of the findings of
-/// `fastgate analyze`, in its `runs`, oldest first: those that started from `since_ms` on.
-/// `current`: what the newest of its runs show.
-fn times(
-    (followed, current): (&[Tracked], &[Insight]),
-    runs: Vec<&Command>,
-    since_ms: i64,
-) -> Result<Vec<Result<u64, NoTime>>, Failure> {
-    let days = match (runs.first(), runs.last()) {
-        (Some(first), Some(last)) => local_time::days(first.started_ms, last.started_ms)?,
-        _ => Vec::new(),
-    };
-    let costs = TargetCosts::of(runs, &days);
-    let time = |entry: &Tracked| {
-        if entry.closed() {
-            return Err(NoTime::Closed);
-        }
-        let first_ms = i64::try_from(entry.first_ms).unwrap_or(i64::MAX);
-        let found = current.iter().find(|found| track::key(found) == entry.key);
-        let most = found.and_then(insights::most_wins);
-        let time = costs.can_win((&entry.key, first_ms), since_ms, most)?;
-        u64::try_from(time.as_millis()).map_err(|_| NoTime::Unknown)
-    };
-    Ok(followed.iter().map(time).collect())
+/// What a suggestion can win in milliseconds, by the rules of `fastgate analyze`.
+fn time(costs: &TargetCosts<'_>, entry: &Tracked, current: &[Insight]) -> Result<u64, NoTime> {
+    if entry.closed() {
+        return Err(NoTime::Closed);
+    }
+    let found = current.iter().find(|found| track::key(found) == entry.key);
+    let time = costs.can_win(&entry.key, found.and_then(insights::most_wins))?;
+    u64::try_from(time.as_millis()).map_err(|_| NoTime::Unknown)
 }

@@ -18,8 +18,10 @@ fn a_row_has_a_sign_only_where_somebody_set_a_status() {
     let screen = at(&story(), "");
     assert!(row(&screen, SPLIT).starts_with("▸ "), "{screen}");
     let screen = at(&story(), ">harbor");
-    assert!(row(&screen, "api: slower").starts_with("! "), "{screen}");
-    for what in ["api: set the end", "delete its builds"] {
+    let marked = row(&screen, "api: find why its time varies");
+    assert!(marked.starts_with("! "), "{screen}");
+    assert!(marked.ends_with("unknown"), "{screen}");
+    for what in ["api: set the end", "api: slower since", "delete its builds"] {
         let row = row(&screen, what);
         assert!(row.starts_with(|c: char| c.is_alphanumeric()), "{row}");
     }

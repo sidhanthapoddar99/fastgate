@@ -1,5 +1,7 @@
 use super::{bundled, check, validator};
 use crate::common::{Sample, code, write};
+use fastgate_analytics::insights::{self, track};
+use fastgate_analytics::timings::open_reader;
 use fastgate_store::{Area, Home, Located, ProjectId, Source};
 use serde_json::{Value, json};
 use std::fs;
@@ -195,6 +197,87 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     );
 }
 
+/// Add a retired suggestion beside the split in both places a previous version kept it.
+fn keep_retired(home: &Home, project: &ProjectId) -> &'static str {
+    let file = Area::Runs
+        .path(home.root())
+        .join(project.folder_name())
+        .join("insights/v2.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let snapshot = &mut saved["snapshot"];
+    let old = json!({
+        "code": "FG6914", "target": "cli-tests", "kind": "test", "subject": null,
+        "evidence": {"recent_median_ms": 6000, "older_median_ms": 4000},
+        "message": "Retired hint", "next": ["fastgate", "times", "cli-tests"], "strength": 5000
+    });
+    let both = json!([old, snapshot["suggestions"][0]]);
+    snapshot["suggestions"] = both.clone();
+    snapshot["new_or_worse"] = both;
+    fs::write(file, saved.to_string()).unwrap();
+
+    let key = "FG6914:test:cli-tests:";
+    fastgate_analytics::Store::open(home)
+        .unwrap()
+        .batch(|tx| {
+            tx.execute(
+                "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status)
+                 VALUES (?1, ?2, 1, 5, 3, 0, 'in-progress')",
+                [project.as_str(), key],
+            )
+        })
+        .unwrap();
+    key
+}
+
+fn only_the_split_is_visible(sample: &Sample, id: &str) {
+    let (doc, out) = sample.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let page = &doc["status"]["insights"]["projects"][0];
+    assert_eq!(page["suggestions"].as_array().unwrap().len(), 1);
+    assert_eq!(page["suggestions"][0]["code"], "FG6918");
+    assert_eq!(page["tracked"].as_array().unwrap().len(), 1);
+    assert_eq!(page["tracked"][0]["id"], SPLIT_ID);
+    let (doc, out) = sample.json(&["improve"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["tracked"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["tracked"][0]["id"], SPLIT_ID);
+    let shown = crate::common::stdout(&sample.run(&["improve", "--all"]));
+    assert!(shown.contains(SPLIT_ID) && !shown.contains(id), "{shown}");
+    assert!(shown.contains("left out: 1 with no measured gain"), "{shown}");
+}
+
+#[test]
+fn a_retired_suggestion_is_hidden_and_its_stored_status_is_untouched() {
+    let (sample, project) = tracked_sample();
+    let project = ProjectId::explicit(&project).unwrap();
+    let home = home_of(&sample);
+    let key = keep_retired(&home, &project);
+    let id = track::id(key);
+    let kept = insights::read(home.root(), &project).unwrap().unwrap();
+    for list in [kept.suggestions, kept.new_or_worse] {
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].code, "FG6918");
+    }
+    only_the_split_is_visible(&sample, &id);
+    let (doc, out) = sample.json(&["improve", "set", &id, "fixed"]);
+    assert_eq!(code(&out), 2, "{doc}");
+    let why = "no suggestion of this project has the id";
+    assert!(doc.to_string().contains(why), "{doc}");
+    let stale = track::Named::Key(key);
+    let set = insights::set_status(&home, &project, stale, track::Status::Fixed, "1.0.0");
+    assert!(set.unwrap().is_none());
+    let out = sample.run(&["improve", "set", SPLIT_ID, "fixed"]);
+    assert_eq!(code(&out), 0);
+    let reader = open_reader(&home).unwrap().unwrap();
+    let sql = "SELECT status FROM suggestion WHERE project = ?1 AND key = ?2";
+    let status: String = reader
+        .connection()
+        .query_row(sql, [project.as_str(), key], |row| row.get(0))
+        .unwrap();
+    assert_eq!(status, "in-progress");
+}
+
 #[test]
 fn a_suggestion_says_what_it_can_win_and_the_most_comes_first() {
     let (sample, project) = tracked_sample();
@@ -253,10 +336,10 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
     run.targets[0].target = "cli-tests".into();
     sample.keep(&[run]);
     let home = home_of(&sample);
-    // A lint unit of the same name, a slowdown of long ago, and one that is closed.
+    // A lint unit of the same name, a hint about output, and one that is closed.
     let kept = [
         ("FG6910:lint:cli-tests:", "not-started"),
-        ("FG6914:test:cli-tests:", "in-progress"),
+        ("FG6916:test:cli-tests:", "in-progress"),
         ("FG6910:test:cli-tests:", "dropped"),
     ];
     fastgate_analytics::Store::open(&home)
@@ -282,12 +365,12 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
     };
     assert_eq!(why("FG6918:test:cli-tests:"), (false, Value::Null));
     assert_eq!(why("FG6910:lint:cli-tests:"), (true, json!("unknown")));
-    assert_eq!(why("FG6914:test:cli-tests:"), (true, json!("older")));
+    assert_eq!(why("FG6916:test:cli-tests:"), (true, json!("unknown")));
     assert_eq!(why("FG6910:test:cli-tests:"), (true, json!("closed")));
     let text = crate::common::stdout(&sample.run(&["improve", "--all"]));
     for said in [
-        "   older  cli-tests: find what made it slower",
-        "older: its target got slower before",
+        " unknown  cli-tests: write less output",
+        "  in-progress    write less output",
         "  dropped        split the case that it waits for",
     ] {
         assert!(text.contains(said), "{said}: {text}");

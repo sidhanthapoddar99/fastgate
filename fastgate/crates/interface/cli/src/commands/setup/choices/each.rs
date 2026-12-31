@@ -73,20 +73,20 @@ pub(super) fn insights() -> Def {
         spot: Spot::Home("show-insights"),
         title: "Tips after a run",
         short: "Tips",
-        helps: "fastgate keeps the time of every test, so it can see a test become slower, or a \
-                new slow test appear."
+        helps: "fastgate can spot checks whose times vary widely and tests that write a lot of \
+                output."
             .to_owned(),
         shows: "The end of a run".to_owned(),
         options: vec![
             offer(
                 "on",
                 Some(Setting::Flag(true)),
-                "A line or two after the result, only when something is new: what got slower, \
-                 and the command that shows why.",
+                "Show a hint after the result when a problem is new or has grown.",
                 lines(&[
                     result,
-                    "Investigate the slowdown in core. The recent median rose from 6.1s to 8.2s.",
-                    "  `fastgate times --slowest 20 -- core`",
+                    "Performance insights",
+                    "  FG6915: Check core for real-time waits or load-sensitive setup. Its p95 is \
+                     8.2s against a 3.1s median.",
                 ]),
             ),
             offer(

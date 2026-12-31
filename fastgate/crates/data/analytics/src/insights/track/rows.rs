@@ -4,13 +4,16 @@
 
 use super::{Named, Refresh, Set, SetBy, Status, Tracked, observe, set};
 use crate::commands::{SHOWN_COLUMNS, ShownBy, shown, shown_columns};
-use crate::insights::Insight;
+use crate::insights::{Insight, RETIRED};
 use crate::store::{HOLDERS_SCHEMA, Reader, Store, TRACKED_SCHEMA};
 use rusqlite::{Connection, Row, params};
 
 /// The columns [`replace`] writes after the project.
 const COLUMNS: &str = "key, first_ms, last_seen_ms, seen, missing, status, set_by, set_ms,
     set_fastgate, first_run, first_fastgate, last_run, last_fastgate";
+
+/// Only replace the rows we read. The first parameter is the retired code in both queries.
+const VISIBLE: &str = "key NOT GLOB (?1 || ':*')";
 
 /// The query [`entry`] reads, in a store at schema `written`, each holder with the short ID of its
 /// command while the store keeps that.
@@ -55,6 +58,11 @@ pub(crate) fn set_in(
     status: Status,
     now: (u64, &str),
 ) -> fastgate_diag::Result<Option<Tracked>> {
+    if let Named::Key(key) = named
+        && super::parts(key).is_some_and(|parts| parts.code == RETIRED)
+    {
+        return Ok(None);
+    }
     store.batch(|tx| {
         let mut tracked = load(tx, HOLDERS_SCHEMA, project)?;
         let entry = set(&mut tracked, named, status, now);
@@ -82,10 +90,10 @@ pub fn read_all(reader: &Reader) -> fastgate_diag::Result<Vec<(String, Vec<Track
         return Ok(Vec::new());
     }
     let read = || -> rusqlite::Result<Vec<(String, Vec<Tracked>)>> {
-        let sql = format!("{} ORDER BY s.project", select(written));
+        let sql = format!("{} WHERE {VISIBLE} ORDER BY s.project", select(written));
         let mut statement = reader.connection().prepare(&sql)?;
         let mut projects: Vec<(String, Vec<Tracked>)> = Vec::new();
-        let mut rows = statement.query([])?;
+        let mut rows = statement.query([RETIRED])?;
         while let Some(row) = rows.next()? {
             let project: String = row.get(0)?;
             let entry = entry(row)?;
@@ -103,17 +111,18 @@ pub fn read_all(reader: &Reader) -> fastgate_diag::Result<Vec<(String, Vec<Track
 }
 
 fn load(conn: &Connection, written: u32, project: &str) -> rusqlite::Result<Vec<Tracked>> {
-    let sql = format!("{} WHERE s.project = ?1", select(written));
+    let sql = format!("{} WHERE s.project = ?2 AND {VISIBLE}", select(written));
     let mut statement = conn.prepare(&sql)?;
-    let rows = statement.query_map([project], entry)?;
+    let rows = statement.query_map([RETIRED, project], entry)?;
     let mut tracked = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     tracked.sort_by_key(|entry| std::cmp::Reverse(entry.touched()));
     Ok(tracked)
 }
 
-/// Writes `tracked` as the project's whole list: a key no longer in it is forgotten.
+/// Replaces the project's visible rows, forgetting keys no longer in the list.
 fn replace(conn: &Connection, project: &str, tracked: &[Tracked]) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM suggestion WHERE project = ?1", [project])?;
+    let delete = format!("DELETE FROM suggestion WHERE project = ?2 AND {VISIBLE}");
+    conn.execute(&delete, [RETIRED, project])?;
     let sql = format!(
         "INSERT INTO suggestion (project, {COLUMNS})
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"

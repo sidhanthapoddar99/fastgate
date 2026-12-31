@@ -324,24 +324,21 @@ impl Example {
         compare(&self.all(), &after.all(), None, TOP)
     }
 
-    /// What the suggestion with this key can win in `project`, by these runs, which are those from
-    /// `since_ms` on. `most`: what one run wins at most, and where only a run wins it that a time
-    /// limit stopped, that limit.
+    /// What the suggestion with this key can win in `project` over these runs. `most` gives the
+    /// most one run can win and, when only a stopped run counts, the limit that stopped it.
     pub fn can_win(
         &self,
         project: &str,
-        (key, first_ms): (&str, i64),
-        since_ms: i64,
+        key: &str,
         most: Option<(Duration, Option<Duration>)>,
     ) -> Result<u64, NoTime> {
-        let days = self.days();
         let own = self.runs.iter().filter(|run| run.project == project);
-        let costs = TargetCosts::of(own.collect(), &days);
+        let costs = TargetCosts::of(&own.collect::<Vec<_>>());
         let most = most.map(|(of_a_run, stopped_at)| Most {
             of_a_run,
             stopped_at,
         });
-        let won = costs.can_win((key, first_ms), since_ms, most)?;
+        let won = costs.can_win(key, most)?;
         u64::try_from(won.as_millis()).map_err(|_| NoTime::Unknown)
     }
 }

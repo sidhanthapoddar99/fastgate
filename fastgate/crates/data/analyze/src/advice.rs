@@ -94,7 +94,6 @@ pub fn to_do(key: &str) -> String {
 fn cause(parts: &track::Parts<'_>) -> Option<Rule> {
     match wins(parts.code, parts.subject)? {
         Wins::EarlierEnd | Wins::AtMost => Some(Rule::SetsTheEnd),
-        Wins::OldTime => Some(Rule::GotSlower),
         // A run that ran into a limit is another matter than how long the target takes.
         Wins::Stopped => None,
     }

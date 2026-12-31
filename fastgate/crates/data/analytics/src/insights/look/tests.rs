@@ -63,7 +63,7 @@ fn only_new_materially_worse_and_different_subjects_get_notices() {
 }
 
 #[test]
-fn a_native_trend_keeps_the_times_of_two_rungs_apart() {
+fn native_variance_keeps_the_times_of_two_rungs_apart() {
     let dir = tempfile::tempdir().unwrap();
     let home = Home::fixture(dir.path());
     let typed = NativeUnit {
@@ -81,9 +81,9 @@ fn a_native_trend_keeps_the_times_of_two_rungs_apart() {
         note(&home, &project(), lint(3_000));
     }
     let latest = found(&home, Configured::default());
-    let trends = latest.iter().filter(|insight| insight.code == "FG6914");
-    let kinds: Vec<_> = trends.map(|insight| insight.kind).collect();
-    assert_eq!(kinds, [UnitKind::Lint]);
+    let units: Vec<_> = latest.iter().map(|s| (s.code.as_str(), s.kind)).collect();
+    assert_eq!(units, [("FG6915", UnitKind::Lint)]);
+    assert_eq!(latest[0].next, ["fastgate", "status", "--machine", "--json"]);
 }
 
 #[test]
@@ -97,20 +97,20 @@ fn a_look_is_due_once_after_a_measured_gate_and_counts_all_that_ended() {
         &command("nothing measured", NOON),
     );
     assert!(look().is_none(), "nothing measured says nothing new");
-    for wall_ms in [2_000, 2_000, 2_000, 3_000, 3_000, 3_000] {
+    for wall_ms in [2_000, 2_000, 2_000, 2_000, 5_000, 5_000] {
         note(&home, &project(), lint(wall_ms));
     }
     end(&home, "a", NOON);
     let first = look().expect("a look");
     let codes: Vec<_> = first.new_or_worse.iter().map(|one| &*one.code).collect();
-    assert_eq!(codes, ["FG6914"]);
+    assert_eq!(codes, ["FG6915"]);
     assert!(look().is_none(), "no run since");
     let saved = read(home.root(), &project()).expect("read").expect("kept");
     assert_eq!(saved.read_at_ms, first.read_at_ms);
 
-    // The last three take the trend away, and one look counts them all.
+    // The last three bring the median up to the p95, and one look counts them all.
     for (id, at) in [("b", 10_000), ("c", 20_000), ("d", 30_000)] {
-        note(&home, &project(), lint(2_000));
+        note(&home, &project(), lint(5_000));
         end(&home, id, NOON + at);
     }
     let last = look().expect("a look");

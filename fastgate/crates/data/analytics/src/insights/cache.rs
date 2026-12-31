@@ -61,7 +61,11 @@ impl Saved {
 
     /// Its suggestions, when somebody has looked for them.
     pub(super) fn looked(self) -> Option<Snapshot> {
-        (self.snapshot.read_at_ms > 0).then_some(self.snapshot)
+        let mut snapshot = self.snapshot;
+        let visible = |found: &super::Insight| found.code != super::RETIRED;
+        snapshot.suggestions.retain(visible);
+        snapshot.new_or_worse.retain(visible);
+        (snapshot.read_at_ms > 0).then_some(snapshot)
     }
 }
 
