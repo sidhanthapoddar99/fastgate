@@ -216,7 +216,6 @@ fn time(wins: Wins) -> Fact {
         Wins::Reading => "being read".into(),
         Wins::Unread => "not known: the runs could not be read".into(),
         Wins::Unknown(NoTime::Closed) => "none, because it is closed".into(),
-        Wins::Unknown(NoTime::Older) => "older: its check got slower before the last 7 days".into(),
         Wins::Unknown(NoTime::Unknown) => "unknown: the kept runs do not say it".into(),
     };
     Fact::new("Time", says)

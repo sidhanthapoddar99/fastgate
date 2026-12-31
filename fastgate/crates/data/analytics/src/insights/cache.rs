@@ -1,7 +1,9 @@
 //! What is saved of each project beside its run records: the suggestions of the last look, and what
 //! only the ends of its newest runs could tell. The store keeps everything else that a look reads.
 
-use super::{GateSample, MemorySample, NativeUnit, Observation, Snapshot, UnitKind};
+use super::{
+    GateSample, Insight, MemorySample, NativeUnit, Observation, Snapshot, UnitKind, track,
+};
 use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_store::{Area, Home, ProjectId, entry_dir};
 use serde::{Deserialize, Serialize};
@@ -226,7 +228,7 @@ fn read_saved(path: &Path, folder: &str) -> io::Result<Option<Saved>> {
     else {
         return Ok(None);
     };
-    let saved: Saved = serde_json::from_slice(&bytes)
+    let mut saved: Saved = serde_json::from_slice(&bytes)
         .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
     let id =
         ProjectId::explicit(&saved.project).map_err(|why| io::Error::other(why.cause.clone()))?;
@@ -235,6 +237,9 @@ fn read_saved(path: &Path, folder: &str) -> io::Result<Option<Saved>> {
             "the insight snapshot belongs to another project",
         ));
     }
+    let made = |found: &Insight| track::made(&track::key(found));
+    saved.snapshot.suggestions.retain(made);
+    saved.snapshot.new_or_worse.retain(made);
     Ok(Some(saved))
 }
 

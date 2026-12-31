@@ -163,12 +163,11 @@ impl Runs {
         });
         let followed = followed.filter(|(of, ..)| project.is_none_or(|project| project == of));
         let wins = followed.map(|(of, tracked, most)| {
-            let first_ms = i64::try_from(tracked.first_ms).expect("a time");
-            let wins = runs.can_win(&of, (&tracked.key, first_ms), since, most);
+            let wins = runs.can_win(&of, &tracked.key, most);
             ((of, tracked.key), wins)
         });
         let other = self.follows.map(|key| {
-            let wins = runs.can_win(HARBOR, (key, since), since, None);
+            let wins = runs.can_win(HARBOR, key, None);
             ((HARBOR.to_owned(), key.to_owned()), wins)
         });
         Improved {

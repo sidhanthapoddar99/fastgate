@@ -137,18 +137,18 @@
  │ Speed            5 │ ╰──────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰──────────────────╯
  │ Disk             6 │ ╭ What to change first ───────────────────────────────────────────────────────────────────────╮
  │ Activity         7 │ │    SUGGESTION                                                           SURE           WINS │
- │ Remote CI        · │ │▌   fastgate: find what made it slower                                   —          reading… │
+ │ Remote CI        · │ │▌   fastgate: find why its time varies                                   —          reading… │
  │                    │ │ ▸  fastgate: split the case that it waits for                           —          reading… │
  │ Analytics          │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Analytics        · │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────╮
- │▌Improve          8 │ │ Investigate the slowdown in fastgate                                                        │
+ │▌Improve          8 │ │ Check fastgate for real-time waits or load-sensitive setup                                  │
  │ Vulnerable    !2 · │ │                                                                                             │
  │ AI slop guard    · │ │ Check      fastgate                                                                         │
  │ Code quality     · │ │ Kind       test                                                                             │
  │                    │ │                                                                                             │
  │ Settings           │ │ Time       being read                                                                       │
  │ In force         9 │ │                                                                                             │
- │ Global        !1 · │ │ Evidence   The recent median rose from 152.0s to 192.0s.                                    │
+ │ Global        !1 · │ │ Evidence   Its p95 is 412.0s against a 183.0s median.                                       │
  │ Project          · │ │                                                                                             │
  │ Project local    · │ │ Status     not started. x sets it                                                           │
  │ Export           · │ │ Its ID     0b7d4f13                                                                         │

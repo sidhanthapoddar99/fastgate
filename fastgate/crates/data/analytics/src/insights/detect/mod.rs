@@ -24,13 +24,10 @@ const LONG_POLE: &str = "FG6910";
 const LONG_TAIL: &str = "FG6911";
 const CONCENTRATION: &str = "FG6912";
 const IMBALANCE: &str = "FG6913";
-const TREND: &str = "FG6914";
 const VARIANCE: &str = "FG6915";
 const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
 const SPLIT: &str = "FG6918";
-/// No analysis finds it any more, and a kept snapshot can still name it.
-const SERVER: &str = "FG6919";
 const SETUP: &str = "FG6920";
 const LIMITS: &str = "FG6921";
 const NEVER_RED: &str = "FG6922";
@@ -44,8 +41,6 @@ pub enum Wins {
     AtMost,
     /// The same, and only in a run whose target ran into its time limit.
     Stopped,
-    /// Its target is as fast as it was.
-    OldTime,
 }
 
 /// What the suggestion of this code wins. `None` when no time of a run says it: the kept runs know
@@ -53,13 +48,12 @@ pub enum Wins {
 pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
     match code {
         LONG_POLE if subject.is_some() => Some(Wins::AtMost),
-        SERVER | SETUP => Some(Wins::AtMost),
+        SETUP => Some(Wins::AtMost),
         LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT | NEVER_RED => {
             Some(Wins::EarlierEnd)
         }
         // Which test ran into its limit is not known by a run's target.
         LIMITS if subject == Some(limits::TIMEOUT) => Some(Wins::Stopped),
-        TREND if subject.is_none() => Some(Wins::OldTime),
         _ => None,
     }
 }
@@ -70,38 +64,34 @@ pub(super) fn needs_config(code: &str) -> bool {
 }
 
 /// What the suggestion of this code asks for, in a few words that stand behind the name of its
-/// target. Every suggestion that was ever stored has them, also one that no analysis finds any more.
-pub fn to_do(code: &str, subject: Option<&str>) -> String {
+/// target. `None` for a code that no analysis here finds, so a new one needs its words.
+pub fn to_do(code: &str, subject: Option<&str>) -> Option<String> {
     let of_target = match code {
         LONG_POLE => "split the case that it waits for",
         LONG_TAIL => "review its slowest cases",
         CONCENTRATION => "move out its largest case group",
         IMBALANCE => "split it into checks that run side by side",
-        TREND => "find what made it slower",
         VARIANCE => "find why its time varies",
         LOGS => "write less output",
         MEMORY => "review its share of the memory",
         SPLIT => "split it into smaller checks",
-        SERVER => "run its database on a Debian image, which sorts text in another order",
         SETUP => "cut the setup of its tests",
         LIMITS if subject == Some(limits::BUDGET) => {
-            return "lower the time limit of its cases".into();
+            return Some("lower the time limit of its cases".into());
         }
-        LIMITS => return "lower its time limit".into(),
+        LIMITS => return Some("lower its time limit".into()),
         NEVER_RED => "run it less often, because it was never red",
-        // Another version of fastgate stored it.
-        _ => return format!("{code}, which this fastgate does not know"),
+        _ => return None,
     };
     let of_case = match code {
-        TREND => "find what made one case slower",
         VARIANCE => "find why the time of one case varies",
         LOGS => "write less output in one case",
         _ => of_target,
     };
-    match subject {
+    Some(match subject {
         Some(subject) => format!("{of_case}, {}", printable(subject)),
         None => of_target.to_owned(),
-    }
+    })
 }
 
 /// What one run wins at most.
@@ -131,7 +121,7 @@ pub fn most_wins(found: &Insight) -> Option<Most> {
             Some(alone) => alone,
             None => of(shape::MEDIAN)?.saturating_sub(of(shape::PEER_FLOOR)?),
         },
-        SERVER | SETUP => of(setup::MOST)?,
+        SETUP => of(setup::MOST)?,
         LIMITS => {
             let limit = of(limits::LIMIT)?;
             return Some(Most {
@@ -283,7 +273,7 @@ impl Insight {
         let (target, kind) = unit;
         let args = match (code, kind) {
             (CONCENTRATION | IMBALANCE | SPLIT, _) => vec!["fastgate", "plan", "--json"],
-            (LONG_POLE | LONG_TAIL | TREND | VARIANCE | SETUP, UnitKind::Test) => {
+            (LONG_POLE | LONG_TAIL | VARIANCE | SETUP, UnitKind::Test) => {
                 vec!["fastgate", "times", "--slowest", "20", "--", target]
             }
             (LIMITS, _) => {

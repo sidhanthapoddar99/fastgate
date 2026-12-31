@@ -209,8 +209,8 @@ fn a_limit_that_the_project_set_far_too_high_has_the_one_that_would_do() {
         })
     );
     let asks = |found: &Insight| to_do(&found.code, found.subject.as_deref());
-    assert_eq!(asks(&both[0]), "lower its time limit");
-    assert_eq!(asks(&both[1]), "lower the time limit of its cases");
+    assert_eq!(asks(&both[0]).unwrap(), "lower its time limit");
+    assert_eq!(asks(&both[1]).unwrap(), "lower the time limit of its cases");
     // A second less of each, one run less, and limits that nobody wrote.
     assert!(kept(10, 45 * 60 - 1, 59).found("FG6921").is_empty());
     assert!(kept(9, 45 * 60, 60).found("FG6921").is_empty());

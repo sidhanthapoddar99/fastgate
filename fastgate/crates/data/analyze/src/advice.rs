@@ -84,17 +84,16 @@ impl Suggested<'_> {
 
 /// What the suggestion with this key asks for, in words that stand behind the name of its target.
 pub fn to_do(key: &str) -> String {
-    match track::parts(key) {
-        Some(parts) => insights::to_do(parts.code, parts.subject),
-        None => key.to_owned(),
-    }
+    let parts = track::parts(key);
+    parts
+        .and_then(|parts| insights::to_do(parts.code, parts.subject))
+        .unwrap_or_else(|| key.to_owned())
 }
 
 /// The finding whose cause a suggestion answers.
 fn cause(parts: &track::Parts<'_>) -> Option<Rule> {
     match wins(parts.code, parts.subject)? {
         Wins::EarlierEnd | Wins::AtMost => Some(Rule::SetsTheEnd),
-        Wins::OldTime => Some(Rule::GotSlower),
         // A run that ran into a limit is another matter than how long the target takes.
         Wins::Stopped => None,
     }
@@ -205,14 +204,12 @@ impl Advice {
             target: self.target.as_deref().unwrap_or_default(),
         };
         let first = counts.first().map_or("", |one| one.key);
-        self.title = match track::parts(first) {
+        let to_do = track::parts(first).and_then(|parts| {
             // The case of one way stands with that way, because the others have cases too.
-            Some(parts) => {
-                let case = parts.subject.filter(|_| self.cause.is_none());
-                format!("{about}: {}", insights::to_do(parts.code, case))
-            }
-            None => first.to_owned(),
-        };
+            let case = parts.subject.filter(|_| self.cause.is_none());
+            insights::to_do(parts.code, case)
+        });
+        self.title = to_do.map_or_else(|| first.to_owned(), |to_do| format!("{about}: {to_do}"));
     }
 
     fn rank(&self) -> impl Ord + use<> {

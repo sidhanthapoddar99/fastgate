@@ -73,17 +73,13 @@ fn a_broken_service_that_a_check_uses_is_replaced_after_that_check() {
     });
 }
 
-/// Waits until every killed run's launcher has retired its worker tree so the next command sees an
-/// abandoned registration instead of a still-running worker.
+/// Waits until every killed run is one that a collection takes: its processes are gone, and so is
+/// its hold on its lease, which can last a moment longer on a busy machine.
 fn retired(env: Env) {
     let store = queue(env);
-    fastgate_base::test_wait::until("the killed run's worker retired", || {
-        store.registered_services().unwrap().iter().all(|(reg, _)| {
-            store.launch_record(&reg.run).unwrap().is_none_or(|launch| {
-                store.launch_presence(&launch)
-                    != fastgate_exec::isolation::handle::Presence::Present
-            })
-        })
+    fastgate_base::test_wait::until("a collection sees every killed run as ended", || {
+        let left = store.registered_services().unwrap().len();
+        store.abandoned_services_matching("").unwrap().len() == left
     });
 }
 

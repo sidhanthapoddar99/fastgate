@@ -224,7 +224,7 @@ mod tests {
     fn a_person_marks_one_and_fastgate_closes_one() {
         let of = |status: &str, by: Option<&str>| {
             let tracked = Tracked {
-                key: "FG6914:lint:clippy:".into(),
+                key: "FG6915:lint:clippy:".into(),
                 id: String::new(),
                 status: status.into(),
                 seen: 0,
@@ -267,7 +267,7 @@ mod tests {
         let one = of("FG6910:test:api:shop::a_cart: empties");
         let part = Some("shop::a_cart: empties");
         assert_eq!(one.about(), Some(("test", "api", part)));
-        let whole = of("FG6914:lint:clippy:");
+        let whole = of("FG6915:lint:clippy:");
         assert_eq!(whole.about(), Some(("lint", "clippy", None)));
         assert_eq!(of("no key").about(), None);
     }

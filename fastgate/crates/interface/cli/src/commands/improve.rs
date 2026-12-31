@@ -89,10 +89,9 @@ fn command() -> Command {
             "Show what to change in this project, the most time to win first. One target and one \
              cause are one entry: what they cost, from the findings of `fastgate analyze`, and the \
              suggestions that say what can be done about it, each with its id, its status and the \
-             command that shows more. The time is the most that one change of the entry wins: how \
-             much earlier the runs of the last 7 days would have ended at most without the target, \
-             or what it cost that a target got slower. A suggestion about a single long test \
-             counts at most what splitting it wins. \
+             command that shows more. The time is the most that one change could have saved over \
+             the last 7 days. Splitting a target can save at most the time it ran after all \
+             other targets finished. A single long test counts only what splitting it could save. \
              A suggestion that the newest runs do not show any more, and one with no measured gain, \
              is only counted. --all lists them too, and --json holds them always. One that a person \
              marked stays in the list while the runs show it. \

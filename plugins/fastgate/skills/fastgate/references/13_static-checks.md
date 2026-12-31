@@ -14,18 +14,57 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 | Layer and import boundaries | Architecture tests, fitness functions | a rule in a linter's config (§ Layer rules are lint config) | the second app |
 | Type checking | Static typing | comes by itself when the project has the tool | the first commit |
 | The repository's own contract: layout, settings, the brief | Repo lint, policy as code | a `custom` with `type: check` that runs the repository's own check script | the first commit |
-| Dead code, unused exports and dependencies | Dead-code detection | a `custom` with `type: check` and `when: asked` | the first dead-code cleanup |
+| Dead code, unused exports and dependencies | Dead-code detection | a `custom` with `type: check` and `when: asked` (§ Dead code) | the first dead-code cleanup |
 | Security patterns in source | SAST | the same | the first external user or deploy |
 | Known-vulnerable dependencies | SCA, vulnerability scanning | `fastgate vulnerabilities`, which every project has without any setting (§ Known vulnerabilities) | the first commit |
 | Leaked keys | Secret scanning | `fastgate secrets` for the change, an optional `custom` for the whole history | before the first push |
-| Copy-pasted code | Clone detection | a `custom` with `type: check` and `when: asked` | a refactor round |
+| Copy-pasted code | Clone detection | a `custom` with `type: check` and `when: asked` (§ Copied code) | a refactor round |
 | Images and bundles build | Build verification | a `custom` with `type: check` | the first image or bundle |
 
-The `templates/apps-stack/` example includes checks for dead code, security, leaked keys and copied code (`repo.knip`, `api.deptry`, `api.bandit`, `repo.history`, `repo.clones`). The `templates/bun-web/` example includes a build check (`web.build`). Copy the ones that the project needs and pin each tool when its check joins. Other examples include `govulncheck ./...` for Go, `staticcheck` for unused Go code (U1000), and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Clippy's `dead_code` already runs as a lint.
+The `templates/apps-stack/` example includes checks for dead code, security, leaked keys and copied code (`repo.knip`, `api.deptry`, `api.bandit`, `repo.history`, `repo.clones`). The `templates/bun-web/` example includes a build check (`web.build`). Copy the ones that the project needs and pin each tool when its check joins. For Go, add `govulncheck ./...`. § Dead code names the tool of each language.
 
 A check with `when: asked` runs only when named, as in `fastgate run repo.knip repo.clones`, so the gate stays fast. Run these when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the gate.
 
 Give a scanner whose answer depends on a database outside the repository, such as `govulncheck`, `reuse: false`: an advisory changes without a commit, so a stored pass could hide a new one. A gate with nothing else to run still answers from the scanner's green run in a gate of the last 24 hours, so run the scanner by name before a release (`04_reuse.md` § A gate with nothing else to run). A dead-code census and a clone count depend only on the files, so give them `reads` and they keep their pass.
+
+## Dead code
+
+Take the language's own tool. It knows which name means what, and a search by names doesn't: unused code often has a common name such as `is_empty`, and every other `is_empty` looks like a use.
+
+| Language | Finds dead code | How it joins the gate |
+|---|---|---|
+| Rust | the compiler's `dead_code`, through Clippy | It comes by itself on the lint rung. It says nothing about a `pub` item of a library crate, even when no other crate uses it. So write `pub(crate)` wherever no other crate needs the item. `cargo udeps --workspace --all-targets` finds unused packages, as a `custom` with a pinned nightly toolchain |
+| TypeScript | Knip: files, exports and packages | `repo.knip` in `templates/apps-stack/` |
+| Python | Ruff's `F401` and `F841`: imports and variables. Vulture: functions, classes and methods. deptry: packages | Ruff comes by itself. Vulture is a `custom` as below, and deptry is `api.deptry` in `templates/apps-stack/` |
+| Go | staticcheck's `U1000`, which is `unused` in golangci-lint: names that start with a small letter. `deadcode`: every function that no `main` reaches | `unused` comes with the golangci-lint check (§ Linters). `deadcode` is a `custom` as below |
+
+```yaml
+# In the boundary whose `paths` hold the code. Pin each tool in the project's tool file.
+custom:
+  vulture:
+    description: Python code that nothing uses
+    type: check
+    run: [.venv/bin/vulture, app, vulture_uses.py]
+    reads: []
+    when: asked
+  deadcode:                         # it exits 0 even when it finds something, so the output decides
+    description: Go functions that no program reaches
+    type: check
+    run: [sh, -c, 'found=$(deadcode ./...) || exit 1; [ -z "$found" ] || { echo "$found"; exit 1; }']
+    reads: []
+    when: asked
+```
+
+- **Vulture** can't see what a framework calls, such as a route or a fixture. List those names once in `vulture_uses.py`: `vulture app --make-whitelist` writes a first version. Read it before you keep it, because it holds the dead code too.
+- **`deadcode`** needs at least one `main` package, so it fits a program and not a library. It counts a function that only tests call as dead. With `-test`, it counts the tests as programs.
+
+## Copied code
+
+`repo.clones` in `templates/apps-stack/` runs jscpd. Its list is something to read and no verdict, because some copies are meant, such as two versions of one interface side by side.
+
+- **Start with the biggest copies:** `--min-tokens=175`. In a large project the template's 70 gives hundreds of finds, and 175 about a tenth of them. A little more than half of those are worth a fix. Go down to 70 when you clean up one part of the project, and name that part instead of `apps`.
+- **Ask of each find:** do both places make the same decision, and must a change in one reach the other? Then let them share it. A list of fields, a list of arguments or a registration looks copied and decides nothing, so leave it.
+- **jscpd exits 0 even when it finds copies.** Read its list, because a green `repo.clones` doesn't mean that there are none. To stop only new copies, jscpd 5 has `--baseline-from-ref origin/main --fail-on-new-clones`. That compares with a branch and not only with files, so give the check `reuse: false`. The same edit in both places of an old copy counts as a new one, so make them share it then.
 
 ## Known vulnerabilities
 

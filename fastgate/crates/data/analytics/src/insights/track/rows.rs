@@ -2,7 +2,7 @@
 //! reads a project's rows, moves them, and writes them back in one write transaction, so two
 //! writers never lose each other's move.
 
-use super::{Named, Refresh, Set, SetBy, Status, Tracked, observe, set};
+use super::{Named, Refresh, Set, SetBy, Status, Tracked, made, observe, set};
 use crate::commands::{SHOWN_COLUMNS, ShownBy, shown, shown_columns};
 use crate::insights::Insight;
 use crate::store::{HOLDERS_SCHEMA, Reader, Store, TRACKED_SCHEMA};
@@ -88,7 +88,9 @@ pub fn read_all(reader: &Reader) -> fastgate_diag::Result<Vec<(String, Vec<Track
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let project: String = row.get(0)?;
-            let entry = entry(row)?;
+            let Some(entry) = entry(row)? else {
+                continue;
+            };
             match projects.last_mut() {
                 Some((last, list)) if *last == project => list.push(entry),
                 _ => projects.push((project, vec![entry])),
@@ -106,7 +108,8 @@ fn load(conn: &Connection, written: u32, project: &str) -> rusqlite::Result<Vec<
     let sql = format!("{} WHERE s.project = ?1", select(written));
     let mut statement = conn.prepare(&sql)?;
     let rows = statement.query_map([project], entry)?;
-    let mut tracked = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let made = rows.filter_map(Result::transpose);
+    let mut tracked = made.collect::<rusqlite::Result<Vec<_>>>()?;
     tracked.sort_by_key(|entry| std::cmp::Reverse(entry.touched()));
     Ok(tracked)
 }
@@ -142,9 +145,13 @@ fn replace(conn: &Connection, project: &str, tracked: &[Tracked]) -> rusqlite::R
     Ok(())
 }
 
-/// One row of [`select`]. A word the table's checks allow but this build does not know is an
-/// error, never a guess.
-fn entry(row: &Row<'_>) -> rusqlite::Result<Tracked> {
+/// One row of [`select`]. `None` for a suggestion that this fastgate does not make. A word the
+/// table's checks allow but this build does not know is an error, never a guess.
+fn entry(row: &Row<'_>) -> rusqlite::Result<Option<Tracked>> {
+    let key: String = row.get(1)?;
+    if !made(&key) {
+        return Ok(None);
+    }
     let unknown = |column: usize, word: String| {
         rusqlite::Error::FromSqlConversionFailure(
             column,
@@ -162,8 +169,8 @@ fn entry(row: &Row<'_>) -> rusqlite::Result<Tracked> {
         Some(other) => return Err(unknown(7, other.to_owned())),
     };
     let (set_ms, set_fastgate): (Option<i64>, _) = (row.get(8)?, row.get(9)?);
-    Ok(Tracked {
-        key: row.get(1)?,
+    Ok(Some(Tracked {
+        key,
         first_ms: count(row.get(2)?),
         last_seen_ms: row.get::<_, Option<i64>>(3)?.map(count),
         first: holder(row, 10)?,
@@ -176,7 +183,7 @@ fn entry(row: &Row<'_>) -> rusqlite::Result<Tracked> {
             at_ms,
             fastgate: set_fastgate,
         }),
-    })
+    }))
 }
 
 /// The holder whose columns start at `at`, known when its command and its version are.

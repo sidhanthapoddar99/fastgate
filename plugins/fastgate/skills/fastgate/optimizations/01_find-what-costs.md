@@ -45,6 +45,7 @@ One edit shows one trap. The kept runs show which one costs most:
 
 ```sh
 fastgate analyze                      # the last 7 days, and what is worth doing
+fastgate analyze trend api.unit       # when this check got slower or faster
 fastgate analyze reuse                # why checks ran again, by reason
 fastgate improve                      # suggestions, the most time first
 ```

@@ -23,8 +23,9 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
         true => "nothing to change was found\n".to_owned(),
         false => format!("{:>width$}  what to change\n", "time"),
     };
-    let mut shown = listed.clone();
-    for change in &listed {
+    let mut timed = false;
+    for change in listed {
+        timed |= change.time_ms.is_some();
         write(&mut body, list, change, all, width);
     }
     for (brief, next) in entries {
@@ -38,16 +39,13 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
         let _ = writeln!(body, "left out: {words}{how}");
     }
     if all {
-        for change in &aside {
+        for change in aside {
+            timed |= change.time_ms.is_some();
             write(&mut body, list, change, all, width);
         }
-        shown.extend(aside);
     }
-    if shown.iter().any(|change| change.time_ms.is_some()) {
+    if timed {
         body.push_str(TIMES);
-    }
-    if shown.iter().any(|c| c.no_time == Some(NoTime::Older)) {
-        body.push_str(OLDER);
     }
     body.push_str(&not_looked(&list.rows, mine));
     body
@@ -77,8 +75,6 @@ fn comparison(body: &mut String, brief: CacheBrief, next: &[String], width: usiz
 
 const TIMES: &str = "time: what the runs of the last 7 days could win by one change of the entry at most, so do not add up those of one target. `fastgate analyze` shows how it is worked out\n";
 
-const OLDER: &str = "older: its target got slower before the last 7 days. `fastgate analyze trend <target> --since 30d` shows when\n";
-
 fn write(body: &mut String, list: &List, change: &Change, all: bool, width: usize) {
     let under = width + 2;
     let time = time(change.time_ms, change.no_time);
@@ -105,7 +101,6 @@ fn time(time_ms: Option<u64>, no_time: Option<NoTime>) -> String {
     match (time_ms, no_time) {
         (Some(time), _) => duration(time),
         (None, Some(NoTime::Closed)) => "-".to_owned(),
-        (None, Some(NoTime::Older)) => "older".to_owned(),
         (None, Some(NoTime::Unknown) | None) => "unknown".to_owned(),
     }
 }

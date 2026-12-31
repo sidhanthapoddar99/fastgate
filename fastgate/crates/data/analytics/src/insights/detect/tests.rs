@@ -42,23 +42,6 @@ fn only(input: &Input, code: &str) -> Vec<Insight> {
 }
 
 #[test]
-fn a_kept_suggestion_that_no_analysis_finds_any_more_still_says_what_it_wins() {
-    let kept = Insight {
-        code: SERVER.into(),
-        target: "suite".into(),
-        kind: UnitKind::Test,
-        subject: None,
-        evidence: [("most_saved_ms".to_owned(), 10_000)].into(),
-        message: "Run the database of suite on another image.".into(),
-        next: Vec::new(),
-        strength: 10_000,
-    };
-    assert_eq!(most_wins(&kept), Some(Duration::from_secs(10).into()));
-    assert_eq!(wins(&kept.code, None), Some(Wins::AtMost));
-    assert!(to_do(&kept.code, None).contains("sorts text in another order"));
-}
-
-#[test]
 fn a_pole_must_exceed_the_shared_work_floor_at_the_observed_width() {
     let mut suite = target(vec![
         case("slow", 5_000),
@@ -231,27 +214,16 @@ fn imbalance_compares_one_gate_and_requires_shorter_peers() {
 }
 
 #[test]
-fn trend_compares_two_medians_and_checks_both_growth_floors() {
+fn a_clear_rise_in_target_and_case_times_alone_suggests_nothing() {
     let mut target = target(vec![case("changed", 0)]);
-    target.kind = UnitKind::Lint;
-    target.own = Own::exact(&[2_500, 2_500, 2_450, 2_000, 2_000, 1_950]);
-    target.cases[0].timings_ms = vec![1_025, 1_025, 1_025, 800, 800, 800];
-    let mut input = Input {
+    target.wall_ms = vec![6_000, 6_000, 6_000, 4_000, 4_000, 4_000];
+    target.own = Own::exact(&target.wall_ms);
+    target.cases[0].timings_ms = vec![3_000, 3_000, 3_000, 2_000, 2_000, 2_000];
+    let input = Input {
         targets: vec![target],
         ..Input::default()
     };
-    let findings = only(&input, TREND);
-    assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].kind, UnitKind::Lint);
-    assert_eq!(findings[0].evidence["growth_bp"], 2_500);
-    assert_eq!(
-        findings[0].next,
-        ["fastgate", "status", "--machine", "--json"]
-    );
-    input.targets[0].own = Own::exact(&[2_499, 2_500, 2_450, 2_000, 2_000, 1_950]);
-    assert!(only(&input, TREND).is_empty());
-    input.targets[0].own = Own::exact(&[99_000, 2_000, 2_000, 2_000, 2_000, 2_000]);
-    assert!(only(&input, TREND).is_empty());
+    assert!(detect(&input).is_empty());
 }
 
 /// Runs of a target, newest first, each with its time and what it waited for others.
@@ -273,22 +245,20 @@ fn ran(runs: &[(u64, Option<u64>)]) -> Input {
 }
 
 #[test]
-fn a_target_that_waited_longer_for_others_did_not_get_slower() {
+fn variance_counts_only_a_targets_own_time() {
     let quick = (4_000, Some(0));
     let codes = |newest, older| {
         let runs = [[newest; 3], [older; 3]].concat();
         let found = detect(&ran(&runs)).into_iter();
         found.map(|finding| finding.code).collect::<Vec<_>>()
     };
-    assert_eq!(codes((9_000, Some(0)), quick), [TREND, VARIANCE]);
+    assert_eq!(codes((9_000, Some(0)), quick), [VARIANCE]);
     let input = ran(&[[(9_000, Some(500)); 3], [quick; 3]].concat());
-    assert_eq!(only(&input, TREND)[0].evidence["recent_median_ms"], 8_500);
-    // Nobody recorded what the last one waited.
+    assert_eq!(only(&input, VARIANCE)[0].evidence["p95_ms"], 8_500);
     for waited in [(9_000, Some(5_000)), (9_000, None)] {
         assert!(codes(waited, quick).is_empty(), "{waited:?}");
     }
-    // The older runs can have waited too, and then they took even less for themselves.
-    assert_eq!(codes((9_000, Some(0)), (4_000, None)), [TREND]);
+    assert!(codes((9_000, Some(0)), (4_000, None)).is_empty());
 }
 
 #[test]

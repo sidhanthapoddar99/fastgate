@@ -91,7 +91,7 @@ fn another_cause_kind_or_project_is_another_entry() {
     let suggested = [
         wins(SPLIT, Ok(5_000)),
         wins("FG6918:lint:api:", Ok(4_000)),
-        wins("FG6914:test:api:", Ok(3_000)),
+        wins("FG6921:test:api:timeout", Ok(3_000)),
         elsewhere,
     ];
     let titles: Vec<String> = told(&[], &suggested).into_iter().map(|a| a.title).collect();
@@ -100,7 +100,7 @@ fn another_cause_kind_or_project_is_another_entry() {
         [
             "api: split it into smaller checks",
             "api (lint): split it into smaller checks",
-            "api: find what made it slower",
+            "api: lower its time limit",
             "api: split it into smaller checks",
         ]
     );
@@ -141,8 +141,8 @@ fn what_makes_a_target_long_is_one_entry_and_its_time_limit_another() {
 fn one_that_a_gate_makes_is_about_the_target_of_its_name() {
     const OF_GATE: &str = "FG6913:gate:api:";
     let runs = [run("a", 0), run("b", 1)];
-    let costs = TargetCosts::of(runs.iter().collect(), &[]);
-    let time = |key: &str| costs.can_win((key, 0), 0, None);
+    let costs = TargetCosts::of(&runs.each_ref());
+    let time = |key: &str| costs.can_win(key, None);
     assert_eq!(time(OF_GATE), Ok(Duration::from_secs(160)));
     assert_eq!(time(OF_GATE), time(SPLIT));
     assert_eq!(time("FG6913:gate:web:"), Err(NoTime::Unknown));
@@ -162,7 +162,7 @@ fn what_nobody_can_act_on_is_left_out_and_counted_with_its_reason() {
         gone("FG6918:test:docs:"),
         wins("FG6915:test:web:", Err(NoTime::Unknown)),
         wins("FG6911:test:web:", Ok(0)),
-        wins("FG6914:test:web:", Err(NoTime::Older)),
+        wins("FG6916:test:web:", Err(NoTime::Unknown)),
     ];
     let all = told(&[], &suggested);
     let aside: Vec<Option<Aside>> = all.iter().map(|one| one.aside).collect();
@@ -197,7 +197,7 @@ fn one_that_a_person_marked_stays_and_so_does_one_whose_runs_are_not_read_yet() 
 
 #[test]
 fn every_suggestion_has_words_and_none_shows_its_key() {
-    for code in 6910..=6918 {
+    for code in (6910..=6913).chain(6915..=6918) {
         for subject in ["", "cart::empties"] {
             let key = format!("FG{code}:test:api:{subject}");
             let says = to_do(&key);
@@ -205,8 +205,6 @@ fn every_suggestion_has_words_and_none_shows_its_key() {
             assert!(says.ends_with(subject), "{key}: {says}");
         }
     }
-    let newer = to_do("FG6999:test:api:");
-    assert_eq!(newer, "FG6999, which this fastgate does not know");
 }
 
 #[test]

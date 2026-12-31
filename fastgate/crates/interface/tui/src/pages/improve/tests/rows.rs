@@ -93,7 +93,7 @@ fn tab_chooses_the_next_way_and_x_keeps_the_same_one() {
 #[test]
 fn what_nobody_can_act_on_is_counted_in_the_last_line_and_l_shows_it() {
     for (project, left_out) in [
-        ("fastgate", "fastgate: find what made it slower"),
+        ("fastgate", "fastgate: find why its time varies"),
         // No run of the week ran into the limit.
         ("harbor", "api: lower its time limit"),
     ] {
@@ -102,8 +102,13 @@ fn what_nobody_can_act_on_is_counted_in_the_last_line_and_l_shows_it() {
         let listed = rows(&screen);
         let last = listed.last().expect("rows");
         assert!(last.starts_with("1 more left out. l shows it"), "{screen}");
-        let unknown = |row: &String| row.ends_with("unknown");
-        assert!(!listed.iter().any(unknown), "{screen}");
+        // A person marked the hint about api, so it stays even without a measured gain.
+        let unknown = listed.iter().filter(|row| row.ends_with("unknown"));
+        assert_eq!(
+            unknown.count(),
+            usize::from(project == "harbor"),
+            "{screen}"
+        );
         let why = "Left out 1 with no measured gain";
         assert!(said(&screen).contains(why), "{screen}");
         for key in ["l", "enter"] {
@@ -177,7 +182,7 @@ fn a_command_is_copied_with_the_folder_it_must_run_in() {
         stage.press("c");
         format!("{:?}", stage.did)
     };
-    let harbor = copied("harbor", "api: slower since");
+    let harbor = copied("harbor", "api: find why its time varies");
     assert!(harbor.contains("cd /home/dev/projects/harbor/"), "{harbor}");
     let command = "&& fastgate times --slowest 20 -- api";
     assert!(harbor.contains(command), "{harbor}");

@@ -62,15 +62,17 @@ fn a_key_names_the_detector_the_unit_and_the_subject_and_its_id_is_stable() {
     assert_eq!(id(&key(&one)), id("FG6910:test:core:slow test"));
     assert_eq!(id(&key(&one)).len(), 8);
     assert_ne!(id(&key(&one)), id("FG6910:test:core:other"));
-    assert!(is_key(&key(&one)));
+    assert!(made(&key(&one)));
     for other in [
         "",
         "FG6910",
         "FG69101:test:core:",
         "sk-live:test:core:",
         "FG6910:x:core:",
+        "FG6914:test:core:",
+        "FG6999:test:core:",
     ] {
-        assert!(!is_key(other), "{other}");
+        assert!(!made(other), "{other}");
     }
 }
 
