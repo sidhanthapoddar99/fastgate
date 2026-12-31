@@ -125,23 +125,27 @@ fn a_red_gate_stops_at_the_failing_rung() {
     assert_eq!(statuses(&doc), ["passed", "passed", "failed", "not-run"]);
 }
 
-/// Allocates 600 MiB of incompressible pages and holds them long enough for the 100 ms darwin
-/// policer to sample and kill the session under a 512 MiB grant, then fits under 1024 MiB.
+/// Allocates `asked` MiB of incompressible pages. When that exceeds the lease's memory budget,
+/// it holds the pages until the darwin policer kills the session (up to 30 s, so slow CI runners
+/// never race the 1 s scan); when it fits, it exits cleanly after a short pause.
 const TAKES_MEMORY: &str = r#"
 import os, time
+from pathlib import Path
+
+budget = int(os.environ["FASTGATE_LEASE_MEMORY"])
+asked = int(Path("asked").read_text().strip())
 with open("tried", "a") as f:
-    f.write(os.environ["FASTGATE_LEASE_MEMORY"] + "\n")
+    f.write(f"{budget}\n")
 chunk = os.urandom(1 << 20)
 held = []
-for i in range(600):
+for i in range(asked):
     b = bytearray(chunk)
     b[0] = i & 0xff
     held.append(b)
-time.sleep(0.5)
+time.sleep(30.0 if (asked << 20) > budget else 0.3)
 "#;
 
-#[test]
-fn a_gate_stopped_at_its_memory_budget_retries_once_with_more_memory() {
+fn memory_repo(asked_mib: &str) -> Repo {
     let boundary = "\
 paths: ['**']
 custom:
@@ -152,30 +156,60 @@ custom:
     let ignored = "/linted\n/tried\n";
     let files = [
         ("takes.py", TAKES_MEMORY),
+        ("asked", asked_mib),
         (".gitignore", ignored),
         (".fastignore", ignored),
     ];
-    let repo = Repo::new(boundary, &files);
+    Repo::new(boundary, &files)
+}
+
+fn diag_count(doc: &Value, code: &str) -> usize {
+    doc["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["code"] == code)
+        .count()
+}
+
+fn read_tried(repo: &Repo) -> Vec<u64> {
+    fs::read_to_string(repo.path("project/tried"))
+        .expect("tried")
+        .lines()
+        .map(|l| l.parse().expect("bytes"))
+        .collect()
+}
+
+#[test]
+fn a_gate_stopped_at_its_memory_budget_retries_once_with_more_memory() {
+    let repo = memory_repo("600");
     let env = [
         ("FG_TEST_MACHINE", "cpu=2 memory=4096MiB"),
         ("FG_TEST_COLD_MEMORY_MIB", "256"),
     ];
     let (code, doc) = repo.json(&["gate", "--all"], &env);
     assert_eq!(code, Some(0), "{doc:#}");
-    let retries: Vec<_> = doc["diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|d| d["code"] == "FG8038")
-        .collect();
-    assert_eq!(retries.len(), 1, "{doc:#}");
+    assert_eq!(diag_count(&doc, "FG8038"), 1, "{doc:#}");
     let linted = fs::read_to_string(repo.path("project/linted")).expect("linted");
     assert_eq!(linted.lines().count(), 1, "passed lint was reused");
-    let tried: Vec<u64> = fs::read_to_string(repo.path("project/tried"))
-        .expect("tried")
-        .lines()
-        .map(|l| l.parse().expect("bytes"))
-        .collect();
+    let tried = read_tried(&repo);
+    assert_eq!(tried.len(), 2, "{tried:?}");
+    assert!(tried[1] > tried[0], "second try got more memory: {tried:?}");
+}
+
+#[test]
+fn a_gate_stopped_at_its_memory_budget_twice_exits_3_with_fg8011() {
+    let repo = memory_repo("900");
+    let env = [
+        ("FG_TEST_MACHINE", "cpu=2 memory=4096MiB"),
+        ("FG_TEST_COLD_MEMORY_MIB", "256"),
+    ];
+    let (code, doc) = repo.json(&["gate", "--all", "--max-memory", "768MiB"], &env);
+    assert_eq!(code, Some(3), "{doc:#}");
+    assert_eq!(doc["ok"], false, "{doc:#}");
+    assert_eq!(diag_count(&doc, "FG8038"), 1, "{doc:#}");
+    assert_eq!(diag_count(&doc, "FG8011"), 1, "{doc:#}");
+    let tried = read_tried(&repo);
     assert_eq!(tried.len(), 2, "{tried:?}");
     assert!(tried[1] > tried[0], "second try got more memory: {tried:?}");
 }

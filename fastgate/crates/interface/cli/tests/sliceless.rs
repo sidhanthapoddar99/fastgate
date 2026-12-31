@@ -336,10 +336,21 @@ exec sleep 300
         let test = "set -eu
 echo \"test $COPY\" >> 'MARKS'
 python3 -c '
-import os, subprocess, sys, time
+import glob, os, subprocess, sys, time
 p = subprocess.Popen([\"sleep\", \"300\"], start_new_session=True)
 open(sys.argv[1], \"w\").write(str(p.pid))
-time.sleep(1.5)
+launch = os.path.join(os.path.dirname(sys.argv[1]), \"queue\", \"launch\")
+needle = f\"\\\"pid\\\":{p.pid}\"
+deadline = time.monotonic() + 15.0
+while time.monotonic() < deadline:
+    for path in glob.glob(os.path.join(launch, \"*.members\", \"members.json\")):
+        try:
+            if needle in open(path).read():
+                sys.exit(0)
+        except OSError:
+            pass
+    time.sleep(0.05)
+sys.exit(\"detached child never appeared in the session ledger\")
 ' 'MARKS.pid'
 above= pid=$PPID
 while case $(ps -o comm= -p \"$pid\") in */fastgate) true ;; *) false ;; esac; do
