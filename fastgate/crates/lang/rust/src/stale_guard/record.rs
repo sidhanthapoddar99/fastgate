@@ -120,8 +120,29 @@ impl Session {
     /// builds into the folder.
     pub(crate) fn record_after_cargo_exit(&mut self) {
         self.finish_call_messages();
+        self.take_back_records_of_another_compiler();
         if !self.clock_rolled_back && !self.has_untrusted() {
             self.record_units(self.call_compiled.values().cloned().collect());
+        }
+    }
+
+    /// Takes back what was recorded while Cargo ran when another compiler built it. Cargo names its
+    /// compiler in `.rustc_info.json` only as it ends, so no earlier look can tell.
+    fn take_back_records_of_another_compiler(&mut self) {
+        let recorded = |key: &&PathBuf| self.recorded.contains_key(*key);
+        let early: Vec<_> = self
+            .call_compiled
+            .keys()
+            .filter(recorded)
+            .cloned()
+            .collect();
+        if early.is_empty() || self.compiler_matches_cargo_info() {
+            return;
+        }
+        for key in early {
+            state::remove_unit_record(&self.build_dir, &key);
+            self.recorded.remove(&key);
+            self.observed.remove(&key);
         }
     }
 

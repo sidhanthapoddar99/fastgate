@@ -124,8 +124,20 @@ fn a_trim_stops_with_room_below_the_limit_and_keeps_the_most_recent_duplicates()
 
 #[test]
 fn cargo_rebuilds_only_the_discarded_feature_set() {
+    // rustc then leaves files of its own beside each crate, as it does on macOS by default.
+    let split = "[profile.dev]\nsplit-debuginfo='unpacked'\n";
+    for profile in ["", split] {
+        discards_one_feature_set(profile);
+    }
+}
+
+fn discards_one_feature_set(profile: &str) {
     let f = Fixture::new();
-    f.write("Cargo.toml", "[package]\nname='fixture'\nversion='0.1.0'\nedition='2024'\n[features]\ntwo=[]\n[workspace]\n");
+    let package = "[package]\nname='fixture'\nversion='0.1.0'\nedition='2024'\n";
+    f.write(
+        "Cargo.toml",
+        &format!("{package}[features]\ntwo=[]\n{profile}[workspace]\n"),
+    );
     f.write(
         "src/lib.rs",
         "pub fn value() -> bool { cfg!(feature = \"two\") }",

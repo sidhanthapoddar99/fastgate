@@ -109,10 +109,10 @@ impl Files {
                 return None;
             }
             let name = entry.file_name().into_string().ok()?;
-            // Cargo hard-links metadata into incremental storage. Removing the
-            // unit frees no bytes for that name, and never touches the other one.
+            // Metadata and split debug info share their bytes with incremental storage. Removing
+            // the unit frees no bytes for that name, and never touches the other one.
             if file::has_other_names(&meta) {
-                self.linked |= !out || !name.ends_with(".rmeta");
+                self.linked |= !out || !(name.ends_with(".rmeta") || split_debug_info(&name));
             } else {
                 self.bytes += meta.len();
             }
@@ -166,16 +166,24 @@ impl Files {
                 .strip_prefix("lib")
                 .filter(|s| s.starts_with(stem))
                 .unwrap_or(name);
-            matches!(
-                name.strip_prefix(stem),
-                Some("" | ".d" | ".rlib" | ".rmeta" | ".so" | ".dylib" | ".a")
-            )
+            name.strip_prefix(stem).is_some_and(|end| {
+                matches!(
+                    end,
+                    "" | ".d" | ".rlib" | ".rmeta" | ".so" | ".dylib" | ".a"
+                ) || (end.starts_with('.') && split_debug_info(end))
+            })
         };
         stem.ends_with(&format!("-{hash}"))
             && self.outputs.len() > 1
             && self.outputs.iter().all(output)
             && members.name(workspace, dep) == Some(package)
     }
+}
+
+/// Whether rustc left this file beside a crate for its debug info, which a debugger reads from
+/// there when the profile keeps it split. macOS does so unless the profile says otherwise.
+fn split_debug_info(name: &str) -> bool {
+    name.ends_with(".rcgu.o") || name.ends_with(".rcgu.dwo")
 }
 
 impl Members {

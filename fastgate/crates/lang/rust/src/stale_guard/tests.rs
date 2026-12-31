@@ -6,6 +6,8 @@ use fastgate_base::fs::inspect::Identity;
 use state::InputRecord;
 use std::fs;
 
+mod compiler;
+
 #[test]
 fn empty_hash_file_truncates_without_deleting_and_rejects_outside_or_symlink() {
     let dir = tempfile::tempdir().unwrap();

@@ -15,6 +15,7 @@
 - **An edit during `fastgate run` stops only the check it belongs to** (FG9013). Changing one check's settings, Rust packages or selection while it waits stops that check alone instead of aborting the rest of the run, and edits that select new checks warn once with their names instead of refusing later workers.
 - **`fastgate gate` is no longer green when an edit during its tests selects a check that did not run** (FG9013). It now stops with exit 3 and names both the changed file and the unrun check.
 - **A waiting type check no longer stops for ignored files that `tsc` doesn't read** (FG9013), such as a JSON log that a test writes. In Cargo's build folder they don't stop a running one either. A write to another ignored folder while `tsc` runs still does, and the message names the file. A file that `tsc` reads always counts, ignored or not.
+- A Rust test run no longer stores a pass when the compiler changed and changed back during that run and Cargo was slow to say which one it used. This was rare and needed a busy computer.
 
 ## 0.10.10
 
