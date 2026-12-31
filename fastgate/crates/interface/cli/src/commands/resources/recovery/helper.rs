@@ -55,7 +55,7 @@ pub(super) fn with_grant<T>(
     let lease = queue
         .admit_service_cleanup(
             retired.registration,
-            stop.recovery_memory(entry.kept.is_some()),
+            stop.recovery_memory(),
             handle.clone(),
             &fastgate_store::Area::Resources.path(root.as_ref()),
             capture.recovery_parent()?,

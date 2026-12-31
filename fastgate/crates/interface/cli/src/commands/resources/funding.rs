@@ -230,6 +230,7 @@ impl Budget {
                 request.ask.services.insert(
                     id.clone(),
                     fastgate_schedule::model::Service {
+                        fixed: loaded.container_memory().is_some(),
                         name: loaded.shown(name).to_owned(),
                         limit,
                     },
@@ -248,6 +249,7 @@ impl Budget {
             request.ask.services.insert(
                 name.clone(),
                 fastgate_schedule::model::Service {
+                    fixed: loaded.container_memory().is_some(),
                     name: name.clone(),
                     limit,
                 },
@@ -347,9 +349,8 @@ pub(in crate::commands) fn load_service_memory(loaded: &mut Loaded) {
     let Some((home, project)) = crate::runview::kept_home(loaded, None) else {
         return;
     };
-    let Ok(machine) = fastgate_queue::machine_memory() else {
-        return;
-    };
+    let memory = std::cell::OnceCell::new();
+    let machine = || *memory.get_or_init(|| fastgate_queue::machine_memory().ok());
     let kept = home.path(fastgate_store::Area::Queue);
     let mut seen = std::collections::BTreeSet::new();
     for key in loaded.project.resource.keys() {

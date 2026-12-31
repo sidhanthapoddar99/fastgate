@@ -132,6 +132,10 @@ impl Judged {
     /// Whether the run did all the work of the targets `picked` itself. The report also holds the
     /// targets that stored passes answered before the run asked the queue. They are no part of the
     /// work its history is kept for.
+    pub(super) fn ran_all(&self, picked: &[String]) -> bool {
+        !self.cached && self.fresh(picked)
+    }
+
     fn fresh(&self, picked: &[String]) -> bool {
         !picked.iter().any(|name| self.reused.contains(name))
     }

@@ -3,6 +3,8 @@ use super::*;
 use fastgate_schedule::model::{self, Ticket};
 use std::time::Duration;
 
+mod memory;
+
 const KEY: &str = "warm-mail";
 const COST: u64 = 1 << 30;
 
@@ -25,13 +27,28 @@ fn borrower(store: &Store, name: &str) -> Lease {
 }
 
 fn borrower_with_count(store: &Store, name: &str, count: u64) -> Lease {
+    borrower_at(store, name, count, None)
+}
+
+fn borrower_at(store: &Store, name: &str, count: u64, reserved: Option<u64>) -> Lease {
+    let charge = reserved.unwrap_or(COST);
     let mut ticket = Ticket::fixture(name, 2, COST * 3);
     for i in 1..count {
         ticket.ask.shared_memory.insert(format!("second-{i}"), COST);
     }
     (ticket.who.pid, ticket.who.pid_start) = crate::machine::procs::this_process().unwrap();
     ticket.who.boot_id = Some(crate::store::boot_id().unwrap().to_owned());
-    ticket.ask.shared_memory.insert(KEY.into(), COST);
+    ticket.ask.shared_memory.insert(KEY.into(), charge);
+    if reserved.is_some() {
+        ticket.ask.services.insert(
+            KEY.into(),
+            model::Service {
+                name: "db".into(),
+                limit: COST,
+                fixed: charge == COST,
+            },
+        );
+    }
     ticket.ask.slots.insert(
         "copy".into(),
         model::Slot {
@@ -47,7 +64,9 @@ fn borrower_with_count(store: &Store, name: &str, count: u64) -> Lease {
     let queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
     let mut lease = Lease::held(&queue, record, file, Duration::ZERO, 1);
     lease.slice = Some(crate::scope::Slice::for_run(lease.run()));
-    lease.reserve_external_memory(COST * count).unwrap();
+    lease
+        .reserve_external_memory(COST * (count - 1) + charge)
+        .unwrap();
     lease
 }
 
@@ -358,30 +377,4 @@ fn kept_generation_cannot_launch_after_an_incomplete_helper_flush() {
     let scan = store.scan().unwrap();
     assert!(scan.damaged.is_empty());
     assert_eq!(store.registered_services().unwrap().len(), 1);
-}
-
-#[test]
-fn an_ended_borrower_only_holds_the_service_until_cleanup() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::at(dir.path()).unwrap();
-    let first = borrower(&store, "stuck");
-    let owner = first.registration();
-    first.register_service("copy".to_owned()).unwrap();
-    let mut record = store.registered_launch(&owner).unwrap();
-    record.external_memory = std::num::NonZeroU64::new(COST);
-    let write = |record: &super::LaunchRecord| {
-        let lock = store.admission().unwrap();
-        store.write_launch(&lock, &owner.run, record).unwrap();
-    };
-    let charged = || store.scan_leases().unwrap().leases[0].charged();
-    write(&record);
-    assert_eq!(charged(), 3 * COST);
-    record.stage = crate::store::Stage::Ended;
-    write(&record);
-    drop(first);
-    assert_eq!(charged(), COST);
-    store
-        .services_retired(&owner, &BTreeSet::from(["copy".into()]))
-        .unwrap();
-    assert!(store.scan_leases().unwrap().leases.is_empty());
 }

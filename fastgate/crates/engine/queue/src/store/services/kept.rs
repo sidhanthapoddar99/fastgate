@@ -11,6 +11,7 @@ pub struct KeptService<'a> {
     owner: Registration,
     _file: LeaseFile,
     initial: Option<String>,
+    fixed: Option<bool>,
 }
 
 impl KeptService<'_> {
@@ -35,6 +36,7 @@ impl KeptService<'_> {
         containers: Option<&[String]>,
     ) -> Result<()> {
         self.store.update_services(&self.owner, false, |record| {
+            record.service_fixed = self.fixed;
             if let Some(ids) = containers {
                 record.containers = Some(ids.to_vec());
             } else if new.is_none() {
@@ -57,8 +59,10 @@ fn same_service(lease: &model::Lease, ticket: &model::Ticket, key: &str, cost: u
     let older = lease.ticket.ask.services.get(key);
     let next = ticket.ask.services.get(key);
     match (older, next) {
-        (Some(a), Some(b)) => a == b,
-        _ => lease.grant.memory == cost,
+        (Some(a), Some(b)) => a.name == b.name && a.limit == b.limit,
+        (None, Some(b)) => lease.grant.memory == b.limit,
+        (Some(a), None) => a.limit == cost,
+        (None, None) => lease.grant.memory == cost,
     }
 }
 
@@ -114,7 +118,10 @@ impl Lease {
         ticket.who.target = "prepared resource".into();
         ticket.ask = model::Ask::none();
         let key = ticket.run.to_string();
-        if let Some(service) = self.record().ticket.ask.services.get(&key) {
+        // Readers without live metering must see the full allowance on disk.
+        let service = self.record().ticket.ask.services.get(&key);
+        let cost = service.map_or(cost, |s| s.limit);
+        if let Some(service) = service {
             ticket.ask.services.insert(key, service.clone());
         }
         ticket
@@ -147,6 +154,7 @@ impl Lease {
             owner,
             _file: file,
             initial: None,
+            fixed: None,
         })
     }
     // The previous holder can release the file after the liveness check.
@@ -171,6 +179,13 @@ impl Lease {
             return Err(unknown(&owner.run, "expected one kept service receipt"));
         }
         Ok(Some(KeptService {
+            fixed: self
+                .record()
+                .ticket
+                .ask
+                .services
+                .get(owner.run.as_str())
+                .map(|s| s.fixed),
             store,
             owner,
             _file: LeaseFile::from_lock(path, file),

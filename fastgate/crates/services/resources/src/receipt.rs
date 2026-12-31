@@ -147,12 +147,8 @@ pub struct Stop {
 }
 
 impl Stop {
-    pub fn recovery_memory(&self, generation: bool) -> u64 {
-        if generation {
-            self.runner_memory.min(256 << 20)
-        } else {
-            self.runner_memory
-        }
+    pub fn recovery_memory(&self) -> u64 {
+        self.runner_memory.min(256 << 20)
     }
 }
 

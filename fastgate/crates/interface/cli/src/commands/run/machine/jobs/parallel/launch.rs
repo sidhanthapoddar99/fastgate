@@ -53,9 +53,6 @@ impl Driver<'_, '_> {
         (job, leaf): (&TargetJob, LeafWork),
         watch: &Watch<'_>,
     ) -> Result<Settled, Failure> {
-        if let Some(client) = lock(&self.forward).as_mut() {
-            client.leaf(job, None);
-        }
         let Launched {
             exit,
             report,
@@ -73,7 +70,7 @@ impl Driver<'_, '_> {
                         .and_then(|v| v.as_u64())
                         && let Some(client) = lock(&self.forward).as_mut()
                     {
-                        client.leaf(job, Some(peak));
+                        client.leaf(job, None, Some(peak));
                     }
                     let row = packet.worker.document.pointer_mut("/targets/0");
                     crate::runview::waited::add(row, waited);
@@ -159,6 +156,11 @@ impl Driver<'_, '_> {
                 verified_exec = true;
                 if birth.is_none() {
                     birth = fastgate_link::birth_of(pid);
+                    if let Some(tick) = birth
+                        && let Some(client) = lock(&self.forward).as_mut()
+                    {
+                        client.leaf(job, Some((pid, tick)), None);
+                    }
                     self.probe(id, birth, pid, watch.send);
                 }
                 if let Some(tick) = birth {

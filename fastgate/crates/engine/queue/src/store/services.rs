@@ -30,7 +30,7 @@ impl Lease {
         let full = |held: &BTreeSet<String>, _: &str| {
             limit != usize::MAX && held.iter().filter(|h| h.starts_with(prefix)).count() >= limit
         };
-        self.replace_service(prefix, full, old, new)
+        self.replace_service(prefix, full, old, new, None)
     }
 
     /// As [`Self::change_service`], where the handles of `prefix` may hold `limit` bytes together.
@@ -51,7 +51,19 @@ impl Lease {
                 .try_fold(0u64, |sum, handle| sum.checked_add(size(handle)?))
                 .is_none_or(|bytes| bytes > limit)
         };
-        self.replace_service(prefix, full, old, new)
+        self.replace_service(prefix, full, old, new, None)
+    }
+
+    /// Register a copy and its service in the same write. A run can reserve a
+    /// service without reaching the check that uses it.
+    pub fn change_copy(
+        &self,
+        id: &str,
+        prefix: &str,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<()> {
+        self.replace_service(prefix, |_, _| false, old, new, Some(id))
     }
 
     /// `full` says whether the handles held leave no room for a new one.
@@ -61,6 +73,7 @@ impl Lease {
         full: impl Fn(&BTreeSet<String>, &str) -> bool,
         old: Option<&str>,
         new: Option<&str>,
+        service: Option<&str>,
     ) -> Result<()> {
         let store = self.store();
         store.update_services(&self.registration(), true, |launch| {
@@ -90,6 +103,11 @@ impl Lease {
                         self.run(),
                         "the memory reserved for services is full",
                     ));
+                }
+                if let Some(service) = service
+                    && old.is_none()
+                {
+                    launch.used_services.insert(service.to_owned());
                 }
                 if !held.insert(key.into()) {
                     return Err(unknown(self.run(), "duplicate service receipt"));
@@ -127,7 +145,7 @@ impl Store {
         &self,
         _guard: &super::Admission,
     ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
-        let scan = self.scan()?;
+        let scan = self.service_owners()?;
         if let Some(damage) = scan.damaged.iter().find(|entry| entry.lease) {
             return Err(super::io(
                 self.root(),
@@ -161,7 +179,7 @@ impl Store {
         relevant: impl Fn(&fastgate_schedule::model::Lease) -> bool,
     ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
         let lock = self.admission()?;
-        let scan = self.scan()?;
+        let scan = self.service_owners()?;
         let mut abandoned = Vec::new();
         let mut retiring = Vec::new();
         for path in scan.unattended.into_iter().chain(scan.retiring) {
@@ -203,7 +221,7 @@ impl Store {
         prefix: &str,
     ) -> Result<Vec<(fastgate_schedule::model::Who, BTreeSet<String>)>> {
         let _lock = self.admission()?;
-        let scan = self.scan()?;
+        let scan = self.service_owners()?;
         let mut found = Vec::new();
         for path in scan.unattended.iter().chain(&scan.retiring) {
             let Some(lease) = self.read_lease(path)? else {
@@ -335,27 +353,12 @@ impl Store {
             .is_some_and(|lease| lease.ticket.registration() == *registration))
     }
 
-    /// Keep the durable grant for receipt verification. Only a matching, ended registration
-    /// with no remaining processes can return its runner share to the current plan.
-    pub(crate) fn service_remainder(
-        &self,
-        lease: &fastgate_schedule::model::Lease,
-        record: &LaunchRecord,
-    ) -> Option<u64> {
-        let bytes = record.external_memory?.get();
-        (record.registered == Some(lease.ticket.seq)
-            && !record.external_services.is_empty()
-            && record.stage == super::Stage::Ended
-            && lease.ticket.parent.is_none()
-            && bytes >= lease.ticket.ask.external_minimum()
-            && bytes < lease.grant.memory
-            && self.launch_presence(record) == Presence::Absent)
-            .then_some(bytes)
-    }
-
     /// A remote engine may outlive the local boot. Read the original registration
     /// without authorizing use of its stale process or systemd identities.
-    fn service_launch(&self, registration: &Registration) -> Result<LaunchRecord> {
+    pub(in crate::store) fn service_launch(
+        &self,
+        registration: &Registration,
+    ) -> Result<LaunchRecord> {
         self.launch_record(&registration.run)?
             .filter(|launch| {
                 launch.registered == Some(registration.seq) || launch.external_services.is_empty()
@@ -437,8 +440,14 @@ impl Store {
                 current.external_services = after.external_services;
                 current.external_memory = after.external_memory;
                 current.containers = after.containers;
+                current.service_fixed = after.service_fixed;
                 current.stage = super::Stage::Ended;
                 after = current;
+            }
+            if !live && after.external_memory.is_some() {
+                after
+                    .advance(super::LaunchMove::End)
+                    .map_err(super::illegal)?;
             }
             // After borrower retirement only one cleanup command runs at
             // a time. The scan accounts for the surviving services separately.

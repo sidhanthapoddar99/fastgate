@@ -226,6 +226,7 @@ fn a_growing_service_counts_once_at_the_larger_size_in_either_order() {
         t.ask.services.insert(
             "x".into(),
             Service {
+                fixed: false,
                 name: "db".into(),
                 limit: 30 * GIB,
             },

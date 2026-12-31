@@ -1261,3 +1261,36 @@ fn queue_exec_and_queue_commands_go_on_past_a_faulty_boundary_with_a_warning() {
         "expected FG2013 warning without explicit id:\n{doc:#}"
     );
 }
+
+#[test]
+fn a_queue_exec_memory_stop_names_its_own_limit_flag() {
+    if crate::common::guard_off() || fastgate_exec::outside::reran() {
+        return;
+    }
+    let sample = sample();
+    let out = sample.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "python3",
+        "-c",
+        "data=bytearray(96 << 20)",
+    ]);
+    let doc = assert_json_exit(&out, 3);
+    let stop = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["code"] == "FG8024")
+        .unwrap_or_else(|| panic!("{doc}"));
+    let cause = stop["cause"].as_str().unwrap();
+    assert!(
+        cause.contains("Run limit 64.0 MiB, grant 64.0 MiB"),
+        "{cause}"
+    );
+    assert!(cause.contains("fastgate queue exec --memory"), "{cause}");
+}

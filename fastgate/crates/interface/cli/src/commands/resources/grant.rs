@@ -169,7 +169,7 @@ impl Grant<'_> {
                 return Err("unfunded prepared service".into());
             }
             let prefix = Entry::pin_prefix(&entry.owner.home, &pin.service);
-            lease.change_service(&prefix, usize::MAX, old, new)
+            lease.change_copy(&pin.service, &prefix, old, new)
         } else {
             let mut prefix = Entry::home_prefix(root);
             prefix.push('{');

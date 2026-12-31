@@ -41,17 +41,36 @@ fn measured(ids: &[String]) -> Option<u64> {
     usage(Path::new(crate::machine::CGROUP_ROOT), ids, 0)
 }
 
+fn reservation(
+    service: &fastgate_schedule::model::Service,
+    learned: impl FnOnce() -> Option<u64>,
+) -> u64 {
+    if service.fixed {
+        return service.limit;
+    }
+    learned().unwrap_or(service.limit).min(service.limit)
+}
+
 /// In a snapshot the borrowers still pay their whole reservations. The server pays for any
 /// excess exactly once, even while no one borrows it. A lost reading restores its hard limit.
-pub(in crate::store) fn account(lease: &mut Lease, ids: &[String]) {
+pub(in crate::store) fn account(store: &Store, lease: &mut Lease, record: &super::LaunchRecord) {
     if !lease.kept_service() {
         return;
     }
     let id = lease.ticket.run.as_str();
-    let Some(service) = lease.ticket.ask.services.get(id) else {
+    let Some(service) = lease.ticket.ask.services.get_mut(id) else {
         return;
     };
-    let floor = crate::history::SERVICE_FLOOR.min(service.limit);
+    if let Some(fixed) = record.service_fixed {
+        service.fixed = fixed;
+    }
+    let ids = record.containers.as_deref().unwrap_or_default();
+    let floor = reservation(service, || {
+        if ids.is_empty() {
+            return None;
+        }
+        store.service_reservation(&lease.ticket.who.project, &service.name)
+    });
     let charge = usage(Path::new(crate::machine::CGROUP_ROOT), ids, floor)
         .unwrap_or(service.limit)
         .max(floor);
@@ -89,29 +108,164 @@ impl Peaks {
     }
 
     pub(crate) fn sample(&mut self, store: &Store) {
+        self.sample_with(store, measured)
+    }
+
+    fn sample_with(&mut self, store: &Store, measure: impl Fn(&[String]) -> Option<u64>) {
         for (id, name, ids) in &mut self.groups {
-            if ids.is_none()
-                && let Ok(Some(record)) = store.launch_record(id)
-            {
-                *ids = record.containers;
-            }
-            if let Some(used) = ids.as_deref().and_then(measured) {
+            let reading = ids.as_deref().and_then(&measure).or_else(|| {
+                // Rebuilds replace the generation while this borrower is running.
+                // Do not read its receipt again while the cached cgroups still answer.
+                let next = store.launch_record(id).ok()??.containers;
+                if next == *ids {
+                    return None;
+                }
+                *ids = next;
+                ids.as_deref().and_then(&measure)
+            });
+            if let Some(used) = reading {
                 let peak = self.peaks.entry(name.clone()).or_default();
                 *peak = (*peak).max(used);
             }
         }
     }
 
-    pub(crate) fn finish(self, store: &Store, project: &str) {
-        for (name, peak) in self.peaks {
-            let _ = store.service_peak(project, &name, peak);
+    pub(crate) fn pending(
+        self,
+        store: &Store,
+        ticket: &Ticket,
+        exit: Option<i32>,
+    ) -> Option<Box<Pending>> {
+        if self.peaks.is_empty() {
+            return None;
+        }
+        let used = store
+            .registered_launch(&ticket.registration())
+            .map(|r| r.used_services)
+            .unwrap_or_default();
+        let borrowed = self
+            .groups
+            .into_iter()
+            .filter(|(id, _, _)| used.contains(id.as_str()))
+            .map(|(_, name, _)| name)
+            .collect();
+        Some(Box::new(Pending {
+            store: store.clone(),
+            project: ticket.who.project.clone(),
+            class: ticket.who.class,
+            exit,
+            judged: false,
+            borrowed,
+            peaks: self.peaks,
+        }))
+    }
+}
+
+/// A start can fail before producing a report. Keep spikes on every return path,
+/// but accept a lower reading only after the caller verified the whole report.
+#[derive(Debug)]
+pub(crate) struct Pending {
+    store: Store,
+    project: String,
+    class: fastgate_schedule::model::Class,
+    exit: Option<i32>,
+    judged: bool,
+    borrowed: std::collections::BTreeSet<String>,
+    peaks: BTreeMap<String, u64>,
+}
+
+impl crate::Lease {
+    pub fn confirm_service_use(&mut self) {
+        if let Some(mut pending) = self.service_peaks.take() {
+            pending.judged = true;
         }
     }
 }
 
+impl Drop for Pending {
+    fn drop(&mut self) {
+        for (name, &peak) in &self.peaks {
+            let whole = complete(
+                self.class,
+                self.exit,
+                self.judged,
+                self.borrowed.contains(name),
+            );
+            let _ = self.store.service_peak(&self.project, name, peak, whole);
+        }
+    }
+}
+
+fn complete(
+    class: fastgate_schedule::model::Class,
+    exit: Option<i32>,
+    judged: bool,
+    borrowed: bool,
+) -> bool {
+    class == fastgate_schedule::model::Class::Suite
+        && matches!(exit, Some(0 | 1))
+        && judged
+        && borrowed
+}
+#[cfg(test)]
+#[test]
+fn idle_service_keeps_the_explicit_or_unlearned_limit() {
+    use fastgate_schedule::model::Service;
+    for fixed in [true, false] {
+        let spec: Service =
+            serde_json::from_value(serde_json::json!({"name":"db","limit":4u64<<30,"fixed":fixed}))
+                .unwrap();
+        assert_eq!(reservation(&spec, || None), 4 << 30, "fixed {fixed}");
+        assert_eq!(
+            reservation(&spec, || Some(400 << 20)),
+            if fixed { 4 << 30 } else { 400 << 20 }
+        );
+    }
+}
+
+#[test]
+fn only_a_judged_full_borrower_can_lower_its_charge() {
+    use fastgate_schedule::model::Class::{Edit, Suite};
+    assert!(complete(Suite, Some(0), true, true));
+    assert!(complete(Suite, Some(1), true, true));
+    assert!(!complete(Edit, Some(0), true, true));
+    assert!(!complete(Suite, Some(1), false, true));
+    assert!(!complete(Suite, None, true, true));
+    assert!(!complete(Suite, Some(3), true, true));
+    assert!(!complete(Suite, Some(0), true, false));
+}
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    #[test]
+    fn samples_follow_a_replaced_container_after_an_empty_or_stale_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let id = RunId::new("service").unwrap();
+        let publish = |containers| {
+            let mut r = crate::store::LaunchRecord::admitted();
+            r.containers = Some(containers);
+            store
+                .write_launch(&store.admission().unwrap(), &id, &r)
+                .unwrap();
+        };
+        let mut meter = Peaks {
+            groups: vec![(id.clone(), "db".into(), None)],
+            ..Default::default()
+        };
+        publish(vec!["old".into()]);
+        meter.sample_with(&store, |ids| (ids == ["old"]).then_some(80));
+        assert_eq!(meter.peaks["db"], 80);
+        publish(vec![]);
+        meter.sample_with(&store, |_| None);
+        publish(vec!["new".into()]);
+        meter.sample_with(&store, |ids| (ids == ["new"]).then_some(1800));
+        assert_eq!(meter.peaks["db"], 1800);
+        publish(vec!["next".into()]);
+        meter.sample_with(&store, |ids| (ids == ["next"]).then_some(1900));
+        assert_eq!(meter.peaks["db"], 1900);
+    }
+
     #[test]
     fn a_service_jump_counts_its_working_memory_not_clean_cache() {
         let dir = tempfile::tempdir().unwrap();

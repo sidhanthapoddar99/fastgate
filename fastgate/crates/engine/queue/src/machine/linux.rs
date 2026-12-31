@@ -9,6 +9,17 @@ use fastgate_exec::isolation::systemd::cgroup::usage::Usage;
 use fastgate_schedule::model::Machine;
 use std::path::Path;
 
+/// Each parallel command has a capture slice under the session. Its own
+/// target slices descend from there. Resolve the process once, before PID reuse.
+pub fn worker_slice(pid: u32, tick: u64) -> Option<std::path::PathBuf> {
+    let scope = fastgate_exec::isolation::systemd::cgroup::of_process(pid).ok()?;
+    let slice = scope.parent()?;
+    (scope.extension()? == "scope"
+        && slice.extension()? == "slice"
+        && super::procs::same_process(pid, tick))
+    .then(|| slice.to_owned())
+}
+
 /// The cgroup controller accounts for memory in whole pages.
 pub(crate) fn runner_minimum_bytes() -> u64 {
     rustix::param::page_size() as u64

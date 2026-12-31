@@ -320,6 +320,7 @@ impl Starter<'_> {
         let plan = WorkerPlan::Run {
             targets: work.selection.to_vec(),
             coordinator: None,
+            peaks_only: !ctx.live.is_some_and(|live| live.observes()),
             retryable: grant.lease.unsplit.is_some(),
             borrows: false,
             lane: grant.lane.as_ref().map(|lane| {
@@ -387,7 +388,7 @@ impl Starter<'_> {
 
     fn conclude(
         &self,
-        grant: Grant,
+        mut grant: Grant,
         history: Option<WorkloadHistory>,
         finished: (Box<Finished>, bool, Vec<Diagnostic>),
         output: File,
@@ -446,6 +447,14 @@ impl Starter<'_> {
         {
             drop(grant);
             return self.repeat(Turn::Confirm(check));
+        }
+        if clean
+            && settled
+                .judged
+                .as_ref()
+                .is_some_and(|judged| judged.ran_all(&self.work.picked.targets))
+        {
+            grant.lease.confirm_service_use();
         }
         self.report(&grant.lease, history, *finished.0, settled)
     }

@@ -314,3 +314,48 @@ fn a_measured_edit_waits_only_for_a_profitable_nearby_release() {
 }
 
 mod parts;
+
+fn with_service() -> Ticket {
+    let mut t = paced("db-tests", (1, 24), 0);
+    t.ask.service_bytes = 9 * GIB;
+    t.ask.memory += t.ask.service_bytes;
+    let g = t.ask.grow.as_mut().unwrap();
+    g.base = t.ask.service_bytes;
+    g.measured = GIB;
+    t
+}
+
+fn ending(threads: u32, bytes: u64) -> Live {
+    let mut t = ticket("ending", "q", Class::Suite, (threads, threads), 1, 0);
+    t.ask.memory = bytes;
+    t.expected_ms = Some(12_000);
+    let mut active = live(t, threads);
+    active.age_ms = 10_000;
+    active
+}
+
+#[test]
+fn a_suite_waits_for_memory_even_when_the_ending_run_has_no_busy_threads() {
+    let mut m = machine();
+    m.cpu_window_ms = Some(1_000);
+    let mut idle = ending(1, 89 * GIB);
+    idle.cpu_threads = Some(0.0);
+    let plan = run(&m, &[idle], vec![with_service()]);
+    assert!(matches!(
+        reason(&plan, "db-tests"),
+        Reason::Threads { free: 4, .. }
+    ));
+}
+
+#[test]
+fn a_suite_starts_when_released_threads_would_still_lack_runner_memory() {
+    let mut long = ending(1, 89 * GIB - GIB / 2);
+    long.lease.ticket.run = RunId::new("long").unwrap();
+    long.lease.ticket.expected_ms = None;
+    let plan = run(
+        &machine(),
+        &[long, ending(16, GIB / 2)],
+        vec![with_service()],
+    );
+    assert_eq!(grants(&plan), [(4, 13)]);
+}
