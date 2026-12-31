@@ -96,8 +96,7 @@ pub(crate) fn kept_folder(kept: &Path, name: &str) -> PathBuf {
     kept.join(KEPT_GENERATION).join(name)
 }
 
-type ServiceReadings =
-    std::collections::BTreeMap<PathBuf, (fastgate_base::fs::inspect::Identity, Option<u64>)>;
+type ServiceReadings = std::collections::BTreeMap<PathBuf, crate::history::service::Reading>;
 
 /// The machine queue: its live state in one place for the user, and what its runs leave in a home.
 #[derive(Debug, Clone)]

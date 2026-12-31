@@ -36,8 +36,7 @@ fn load_with(
     whole: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<Loaded, Failure> {
     let early = enter_early;
-    let mut loaded = crate::selection::load_entering(args, Enter { early, whole })?;
-    crate::commands::resources::funding::load_service_memory(&mut loaded);
+    let loaded = crate::selection::load_entering(args, Enter { early, whole })?;
     // Latch fastgate's own terminal display hints once after any self-restart.
     let _ = display_term();
     Ok(loaded)

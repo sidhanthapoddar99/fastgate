@@ -126,7 +126,7 @@ impl WorkloadHistory {
         measured.0.threads = threads;
         update_peaks(&self.path, |peaks| {
             peaks.settle_stop(&measured.0);
-            push_sample(peaks, measured.0, super::KEEP);
+            push_sample(peaks, measured.0);
         })
     }
 

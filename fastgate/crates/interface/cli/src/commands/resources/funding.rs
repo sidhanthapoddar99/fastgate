@@ -1,13 +1,15 @@
 //! Reserve memory for the services of checks that still need to run.
 use super::fault;
 use crate::frame::spec::Failure;
+use fastgate_base::sync::lock;
 use fastgate_diag::Result;
 use fastgate_queue::{Lease, Queue};
 use fastgate_run::session::resource_order::{Claim, Order, requests, selected};
 use fastgate_schedule::Request;
+use fastgate_workspace::config::keys::resource::ServiceMemory;
 use fastgate_workspace::config::{JobId, Loaded, RunKind};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 mod shared;
 pub(super) use shared::Sharing;
@@ -94,6 +96,7 @@ pub(in crate::commands) fn require_room(
     queue: &Queue,
     history: Option<&fastgate_queue::history::WorkloadHistory>,
 ) -> std::result::Result<(), Failure> {
+    load_service_memory(loaded, names, filter, &queue.store, &request.project);
     Budget::selected(loaded, names, filter)?.require(loaded, request, queue)?;
     if request.ask.service_bytes > 0
         && let Some(growth) = &mut request.ask.grow
@@ -338,31 +341,57 @@ impl Budget {
 #[cfg(test)]
 mod tests;
 
-/// Read the hard limit after a kill and the reservation from recent use in a single lookup.
-pub(in crate::commands) fn load_service_memory(loaded: &mut Loaded) {
+/// Carry the admitted amounts through every worker and gate rung. A different
+/// run can change either the limit or the reservation while this lease is live.
+pub(in crate::commands) fn inherit(loaded: &Loaded, lease: &Lease) {
+    let ask = &lease.record().ticket.ask;
+    if ask.services.is_empty() {
+        return;
+    }
+    let mut sizes = lock(&loaded.service_memory);
+    for (id, service) in &ask.services {
+        sizes.insert(
+            service.name.clone(),
+            ServiceMemory {
+                limit: Some(service.limit),
+                reservation: ask.shared_memory.get(id).copied(),
+            },
+        );
+    }
+}
+
+/// Only selected jobs left after reuse need a budget. A gate can discover a
+/// new user after admission, so fill missing entries without replacing held ones.
+pub(in crate::commands) fn load_service_memory(
+    loaded: &Loaded,
+    names: &[String],
+    filter: Option<&fastgate_run::contract::Filter>,
+    store: &fastgate_queue::Store,
+    project: &str,
+) {
     if loaded.project.resource.is_empty() {
         return;
     }
-    let Some((home, project)) = crate::runview::kept_home(loaded, None) else {
-        return;
-    };
+    let resources = names
+        .iter()
+        .flat_map(|name| loaded.config.graph.leaves(name).into_iter().flatten())
+        .filter(|leaf| selected(loaded, &leaf.id, filter))
+        .flat_map(|leaf| &loaded.config.runs[leaf.id.run_name()].resources);
     let memory = std::cell::OnceCell::new();
     let machine = || *memory.get_or_init(|| fastgate_queue::machine_memory().ok());
-    let kept = home.path(fastgate_store::Area::Queue);
-    let mut seen = BTreeSet::new();
-    for spec in loaded.project.resource.values() {
-        let name = &spec.value.service.name;
-        if seen.insert(name)
-            && let Ok((limit, reservation)) =
-                fastgate_queue::history::service_budget_in(&kept, project.as_str(), name, machine)
-        {
-            if let Some(bytes) = limit {
-                loaded.service_memory.insert(name.clone(), bytes);
-            }
-            if let Some(bytes) = reservation {
-                loaded.service_reservations.insert(name.clone(), bytes);
-            }
+    let mut sizes = lock(&loaded.service_memory);
+    for key in loaded
+        .project
+        .service_closure(resources.map(String::as_str))
+    {
+        let name = loaded.shown(key);
+        if sizes.contains_key(name) {
+            continue;
         }
+        let (limit, reservation) = store
+            .service_budget(project, name, machine)
+            .unwrap_or_default();
+        sizes.insert(name.to_owned(), ServiceMemory { limit, reservation });
     }
 }
 
@@ -377,6 +406,7 @@ pub(in crate::commands) fn covers_targets(
     if loaded.project.resource.is_empty() || targets.is_empty() {
         return Ok(true);
     }
+    load_service_memory(loaded, targets, None, lease.store(), project.as_str());
     let budget = Budget::selected(loaded, targets, None)?;
     if budget.bytes == 0 && !budget.has_kept() {
         return Ok(true);

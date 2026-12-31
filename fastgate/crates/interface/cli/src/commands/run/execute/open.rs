@@ -2,6 +2,7 @@
 
 use super::super::{checkout, disks, log_flag, machine};
 use super::{Plan, Role};
+use crate::commands::resources::funding;
 use crate::frame::spec::{Failure, Outcome};
 use crate::runview::EmptyPlan;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -39,6 +40,15 @@ impl<'a> Plan<'a> {
             return self.launch(&queue, tracked).map(Break);
         };
         let checkout = self.verify_worker(&queue, &lease)?;
+        let work = &self.work;
+        funding::inherit(work.loaded, &lease);
+        funding::load_service_memory(
+            work.loaded,
+            &work.picked.targets,
+            work.filter,
+            lease.store(),
+            work.project.as_str(),
+        );
         let id = match self.run_id(&queue, &lease)? {
             Break(outcome) => return Ok(Break(outcome)),
             Continue(id) => id,
@@ -80,8 +90,7 @@ impl<'a> Plan<'a> {
             live.again("a file changed while the run waited, so it chose its work again");
         }
         // The starter already entered the session. Do not replace the process holding the lease.
-        let mut current = crate::selection::load(self.args)?;
-        crate::commands::resources::funding::load_service_memory(&mut current);
+        let current = crate::selection::load(self.args)?;
         let loaded = &current;
         if loaded.root != self.work.loaded.root
             || loaded.config.project_id != self.work.loaded.config.project_id

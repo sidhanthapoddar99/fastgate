@@ -69,7 +69,11 @@ pub(in crate::store) fn account(store: &Store, lease: &mut Lease, record: &super
         if ids.is_empty() {
             return None;
         }
-        store.service_reservation(&lease.ticket.who.project, &service.name)
+        store.service_reservation(
+            &lease.ticket.who.project,
+            &service.name,
+            record.service_reading.as_ref(),
+        )
     });
     let charge = usage(Path::new(crate::machine::CGROUP_ROOT), ids, floor)
         .unwrap_or(service.limit)
@@ -86,8 +90,15 @@ pub(in crate::store) fn account(store: &Store, lease: &mut Lease, record: &super
 /// One high-water mark per service per run, including all its borrowers.
 #[derive(Default)]
 pub(crate) struct Peaks {
-    groups: Vec<(RunId, String, Option<Vec<String>>)>,
+    groups: Vec<Group>,
     peaks: BTreeMap<String, u64>,
+}
+
+struct Group {
+    id: RunId,
+    name: String,
+    ids: Option<Vec<String>>,
+    saved: Option<crate::history::service::Reading>,
 }
 
 impl Peaks {
@@ -98,7 +109,12 @@ impl Peaks {
             .iter()
             .filter_map(|(id, service)| {
                 ticket.ask.shared_memory.contains_key(id).then_some(())?;
-                Some((RunId::new(id).ok()?, service.name.clone(), None))
+                Some(Group {
+                    id: RunId::new(id).ok()?,
+                    name: service.name.clone(),
+                    ids: None,
+                    saved: None,
+                })
             })
             .collect();
         Self {
@@ -112,11 +128,19 @@ impl Peaks {
     }
 
     fn sample_with(&mut self, store: &Store, measure: impl Fn(&[String]) -> Option<u64>) {
-        for (id, name, ids) in &mut self.groups {
+        for Group {
+            id,
+            name,
+            ids,
+            saved,
+        } in &mut self.groups
+        {
             let reading = ids.as_deref().and_then(&measure).or_else(|| {
                 // Rebuilds replace the generation while this borrower is running.
                 // Do not read its receipt again while the cached cgroups still answer.
-                let next = store.launch_record(id).ok()??.containers;
+                let record = store.launch_record(id).ok()??;
+                *saved = record.service_reading;
+                let next = record.containers;
                 if next == *ids {
                     return None;
                 }
@@ -139,12 +163,24 @@ impl Peaks {
         let Ok(launch) = store.registered_launch(&ticket.registration()) else {
             return;
         };
-        let day = fastgate_base::time::now_ms() / 86_400_000;
-        for (id, name, _) in self.groups {
+        let day = crate::history::service::today();
+        for Group {
+            id, name, saved, ..
+        } in self.groups
+        {
             if launch.used_services.contains(id.as_str())
                 && let Some(peak) = self.peaks.remove(&name)
+                && let Ok(Some(reading)) = store.service_peak(&ticket.who.project, &name, day, peak)
+                && saved.as_ref() != Some(&reading)
+                && let Ok(Some(lease)) = store.read_lease(&store.lease_path(&id))
+                && lease.kept_service()
             {
-                let _ = store.service_peak(&ticket.who.project, &name, day, peak);
+                // Admission reads the receipt anyway. Keep a stale or missing hint
+                // harmless when collection wins the race with this update.
+                let _ = store.update_services(&lease.ticket.registration(), false, |record| {
+                    record.service_reading = Some(reading.clone());
+                    Ok(())
+                });
             }
         }
     }
@@ -182,7 +218,12 @@ mod tests {
                 .unwrap();
         };
         let mut meter = Peaks {
-            groups: vec![(id.clone(), "db".into(), None)],
+            groups: vec![Group {
+                id: id.clone(),
+                name: "db".into(),
+                ids: None,
+                saved: None,
+            }],
             ..Default::default()
         };
         publish(vec!["old".into()]);

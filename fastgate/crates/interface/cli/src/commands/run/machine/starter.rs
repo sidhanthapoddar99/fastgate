@@ -64,6 +64,9 @@ pub(super) fn run(
         work,
         queue: &queue,
     };
+    if let Turn::Reselected(grant) = &turn {
+        funding::inherit(work.loaded, &grant.lease);
+    }
     let (mut request, role, history) = starter.size(graph, &mut warnings)?;
     if let Turn::Repeat(raise) = turn {
         raise.apply(&queue, &mut request)?;

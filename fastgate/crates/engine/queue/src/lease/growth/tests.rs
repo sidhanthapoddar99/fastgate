@@ -513,6 +513,7 @@ fn populated_parent() -> LaunchRecord {
         external_memory: NonZeroU64::new(GIB),
         containers: None,
         service_fixed: None,
+        service_reading: None,
         used_services: Default::default(),
         external_services: ["pg-1".into()].into_iter().collect(),
     }
@@ -547,6 +548,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         external_memory: None,
         containers: None,
         service_fixed: None,
+        service_reading: None,
         used_services: Default::default(),
         external_services: Default::default(),
     };
