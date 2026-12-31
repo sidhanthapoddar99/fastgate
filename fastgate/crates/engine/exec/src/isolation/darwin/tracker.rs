@@ -157,7 +157,10 @@ impl Tracker {
             return false;
         }
         let (index, new) = match self.index(&proc.identity) {
-            Some(index) => (index, false),
+            Some(index) => {
+                self.ended[index] = false;
+                (index, false)
+            }
             None => {
                 self.seen.push(proc.identity.clone());
                 self.ended.push(false);
