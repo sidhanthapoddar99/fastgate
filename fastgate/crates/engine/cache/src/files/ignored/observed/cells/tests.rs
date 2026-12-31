@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::AtomicBool;
 
 const KEY: &str = "folder";
 /// What one value of `cost` bytes at `KEY` takes from a budget.
@@ -77,6 +78,7 @@ fn an_empty_value_still_pays_for_its_key() {
 fn a_waiter_on_a_cell_that_kept_nothing_spends_no_budget() {
     let budget = Budget::new(1 << 20);
     let cells = Cells::<u32>::default();
+    let filling = AtomicBool::new(false);
     let waiters = || {
         let map = cells.cells.lock().unwrap();
         map.get(Path::new(KEY)).map_or(0, Arc::strong_count)
@@ -87,6 +89,7 @@ fn a_waiter_on_a_cell_that_kept_nothing_spends_no_budget() {
                 &budget,
                 Path::new(KEY),
                 || {
+                    filling.store(true, Ordering::Release);
                     // The map, this caller and the waiter each hold the cell before this fill fails.
                     while waiters() < 3 {
                         std::thread::yield_now();
@@ -96,7 +99,8 @@ fn a_waiter_on_a_cell_that_kept_nothing_spends_no_budget() {
                 |_| 1,
             )
         });
-        while waiters() < 2 {
+        // Holding the cell is not enough: the second caller could still lock and fill it first.
+        while !filling.load(Ordering::Acquire) {
             std::thread::yield_now();
         }
         let second = fill(&cells, &budget, KEY, 1);
