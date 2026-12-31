@@ -105,7 +105,7 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
 fn the_settled_report_keeps_the_starters_core_limit() {
     use fastgate_queue::machine::{By, Limit};
 
-    let finish = |limits: RunLimits| {
+    let finish = |limits: RunLimits, doc: Value, exit: u8| {
         let dir = tempfile::tempdir().expect("a log folder");
         let log = dir.path().join("run.log");
         let stream = Stream::start(Mode::Agent, 30);
@@ -117,28 +117,29 @@ fn the_settled_report_keeps_the_starters_core_limit() {
             log: Some(Ok(LogPlace::named(&log))),
             theme: None,
         });
-        let mut doc = says_green();
-        doc["no_work"] = json!("every_change_ignored");
         let printed = Printed {
             run_document: Some(doc),
-            ..Printed::new(0, String::new(), String::new())
+            ..Printed::new(exit, String::new(), String::new())
         };
-        assert_eq!(stream.finish_with(printed, |_| Ok(())), 0);
+        assert_eq!(stream.finish_with(printed, |_| Ok(())), exit);
         let bytes = std::fs::read(dir.path().join("run.report.json")).expect("the report");
         serde_json::from_slice::<Value>(&bytes).expect("JSON")
     };
-    let limited = finish(RunLimits {
+    let quota = RunLimits {
         cores: Some(Limit {
             threads: 4,
             of: 32,
             by: By::Quota,
         }),
         serial: None,
-    });
+    };
+    let mut run_doc = says_green();
+    run_doc["no_work"] = json!("every_change_ignored");
+    let limited = finish(quota, run_doc.clone(), 0);
     assert_eq!(limited["cores"]["by"], "quota", "{limited}");
     assert_eq!(limited["cores"]["threads"], 4, "{limited}");
     assert_eq!(limited["cores"]["of"], 32, "{limited}");
-    let plain = finish(RunLimits::default());
+    let plain = finish(RunLimits::default(), run_doc, 0);
     assert!(plain.get("cores").is_none(), "{plain}");
 }
 

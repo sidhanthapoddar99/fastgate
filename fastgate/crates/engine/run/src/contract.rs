@@ -218,7 +218,7 @@ pub enum Listing {
 
 mod filter;
 pub(crate) use filter::SuiteFiles;
-pub use filter::{FileSelection, Filter};
+pub use filter::{FileSelection, Filter, in_place};
 mod judged;
 pub use judged::{SkipCounts, judged_cases, judged_rows};
 

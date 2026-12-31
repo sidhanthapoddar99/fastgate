@@ -444,17 +444,18 @@ pub(crate) mod tests {
         }
         let reader = Reader::open(&path, MIGRATIONS).unwrap();
         let names = |text: &str| {
-            let mut ids = Vec::new();
+            let mut got = None;
             let hints = dispatch_with(&reader, "p", [("t", false)], |_, sample| {
-                ids = sample.newest_cases(text).unwrap();
+                got = sample.newest_cases(text).unwrap();
             })
             .unwrap();
             assert_eq!(hints["t"].tests, Some(Duration::from_millis(1)));
-            ids
+            got.unwrap()
         };
-        assert_eq!(names("a"), ["new", "extra"]);
-        assert_eq!(names("b"), ["other"]);
-        assert_eq!(names("c"), ["old"]);
+        let at = |ms: u64| std::time::SystemTime::UNIX_EPOCH + Duration::from_millis(1_000 + ms);
+        assert_eq!(names("a"), (at(1), vec!["new".into(), "extra".into()]));
+        assert_eq!(names("b"), (at(2), vec!["other".into()]));
+        assert_eq!(names("c"), (at(0), vec!["old".into()]));
     }
 
     #[test]
@@ -602,7 +603,7 @@ mod case_key_tests {
         drop(old);
         let reader = Reader::open(&path, MIGRATIONS).expect("unmigrated reader");
         dispatch_with(&reader, "p", [("t", false)], |_, sample| {
-            assert!(sample.newest_cases("same").unwrap().is_empty());
+            assert!(sample.newest_cases("same").unwrap().is_none());
         })
         .unwrap();
         let stats = target_stats(&reader, "p", "t").unwrap().unwrap();

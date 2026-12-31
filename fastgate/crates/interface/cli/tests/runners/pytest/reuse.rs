@@ -287,3 +287,34 @@ def test_nested(answer, pytestconfig, request):
         .is(0, 1)
         .cases(1, &[]);
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_stored_pass_of_the_whole_suite_answers_for_a_linked_file_in_the_folder() {
+    let suite = Suite::new(&[
+        ("tests/api/test_a.py", "def test_a(): pass\n"),
+        ("elsewhere/test_b.py", "def test_b(): pass\n"),
+        ("elsewhere/c.txt", "def test_c(): pass\n"),
+    ]);
+    std::os::unix::fs::symlink(
+        "../../elsewhere",
+        suite.0.dir.path().join("tests/api/linked"),
+    )
+    .expect("linked folder");
+    std::os::unix::fs::symlink(
+        "../../elsewhere/c.txt",
+        suite.0.dir.path().join("tests/api/test_c.py"),
+    )
+    .expect("linked file");
+    git(suite.0.dir.path(), &["add", "."]);
+    git(suite.0.dir.path(), &["commit", "-qm", "links"]);
+
+    suite.run(&[]).reused(false, "the whole suite");
+    let folder = suite.run(&["--filter", "tests/api"]);
+    folder.reused(true, "the folder from the whole pass");
+    folder.cases(3, &[]);
+    let linked = suite.run(&["--filter", "tests/api/test_c.py"]);
+    linked.reused(true, "the linked file from the whole pass");
+    linked.cases(1, &[]);
+}

@@ -74,28 +74,38 @@ pub struct Sample<'a> {
 }
 
 impl Sample<'_> {
-    /// Case IDs of the newest complete pass with this filter or no filter.
-    pub fn newest_cases(&mut self, filter: &str) -> fastgate_diag::Result<Vec<String>> {
+    /// Start time and case IDs of the newest complete pass with this filter or no filter.
+    pub fn newest_cases(
+        &mut self,
+        filter: &str,
+    ) -> fastgate_diag::Result<Option<(std::time::SystemTime, Vec<String>)>> {
         if self.reader.schema().written < CASE_SETS_SCHEMA.max(COMPLETION_SCHEMA) {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        let sql = "SELECT r.id FROM target_run t JOIN run r ON r.id = t.run_id
+        let sql = "SELECT r.id, r.started_ms FROM target_run t JOIN run r ON r.id = t.run_id
                    WHERE r.project = ?1 AND t.target = ?2 AND (r.filter IS NULL OR r.filter = ?3)
                    AND t.status = 'passed' AND t.completion = 'complete'
                    ORDER BY r.started_ms DESC, r.id DESC LIMIT 1";
         let conn = self.reader.connection();
         let mut stmt = conn.prepare_cached(sql).map_err(read_error)?;
-        let run: Option<String> = stmt
-            .query_row([self.project, self.target, filter], |row| row.get(0))
+        let run: Option<(String, i64)> = stmt
+            .query_row([self.project, self.target, filter], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()
             .map_err(read_error)?;
+        let Some((run, started_ms)) = run else {
+            return Ok(None);
+        };
+        let Ok(ms) = u64::try_from(started_ms) else {
+            return Ok(None);
+        };
+        let started = std::time::SystemTime::UNIX_EPOCH + Duration::from_millis(ms);
         let mut ids = Vec::new();
-        if let Some(run) = run {
-            let key = (run.as_str(), self.target);
-            let (sum, _) = added_up(self.reader, key, false, Some(&mut ids))?;
-            self.total = Some((run, sum));
-        }
-        Ok(ids)
+        let key = (run.as_str(), self.target);
+        let (sum, _) = added_up(self.reader, key, false, Some(&mut ids))?;
+        self.total = Some((run, sum));
+        Ok(Some((started, ids)))
     }
 }
 

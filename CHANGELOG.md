@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `--filter <folder>` now runs every test that pytest, Vitest, Jest or Bun finds in that folder — linked files and folders, custom hooks, doctests and non-default test filenames too — instead of only the files fastgate recognizes by name. With Bun a linked folder ends the run with exit 3, because Bun reports its tests under another path.
 - `fastgate run` now says when it can use only some cores or runs one test at a time in each check. `fastgate queue` shows which runs can use only some cores.
 - With `--filter`, a pytest check that starts its own workers (pytest-xdist) now starts at most one per selected file or test, and each worker loads only the chosen files. A run with a single test check asks the queue for no more threads than that check had tests in its last full runs. `fastgate analyze` no longer shows 0ms to build and 0ms to test when both times are unknown. `fastgate improve` no longer suggests splitting a check when filtered runs account for most of the time it kept the run waiting.
 

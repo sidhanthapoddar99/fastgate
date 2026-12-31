@@ -499,3 +499,138 @@ fn vitest_runs_only_the_chosen_files() {
 fn jest_runs_only_the_chosen_files() {
     runs_only_the_chosen_files("jest", "FG_WEB_JEST");
 }
+
+fn web_case(runner: &str, name: &str, pass: bool) -> String {
+    let head = match runner {
+        "jest" => "",
+        "bun" => "import { expect, test } from 'bun:test';\n",
+        _ => "import { expect, test } from 'vitest';\n",
+    };
+    let rhs = if pass { 1 } else { 2 };
+    format!("{head}test('{name}', () => {{ expect(1).toBe({rhs}); }});\n")
+}
+
+fn folder_filter_catches_computed_pattern(runner: &str, modules: &str, config: (&str, &str)) {
+    let ok = web_case(runner, "a", true);
+    let hidden = web_case(runner, "hidden", false);
+    let other = web_case(runner, "sibling", false);
+    let files = [
+        ("tests/api/a.test.js", ok.as_str()),
+        ("packages/y/tests/api/b.check.js", hidden.as_str()),
+        ("tests/api-old/c.test.js", other.as_str()),
+        config,
+    ];
+    let sample = project(runner, modules, &files);
+    let (exit, passed, _, failures, doc) = run(&sample, &["--filter", "tests/api", "--no-cache"]);
+    assert_eq!((exit, passed, failures.len()), (1, 1, 1), "{doc:#}");
+    assert!(
+        failures.contains_key("packages/y/tests/api/b.check.js hidden"),
+        "{failures:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_folder_filter_runs_computed_patterns_and_linked_folders() {
+    let cfg = (
+        "vitest.config.mjs",
+        "const ends = ['test', 'check'];\n\
+         export default { test: { include: ends.map((e) => `**/tests/**/*.${e}.js`) } };\n",
+    );
+    folder_filter_catches_computed_pattern("vitest", "FG_WEB_VITEST", cfg);
+    #[cfg(unix)]
+    {
+        let ok = web_case("vitest", "a", true);
+        let hidden = web_case("vitest", "hidden", false);
+        let sample = project(
+            "vitest",
+            "FG_WEB_VITEST",
+            &[
+                ("tests/api/a.test.js", &ok),
+                ("elsewhere/b.test.js", &hidden),
+            ],
+        );
+        std::os::unix::fs::symlink(
+            "../../elsewhere",
+            sample.dir.path().join("tests/api/linked"),
+        )
+        .expect("symlink");
+        let (exit, passed, _, failures, doc) =
+            run(&sample, &["--filter", "tests/api", "--no-cache"]);
+        assert_eq!((exit, passed, failures.len()), (1, 1, 1), "{doc:#}");
+    }
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_folder_filter_runs_computed_patterns_in_every_matching_folder() {
+    let cfg = (
+        "jest.config.js",
+        "const ends = ['test', 'check'];\n\
+         module.exports = { testMatch: ends.map((e) => `**/tests/**/*.${e}.js`) };\n",
+    );
+    folder_filter_catches_computed_pattern("jest", "FG_WEB_JEST", cfg);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires bun"]
+fn bun_folder_filter_is_never_green_on_a_failing_linked_folder() {
+    let ok = web_case("bun", "a", true);
+    let hidden = web_case("bun", "hidden", false);
+    let sample = project(
+        "bun",
+        "",
+        &[
+            ("tests/api/a.test.js", &ok),
+            ("elsewhere/b.test.js", &hidden),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        "../../elsewhere",
+        sample.dir.path().join("tests/api/linked"),
+    )
+    .expect("symlink");
+    let (exit, _, _, _, doc) = run(&sample, &["--filter", "tests/api", "--no-cache"]);
+    // Bun reports the linked file by its real path, so the judge refuses with exit 3 (never green).
+    assert_eq!(exit, 3, "{doc:#}");
+}
+
+fn folder_filter_stays_within_the_groups_paths(runner: &str, modules: &str) {
+    let ok = web_case(runner, "a", true);
+    let outside = web_case(runner, "outside", false);
+    let sample = project(
+        runner,
+        modules,
+        &[
+            ("tests/api/a.test.js", &ok),
+            ("tests/other/o.test.js", &outside),
+        ],
+    );
+    configure(&sample, runner, "files: ['tests/api']");
+    let (exit, passed, skipped, failures, doc) =
+        run(&sample, &["--filter", "./tests", "--no-cache"]);
+    assert_eq!(
+        (exit, passed, skipped, failures.len()),
+        (0, 1, 0, 0),
+        "{doc:#}"
+    );
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_folder_filter_stays_within_the_groups_paths() {
+    folder_filter_stays_within_the_groups_paths("vitest", "FG_WEB_VITEST");
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_folder_filter_stays_within_the_groups_paths() {
+    folder_filter_stays_within_the_groups_paths("jest", "FG_WEB_JEST");
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn bun_folder_filter_stays_within_the_groups_paths() {
+    folder_filter_stays_within_the_groups_paths("bun", "");
+}
