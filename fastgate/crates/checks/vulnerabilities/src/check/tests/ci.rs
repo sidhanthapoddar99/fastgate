@@ -25,7 +25,13 @@ fn found_in(steps: &[&str], record: serde_json::Value) -> Vec<(String, bool, Opt
         panic!("read: {checked:?}")
     };
     (matches.iter())
-        .map(|m| (format!("{}@{}", m.package, m.version), m.certain, m.fixed.clone()))
+        .map(|m| {
+            (
+                format!("{}@{}", m.package, m.version),
+                m.certain,
+                m.fixed.clone(),
+            )
+        })
         .collect()
 }
 

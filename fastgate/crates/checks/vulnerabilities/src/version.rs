@@ -404,7 +404,13 @@ mod tests {
         }
         assert_eq!(stands_for(CI, "v4").as_deref(), Some("every 4.x"));
         assert_eq!(stands_for(CI, "4.0").as_deref(), Some("every 4.0.x"));
-        for any in ["main", "v4-beta", "release/v1", "2026-04-01", "commit 012345678901"] {
+        for any in [
+            "main",
+            "v4-beta",
+            "release/v1",
+            "2026-04-01",
+            "commit 012345678901",
+        ] {
             assert_eq!(stands_for(CI, any).as_deref(), Some("any version"), "{any}");
         }
         assert_eq!(stands_for(Npm, "4"), None);
@@ -418,33 +424,37 @@ mod tests {
     #[test]
     fn a_loose_version_has_an_answer_only_where_it_is_the_same_for_all_it_can_mean() {
         use Edge::{Fixed, Introduced, Last};
-        let at = |tag: &str, range: &Range| {
-            within(CI, &Version::meant(CI, tag).expect("reads"), range)
-        };
         let fix = |version: &str| Within::Yes(Some(version.to_owned()));
         let part = range(&[(Introduced, "4.0.0"), (Fixed, "4.1.3")]);
-        assert_eq!(at("v4.0", &part), fix("4.1.3"));
-        for some in ["v4", "v4.1", "main"] {
-            assert_eq!(at(some, &part), Within::Unknown, "{some}");
-        }
-        for none in ["v4.2", "v8", "v3"] {
-            assert_eq!(at(none, &part), Within::No, "{none}");
-        }
         let old = range(&[(Introduced, "0"), (Fixed, "46.0.1")]);
-        assert_eq!(at("v45", &old), fix("46.0.1"));
-        assert_eq!(at("v46", &old), Within::Unknown);
-        assert_eq!(at("v46.0", &old), Within::Unknown);
-        assert_eq!(at("v46.0.1", &old), Within::No);
         // A tag of one number can be the fix itself.
         let short = range(&[(Introduced, "0"), (Fixed, "6")]);
-        assert_eq!(at("v6", &short), Within::No);
-        assert_eq!(at("v5", &short), fix("6"));
         let last = range(&[(Introduced, "0"), (Last, "3.2.0")]);
-        assert_eq!(at("v3", &last), Within::Unknown);
-        assert_eq!(at("v3.2", &last), Within::Unknown);
-        assert_eq!(at("v2", &last), Within::Yes(None));
-        assert_eq!(at("main", &range(&[(Introduced, "0")])), Within::Yes(None));
-        assert_eq!(at("v1", &range(&[(Introduced, "one")])), Within::Unknown);
+        let (all, bad) = (range(&[(Introduced, "0")]), range(&[(Introduced, "one")]));
+        let expected = [
+            ("v4.0", &part, fix("4.1.3")),
+            ("v4", &part, Within::Unknown),
+            ("v4.1", &part, Within::Unknown),
+            ("main", &part, Within::Unknown),
+            ("v4.2", &part, Within::No),
+            ("v8", &part, Within::No),
+            ("v3", &part, Within::No),
+            ("v45", &old, fix("46.0.1")),
+            ("v46", &old, Within::Unknown),
+            ("v46.0", &old, Within::Unknown),
+            ("v46.0.1", &old, Within::No),
+            ("v6", &short, Within::No),
+            ("v5", &short, fix("6")),
+            ("v3", &last, Within::Unknown),
+            ("v3.2", &last, Within::Unknown),
+            ("v2", &last, Within::Yes(None)),
+            ("main", &all, Within::Yes(None)),
+            ("v1", &bad, Within::Unknown),
+        ];
+        for (tag, range, answer) in expected {
+            let version = Version::meant(CI, tag).expect("reads");
+            assert_eq!(within(CI, &version, range), answer, "{tag} in {range:?}");
+        }
     }
 
     #[test]

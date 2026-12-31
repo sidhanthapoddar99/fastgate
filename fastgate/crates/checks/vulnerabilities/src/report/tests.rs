@@ -134,7 +134,10 @@ fn a_loose_version_is_named_and_stops_no_gate_unless_all_it_can_mean_is_affected
     };
     let some = step("v4", false);
     assert_eq!(some.verdict, Verdict::Passed);
-    assert_eq!((some.unknown.len(), some.counts().len(), some.steps.len()), (0, 0, 0));
+    assert_eq!(
+        (some.unknown.len(), some.counts().len(), some.steps.len()),
+        (0, 0, 0)
+    );
     assert_eq!(Vec::from_iter(some.loose()), ["web v4 (every 4.x)"]);
     let said = "web v4 (every 4.x): only some of these versions are affected";
     assert_eq!(some.not_checked, [said]);

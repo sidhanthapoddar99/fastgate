@@ -65,9 +65,15 @@ fn the_same_refresh_brings_the_list_of_ci_steps_and_only_a_known_bad_step_ends_a
     let osv = Osv::new();
     let ci = Language::GithubActions;
     osv.put(ci, record("GHSA-step", ci, "taken/over", "46.0.1", 1));
-    osv.put(Language::Rust, record("GHSA-1", Language::Rust, "other", "1.0.0", 1));
+    osv.put(
+        Language::Rust,
+        record("GHSA-1", Language::Rust, "other", "1.0.0", 1),
+    );
     let address = osv.serve();
-    let source = [("FASTGATE_ADVISORIES", &*address), ("no_proxy", "127.0.0.1")];
+    let source = [
+        ("FASTGATE_ADVISORIES", &*address),
+        ("no_proxy", "127.0.0.1"),
+    ];
 
     // No list was ever read here, so nobody knows, and the line names the one way out.
     let unknown = gate(&sample, &["--all"], 3);
@@ -76,7 +82,10 @@ fn the_same_refresh_brings_the_list_of_ci_steps_and_only_a_known_bad_step_ends_a
     assert_eq!(code(&read), 0, "{}", stdout(&read));
     let asked = osv.asked();
     let both = ["GitHub Actions/all.zip", "crates.io/all.zip"];
-    assert!(both.iter().all(|list| asked.iter().any(|a| a == list)), "{asked:?}");
+    assert!(
+        both.iter().all(|list| asked.iter().any(|a| a == list)),
+        "{asked:?}"
+    );
 
     // Some 46.x are bad: it is said, and the gate passes.
     let loose = gate(&sample, &["--all"], 0);

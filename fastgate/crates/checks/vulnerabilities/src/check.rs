@@ -285,9 +285,9 @@ pub(crate) fn matches(
         let mut hits = Vec::new();
         for name in language.names(&package.name) {
             let about = table.about(language, &name)?.into_iter();
-            hits.extend(about.filter_map(|(detail, versions)| {
-                hit(language, package, detail, &versions)
-            }));
+            hits.extend(
+                about.filter_map(|(detail, versions)| hit(language, package, detail, &versions)),
+            );
         }
         for group in grouped(hits) {
             all.push(one_finding(table, language, package, group)?);

@@ -170,7 +170,10 @@ jobs:
             ("by/group", "v5"),
             ("by/pinned", "commit 0123456789ab"),
         ];
-        assert_eq!(seen(&lock), expected.map(|(name, tag)| (name, tag, Some(name))));
+        assert_eq!(
+            seen(&lock),
+            expected.map(|(name, tag)| (name, tag, Some(name)))
+        );
         let action = "runs:\n  using: composite\n  steps:\n    - uses: a/b@v1.0.0\n";
         let lock = uses(action).expect("reads");
         assert_eq!(seen(&lock), [("a/b", "v1.0.0", Some("a/b"))]);

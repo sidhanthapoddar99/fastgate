@@ -58,7 +58,8 @@ pub(crate) fn forms(root: &Path, files: &[String], excluded: impl Fn(&str) -> bo
         } else if path == ".gitmodules" {
             let text = read(path);
             let folders = text.lines().filter_map(|line| line.split_once('='));
-            let folders = folders.filter(|(key, folder)| key.trim() == "path" && !excluded(folder.trim()));
+            let folders =
+                folders.filter(|(key, folder)| key.trim() == "path" && !excluded(folder.trim()));
             copied.extend(folders.map(|(_, folder)| folder.trim().to_owned()));
         } else {
             let other = is_other_ci(path);
@@ -127,11 +128,18 @@ fn is_compose(path: &str) -> bool {
 /// The images of `FROM rust:1 AS build` and `COPY --from=node:24`. A stage has a plain name.
 fn images_of_recipe(text: &str, images: &mut BTreeSet<String>) {
     let mut stages = BTreeSet::from(["scratch"]);
-    for line in text.lines().filter(|line| !line.trim_start().starts_with('#')) {
-        let (flags, words): (Vec<_>, Vec<_>) =
-            line.split_whitespace().partition(|word| word.starts_with("--"));
+    for line in text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+    {
+        let (flags, words): (Vec<_>, Vec<_>) = line
+            .split_whitespace()
+            .partition(|word| word.starts_with("--"));
         let from = flags.iter().filter_map(|flag| flag.strip_prefix("--from="));
-        images.extend(from.filter(|from| from.contains([':', '/'])).map(str::to_owned));
+        images.extend(
+            from.filter(|from| from.contains([':', '/']))
+                .map(str::to_owned),
+        );
         if let [from, image, rest @ ..] = &words[..]
             && from.eq_ignore_ascii_case("from")
         {
@@ -146,7 +154,10 @@ fn images_of_recipe(text: &str, images: &mut BTreeSet<String>) {
 
 /// The images of `image: postgres:17`, `container: node:24` and `uses: docker://alpine:3`.
 fn images_of(text: &str, images: &mut BTreeSet<String>) {
-    for line in text.lines().filter(|line| !line.trim_start().starts_with('#')) {
+    for line in text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+    {
         let words = line.split_whitespace();
         let words = words.map(|word| word.trim_matches(['"', '\'', '{', '}', ',']));
         let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
@@ -216,7 +227,10 @@ mod tests {
             ("vendor/modules.txt", ""),
             ("vendor/example.org/a/a.go", ""),
             ("src/vendor.rs", ""),
-            (".gitmodules", "[submodule \"x\"]\n\tpath = libs/x\n\turl = ../x\n"),
+            (
+                ".gitmodules",
+                "[submodule \"x\"]\n\tpath = libs/x\n\turl = ../x\n",
+            ),
         ];
         // zlib, the chart and the submodule.
         assert_eq!(found(&files), ["3 copied libraries"]);
@@ -231,6 +245,9 @@ mod tests {
             ("docs/travis.md", ""),
             ("src/drone", ""),
         ];
-        assert_eq!(found(&files), ["3 files of CI systems that have no reader here"]);
+        assert_eq!(
+            found(&files),
+            ["3 files of CI systems that have no reader here"]
+        );
     }
 }

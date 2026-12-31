@@ -49,11 +49,15 @@ pub(super) fn findings(report: &Report) -> String {
 fn looked(report: &Report) -> String {
     let of = |ci: bool, thing: &str, place: &str| {
         let files = (report.lockfiles.iter()).filter(|file| file.language.is_ci() == ci);
-        let (files, things) =
-            files.fold((0, 0), |(files, things), file| (files + 1, things + file.packages));
+        let (files, things) = files.fold((0, 0), |(files, things), file| {
+            (files + 1, things + file.packages)
+        });
         (files > 0).then(|| format!("{} in {}", count(things, thing), count(files, place)))
     };
-    let both = [of(false, "package", "lockfile"), of(true, "step", "CI file")];
+    let both = [
+        of(false, "package", "lockfile"),
+        of(true, "step", "CI file"),
+    ];
     Vec::from_iter(both.into_iter().flatten()).join(" and ")
 }
 
@@ -151,7 +155,9 @@ fn loose(report: &Report) -> Option<String> {
         0 => String::new(),
         more => format!(" and {more} more"),
     };
-    Some(format!("not known for {first}{more}, because the file gives no whole version"))
+    Some(format!(
+        "not known for {first}{more}, because the file gives no whole version"
+    ))
 }
 
 fn summary(report: &Report) -> String {

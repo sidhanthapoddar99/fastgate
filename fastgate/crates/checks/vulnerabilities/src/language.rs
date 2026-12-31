@@ -114,7 +114,10 @@ mod tests {
         let actions = Language::GithubActions;
         assert_eq!(actions.names("Some/Tool"), ["some/tool"]);
         let folder = ["some/tool/sub/dir", "some/tool"];
-        assert_eq!(actions.names("https://github.com/some/Tool/sub/dir"), folder);
+        assert_eq!(
+            actions.names("https://github.com/some/Tool/sub/dir"),
+            folder
+        );
         assert_eq!(Language::Go.names("a.b/c/d"), ["a.b/c/d"]);
         for language in Language::ALL {
             assert_eq!(Language::named(language.id()), Some(language));
