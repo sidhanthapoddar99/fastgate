@@ -109,6 +109,8 @@ A check that reads what Git does not track, such as an ignored `.env`, asks a da
 | TypeScript | Oxlint, oxfmt, tsc | they come by themselves; `bun check` can stand in for tsc |
 | Go | gofmt, golangci-lint (with `go vet` and gocyclo) | a `custom` each: `run: [sh, -c, 'test -z "$(gofmt -l .)"']` with `type: format`, because `gofmt -l` exits 0 even when it lists files, and `run: [golangci-lint, run, ./...]` with `type: lint` |
 
+Turn on the rule for errors that nobody hears, because a swallowed error is a common fault in code that agents write: `errcheck` and `nilerr` in golangci-lint, `S110` in Ruff, `clippy::let_underscore_must_use` in Clippy, and `@typescript-eslint/no-floating-promises` in ESLint, which needs type information. They see only the plain form. The change review finds the rest (`16_review.md` § The change review).
+
 Keep each app's lint config in the app, because an app lifted out of the repository must still lint: `[tool.ruff]` in `pyproject.toml`, `.oxlintrc.json` beside `package.json`, `clippy.toml` beside `Cargo.toml`, `.golangci.yml` beside `go.mod`. Keep repository-wide tools, such as `knip.json`, at the root. A linter run without its config reports only its defaults, and Ruff's defaults hold no complexity rule.
 
 Complexity is a lint rule with a threshold. The floor is a cyclomatic complexity of 10 per function and a cognitive complexity of 15 where the tool measures it, because past those numbers a function holds more paths than one test file covers:
