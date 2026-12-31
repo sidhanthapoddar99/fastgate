@@ -114,7 +114,9 @@ fn nothing(cx: &Cx<'_>, all: &Vulnerabilities) -> String {
              which."
         );
     };
-    let mut text = format!("No known vulnerability in the {}.", rows::looked(one));
+    let read = crate::fmt::count(one.lockfiles, "lockfile", "lockfiles");
+    let packages = crate::fmt::count(one.packages, "package", "packages");
+    let mut text = format!("No known vulnerability in the {packages} of {read}.");
     if !one.not_checked.is_empty() {
         text.push_str(&format!(" Not checked: {}.", one.not_checked.join(", ")));
     }

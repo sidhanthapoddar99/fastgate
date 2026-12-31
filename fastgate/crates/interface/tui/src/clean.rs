@@ -74,7 +74,6 @@ fn found_texts(v: &mut Vulnerabilities) -> impl Iterator<Item = &mut String> {
             ];
             let one = one.into_iter().chain(&mut f.ids).chain(&mut f.fixed);
             one.chain(&mut f.by)
-                .chain(&mut f.named.stands_for)
                 .chain(f.accepted.iter_mut().map(|a| &mut a.reason))
         });
         let unknown = (p.unknown.iter_mut())

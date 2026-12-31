@@ -44,11 +44,6 @@ pub struct ProjectVulnerabilities {
     pub unknown: Vec<NotKnown>,
     pub lockfiles: u64,
     pub packages: u64,
-    /// Files of its CI, and the steps they take from others.
-    #[serde(default)]
-    pub ci_files: u64,
-    #[serde(default)]
-    pub ci_steps: u64,
     /// The lockfiles and manifests the project leaves out.
     pub excluded: Vec<String>,
     /// What no check looks at, each in a few words.
@@ -90,26 +85,6 @@ pub struct AffectedPackage {
     /// The first known version without the findings this step is about.
     pub to: Option<String>,
     pub by: Option<String>,
-    #[serde(default)]
-    pub named: VersionNamed,
-}
-
-/// What a file says of a version beside its text. A lockfile says nothing more.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct VersionNamed {
-    /// `every 4.x`, where the text is not one whole version.
-    pub stands_for: Option<String>,
-    /// `line 12`, in a file that a person edits.
-    pub place: Option<String>,
-}
-
-impl VersionNamed {
-    fn of(named: &found::Named, version: &str) -> Self {
-        Self {
-            stands_for: named.stands_for(version),
-            place: named.place(),
-        }
-    }
 }
 
 /// One package with one finding.
@@ -130,11 +105,6 @@ pub struct KnownVulnerability {
     pub by: Option<String>,
     /// False when nobody can say whether this version is affected.
     pub certain: bool,
-    /// Nobody can say it only because the file names no whole version. It stops no gate.
-    #[serde(default)]
-    pub loose: bool,
-    #[serde(default)]
-    pub named: VersionNamed,
     pub language: String,
     pub lockfile: String,
     /// It makes the project's gate red.
@@ -194,15 +164,6 @@ pub enum PackageVerdict {
 impl KnownVulnerability {
     /// A vulnerability or malware that the project does not accept now.
     pub fn open(&self) -> bool {
-        self.stands() && !self.loose
-    }
-
-    /// As [`Self::open`], but nobody knows, because the file names no whole version.
-    pub fn open_and_loose(&self) -> bool {
-        self.stands() && self.loose
-    }
-
-    fn stands(&self) -> bool {
         self.kind != FindingKind::Notice && self.accepted.as_ref().is_none_or(|a| a.over)
     }
 }
@@ -236,13 +197,7 @@ impl From<found::Seen> for ProjectVulnerabilities {
             lists: _,
             excluded,
             not_checked,
-            // `not_checked` says it in words.
-            unread: _,
         } = seen.report;
-        let (ci, lockfiles): (Vec<_>, Vec<_>) =
-            (lockfiles.into_iter()).partition(|file| file.language.is_ci());
-        let things =
-            |files: &[found::Read]| -> u64 { files.iter().map(|file| file.packages as u64).sum() };
         Self {
             project: seen.project,
             root: seen.root.display().to_string(),
@@ -253,13 +208,15 @@ impl From<found::Seen> for ProjectVulnerabilities {
                 found::Verdict::Unknown => PackageVerdict::Unknown,
             },
             fail_on: fail_on.map(Severity::from),
-            findings: findings.into_iter().map(KnownVulnerability::from).collect(),
+            // `not_checked` names the loose versions, which are no findings.
+            findings: (findings.into_iter())
+                .filter(|finding| !finding.is_loose())
+                .map(KnownVulnerability::from)
+                .collect(),
             steps: steps.into_iter().map(WhatToDo::from).collect(),
             unknown: unknown.into_iter().map(NotKnown::from).collect(),
             lockfiles: lockfiles.len() as u64,
-            packages: things(&lockfiles),
-            ci_files: ci.len() as u64,
-            ci_steps: things(&ci),
+            packages: lockfiles.iter().map(|file| file.packages as u64).sum(),
             excluded,
             not_checked,
         }
@@ -307,10 +264,8 @@ impl From<found::Affected> for AffectedPackage {
             version,
             to,
             by,
-            named,
         } = affected;
         Self {
-            named: VersionNamed::of(&named, &version),
             package,
             version,
             to,
@@ -321,6 +276,7 @@ impl From<found::Affected> for AffectedPackage {
 
 impl From<found::Finding> for KnownVulnerability {
     fn from(finding: found::Finding) -> Self {
+        let version = finding.version();
         let found::Finding {
             found,
             language,
@@ -329,10 +285,8 @@ impl From<found::Finding> for KnownVulnerability {
             accepted,
         } = finding;
         Self {
-            loose: found.is_loose(),
-            named: VersionNamed::of(&found.named, &found.version),
             package: found.package,
-            version: found.version,
+            version,
             kind: match found.kind {
                 found::Kind::Notice => FindingKind::Notice,
                 found::Kind::Vulnerability => FindingKind::Vulnerability,

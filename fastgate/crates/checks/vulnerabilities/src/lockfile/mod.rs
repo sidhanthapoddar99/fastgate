@@ -3,8 +3,8 @@
 //! which one it was.
 
 mod cargo;
-mod ci;
 mod files;
+mod github;
 mod go;
 mod graph;
 mod js;
@@ -15,7 +15,6 @@ mod yaml;
 pub(crate) use files::{Files, Found, find};
 
 use crate::language::Language;
-use crate::named::Named;
 use js::{bun, npm, pnpm, yarn};
 use python::{poetry, requirements, uv};
 use serde::{Deserialize, Serialize};
@@ -25,8 +24,8 @@ use std::collections::hash_map::Entry;
 /// Raised when a reader gives another answer for the same lockfile, so no older answer is used.
 pub(crate) const READERS: u32 = 1;
 
-/// One package a lockfile installs, or one step a CI file takes from outside.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// One exact package a lockfile installs, or one step a CI file takes from outside.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Package {
     #[serde(rename = "n")]
     pub(crate) name: String,
@@ -40,17 +39,6 @@ pub(crate) struct Package {
     /// when the lockfile does not say.
     #[serde(rename = "by", default, skip_serializing_if = "Option::is_none")]
     pub(crate) by: Option<String>,
-    #[serde(rename = "n", default, skip_serializing_if = "Named::is_plain")]
-    pub(crate) named: Named,
-}
-
-impl Package {
-    /// Whether `listed`, a version that a record names alone, is the very text the project wrote.
-    pub(crate) fn wrote(&self, listed: &str) -> bool {
-        let version = &self.version;
-        let version = version.strip_prefix('v').unwrap_or(version);
-        !self.named.by_comment && listed.strip_prefix('v').unwrap_or(listed) == version
-    }
 }
 
 /// What one lockfile installs.
@@ -83,28 +71,21 @@ impl Lock {
         }
     }
 
-    /// Each version of a package once, by the spelling `name` gives it, with every line that names
-    /// it. Production wins.
+    /// Each version of a package once, by the spelling `name` gives it. Production wins.
     pub(crate) fn once(mut self, name: impl Fn(&str) -> String) -> Self {
         let mut seen: HashMap<(String, String), usize> = HashMap::new();
         let mut kept: Vec<Package> = Vec::with_capacity(self.packages.len());
         for package in self.packages {
-            let key = (name(&package.name), package.version.clone());
-            match seen.entry(key) {
+            match seen.entry((name(&package.name), package.version.clone())) {
                 Entry::Vacant(new) => {
                     new.insert(kept.len());
                     kept.push(package);
                 }
                 Entry::Occupied(at) => {
                     let first = &mut kept[*at.get()];
-                    let mut named = std::mem::take(&mut first.named);
-                    named.lines.extend_from_slice(&package.named.lines);
-                    // A line that names the version itself says more than another's comment.
-                    named.by_comment &= package.named.by_comment;
                     if first.development && !package.development {
                         *first = package;
                     }
-                    first.named = named;
                 }
             }
         }
@@ -120,7 +101,7 @@ fn member(folder: &str) -> String {
     if folder == "." { "" } else { folder }.to_owned()
 }
 
-/// A format of lockfile, or of a CI file that names steps.
+/// A format of lockfile. Each has one file name, but the two of npm and Python's requirements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Format {
@@ -161,17 +142,8 @@ impl Format {
         }
     }
 
-    /// The format of the file that answers for what this one names, where the project has one.
-    pub(crate) const fn answered_by(self) -> Option<Self> {
-        match self {
-            Self::Uses => Some(Self::ActionsLock),
-            _ => None,
-        }
-    }
-
-    /// Reads a file's text. `answer` is the text of the file that [`Format::answered_by`] names,
-    /// and what it holds is left to it. The error says why it cannot be read, in a few words.
-    pub(crate) fn read(self, text: &str, answer: Option<&str>) -> Result<Lock, String> {
+    /// Reads a lockfile's text. The error says why it cannot be read, in a few words.
+    pub(crate) fn read(self, text: &str) -> Result<Lock, String> {
         match self {
             Self::Cargo => cargo::read(text),
             Self::Bun => bun::read(text),
@@ -183,8 +155,8 @@ impl Format {
             Self::Requirements => requirements::read(text),
             Self::Go => go::read(text),
             Self::Nuget => nuget::read(text),
-            Self::ActionsLock => ci::github::lock(text),
-            Self::Uses => ci::github::uses(text, answer),
+            Self::ActionsLock => github::lock(text),
+            Self::Uses => github::uses(text),
             Self::Unread => Err("fastgate does not read this kind of lockfile".to_owned()),
         }
     }
@@ -193,6 +165,8 @@ impl Format {
 /// The language and the format of the lockfile or CI file at `path`.
 pub(crate) fn kind(path: &str) -> Option<(Language, Format)> {
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    // GitHub starts only the workflows of this one folder. An action can lie in any.
+    let workflows = folder == ".github/workflows";
     Some(match name {
         "Cargo.lock" => (Language::Rust, Format::Cargo),
         "bun.lock" => (Language::Npm, Format::Bun),
@@ -208,6 +182,11 @@ pub(crate) fn kind(path: &str) -> Option<(Language, Format)> {
         name if name.starts_with("requirements") && name.ends_with(".txt") => {
             (Language::Python, Format::Requirements)
         }
-        _ => return ci::kind(folder, name),
+        "actions.lock" if workflows => (Language::GithubActions, Format::ActionsLock),
+        "action.yml" | "action.yaml" => (Language::GithubActions, Format::Uses),
+        name if workflows && (name.ends_with(".yml") || name.ends_with(".yaml")) => {
+            (Language::GithubActions, Format::Uses)
+        }
+        _ => return None,
     })
 }

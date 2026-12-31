@@ -39,7 +39,8 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
         lock.packages.push(Package {
             name,
             version,
-            ..Package::default()
+            development: false,
+            by: None,
         });
     }
     Ok(lock)

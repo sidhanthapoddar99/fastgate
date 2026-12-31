@@ -60,7 +60,7 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
             name: entry.name,
             version: entry.version,
             development: groups || entry.category.as_deref() == Some("dev"),
-            ..Package::default()
+            by: None,
         });
     }
     Ok(lock)

@@ -48,7 +48,7 @@ impl Project {
         }
     }
 
-    /// Checks the project's lockfiles and CI files and judges what they show. `files` are the project's files
+    /// Checks the project's lockfiles and judges what they show. `files` are the project's files
     /// when the caller knows them.
     pub(super) fn report(&self, files: Option<&[String]>) -> Result<Report, Failure> {
         let machine = machine(&self.home)?;
@@ -117,16 +117,11 @@ impl Project {
         let counts: serde_json::Map<String, Value> = (report.counts().into_iter())
             .map(|(severity, n)| (text::word(severity).to_owned(), json!(n)))
             .collect();
-        let loose: Vec<String> = (report.loose().iter())
-            .map(|(name, version)| format!("{name} {version}"))
-            .collect();
         let document = json!({
             "verdict": report.verdict,
             "fail_on": report.fail_on,
             "findings": counts,
             "unknown": report.unknown.len(),
-            "loose": loose,
-            "not_looked_at": report.unread.words(),
             "line": line,
         });
         Judged::new(report.verdict, report.fail_on.is_some(), line, document)
@@ -181,7 +176,7 @@ pub(super) fn machine(home: &Home) -> Result<GlobalVulnerabilitiesSection, Failu
     Ok(loaded.global.vulnerabilities)
 }
 
-/// The lists that the files need in the whole checkout around `folder`, or none where there is no
+/// The languages of the lockfiles in the whole checkout around `folder`, or none where there is no
 /// checkout.
 pub(super) fn languages(folder: &Path) -> Vec<Language> {
     let top = Repo::open(folder).and_then(|repo| Repo::open(&repo.top));

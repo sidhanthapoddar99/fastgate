@@ -19,8 +19,7 @@
             "lockfiles",
             "lists",
             "excluded",
-            "not_checked",
-            "unread"
+            "not_checked"
           ],
           "properties": {
             "verdict": {
@@ -29,7 +28,7 @@
                 "red",
                 "unknown"
               ],
-              "description": "passed: everything was checked and no finding is red; findings may still be there, and so may steps with a loose version, whose findings have `certain: false` and `given`. red: a finding is as bad as the project's fail-on or worse. unknown: something could not be checked, so nobody knows. red wins over unknown."
+              "description": "passed: everything was checked and no finding is red; findings may still be there. red: a finding is as bad as the project's fail-on or worse. unknown: something could not be checked, so nobody knows. red wins over unknown."
             },
             "fail_on": {
               "enum": [
@@ -116,26 +115,7 @@
                   },
                   "certain": {
                     "type": "boolean",
-                    "description": "false: nobody knows whether the version is affected. Either it cannot be compared, and then `unknown` names it too, or `given` says that the file names no whole version and only some of those it can mean are affected."
-                  },
-                  "given": {
-                    "enum": [
-                      "start",
-                      "nothing"
-                    ],
-                    "description": "Only in a file that gives no whole version. start: its first numbers, such as `v4`, which stand for every 4.x. nothing: a branch or a bare commit, which can be any version."
-                  },
-                  "by_comment": {
-                    "const": true,
-                    "description": "The version stands only in the comment behind a commit's hash, and nobody checked that the two belong together."
-                  },
-                  "lines": {
-                    "type": "array",
-                    "items": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "description": "The lines that name it, in a file that a person edits, such as a workflow."
+                    "description": "false: nobody knows whether the version is affected. Either it cannot be compared, and then `unknown` names it too, or it is a loose version of a CI step, such as `v4`, and only some of those it stands for are affected, which stops no gate."
                   },
                   "language": {
                     "enum": [
@@ -272,25 +252,6 @@
                             "null"
                           ],
                           "description": "The direct dependency that brings in this package, or null when the lockfile does not say."
-                        },
-                        "given": {
-                          "enum": [
-                            "start",
-                            "nothing"
-                          ],
-                          "description": "Only in a file that gives no whole version. start: its first numbers, such as `v4`, which stand for every 4.x. nothing: a branch or a bare commit, which can be any version."
-                        },
-                        "by_comment": {
-                          "const": true,
-                          "description": "The version stands only in the comment behind a commit's hash, and nobody checked that the two belong together."
-                        },
-                        "lines": {
-                          "type": "array",
-                          "items": {
-                            "type": "integer",
-                            "minimum": 1
-                          },
-                          "description": "The lines that name it, in a file that a person edits, such as a workflow."
                         }
                       }
                     }
@@ -397,12 +358,11 @@
                   },
                   "packages": {
                     "type": "integer",
-                    "minimum": 0,
-                    "description": "The packages of a lockfile, or the steps that a CI file takes from others."
+                    "minimum": 0
                   }
                 }
               },
-              "description": "The lockfiles and CI files that were read."
+              "description": "The lockfiles and CI files that were read. A step of a CI file counts as a package."
             },
             "lists": {
               "type": "array",
@@ -454,38 +414,6 @@
                 "type": "string"
               },
               "description": "What no check looked at, each in a few words."
-            },
-            "unread": {
-              "type": "object",
-              "required": [
-                "images",
-                "copied_libraries",
-                "installs",
-                "ci_files"
-              ],
-              "properties": {
-                "images": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "Container images that recipes, compose files and CI files name, each name once."
-                },
-                "copied_libraries": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "Libraries whose files lie in the project, in a folder such as `vendor` or `third_party`."
-                },
-                "installs": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "Commands in scripts and CI files that install a package by its name."
-                },
-                "ci_files": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "Files of CI systems whose steps fastgate does not read."
-                }
-              },
-              "description": "How many things of each form that fastgate finds and does not hold against a list. `not_checked` says it in words."
             }
           }
         }

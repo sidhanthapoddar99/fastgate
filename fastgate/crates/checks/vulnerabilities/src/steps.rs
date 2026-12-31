@@ -5,7 +5,6 @@ mod command;
 use crate::check::Match;
 use crate::language::Language;
 use crate::list::Kind;
-use crate::named::Named;
 use crate::report::Finding;
 use crate::severity::Severity;
 use crate::version;
@@ -58,8 +57,6 @@ pub struct Affected {
     pub to: Option<String>,
     /// The package the project names itself that brings it in.
     pub by: Option<String>,
-    #[serde(flatten)]
-    pub named: Named,
 }
 
 /// The findings are already worst first. Keep that order for each step's packages, even when
@@ -87,7 +84,6 @@ pub(crate) fn of(findings: &[Finding]) -> Vec<Step> {
                 version: found.version.clone(),
                 to: None,
                 by: found.by.clone(),
-                named: found.named.clone(),
             });
             step.packages.len() - 1
         });
@@ -108,12 +104,9 @@ impl Act {
         match found.fixed.as_deref() {
             _ if found.kind == Kind::Malware => Self::Remove,
             None => Self::Wait,
-            Some(to)
-                if finding.language.has_ranges()
-                    && version::near(finding.language, &found.version, to) =>
-            {
-                Self::Update
-            }
+            // A step runs with the version that its file names, so only an edit ends it.
+            Some(_) if finding.language.is_ci() => Self::Raise,
+            Some(to) if version::near(finding.language, &found.version, to) => Self::Update,
             Some(_) => Self::Raise,
         }
     }

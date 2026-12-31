@@ -2,7 +2,6 @@
 
 use super::{keys, steps};
 use crate::cx::Cx;
-use crate::fmt;
 use crate::pages::{Item, RowKey, Sort, Val};
 use fastgate_status::{
     FindingKind, KnownVulnerability, NotKnown, PackageVerdict, ProjectVulnerabilities, Severity,
@@ -32,10 +31,8 @@ pub(super) struct Project {
     pub(super) unknown: Vec<NotKnown>,
     /// Findings that are accepted or only a notice.
     pub(super) aside: usize,
-    /// Names of which nobody knows, because their file gives no whole version.
-    pub(super) loose: Vec<String>,
-    /// `1,204 packages in 2 lockfiles`.
-    pub(super) looked: String,
+    pub(super) lockfiles: u64,
+    pub(super) packages: u64,
     pub(super) excluded: Vec<String>,
     pub(super) not_checked: Vec<String>,
 }
@@ -84,37 +81,6 @@ impl Counts {
     }
 }
 
-/// What was held against the lists: `1,204 packages in 2 lockfiles and 28 steps in 4 CI files`.
-pub(super) fn looked(seen: &ProjectVulnerabilities) -> String {
-    let packages = format!(
-        "{} in {}",
-        fmt::count(seen.packages, "package", "packages"),
-        fmt::count(seen.lockfiles, "lockfile", "lockfiles")
-    );
-    if seen.ci_files == 0 {
-        return packages;
-    }
-    let steps = format!(
-        "{} in {}",
-        fmt::count(seen.ci_steps, "step", "steps"),
-        fmt::count(seen.ci_files, "CI file", "CI files")
-    );
-    match seen.lockfiles {
-        0 => steps,
-        _ => format!("{packages} and {steps}"),
-    }
-}
-
-fn loose(seen: &ProjectVulnerabilities) -> Vec<String> {
-    let loose = seen.findings.iter().filter(|f| f.open_and_loose());
-    let mut names: Vec<_> = loose
-        .map(|f| format!("{} {}", f.package, f.version))
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names
-}
-
 impl Project {
     fn of(cx: &Cx<'_>, seen: &ProjectVulnerabilities) -> Self {
         let open = Counts::of(seen.open());
@@ -129,11 +95,9 @@ impl Project {
             worst: seen.open().next().cloned(),
             first: seen.steps.first().map(|s| steps::first(cx, s)),
             unknown: seen.unknown.clone(),
-            aside: (seen.findings.iter())
-                .filter(|f| !f.open() && !f.open_and_loose())
-                .count(),
-            loose: loose(seen),
-            looked: looked(seen),
+            aside: seen.findings.len() - open.all(),
+            lockfiles: seen.lockfiles,
+            packages: seen.packages,
             excluded: seen.excluded.clone(),
             not_checked: seen.not_checked.clone(),
         }

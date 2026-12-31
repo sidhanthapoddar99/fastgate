@@ -1,245 +1,168 @@
-//! Counts what a project takes from outside in a form that no list here is held against, so that a
-//! form nobody read never looks clean. A count needs no version, so lines are read as text.
-
-mod installs;
+//! Names what a project takes from outside in a form that no list here is held against, so that a
+//! form nobody reads never looks clean. A count needs no version, so lines are read as text.
 
 use crate::check::LONGEST;
 use crate::lockfile;
 use fastgate_base::fs::regular;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// How many things of each form nothing looked at.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Unread {
-    /// Container images, each name once.
-    pub images: usize,
-    /// Libraries whose files lie in the project itself.
-    pub copied_libraries: usize,
-    /// Commands in scripts and CI files that install a package by its name.
-    pub installs: usize,
-    /// Files of CI systems whose steps nothing here reads.
-    pub ci_files: usize,
-}
-
-impl Unread {
-    /// `11 images, 2 copied libraries, 9 installs in scripts`, or nothing.
-    pub fn words(&self) -> Option<String> {
-        let all = [
-            (self.images, "image", "images"),
-            (self.copied_libraries, "copied library", "copied libraries"),
-            (self.installs, "install in scripts", "installs in scripts"),
-            (
-                self.ci_files,
-                "file of another CI system",
-                "files of another CI system",
-            ),
-        ];
-        let words: Vec<String> = (all.into_iter())
-            .filter(|(count, ..)| *count > 0)
-            .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
-            .collect();
-        (!words.is_empty()).then(|| words.join(", "))
-    }
-}
-
-/// What the lines of a file can name beside their own text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Holds {
-    /// `FROM name`, and the commands of an image's recipe.
-    Recipe,
-    /// `image: name`, and commands.
-    Services,
-    /// Commands alone.
-    Commands,
-}
-
 /// Files of CI systems that have no reader here.
-const OTHER_CI: [&str; 9] = [
+const OTHER_CI: [&str; 7] = [
     ".gitlab-ci.yml",
-    ".travis.yml",
-    ".drone.yml",
-    ".woodpecker.yml",
-    ".buildkite/pipeline.yml",
     ".circleci/config.yml",
+    ".travis.yml",
+    ".buildkite/pipeline.yml",
     "azure-pipelines.yml",
     "bitbucket-pipelines.yml",
     "Jenkinsfile",
 ];
 
-/// Folders where a project keeps other people's code, each library in a folder or a file.
-const COPIED: [&str; 5] = [
-    "vendor",
-    "third_party",
-    "third-party",
-    "3rdparty",
-    "node_modules",
-];
+/// Folders where a project keeps other people's code, each library in a folder of its own.
+const COPIED: [&str; 4] = ["vendor", "third_party", "third-party", "3rdparty"];
 
-/// Files beside the copied libraries that are none themselves.
-const BESIDE: [&str; 11] = [
-    "md", "txt", "toml", "json", "yml", "yaml", "lock", "bazel", "bzl", "cmake", "mod",
-];
-
-/// Counts in `files`, the project's paths. `read` has the bytes of those that were read already.
-pub(crate) fn count<'a>(
-    root: &Path,
-    files: &[String],
-    excluded: &dyn Fn(&str) -> bool,
-    read: &dyn Fn(&str) -> Option<&'a [u8]>,
-) -> Unread {
-    let (mut copied, mut listed) = (BTreeSet::new(), BTreeSet::new());
-    let mut all = Lines::default();
-    let mut unread = Unread::default();
-    for path in files {
-        if let Some((folder, library)) = library(path) {
-            // Such a list says that a lockfile names these copies, so they are checked there.
-            match path[folder.len()..].rsplit('/').next() {
-                Some("modules.txt" | ".cargo-checksum.json") => {
-                    listed.insert(folder);
-                }
-                _ => {
-                    let new = library.map(|library| (folder, library));
-                    let new = new.filter(|new| !copied.contains(new) && !excluded(path));
-                    copied.extend(new);
-                }
+/// Each form among `files`, the project's paths, with how many there are: `11 images`.
+pub(crate) fn forms(root: &Path, files: &[String], excluded: impl Fn(&str) -> bool) -> Vec<String> {
+    let (mut images, mut copied, mut listed) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let mut others = 0;
+    for path in files.iter().filter(|path| !excluded(path)) {
+        if let Some((folder, inside)) = copied_in(path) {
+            // Go and Cargo write such a list where a lockfile names the copies, so they are
+            // checked there.
+            if inside == "modules.txt" || inside.ends_with("/.cargo-checksum.json") {
+                listed.insert(folder);
             }
+            copied.extend((inside.split_once('/')).map(|(library, _)| (folder, library)));
             continue;
         }
         let other = OTHER_CI.contains(&path.as_str());
-        let Some(holds) = holds(path, other).filter(|_| !excluded(path)) else {
-            continue;
-        };
-        unread.ci_files += usize::from(other);
-        match read(path) {
-            Some(bytes) => all.add(holds, bytes),
-            None => {
-                if let Ok(Some(bytes)) = regular::read(&root.join(path), LONGEST) {
-                    all.add(holds, &bytes);
-                }
-            }
+        others += usize::from(other);
+        let ci = other || lockfile::kind(path).is_some_and(|(language, _)| language.is_ci());
+        if (ci || names_images(path))
+            && let Ok(Some(bytes)) = regular::read(&root.join(path), LONGEST)
+        {
+            images_of(&String::from_utf8_lossy(&bytes), is_recipe(path), &mut images);
         }
     }
-    let ours = |(folder, _): &&(&str, &str)| !listed.contains(folder);
-    unread.copied_libraries = copied.iter().filter(ours).count();
-    unread.images = all.images.len();
-    unread.installs = all.installs;
-    unread
+    copied.retain(|(folder, _)| !listed.contains(folder));
+    let forms = [
+        (images.len(), "image", "images"),
+        (copied.len(), "copied library", "copied libraries"),
+        (
+            others,
+            "file of a CI system that has no reader here",
+            "files of CI systems that have no reader here",
+        ),
+    ];
+    (forms.into_iter())
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
+        .collect()
 }
 
-/// The outermost folder of other people's code that `path` is in, and the library there. `None`
-/// for the library of a file that only lies beside them.
-fn library(path: &str) -> Option<(&str, Option<&str>)> {
-    let (mut at, mut names) = (0, path.split('/'));
-    names.find(|name| {
+/// The outermost folder of other people's code that `path` is in, and the path from there.
+fn copied_in(path: &str) -> Option<(&str, &str)> {
+    let mut at = 0;
+    path.split('/').find(|name| {
         at += name.len() + 1;
         COPIED.contains(name)
     })?;
-    let (folder, inside) = (path.get(..at)?, path.get(at..)?);
-    let mut ends = inside.match_indices('/').map(|(end, _)| end);
-    // A scope of npm holds packages.
-    let end = ends.nth(usize::from(inside.starts_with('@')));
-    let library = match end {
-        Some(end) => Some(&inside[..end]),
-        None => Path::new(inside)
-            .extension()
-            .and_then(|end| end.to_str())
-            .filter(|end| !BESIDE.contains(end))
-            .map(|_| inside),
-    };
-    Some((folder, library))
+    path.split_at_checked(at)
 }
 
-fn holds(path: &str, other_ci: bool) -> Option<Holds> {
+fn is_recipe(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    let (stem, end) = name.rsplit_once('.').unwrap_or((name, ""));
-    let yaml = matches!(end, "yml" | "yaml");
-    let service = stem.strip_prefix("docker-").unwrap_or(stem);
-    let service = service.strip_prefix("compose");
-    let compose = service.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']));
-    let ci = || lockfile::kind(path).is_some_and(|(language, _)| language.is_ci());
-    if [stem, end, name].iter().any(|part| matches!(*part, "Dockerfile" | "Containerfile")) {
-        Some(Holds::Recipe)
-    } else if other_ci || (yaml && compose) || ci() {
-        Some(Holds::Services)
-    } else if matches!(end, "sh" | "bash" | "zsh" | "ps1" | "mk")
-        || matches!(name, "Makefile" | "GNUmakefile" | "justfile" | "Justfile" | "Taskfile.yml")
-    {
-        Some(Holds::Commands)
-    } else {
-        None
-    }
+    (name.split('.')).any(|part| matches!(part, "Dockerfile" | "Containerfile"))
 }
 
-/// What was counted in the lines read so far.
-#[derive(Default)]
-struct Lines {
-    images: BTreeSet<String>,
-    installs: usize,
+/// Whether it is a recipe of an image or a file of Compose.
+fn names_images(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let compose = name.starts_with("docker-compose") || name.starts_with("compose.");
+    is_recipe(path) || (compose && (name.ends_with(".yml") || name.ends_with(".yaml")))
 }
 
-impl Lines {
-    fn add(&mut self, holds: Holds, bytes: &[u8]) {
-        let text = String::from_utf8_lossy(bytes);
-        let (mut long, mut stages) = (String::new(), BTreeSet::from(["scratch".to_owned()]));
-        for line in text.lines() {
-            let line = line.trim();
-            if line.starts_with('#') {
-                continue;
-            }
-            // A command goes on in the next line.
-            if let Some(start) = line.strip_suffix('\\') {
-                long.push_str(start);
-                long.push(' ');
-                continue;
-            }
-            long.push_str(line);
-            let image = match holds {
-                Holds::Recipe => from(&long, &mut stages),
-                Holds::Services => service(&long),
-                Holds::Commands => None,
-            };
-            match image {
-                Some(image) => {
-                    self.images.insert(image);
-                }
-                None => self.installs += installs::count(&long),
-            }
-            long.clear();
+/// The images of lines such as `FROM rust:1 AS build` in a recipe, and else of `image: postgres:17`,
+/// `container: node:24` and `uses: docker://alpine:3`.
+fn images_of(text: &str, recipe: bool, images: &mut BTreeSet<String>) {
+    let mut stages = BTreeSet::from(["scratch"]);
+    for line in text.lines() {
+        let words = line.split_whitespace().map(|word| word.trim_matches(['"', '\'']));
+        let mut words = words.skip_while(|word| *word == "-");
+        let first = words.next().unwrap_or_default();
+        let mut words = words.skip_while(|word| word.starts_with("--"));
+        let Some(image) = words.next() else {
+            continue;
+        };
+        let is_image = match first {
+            _ if recipe => first.eq_ignore_ascii_case("from") && !stages.contains(image),
+            // An action names its own recipe here too.
+            "image:" | "container:" => !image.starts_with('#') && !is_recipe(image),
+            "uses:" => image.starts_with("docker://"),
+            _ => false,
+        };
+        if is_image {
+            images.insert(image.trim_start_matches("docker://").to_owned());
+        }
+        if recipe {
+            stages.extend(words.nth(1));
         }
     }
 }
 
-/// The image of a line `FROM image AS stage`. An earlier stage is none.
-fn from(line: &str, stages: &mut BTreeSet<String>) -> Option<String> {
-    let mut words = line.split_whitespace();
-    words.next().filter(|word| word.eq_ignore_ascii_case("from"))?;
-    let mut words = words.skip_while(|word| word.starts_with("--"));
-    let image = words.next()?.to_owned();
-    let ours = stages.contains(&image.to_lowercase());
-    if words.next().is_some_and(|word| word.eq_ignore_ascii_case("as")) {
-        stages.extend(words.next().map(str::to_lowercase));
-    }
-    (!ours).then_some(image)
-}
-
-/// The image of a line such as `image: postgres:17` or `uses: docker://alpine`.
-fn service(line: &str) -> Option<String> {
-    let (key, value) = line.trim_start_matches("- ").split_once(':')?;
-    let value = value.split(" #").next().unwrap_or_default();
-    let value = value.trim().trim_matches(['"', '\'']);
-    let image = match key.trim() {
-        // An action's own recipe is read by itself.
-        "image" if value == "Dockerfile" => return None,
-        "image" | "container" => value.strip_prefix("docker://").unwrap_or(value),
-        "uses" => value.strip_prefix("docker://")?,
-        _ => return None,
-    };
-    // A mapping or a list names its image in a line of its own.
-    let plain = !image.is_empty() && !image.starts_with(['{', '[', '&', '*', '|', '>']);
-    plain.then(|| image.to_owned())
-}
-
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    fn found(files: &[(&str, &str)]) -> Vec<String> {
+        let root = tempfile::tempdir().expect("a folder");
+        for (path, text) in files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+            std::fs::write(path, text).expect("written");
+        }
+        let paths: Vec<String> = files.iter().map(|(path, _)| (*path).to_owned()).collect();
+        forms(root.path(), &paths, |path| path.starts_with("left/"))
+    }
+
+    #[test]
+    fn images_count_once_by_name_and_a_stage_of_a_recipe_is_none() {
+        let recipe = "FROM --platform=linux/amd64 rust:1.90 AS build\nRUN make\n\
+                      FROM build AS more\nFROM more\nFROM scratch\nfrom alpine:3\n# FROM old:1\n";
+        let compose = "services:\n  db:\n    image: \"postgres:17\" # the newest\n  \
+                       own:\n    build: .\n  two:\n    image: alpine:3\n";
+        let workflow = "jobs:\n  a:\n    container: 'redis:8'\n    services:\n    steps:\n      \
+                        - uses: docker://deno:2\n      - run: from here import it\n";
+        let files = [
+            ("Dockerfile", recipe),
+            ("deploy/compose.prod.yaml", compose),
+            ("web/Dockerfile.dev", "FROM node:24\n"),
+            ("left/Dockerfile", "FROM unseen:1\n"),
+            ("docs/images.yml", "image: none:1\n"),
+            ("tool/action.yml", "runs:\n  image: Dockerfile\n"),
+            (".github/workflows/ci.yml", workflow),
+        ];
+        // rust, alpine, postgres, node, redis and deno.
+        assert_eq!(found(&files), ["6 images"]);
+    }
+
+    #[test]
+    fn a_copied_library_counts_once_and_one_that_a_lockfile_names_does_not() {
+        let files = [
+            ("third_party/zlib/zlib.h", ""),
+            ("third_party/zlib/vendor/deep/a.c", ""),
+            ("third_party/README.md", ""),
+            ("web/vendor/chart/index.js", ""),
+            ("vendor/modules.txt", ""),
+            ("vendor/example.org/a/a.go", ""),
+            ("src/vendor.rs", ""),
+        ];
+        assert_eq!(found(&files), ["2 copied libraries"]);
+    }
+
+    #[test]
+    fn a_ci_system_without_a_reader_is_named() {
+        let one = "1 file of a CI system that has no reader here";
+        assert_eq!(found(&[(".gitlab-ci.yml", ""), ("src/a.rs", "")]), [one]);
+    }
+}

@@ -79,7 +79,6 @@ impl Graph {
                 version: node.version.clone(),
                 development,
                 by: by[at].map(|by| self.nodes[by].name.clone()),
-                ..Package::default()
             };
             match packages.entry((&node.name, &node.version)) {
                 std::collections::btree_map::Entry::Vacant(empty) => {

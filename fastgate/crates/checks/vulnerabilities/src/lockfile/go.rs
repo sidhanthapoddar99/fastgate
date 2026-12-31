@@ -60,7 +60,6 @@ pub(super) fn read(text: &str) -> Result<Lock, String> {
             version: version.to_owned(),
             development: false,
             by: direct.then(|| name.to_owned()),
-            ..Package::default()
         });
     }
     Ok(lock)

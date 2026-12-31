@@ -29,30 +29,21 @@ pub(super) fn finding(cx: &Cx<'_>, f: &KnownVulnerability, room: Room) -> Detail
     let width = room.width;
     let said = |name: &str, text: &str| told(t, name, text, width, NAMES);
     let mut parts: Vec<Part> = vec![(0, lead(t, &format!("{} {}", f.package, f.version), width))];
-    if let Some(meaning) = &f.named.stands_for {
-        parts.push((1, said("Stands for", meaning)));
-    }
     if !f.title.is_empty() {
         parts.push((2, crate::widgets::wrapped(t, Role::Text, &f.title, width)));
     }
     let severity = vec![t.span(cells::role(f), word(f))];
     parts.push((1, vec![label(t, "Severity", NAMES, severity)]));
     if !f.certain {
-        let why = match f.loose {
-            true => "Only some of the versions it stands for are affected.",
-            false => "Nobody can say whether this version is affected.",
-        };
+        let why = "Nobody can say whether this version is affected.";
         parts.push((1, said("", why)));
     }
     let fix = match &f.fixed {
         Some(fixed) => format!("{fixed} or later"),
-        None if f.loose => "Write the whole version to know.".into(),
         None => "No fixed version is known.".into(),
     };
     parts.push((0, said("Fix", &fix)));
-    let place = f.named.place.as_ref().map(|place| format!(", {place}"));
-    let file = format!("{}{}", f.lockfile, place.unwrap_or_default());
-    parts.push((3, said("Lockfile", &file)));
+    parts.push((3, said("Lockfile", &f.lockfile)));
     if let Some(by) = f.by.as_ref().filter(|by| **by != f.package) {
         parts.push((2, said("Brought by", by)));
     }
@@ -121,19 +112,15 @@ pub(super) fn project(cx: &Cx<'_>, p: &Project, room: Room) -> Detail {
     let t = cx.theme;
     let width = room.width;
     let said = |name: &str, text: &str| told(t, name, text, width, NAMES);
-    let found = match (p.open.all(), p.unknown.is_empty() && p.loose.is_empty()) {
+    let found = match (p.open.all(), p.unknown.is_empty()) {
         (0, true) => "nothing known".to_owned(),
-        (0, false) => "nothing so far, but not everything is known".to_owned(),
+        (0, false) => "nothing so far, but not everything was checked".to_owned(),
         _ => p.open.words(),
     };
     let mut parts: Vec<Part> = vec![(0, lead(t, &p.name, width)), (0, said("Open", &found))];
     if p.aside > 0 {
         let aside = format!("{} accepted or only a notice", p.aside);
         parts.push((3, said("Aside", &aside)));
-    }
-    if !p.loose.is_empty() {
-        let text = format!("{}: no whole version is given.", p.loose.join(", "));
-        parts.push((1, said("Loose", &text)));
     }
     if let Some(first) = p.unknown.first() {
         let place = first.path.as_ref().map(|path| format!("{path}: "));
@@ -152,7 +139,12 @@ pub(super) fn project(cx: &Cx<'_>, p: &Project, room: Room) -> Detail {
     };
     let gate = vec![cells::gate(cx, p.verdict, p.fail_on), Span::raw(rule)];
     parts.push((1, vec![label(t, "Gate", NAMES, gate)]));
-    let looked = format!("{}, {}", p.looked, cx.facts.time.ago(p.checked_ms));
+    let looked = format!(
+        "{} in {}, {}",
+        fmt::count(p.packages, "package", "packages"),
+        fmt::count(p.lockfiles, "lockfile", "lockfiles"),
+        cx.facts.time.ago(p.checked_ms)
+    );
     parts.push((2, said("Checked", &looked)));
     if !p.excluded.is_empty() {
         parts.push((2, said("Left out", &p.excluded.join(", "))));

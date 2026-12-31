@@ -5,7 +5,6 @@ use crate::check::{self, Checked, Lockfile, Outcome};
 use crate::language::Language;
 use crate::list::{Every, ListState, Table};
 use crate::report::{List, Policy, Report};
-use crate::unread::Unread;
 use fastgate_store::Home;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -39,7 +38,7 @@ struct Noted {
     of_others: usize,
     excluded: Vec<String>,
     #[serde(default)]
-    unread: Unread,
+    unread: Vec<String>,
     policy: Policy,
 }
 

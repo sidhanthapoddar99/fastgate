@@ -80,14 +80,14 @@ fn the_same_refresh_brings_the_list_of_ci_steps_and_only_a_known_bad_step_ends_a
     // Some 46.x are bad: it is said, and the gate passes.
     let loose = gate(&sample, &["--all"], 0);
     conforms(&sample, &["gate"], &loose);
-    assert_eq!(loose["vulnerabilities"]["loose"], serde_json::json!(["taken/over v46"]));
-    assert!(line(&loose).contains("not known for taken/over v46"), "{loose:#}");
+    let said = "not known for taken/over v46 (every 46.x)";
+    assert!(line(&loose).contains(said), "{loose:#}");
 
     // Every 45.x is.
     sample.write(WORKFLOW, &workflow("taken/over@v45"));
     commit(sample.dir.path(), "an older step");
     let red = gate(&sample, &["--all"], 1);
-    let said = "taken/over v45 (every 45.x) (GHSA-step) → v46.0.1";
+    let said = "taken/over v45 (every 45.x) (GHSA-step) → 46.0.1";
     assert!(line(&red).contains(said), "{red:#}");
 }
 

@@ -41,7 +41,7 @@ pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
 pub use secrets::{CheckedKeys, KeyGap, LeakedKey, SecretChecks};
 pub use shared::Shared;
 pub use vulnerabilities::{
-    AcceptedFinding, AffectedPackage, FindingKind, KnownVulnerability, NotKnown, PackageAction, VersionNamed,
+    AcceptedFinding, AffectedPackage, FindingKind, KnownVulnerability, NotKnown, PackageAction,
     PackageVerdict, ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList, WhatToDo,
 };
 pub use window::{RunList, RunWindow, RunsAnchor, RunsAsk, RunsBy, RunsFrom, RunsWanted};

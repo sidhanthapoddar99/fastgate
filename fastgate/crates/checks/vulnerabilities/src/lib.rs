@@ -6,7 +6,6 @@ mod check;
 mod language;
 mod list;
 mod lockfile;
-mod named;
 mod projects;
 mod report;
 mod severity;
@@ -22,12 +21,10 @@ pub use language::Language;
 pub use list::{
     Detail, Every, Kind, ListState, Refreshed, Source, Table, When, clear, confine, due, refresh,
 };
-pub use named::{Given, Named};
 pub use projects::{Machine, Seen, checkouts, forget, note, projects};
 pub use report::{About, Accept, Finding, List, Policy, REFRESH, Read, Report, Unknown, Verdict};
 pub use severity::Severity;
 pub use steps::{Act, Affected, Step};
-pub use unread::Unread;
 
 /// The lists that the lockfiles and CI files among `files` need.
 pub fn languages(files: &[String]) -> Vec<Language> {

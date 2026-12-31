@@ -114,11 +114,7 @@ fn packages(cx: &Cx<'_>, step: &WhatToDo, width: u16, rows: usize) -> Vec<Line<'
         return lines;
     }
     for (at, p) in step.packages.iter().enumerate() {
-        let mut text = cells::brief(&p.package, &p.version, p.to.as_deref());
-        for more in [&p.named.stands_for, &p.named.place].into_iter().flatten() {
-            text.push_str(", ");
-            text.push_str(more);
-        }
+        let text = cells::brief(&p.package, &p.version, p.to.as_deref());
         let text = clean::text(&text);
         let next = wrapped(cx.theme, Role::Text, &text, width);
         let left = step.packages.len() - at;

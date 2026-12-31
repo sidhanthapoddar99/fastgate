@@ -17,7 +17,6 @@ pub(super) fn update(lockfile: &str, packages: &[Affected]) -> Option<String> {
         Format::Poetry => ("poetry update", " ", ""),
         Format::Go => return go(packages),
         Format::Yarn | Format::Requirements | Format::Nuget | Format::Unread => return None,
-        // A person writes the version of a step into the file.
         Format::ActionsLock | Format::Uses => return None,
     };
     let mut command = start.to_owned();

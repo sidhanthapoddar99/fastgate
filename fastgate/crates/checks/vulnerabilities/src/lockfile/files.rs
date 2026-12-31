@@ -46,8 +46,7 @@ pub(crate) fn find(files: &[String]) -> Files {
             .split('/')
             .any(|part| matches!(part, "node_modules" | "vendor"))
         {
-            let of_packages = lockfile.is_some_and(|(language, _)| !language.is_ci());
-            all.of_others += usize::from(of_packages);
+            all.of_others += usize::from(lockfile.is_some());
             continue;
         }
         if let Some((language, format)) = lockfile {
@@ -187,7 +186,6 @@ mod tests {
             ".github/workflows/more/ci.yml",
             "Cargo.lock",
             "Cargo.toml",
-            "node_modules/a/action.yml",
             "node_modules/a/package-lock.json",
             "requirements-dev.txt",
             "src/main.rs",
@@ -200,7 +198,7 @@ mod tests {
         let Files {
             lockfiles: found,
             manifests,
-            of_others,
+            ..
         } = find(&files);
         let found: Vec<_> = found.iter().map(|f| (f.path.as_str(), f.format)).collect();
         let expected = [
@@ -214,7 +212,6 @@ mod tests {
         assert_eq!(found, expected);
         let manifests: Vec<_> = manifests.iter().map(|m| m.path.as_str()).collect();
         assert_eq!(manifests, ["Cargo.toml", "web/package.json"]);
-        assert_eq!(of_others, 2, "only the lockfiles");
     }
 
     #[test]
