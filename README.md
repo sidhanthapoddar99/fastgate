@@ -464,14 +464,14 @@ cd fastgate/fastgate && cargo build --release --locked
 
 ```powershell
 # a certain version, or another folder (Windows PowerShell 5.1 or 7)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.10.8 -To "$HOME\bin"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.10.9 -To "$HOME\bin"
 ```
 
 With [mise](https://mise.jdx.dev), pin a release in `mise.toml` using its `github:` backend (the older `ubi:` backend was removed from mise):
 
 ```toml
 [tools]
-"github:sidhanthapoddar99/fastgate" = "0.10.8"
+"github:sidhanthapoddar99/fastgate" = "0.10.9"
 ```
 
 When mise installed fastgate, update it with `mise upgrade`; `fastgate update` refuses to replace it behind mise's back.
