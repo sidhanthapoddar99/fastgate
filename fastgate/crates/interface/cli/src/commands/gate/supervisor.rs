@@ -149,12 +149,11 @@ impl Machine {
         let project = runview::project_id_with(&inputs.loaded, || Ok(inputs.repo.common_dir()?))?;
         let queue = queue::open_for(&home, &inputs.loaded.reserve)?;
         let warnings = Vec::new();
-        // The gate's memory high line needs a memory cap whatever the guard says, so the guard
-        // is not read here.
+        // The gate needs a memory cap whatever the guard says, so the guard is not read here.
         let declared = fastgate_exec::isolation::host::declared(queue.scopes);
         let asked = fastgate_exec::capabilities::Asked::MemorySoft;
         if fastgate_exec::capabilities::plan(&declared, &asked, Guard::Required).is_err() {
-            return Err(fault("the ladder needs a user systemd scope"));
+            return Err(fault(gate_plan_refusal(&declared)));
         }
         Ok(Self {
             home,
@@ -162,6 +161,14 @@ impl Machine {
             queue,
             warnings,
         })
+    }
+}
+
+fn gate_plan_refusal(declared: &fastgate_exec::capabilities::Declared) -> &'static str {
+    use fastgate_exec::capabilities::Kind;
+    match declared.backend {
+        Kind::Systemd | Kind::Group => "the ladder needs a user systemd scope",
+        other => other.gate_refusal(),
     }
 }
 
@@ -538,4 +545,31 @@ impl Coordinator<'_, '_> {
 
 pub(super) fn io_fault(why: impl std::fmt::Display) -> Failure {
     fault(format!("the gate worker report could not settle ({why})"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gate_plan_refusal;
+    use fastgate_exec::capabilities::{Declared, Enforcement, Kind, Probed, Readings};
+
+    #[test]
+    fn gate_plan_refusal_names_systemd_only_on_linux() {
+        let group = Declared::linux(Readings {
+            manager: Ok(false),
+            io: Ok(true),
+            cpu: Ok(true),
+            swap: Ok(true),
+            write_sampling: true,
+        });
+        assert_eq!(
+            gate_plan_refusal(&group),
+            "the ladder needs a user systemd scope"
+        );
+        let darwin = Declared::darwin(Err("denied".into()));
+        assert_eq!(gate_plan_refusal(&darwin), Kind::Darwin.gate_refusal());
+        assert!(!gate_plan_refusal(&darwin).contains("systemd"));
+        let kernel = Probed::Known(Enforcement::Kernel);
+        let job = Declared::job(kernel.clone(), kernel);
+        assert_eq!(gate_plan_refusal(&job), Kind::Job.gate_refusal());
+    }
 }

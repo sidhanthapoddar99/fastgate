@@ -327,6 +327,29 @@ fn the_declared_darwin_backend_is_the_one_the_fake_imitates() {
 }
 
 #[test]
+fn gate_memory_distinguishes_soft_hard_and_unsupported_backends() {
+    let kernel = Probed::Known(Enforcement::Kernel);
+    assert_eq!(systemd().gate_memory(), GateMemory::SoftAndHard);
+    assert_eq!(
+        Declared::darwin(Ok(16 << 20)).gate_memory(),
+        GateMemory::HardOnly
+    );
+    for unsupported in [
+        group(),
+        unread_group(),
+        Declared::darwin(Err("denied".into())),
+        Declared::darwin(Ok(0)),
+        Declared::job(kernel.clone(), kernel),
+    ] {
+        assert_eq!(
+            unsupported.gate_memory(),
+            GateMemory::Unsupported,
+            "{unsupported:?}"
+        );
+    }
+}
+
+#[test]
 fn only_the_linux_backends_name_systemd_when_a_gate_is_refused() {
     for kind in [Kind::Systemd, Kind::Group] {
         assert_eq!(
@@ -334,11 +357,16 @@ fn only_the_linux_backends_name_systemd_when_a_gate_is_refused() {
             "a gate command requires its own systemd scope"
         );
     }
-    for kind in [Kind::Job, Kind::Darwin] {
-        let refusal = kind.gate_refusal();
-        assert!(!refusal.contains("systemd"), "{refusal}");
-        assert!(refusal.contains(kind.name()), "{refusal}");
-    }
+    let job = Kind::Job.gate_refusal();
+    assert!(!job.contains("systemd") && job.contains("job") && job.contains("soft memory limit"));
+    let darwin = Kind::Darwin.gate_refusal();
+    assert!(
+        !darwin.contains("systemd")
+            && !darwin.contains("soft memory limit")
+            && darwin.contains("darwin")
+            && darwin.contains("memory budget"),
+        "{darwin}"
+    );
 }
 
 #[test]

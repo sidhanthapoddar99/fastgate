@@ -184,11 +184,11 @@ When Linux kills a server for memory, a test is red for no fault of its own. A s
 
 The same config works. A service starts, stays on between runs, gives each test its copy and ends by its `cleanup`, as on Linux. With Docker Desktop `pg.sh` needs no change.
 
-After a crash or `kill -9` of fastgate, the tests of that run go on for a while. The next command that needs a service, or `fastgate resources gc`, ends them and then runs the `cleanup` that is still open. It never does so while a command of the killed run can still use the service. One case is not seen: a program that a test started in a session of its own (`setsid`, Python's `start_new_session=True`, node's `detached: true`) and that outlives the test. Its database can end under it. When it can't end one, `gc` exits 3 and gives its process ID, and a starting run warns with the same line: wait for it or end it, then run `fastgate resources gc` again. When it can't tell whether that run has ended, `gc` exits 3 with the reason.
+After a crash or `kill -9` of fastgate, the tests of that run go on for a while. The next command that needs a service, or `fastgate resources gc`, ends them and then runs the `cleanup` that is still open. It never does so while a command of the killed run can still use the service. When it can't end one, `gc` exits 3 and gives its process ID, and a starting run warns with the same line: wait for it or end it, then run `fastgate resources gc` again. When it can't tell whether that run has ended, `gc` exits 3 with the reason.
 
 What is different:
 
-- `fastgate gate` does not run checks on a Mac yet, with or without a service. It passes only when every pass can be reused. Otherwise it exits 3 with `FG8011`, "a gate command requires a soft memory limit". Use `fastgate lint`, `fastgate typecheck` and `fastgate run` there, and run the gate on Linux, such as in CI.
+- `fastgate gate` and `fastgate merge` run under the same policed hard memory budget as `fastgate run`, with no soft memory limit. A gate stopped at its memory budget retries once with more memory (`FG8038`), as on Linux.
 - fastgate can't see how much memory a container uses, so each service keeps its full limit in the queue. Lower `resources.container-memory` when that is too much for the Mac (ask the user). Docker Desktop's own memory limit must hold the servers too.
 - A program with `background: true` can't have a `refresh` with a `cleanup`. fastgate refuses it before anything starts (`FG6024`). Start the service with `run` and `cleanup` instead.
 - `pg.sh` uses `psql` in the container when the Mac has none. That is slower. `brew install libpq` brings one, and its folder must stand on `PATH`.

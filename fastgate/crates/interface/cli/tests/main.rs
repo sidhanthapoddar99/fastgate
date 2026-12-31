@@ -11,6 +11,8 @@ mod execution;
 mod golden;
 #[cfg(unix)]
 mod limits;
+#[cfg(target_os = "macos")]
+mod mac_gate;
 #[cfg(target_os = "linux")]
 mod queue;
 #[cfg(target_os = "linux")]

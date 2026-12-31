@@ -189,9 +189,9 @@ impl Kind {
         !matches!(self, Self::Job)
     }
 
-    /// Why a gate command cannot start without a run unit of its own here. The gate holds its
-    /// memory below a high line: on Linux a systemd scope of its own holds that line, and the
-    /// other backends hold no soft memory limit at all.
+    /// Why a gate command cannot start without a run unit of its own here. On Linux a systemd
+    /// scope holds the gate's soft and hard limits; on macOS the darwin backend polices a hard
+    /// budget of its own; on Windows the job backend has no soft limit or cap kill evidence.
     pub const fn gate_refusal(self) -> &'static str {
         match self {
             Self::Systemd | Self::Group => "a gate command requires its own systemd scope",
@@ -199,10 +199,21 @@ impl Kind {
                 "a gate command requires a soft memory limit, which the job backend cannot hold"
             }
             Self::Darwin => {
-                "a gate command requires a soft memory limit, which the darwin backend cannot hold"
+                "a gate command requires its own memory budget, which the darwin backend cannot hold here"
             }
         }
     }
+}
+
+/// How a gate command's memory is held on a host that declares a capability set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateMemory {
+    /// Both a soft line and a hard memory cap hold (such as a systemd slice).
+    SoftAndHard,
+    /// Only a hard memory budget holds, with evidence when it acted (no soft line).
+    HardOnly,
+    /// This host cannot hold a gate command's memory.
+    Unsupported,
 }
 
 /// What this host's backend can do.
@@ -370,6 +381,27 @@ impl Declared {
         Self {
             memory_cap,
             ..Self::absent(backend)
+        }
+    }
+
+    /// How a gate command's memory can be held on a host that declares this set. A soft line holds
+    /// when both it and a memory cap hold; without a soft line, a hard budget suffices only when
+    /// fastgate can tell that the budget acted.
+    pub fn gate_memory(&self) -> GateMemory {
+        let capped = matches!(
+            self.memory_cap,
+            Probed::Known(Enforcement::Kernel | Enforcement::Policed { .. })
+        );
+        let soft = matches!(
+            self.memory_soft,
+            Probed::Known(Enforcement::Kernel | Enforcement::Policed { .. })
+        );
+        if capped && soft {
+            GateMemory::SoftAndHard
+        } else if capped && self.cap_evidence != CapEvidence::Absent {
+            GateMemory::HardOnly
+        } else {
+            GateMemory::Unsupported
         }
     }
 
