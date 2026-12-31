@@ -330,7 +330,7 @@ fn kept_generation_release_debits_the_capture_manager() {
     std::fs::write(parent.join("memory.current"), (COST * 3 / 8).to_string()).unwrap();
     std::fs::write(parent.join("memory.stat"), "inactive_file 0").unwrap();
     let grant =
-        || queue.admit_service_cleanup(&owner, COST / 4, "cleanup".into(), dir.path(), &parent);
+        || queue.admit_service_cleanup(&owner, COST / 4, "cleanup".into(), dir.path(), &*parent);
     assert!(
         grant().is_err(),
         "release exceeded the sibling manager limit"

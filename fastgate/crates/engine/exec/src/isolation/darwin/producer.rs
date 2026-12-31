@@ -5,6 +5,7 @@
 //! it is reaped only once a census shows the group empty.
 
 use super::group::{Group, Unread};
+use super::trail::Trail;
 use super::watch::ForkEvents;
 use crate::isolation::stop::StopStep;
 use crate::process::Retire;
@@ -33,6 +34,8 @@ static LIVE: Mutex<Vec<Weak<Mutex<Group>>>> = Mutex::new(Vec::new());
 pub(crate) struct Groups {
     budget: Option<u64>,
     grace: Duration,
+    /// Shows a later process whether what this home started has ended.
+    trail: Option<Arc<Trail>>,
     held: Mutex<Vec<Arc<Mutex<Group>>>>,
     /// Why a group this home started and let go of was not shown empty. Its freeze then reports
     /// the home's processes unknown.
@@ -59,9 +62,16 @@ impl Groups {
         Self {
             budget,
             grace,
+            trail: None,
             held: Mutex::new(Vec::new()),
             unproven: Mutex::new(None),
         }
+    }
+
+    /// Notes what these groups run in `trail`.
+    pub(crate) fn noted_in(mut self, trail: Option<Arc<Trail>>) -> Self {
+        self.trail = trail;
+        self
     }
 
     /// Starts the producer as the leader of a new group inside the queue's final check: the spawn is
@@ -74,6 +84,9 @@ impl Groups {
         gate: &mut Gate<'_>,
     ) -> fastgate_diag::Result<Started> {
         let mut command = command(composed, cwd)?;
+        if let Some(trail) = &self.trail {
+            command.stdin(trail.input().map_err(|e| cannot_note(&e.to_string()))?);
+        }
         refuse_if_stopped(gate.deadline)?;
         let mut started: Option<Group> = None;
         let budget = self.budget;
@@ -94,7 +107,14 @@ impl Groups {
             None => spawn(),
         };
         let placed = match (authorized, started) {
-            (Ok(()), Some(group)) => group,
+            (Ok(()), Some(mut group)) => {
+                let ledger = self.trail.as_ref().map(|trail| trail.ledger(group.id()));
+                if let Some(Err(why)) = ledger.map(|ledger| group.keep_ledger(ledger)) {
+                    self.abandon(group);
+                    return Err(cannot_note(&why));
+                }
+                group
+            }
             (Ok(()), None) => {
                 return Err(Diagnostic::error(
                     &code::CANNOT_START,
@@ -384,6 +404,14 @@ fn worse(a: Retire, b: Retire) -> Retire {
         Retire::Unknown => 2,
     };
     if rank(b) > rank(a) { b } else { a }
+}
+
+fn cannot_note(why: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::CANNOT_START,
+        format!("what a command starts cannot be noted: {why}"),
+    )
+    .boxed()
 }
 
 fn refuse_if_stopped(deadline: Option<Instant>) -> fastgate_diag::Result<()> {

@@ -1,10 +1,11 @@
-//! Resources where the system gives a run no slice. macOS runs those that need none. Linux with
-//! systemd hidden refuses them all, because nothing there proves that a private folder is unused.
+//! Resources where the system gives a run no slice. macOS shows in another way that a killed run is
+//! gone. Linux with systemd hidden refuses them all, because nothing there proves that a private
+//! folder is unused.
 use fastgate_base::test_git::git;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
 
 struct Place(tempfile::TempDir);
 
@@ -59,25 +60,31 @@ custom:
         text.lines().map(str::to_owned).collect()
     }
 
-    fn run(&self, targets: &[&str], env: &[(&str, PathBuf)]) -> (Option<i32>, Value) {
+    fn fastgate(&self, args: &[&str], env: &[(&str, PathBuf)]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fastgate"));
         crate::limits::fixture_admission(&mut command);
-        let out = command
-            .arg("run")
-            .args(targets)
-            .arg("--json")
+        command
+            .args(args)
             .current_dir(self.path("project"))
             .env("FASTGATE_HOME", self.path("home"))
             .env("FASTGATE_PRIVATE_QUEUE", self.path("queue"))
             .env("FG_TEST_RUNTIME", self.path("queue"))
             .envs(env.iter().map(|(name, value)| (name, value)))
             .output()
-            .expect("fastgate starts");
+            .expect("fastgate starts")
+    }
+
+    fn json(&self, args: &[&str], env: &[(&str, PathBuf)]) -> (Option<i32>, Value) {
+        let out = self.fastgate(&[args, &["--json"]].concat(), env);
         let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {
             let err = String::from_utf8_lossy(&out.stderr);
             panic!("{why}: {err}")
         });
         (out.status.code(), doc)
+    }
+
+    fn run(&self, targets: &[&str], env: &[(&str, PathBuf)]) -> (Option<i32>, Value) {
+        self.json(&[&["run"], targets].concat(), env)
     }
 }
 
@@ -182,19 +189,144 @@ custom:
         assert_eq!(marks.len(), 1, "{marks:?}");
     }
 
+    /// Ends every service that nobody uses.
+    #[track_caller]
+    fn collected(place: &Place) {
+        let (code, doc) = place.json(&["resources", "gc"], &[]);
+        assert_eq!(code, Some(0), "{doc:#}");
+        let (_, left) = place.json(&["resources", "status"], &[]);
+        assert_eq!(left["resources"].as_array().map(Vec::len), Some(0));
+    }
+
     #[test]
-    fn a_stop_command_and_a_kept_service_are_refused_before_anything_starts() {
-        let kept = "    request: { DATA_DIR: folder }\n    reads: []\n    run: [touch, 'MARKS']\n    ready: ['true']\n    cleanup: ['true']\n";
-        let no_bg = "    request: { DATA_DIR: folder }\n    reads: []\n    run: [touch, 'MARKS']\n    ready: ['true']\n";
-        for resource in [kept, no_bg] {
-            let place = Place::new(resource, "web.main", "touch 'MARKS'\n");
-            let (code, doc) = place.run(&["api.a"], &[]);
-            let text = doc.to_string();
-            assert_eq!(code, Some(3), "{doc:#}");
-            assert!(text.contains("needs Linux with systemd"), "{doc:#}");
-            assert!(text.contains("FG6024"), "{doc:#}");
-            assert!(!place.path("marks").exists(), "{doc:#}");
+    fn a_service_stays_on_between_runs_until_its_cleanup() {
+        let cleanup = "    cleanup: [sh, -c, 'echo stop >> \"MARKS\"']\n";
+        for (cleanup, end) in [(cleanup, &["stop"][..]), ("", &[])] {
+            let resource = format!(
+                "    reads: []\n    run: [sh, -c, 'echo start >> \"MARKS\"']\n    ready: ['true']\n{cleanup}"
+            );
+            let place = Place::new(&resource, "web.main", "echo test >> 'MARKS'\n");
+            for _ in 0..2 {
+                let (code, doc) = place.run(&["api.a", "api.b", "--no-cache"], &[]);
+                assert_eq!(code, Some(0), "{doc:#}");
+            }
+            collected(&place);
+            let all = [&["start", "test", "test", "test", "test"], end].concat();
+            assert_eq!(place.marks(), all);
         }
+    }
+
+    const COPIED: &str = "    reads: []
+    run: [sh, -c, 'echo start >> \"MARKS\"']
+    ready: ['true']
+    refresh:
+      run: [sh, -c, 'id=$(uuidgen); echo \"COPY=$id\" > \"$FASTGATE_ENV\"; echo \"make $id\" >> \"MARKS\"']
+      cleanup: [sh, -c, 'echo \"drop $COPY\" >> \"MARKS\"']
+    cleanup: [sh, -c, 'echo stop >> \"MARKS\"']
+    export: [COPY]
+";
+
+    /// The words after `word` in the marks, in order.
+    fn after(place: &Place, word: &str) -> Vec<String> {
+        let marks = place.marks().into_iter();
+        let own = marks.filter_map(|line| Some(line.strip_prefix(word)?.trim().to_owned()));
+        let mut own: Vec<_> = own.collect();
+        own.sort();
+        own
+    }
+
+    #[test]
+    fn each_test_gets_a_copy_of_its_own_that_ends_with_it() {
+        let files = [
+            ("test.sh", "echo \"test $COPY\" >> 'MARKS'\n"),
+            ("cases/one.txt", "one"),
+            ("cases/two.txt", "two"),
+        ];
+        let place = Place::of(COPIED, EACH_BOUNDARY, &files);
+        let (code, doc) = place.run(&["api.b"], &[]);
+        assert_eq!(code, Some(0), "{doc:#}");
+        let used = after(&place, "test ");
+        assert!(used.len() == 2 && used[0] != used[1], "{used:?}");
+        assert_eq!(after(&place, "make "), after(&place, "drop "));
+        collected(&place);
+        assert_eq!(place.marks().last().map(String::as_str), Some("stop"));
+        assert_eq!(after(&place, "start").len(), 1);
+    }
+
+    /// Its test kills every fastgate above it, so none of them ends anything, and then goes on.
+    fn killed_in_its_test() -> Place {
+        let test = "set -eu
+echo \"test $COPY\" >> 'MARKS'
+rm 'MARKS.kill' 2> /dev/null || exit 0
+above= pid=$PPID
+while case $(ps -o comm= -p \"$pid\") in */fastgate) true ;; *) false ;; esac; do
+  above=\"$above $pid\" pid=$(ps -o ppid= -p \"$pid\" | tr -d ' ')
+done
+echo $$ > 'MARKS.pid'
+kill -KILL $above
+exec sleep 300
+";
+        let files = [("test.sh", test), ("cases/one.txt", "one")];
+        let place = Place::of(COPIED, EACH_BOUNDARY, &files);
+        fs::write(place.path("marks.kill"), "").expect("fixture file");
+        let killed = place.fastgate(&["run", "api.a"], &[]);
+        assert_eq!(killed.status.code(), None, "a signal ended it");
+        assert_eq!(after(&place, "drop "), Vec::<String>::new());
+        place
+    }
+
+    /// Whether the test that killed its run still runs.
+    fn goes_on(place: &Place) -> bool {
+        let pid = fs::read_to_string(place.path("marks.pid")).expect("its process");
+        let look = Command::new("kill").args(["-0", pid.trim()]).output();
+        look.expect("kill starts").status.success()
+    }
+
+    #[test]
+    fn what_a_killed_run_left_ends_only_after_its_commands() {
+        let place = killed_in_its_test();
+        collected(&place);
+        assert!(!goes_on(&place));
+        assert_eq!(after(&place, "test ").len(), 1);
+        assert_eq!(after(&place, "make "), after(&place, "drop "));
+        assert_eq!(place.marks().last().map(String::as_str), Some("stop"));
+        let (code, doc) = place.run(&["api.a"], &[]);
+        assert_eq!(code, Some(0), "{doc:#}");
+        assert_eq!(after(&place, "start").len(), 2, "one of its own");
+        collected(&place);
+    }
+
+    /// The file that would name its processes cannot be read. Nothing ends then, and `gc` and the
+    /// next run say so.
+    #[test]
+    fn a_killed_run_whose_end_cannot_be_told_is_named_and_loses_nothing() {
+        let place = killed_in_its_test();
+        let find = Command::new("find")
+            .arg(place.path("queue"))
+            .args(["-path", "*/launch/*.ack"])
+            .output();
+        let found = String::from_utf8(find.expect("find starts").stdout).expect("paths");
+        let noted = |ack: &str| PathBuf::from(ack).with_extension("members");
+        let notes: Vec<_> = found.lines().map(noted).collect();
+        assert!(!notes.is_empty());
+        for note in &notes {
+            fs::create_dir(note).expect("its folder");
+            fs::write(note.join("members.json"), "torn").expect("damaged");
+        }
+        let (code, doc) = place.json(&["resources", "gc"], &[]);
+        assert_eq!(code, Some(3), "{doc:#}");
+        assert!(doc.to_string().contains("is not known"), "{doc:#}");
+        let (code, doc) = place.run(&["api.a"], &[]);
+        assert_eq!(code, Some(3), "{doc:#}");
+        assert!(doc.to_string().contains("members.json"), "{doc:#}");
+        assert!(goes_on(&place));
+        assert_eq!(after(&place, "drop "), Vec::<String>::new());
+        for note in notes {
+            fs::remove_dir_all(note).expect("removed");
+        }
+        collected(&place);
+        assert!(!goes_on(&place));
+        assert_eq!(after(&place, "make "), after(&place, "drop "));
     }
 }
 

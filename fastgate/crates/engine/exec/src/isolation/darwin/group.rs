@@ -98,6 +98,12 @@ impl Group {
         })
     }
 
+    /// Names every member in `ledger`, now and whenever a new one is seen.
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn keep_ledger(&mut self, ledger: super::ledger::Ledger) -> Result<(), String> {
+        self.watch.keep_ledger(ledger)
+    }
+
     /// The leader's process, while its streams are taken.
     pub fn child_mut(&mut self) -> Option<&mut Child> {
         self.child.as_mut()

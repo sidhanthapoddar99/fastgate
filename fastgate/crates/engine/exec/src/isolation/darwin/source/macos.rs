@@ -13,6 +13,13 @@ use nix::errno::Errno;
 use nix::sys::signal::kill;
 use nix::unistd::{Pid, getsid, getuid};
 
+/// The processes that `filter` names. libproc returns 0 for none and for a failure, and only `errno`
+/// tells them apart. A success leaves `errno` as an earlier call set it, so it is cleared first.
+fn pids(filter: ProcFilter) -> std::io::Result<Vec<u32>> {
+    Errno::clear();
+    pids_by_type(filter)
+}
+
 /// The libproc reader.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Libproc;
@@ -68,17 +75,17 @@ impl ProcSource for Libproc {
     }
 
     fn children(&self, parent: u32) -> Result<Vec<u32>, String> {
-        pids_by_type(ProcFilter::ByParentProcess { ppid: parent })
+        pids(ProcFilter::ByParentProcess { ppid: parent })
             .map_err(|e| format!("the children of {parent}: {e}"))
     }
 
     fn group(&self, group: u32) -> Result<Vec<u32>, String> {
-        pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group })
+        pids(ProcFilter::ByProgramGroup { pgrpid: group })
             .map_err(|e| format!("process group {group}: {e}"))
     }
 
     fn all(&self) -> Result<Vec<u32>, String> {
-        pids_by_type(ProcFilter::ByUID {
+        pids(ProcFilter::ByUID {
             uid: getuid().as_raw(),
         })
         .map_err(|e| format!("the user's processes: {e}"))

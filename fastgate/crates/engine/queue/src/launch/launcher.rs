@@ -23,6 +23,7 @@ use crate::store::{Admission, AttachedTree, LaunchMove, LaunchRecord, Store, res
 use fastgate_base::RunId;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::isolation::host::COPIES_SHARE_GRANT;
 use fastgate_exec::process::placing::placing_until;
 use fastgate_schedule::model::{Registration, TempLimits};
 use std::ffi::OsString;
@@ -846,7 +847,8 @@ impl Call {
         let runner = record.runner_memory(&lease).map_err(|d| d.cause)?;
         let ceiling = match &self.tree {
             Tree::Slice(dir) => crate::scope::verify_memory_cap(dir, runner)?,
-            _ if record.external_memory.is_some() => {
+            // Without a slice, only a run that polices itself to `runner` can split its memory.
+            _ if record.external_memory.is_some() && !COPIES_SHARE_GRANT => {
                 return Err("external memory needs a verified runner slice".into());
             }
             _ => runner,
