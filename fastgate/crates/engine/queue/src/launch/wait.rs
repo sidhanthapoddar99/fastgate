@@ -854,7 +854,7 @@ fn measured(
     wall_ms: u64,
 ) -> Option<Measured> {
     let cpu_usec = match ended {
-        Ended::Exited(_) | Ended::Retired(_) => memory?.cpu_usec,
+        Ended::Exited(_) | Ended::Retired(_) => memory.and_then(|m| m.cpu_usec),
         _ => return None,
     };
     Some(Measured {
@@ -885,7 +885,7 @@ fn judge_memory(
 
 fn hard_cap_oom(oom: u64) -> Ended {
     Ended::Retired(format!(
-        "an allocation hit the run's hard memory cap (OOM count {oom}). For a command of `fastgate queue exec`, `--memory` sets that cap"
+        "an allocation hit the run's hard memory cap (OOM count {oom})"
     ))
 }
 
@@ -1235,7 +1235,7 @@ mod tests {
             let result = judge_memory(Ok(Ended::Exited(worker)), 0, 1).expect("settled");
             assert!(matches!(
                 result,
-                Ended::Retired(why) if why.contains("--memory") && why.contains("OOM count 1")
+                Ended::Retired(why) if !why.contains("--memory") && why.contains("OOM count 1")
             ));
         }
     }
@@ -1308,4 +1308,28 @@ mod tests {
         assert_eq!(peak_of(Some(0)), None);
         assert_eq!(peak_of(Some(5)), Some(5));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn service_stop_reports_the_limit_grant_and_names_and_only_exec_suggests_memory() {
+    let text = |exec| {
+        let Ended::Retired(mut why) = hard_cap_oom(1) else {
+            panic!("missing stop")
+        };
+        super::describe_memory(
+            &mut why,
+            4 << 30,
+            9 << 30,
+            &["store.db", "store.cache"],
+            exec,
+        );
+        why
+    };
+    let run = text(false);
+    for word in ["4.0 GiB", "9.0 GiB", "13.0 GiB", "store.db", "store.cache"] {
+        assert!(run.contains(word), "{run}");
+    }
+    assert!(!run.contains("queue exec"));
+    assert!(text(true).contains("queue exec"));
 }

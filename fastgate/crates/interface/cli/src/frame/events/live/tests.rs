@@ -149,6 +149,7 @@ fn a_queued_run_shows_its_place_its_needs_and_who_holds_the_machine() {
     let mut model = Model::new(t0, vec![planned("api", Some(60), Some(10))]);
     model.waiting(
         Some(QueueWait {
+            service_bytes: 0,
             place: 2,
             waiting: 3,
             threads: 4,

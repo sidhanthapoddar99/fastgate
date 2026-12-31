@@ -158,7 +158,12 @@ impl Grant<'_> {
         if let Some(pin) = entry.pin {
             // A service's receipt has the name that people read, which two definitions can share.
             let named = self.loaded.project.resource.contains_key(&entry.name);
-            if ask.shared_memory.get(&pin.service) != Some(&entry.memory)
+            let limit = ask
+                .services
+                .get(&pin.service)
+                .map(|s| s.limit)
+                .or_else(|| ask.shared_memory.get(&pin.service).copied());
+            if limit != Some(entry.memory)
                 || named && self.service_id(&entry.name, entry.memory)? != pin.service
             {
                 return Err("unfunded prepared service".into());

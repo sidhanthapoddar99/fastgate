@@ -46,6 +46,9 @@ pub trait GenerationGuard: Journal {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), ResourceFault>;
     fn pin(&self, receipt: &str) -> Result<(), String>;
+    fn prepared(&self, old: &str, new: &str, _names: &[&str]) -> Result<(), String> {
+        self.change(Some(old), Some(new))
+    }
 }
 
 pub trait ResourceGrant: Journal + Sync {

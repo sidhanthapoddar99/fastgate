@@ -140,6 +140,7 @@ fn a_queue_wait_counts_down_and_ends_when_the_run_starts() {
     let at = |n| origin + secs(n);
     let mut model = Model::new(origin, vec![planned("a", Some(10), Some(2))]);
     let wait = |start_ms| QueueWait {
+        service_bytes: 0,
         place: 2,
         waiting: 3,
         threads: 4,

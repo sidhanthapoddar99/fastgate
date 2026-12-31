@@ -266,6 +266,9 @@ fn starting_now(own: &Live, bounds: &[Bound]) -> Option<(crate::schedule::Waiter
     let mut ticket = own.lease.ticket.clone();
     let mut growth = ticket.ask.grow?;
     growth.per_thread = growth.per_thread.max(growth.each);
+    if ticket.ask.service_bytes > 0 {
+        growth.per_thread = growth.per_thread.max(growth.runner_cost());
+    }
     let held = own.lease.grant.memory;
     ticket.ask.memory = ticket.ask.memory.min(held);
     ticket.ask.grow = Some(Growth {

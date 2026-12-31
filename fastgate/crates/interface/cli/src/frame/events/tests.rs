@@ -381,6 +381,7 @@ fn a_command_that_begins_again_says_why_and_goes_on_with_its_time() {
     };
     plan();
     live.queue(fastgate_status::wait::QueueWait {
+        service_bytes: 0,
         place: 1,
         waiting: 1,
         threads: 1,

@@ -25,7 +25,21 @@ impl KeptService<'_> {
     }
 
     pub fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<()> {
+        self.change_with_containers(old, new, None)
+    }
+
+    pub fn change_with_containers(
+        &self,
+        old: Option<&str>,
+        new: Option<&str>,
+        containers: Option<&[String]>,
+    ) -> Result<()> {
         self.store.update_services(&self.owner, false, |record| {
+            if let Some(ids) = containers {
+                record.containers = Some(ids.to_vec());
+            } else if new.is_none() {
+                record.containers = None;
+            }
             let keys = &mut record.external_services;
             if keys.len() != usize::from(old.is_some())
                 || old.is_some_and(|key| !keys.remove(key))
@@ -36,6 +50,15 @@ impl KeptService<'_> {
             }
             Ok(())
         })
+    }
+}
+
+fn same_service(lease: &model::Lease, ticket: &model::Ticket, key: &str, cost: u64) -> bool {
+    let older = lease.ticket.ask.services.get(key);
+    let next = ticket.ask.services.get(key);
+    match (older, next) {
+        (Some(a), Some(b)) => a == b,
+        _ => lease.grant.memory == cost,
     }
 }
 
@@ -68,7 +91,7 @@ impl Lease {
                     .read_lease(&path)?
                     .ok_or_else(|| unknown(&id, "kept service disappeared"))?;
                 if !lease.kept_service()
-                    || lease.grant.memory != cost
+                    || !same_service(&lease, ticket, key, cost)
                     || lease.ticket.who.project != ticket.who.project
                 {
                     return Err(unknown(&id, "kept service registration changed"));
@@ -90,6 +113,10 @@ impl Lease {
         ticket.run = id;
         ticket.who.target = "prepared resource".into();
         ticket.ask = model::Ask::none();
+        let key = ticket.run.to_string();
+        if let Some(service) = self.record().ticket.ask.services.get(&key) {
+            ticket.ask.services.insert(key, service.clone());
+        }
         ticket
             .ask
             .shared_memory

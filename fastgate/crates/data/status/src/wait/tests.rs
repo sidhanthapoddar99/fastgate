@@ -65,6 +65,7 @@ fn waiter(run: &str, place: usize, estimate_ms: Option<u64>) -> Waiting {
         threads_min: 4,
         threads_max: 8,
         memory: 6 << 30,
+        service_bytes: 0,
         waited_ms: 0,
         place,
         kind: Some("threads".into()),

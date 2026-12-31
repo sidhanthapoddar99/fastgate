@@ -310,6 +310,8 @@
         "at_ms": { "type": "integer", "minimum": 0, "description": "Milliseconds since the command began." },
         "threads": { "type": "integer", "minimum": 0, "description": "The threads the queue charges it for from here on." },
         "memory_bytes": { "type": "integer", "minimum": 0, "description": "Its memory from here on, without what it borrows." },
+        "runner_memory_bytes": { "type": "integer", "minimum": 0 },
+        "service_memory_bytes": { "type": "integer", "minimum": 0 },
         "queue_saw": {
           "type": ["object", "null"],
           "description": "What the queue counted beside the run when it decided this, in cores. For `waited` it is the average over the wait. Null when the queue was not looked at, as when a run gives threads back.",

@@ -45,7 +45,7 @@ impl Claim {
         }
         let one = loaded.one_name(name);
         let kept = spec.release.is_some();
-        let bytes = loaded.resource_memory(name);
+        let bytes = loaded.resource_charge(name);
         if kept {
             self.warm.insert(one.to_owned(), bytes);
         }

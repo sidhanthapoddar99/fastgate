@@ -239,6 +239,7 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
         threads_min: w.threads_min,
         threads_max: w.threads_max,
         memory: w.memory,
+        service_bytes: w.service_bytes,
         waited_ms: w.waited_ms,
         place: w.place,
         kind: w.reason.as_ref().and_then(crate::wait::kind),

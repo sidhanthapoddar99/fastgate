@@ -281,8 +281,17 @@ impl Store {
                     if record.registered == Some(lease.ticket.seq) {
                         match record.apply_width(&mut lease) {
                             Ok(()) => {
+                                super::meter::account(
+                                    &mut lease,
+                                    record.containers.as_deref().unwrap_or_default(),
+                                );
                                 remaining_threads = record.remaining_threads;
                                 promised = record.promised_memory;
+                                if let Some(bytes) = self.service_remainder(&lease, &record) {
+                                    lease.grant.memory = bytes;
+                                    promised = None;
+                                    remaining_threads = Some(1);
+                                }
                                 grown_ms = (record.expanded_threads.is_some() || record.gave_way)
                                     .then(|| self.width_age_ms(lease.run(), &record));
                                 narrowed_at_ms = record.widths.narrowed_at();

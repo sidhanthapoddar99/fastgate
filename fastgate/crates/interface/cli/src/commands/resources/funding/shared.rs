@@ -50,7 +50,16 @@ impl<'a> Sharing<'a> {
         let start = self.start(lease.store(), project, scope)?;
         let asked = &lease.record().ticket.ask.shared_memory;
         Ok(asked.iter().find_map(|(id, size)| {
-            (*size == bytes && id.starts_with(&start)).then_some((id.as_str(), *size))
+            (id.starts_with(&start)
+                && lease
+                    .record()
+                    .ticket
+                    .ask
+                    .services
+                    .get(id)
+                    .map_or(*size, |s| s.limit)
+                    == bytes)
+                .then_some((id.as_str(), *size))
         }))
     }
 

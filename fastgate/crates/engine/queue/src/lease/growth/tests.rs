@@ -466,6 +466,8 @@ fn noted() -> Widths {
         at_ms: 12,
         threads: 4,
         memory_bytes: GIB,
+        runner_memory_bytes: None,
+        service_memory_bytes: None,
         queue_saw: None,
     });
     widths
@@ -509,6 +511,7 @@ fn populated_parent() -> LaunchRecord {
         widths: noted(),
         borrowed: true,
         external_memory: NonZeroU64::new(GIB),
+        containers: None,
         external_services: ["pg-1".into()].into_iter().collect(),
     }
 }
@@ -540,6 +543,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         widths: Widths::default(),
         borrowed: false,
         external_memory: None,
+        containers: None,
         external_services: Default::default(),
     };
     assert_eq!(LaunchRecord::for_supplemental_claim(parent, 99), expected);

@@ -63,6 +63,21 @@ impl TooWide {
 }
 
 impl WorkloadHistory {
+    /// Use the widest recent run to avoid charging fixed costs once per thread.
+    pub fn service_width(&self, growth: &mut fastgate_schedule::model::Growth) {
+        if self.peaks.stopped_at.is_some() {
+            return;
+        }
+        let runs = self.peaks.runs.iter().filter_map(|sample| {
+            let (threads, each) = sample.each_thread()?;
+            Some((threads, each, sample.used?))
+        });
+        if let Some((threads, each, used)) = runs.max() {
+            growth.measured = each;
+            growth.proven = Some((threads, used));
+        }
+    }
+
     /// The last run that was stopped with all the memory it may have.
     pub fn too_wide(&self) -> Option<TooWide> {
         self.peaks.too_wide

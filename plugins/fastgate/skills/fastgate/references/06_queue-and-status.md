@@ -30,6 +30,12 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 
 ## Threads and memory
 
+If a stopped run leaves copies behind, use `fastgate queue why <run>` to see the service charge. Check the removal failure and use `fastgate resources gc` to retry after resolving it. A cancel cannot remove a copy.
+
+With services, the queue sizes the runner from the remaining memory and the widest recent measured run of the same selection. A width that already fit can run again on that much memory. Without measurements it uses the planned bytes per thread.
+
+When a wait shows `4.0 GiB for the run and 9.0 GiB for its services`, the runner can spend only the first part. A shared service already paid for can make the extra memory needed smaller. On a memory stop, compare the limit with the grant and the named services. Use `--memory` on `fastgate queue exec` only.
+
 On Linux the queue measures load on the CPUs the caller can use. For example, a build restricted to CPUs 0–3 leaves all four CPUs of a test run restricted to 4–7 available. A partial overlap counts the estimated share of the grant on the common CPUs. Memory, project limits and locks still apply across both runs. `fastgate queue` shows the whole computer. The number of threads a single run can use also depends on its CPU quota.
 
 When fastgate knows which checks can start together, it asks for their threads first. For example, a parallel check with `after: [app.unit]` can ask for more threads once `app.unit` ends. The queue may have given those threads to another run meanwhile. A run keeps the memory its live programs might still use, even after some of its threads go back.

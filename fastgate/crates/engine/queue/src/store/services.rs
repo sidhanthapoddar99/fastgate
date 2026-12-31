@@ -3,6 +3,7 @@
 use super::{LaunchRecord, Liveness, Presence, Store, liveness, unknown};
 use crate::Lease;
 mod kept;
+pub(crate) mod meter;
 mod recovery;
 pub use kept::{Circles, KeptService};
 #[cfg(all(test, target_os = "linux"))]
@@ -334,6 +335,24 @@ impl Store {
             .is_some_and(|lease| lease.ticket.registration() == *registration))
     }
 
+    /// Keep the durable grant for receipt verification. Only a matching, ended registration
+    /// with no remaining processes can return its runner share to the current plan.
+    pub(crate) fn service_remainder(
+        &self,
+        lease: &fastgate_schedule::model::Lease,
+        record: &LaunchRecord,
+    ) -> Option<u64> {
+        let bytes = record.external_memory?.get();
+        (record.registered == Some(lease.ticket.seq)
+            && !record.external_services.is_empty()
+            && record.stage == super::Stage::Ended
+            && lease.ticket.parent.is_none()
+            && bytes >= lease.ticket.ask.external_minimum()
+            && bytes < lease.grant.memory
+            && self.launch_presence(record) == Presence::Absent)
+            .then_some(bytes)
+    }
+
     /// A remote engine may outlive the local boot. Read the original registration
     /// without authorizing use of its stale process or systemd identities.
     fn service_launch(&self, registration: &Registration) -> Result<LaunchRecord> {
@@ -416,11 +435,13 @@ impl Store {
             if !before.on_this_boot()? {
                 let mut current = LaunchRecord::for_ticket(&ticket);
                 current.external_services = after.external_services;
+                current.external_memory = after.external_memory;
+                current.containers = after.containers;
                 current.stage = super::Stage::Ended;
                 after = current;
             }
             // After borrower retirement only one cleanup command runs at
-            // a time. Keep the full memory charge while returning idle CPU.
+            // a time. The scan accounts for the surviving services separately.
             if !live
                 && !after.external_services.is_empty()
                 && ticket.allocation_parent().is_none()

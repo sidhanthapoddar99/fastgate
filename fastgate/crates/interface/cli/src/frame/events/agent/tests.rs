@@ -326,6 +326,7 @@ fn targets_that_did_not_run_are_named_with_the_command_that_runs_them() {
 #[test]
 fn the_runs_own_place_is_never_past_the_last_one() {
     let wait = fastgate_status::wait::QueueWait {
+        service_bytes: 0,
         place: 2,
         waiting: 1,
         threads: 1,
@@ -403,4 +404,23 @@ fn the_end_says_that_a_disk_was_low() {
         "{text}"
     );
     assert!(!text.contains("FG2049"), "{text}");
+}
+
+#[test]
+fn a_service_wait_names_both_parts_of_the_grant() {
+    let wait = fastgate_status::wait::QueueWait {
+        place: 1,
+        waiting: 1,
+        threads: 24,
+        memory: 13 << 30,
+        service_bytes: 9 << 30,
+        why: String::new(),
+        start_ms: None,
+        holders: vec![],
+    };
+    let text = wait_text(&wait, None);
+    assert!(
+        text.contains("4.0 GiB for the run and 9.0 GiB for its services"),
+        "{text}"
+    );
 }

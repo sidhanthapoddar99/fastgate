@@ -245,6 +245,20 @@ impl crate::config::Loaded {
         base.max(remembered)
     }
 
+    /// The queue may share unused capacity without lowering the hard limit the service sees.
+    pub fn resource_charge(&self, name: &str) -> u64 {
+        let limit = self.resource_memory(name);
+        let spec = &self.project.resource[name].value;
+        if spec.release.is_none() || self.container_memory().is_some() || spec.prepare.is_empty() {
+            return limit;
+        }
+        self.service_reservations
+            .get(&spec.service.name)
+            .copied()
+            .unwrap_or(limit)
+            .min(limit)
+    }
+
     /// The machine's explicit setting. Without it the service determines its own default.
     pub fn container_memory(&self) -> Option<u64> {
         self.layers

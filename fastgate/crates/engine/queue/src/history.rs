@@ -19,7 +19,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod need;
+mod service;
 mod width;
+pub(crate) use service::SERVICE_FLOOR;
+pub use service::service_budget_in;
 
 pub use width::TooWide;
 
@@ -169,7 +172,7 @@ impl WorkloadHistory {
 
     pub fn record_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
         update_peaks(&self.path, |peaks| {
-            push_sample(peaks, measured.0);
+            push_sample(peaks, measured.0, KEEP);
         })
     }
 
@@ -232,7 +235,8 @@ impl Store {
         service: &str,
         machine_memory: u64,
     ) -> fastgate_diag::Result<Option<u64>> {
-        service_memory_at(&self.service_peaks_file(project, service), machine_memory)
+        service::budget_at(&self.service_peaks_file(project, service), machine_memory)
+            .map(|(limit, _)| limit)
     }
 
     /// Records that `service` of `project` was killed for memory with `had` bytes, and returns what
@@ -248,6 +252,8 @@ impl Store {
         let mut best = had;
         update_peaks(&path, |peaks| {
             best = peaks.stopped_at.unwrap_or(0).max(had);
+            // Low samples from before the kill no longer predict its next start.
+            peaks.runs.clear();
             peaks.stopped_at = Some(best);
             peaks.was_stopped = true;
         })?;
@@ -277,15 +283,6 @@ fn service_peaks_path(peaks: &Path, project: &str, service: &str) -> PathBuf {
     project_folder(peaks, project).join(format!("service.{}.json", safe(service)))
 }
 
-fn service_memory_at(path: &Path, machine_memory: u64) -> fastgate_diag::Result<Option<u64>> {
-    let Some(peaks) = read(path)? else {
-        return Ok(None);
-    };
-    Ok(peaks
-        .stopped_at
-        .map(|stopped| next_service_memory(stopped, machine_memory)))
-}
-
 /// What a service of `project` should get from earlier kills recorded under the queue folder `kept`.
 pub fn service_memory_in(
     kept: &Path,
@@ -293,16 +290,12 @@ pub fn service_memory_in(
     service: &str,
     machine_memory: u64,
 ) -> fastgate_diag::Result<Option<u64>> {
-    let peaks = crate::store::kept_folder(kept, "peaks");
-    service_memory_at(
-        &service_peaks_path(&peaks, project, service),
-        machine_memory,
-    )
+    service_budget_in(kept, project, service, machine_memory).map(|(limit, _)| limit)
 }
 
-fn push_sample(peaks: &mut Peaks, sample: Sample) {
+fn push_sample(peaks: &mut Peaks, sample: Sample, keep: usize) {
     peaks.runs.push(sample);
-    let excess = peaks.runs.len().saturating_sub(KEEP);
+    let excess = peaks.runs.len().saturating_sub(keep);
     peaks.runs.drain(..excess);
 }
 

@@ -44,6 +44,7 @@ pub(crate) mod staged;
 pub(crate) use open::{open_lock, read_small};
 mod reclaim;
 mod services;
+pub(crate) use services::meter;
 pub use services::{Circles, KeptService};
 
 pub use board::Board;

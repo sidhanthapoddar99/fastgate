@@ -340,7 +340,7 @@ fn launch(
     let finished = lease.run_to_end(
         argv,
         memory_wait,
-        (Role::Command, interrupt),
+        (Role::QueueExec, interrupt),
         |cmd| {
             if let Some((out, err)) = streams {
                 cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");

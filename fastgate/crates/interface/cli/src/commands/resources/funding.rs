@@ -84,6 +84,7 @@ pub(in crate::commands) struct Budget {
     useful: u64,
     /// The charge of each kept service.
     kept: BTreeMap<String, u64>,
+    ordinary: BTreeMap<String, u64>,
 }
 
 /// Adds what the services of `names` take to the run's `request`.
@@ -93,8 +94,16 @@ pub(in crate::commands) fn require_room(
     filter: Option<&fastgate_run::contract::Filter>,
     request: &mut Request,
     queue: &Queue,
+    history: Option<&fastgate_queue::history::WorkloadHistory>,
 ) -> std::result::Result<(), Failure> {
-    Budget::selected(loaded, names, filter)?.require(loaded, request, queue)
+    Budget::selected(loaded, names, filter)?.require(loaded, request, queue)?;
+    if request.ask.service_bytes > 0
+        && let Some(growth) = &mut request.ask.grow
+        && let Some(history) = history
+    {
+        history.service_width(growth);
+    }
+    Ok(())
 }
 
 /// Keeps the part of `lease` that the services of `names` take apart from the runner's.
@@ -143,6 +152,12 @@ impl Budget {
             .iter()
             .flat_map(|(_, claim)| claim.warm.clone())
             .collect();
+        let ordinary = claims
+            .iter()
+            .flat_map(|(_, claim)| claim.shared.iter())
+            .filter(|(_, bytes)| **bytes > 0)
+            .map(|(name, bytes)| (loaded.shown(name).to_owned(), *bytes))
+            .collect();
         let step = step(&claims);
         let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
         Ok(Self {
@@ -150,6 +165,7 @@ impl Budget {
             order: Some((order, step)),
             useful,
             kept,
+            ordinary,
         })
     }
 
@@ -202,14 +218,22 @@ impl Budget {
                 repository(&loaded.root).unwrap_or_else(|| (loaded.root.clone(), String::new()));
             let scope = (dir.as_path(), prefix.as_str());
             for (name, bytes) in &self.kept {
+                let limit = loaded.resource_memory(name);
                 let id = match Sharing::of(loaded, name) {
                     Some(sharing) => {
                         let sharing = sharing.map_err(fault)?;
-                        sharing.reserve(&queue.store, &request.project, scope, *bytes)
+                        sharing.reserve(&queue.store, &request.project, scope, limit)
                     }
-                    None => service_id(&queue.store, &request.project, scope, name, *bytes),
+                    None => service_id(&queue.store, &request.project, scope, name, limit),
                 };
                 let id = id.map_err(fault)?;
+                request.ask.services.insert(
+                    id.clone(),
+                    fastgate_schedule::model::Service {
+                        name: loaded.shown(name).to_owned(),
+                        limit,
+                    },
+                );
                 if request.ask.shared_memory.insert(id, *bytes).is_some() {
                     return Err(fault("duplicate prepared service").into());
                 }
@@ -219,7 +243,17 @@ impl Budget {
             return Ok(());
         }
         let (_, ceiling) = queue.stable_capacity(request)?;
-        self.runner(ceiling)?;
+        let runner = self.runner(ceiling)?;
+        for (name, &limit) in &self.ordinary {
+            request.ask.services.insert(
+                name.clone(),
+                fastgate_schedule::model::Service {
+                    name: name.clone(),
+                    limit,
+                },
+            );
+        }
+        request.ask.service_bytes = ceiling - runner;
         request.ask.add_memory(self.bytes, ceiling);
         if let Some(growth) = &mut request.ask.grow {
             // What its threads bring is the runner's, so all that the services take comes on top.
@@ -273,14 +307,15 @@ impl Budget {
             repository(&loaded.root).unwrap_or_else(|| (loaded.root.clone(), String::new()));
         let scope = (dir.as_path(), prefix.as_str());
         for (name, bytes) in &self.kept {
+            let limit = loaded.resource_memory(name);
             let reserved = match Sharing::of(loaded, name) {
                 Some(sharing) => sharing
                     .map_err(fault)?
-                    .reservation(lease, project.as_str(), scope, *bytes)
+                    .reservation(lease, project.as_str(), scope, limit)
                     .map_err(fault)?
                     .map(|(_, size)| size),
                 None => {
-                    let id = service_id(lease.store(), project.as_str(), scope, name, *bytes)
+                    let id = service_id(lease.store(), project.as_str(), scope, name, limit)
                         .map_err(fault)?;
                     ask.shared_memory.get(&id).copied()
                 }
@@ -304,8 +339,7 @@ impl Budget {
 #[cfg(test)]
 mod tests;
 
-/// Loads any higher memory remembered for services of this project that were previously killed
-/// for memory, so the next start reserves and passes the raised amount.
+/// Read the hard limit after a kill and the reservation from recent use in a single lookup.
 pub(in crate::commands) fn load_service_memory(loaded: &mut Loaded) {
     if loaded.project.resource.is_empty() {
         return;
@@ -323,10 +357,16 @@ pub(in crate::commands) fn load_service_memory(loaded: &mut Loaded) {
         if !seen.insert(shown.to_owned()) {
             continue;
         }
-        if let Ok(Some(bytes)) =
-            fastgate_queue::history::service_memory_in(&kept, project.as_str(), shown, machine)
+        if let Ok((limit, reservation)) =
+            fastgate_queue::history::service_budget_in(&kept, project.as_str(), shown, machine)
         {
-            loaded.service_memory.insert(shown.to_owned(), bytes);
+            let shown = shown.to_owned();
+            if let Some(bytes) = limit {
+                loaded.service_memory.insert(shown.clone(), bytes);
+            }
+            if let Some(bytes) = reservation {
+                loaded.service_reservations.insert(shown, bytes);
+            }
         }
     }
 }

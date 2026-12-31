@@ -82,7 +82,7 @@ fn attempt(
     check: WorkCheck<'_>,
 ) -> Result<Ended, ResourceFault> {
     let until = plan.ends(Instant::now() + LIMIT);
-    let (mut failed, mut said, mut killed) = (false, Vec::new(), None);
+    let (mut failed, mut said, mut killed) = (None, Vec::new(), None);
     for cmd in commands {
         let cmd = match cmd {
             Ok(cmd) => cmd,
@@ -99,14 +99,21 @@ fn attempt(
             return Err(fault::unproved("stop did not prove retirement", out.exit).into());
         }
         if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
-            failed = true;
+            failed.get_or_insert_with(|| match out.exit {
+                Ok(ObservedExit::Exited(Some(code))) => {
+                    format!("resource stop failed (exit {code})")
+                }
+                Ok(ObservedExit::Exited(None)) => "resource stop failed (no exit code)".to_owned(),
+                Ok(ObservedExit::Stopped) => "resource stop failed (stopped)".to_owned(),
+                Err(_) => "resource stop failed to run".to_owned(),
+            });
             said.extend(output.last(&fault::secrets(&cmd)));
         } else if killed.is_none() && !output.is_empty() {
             killed = fault::kill(name, &cmd, output.last(&fault::secrets(&cmd)), grant).err();
         }
     }
-    if failed {
-        let why = "resource stop failed. Check ownership and retry with fastgate resources gc";
+    if let Some(failure) = failed {
+        let why = format!("{failure}. Check ownership and retry with fastgate resources gc");
         return Ok(Ended::Badly(ResourceFault::new(why, said)));
     }
     Ok(Ended::Well(killed))

@@ -147,6 +147,17 @@ impl GenerationGuard for Held<'_> {
         )
     }
 
+    fn prepared(&self, old: &str, new: &str, names: &[&str]) -> Result<(), String> {
+        self.verify(Some(old), Some(new))?;
+        if self.pinned()? {
+            return Err("prepared service still has borrowers".into());
+        }
+        let ids = fastgate_queue::machine::service_containers(names);
+        self.charge
+            .change_with_containers(Some(old), Some(new), Some(&ids))
+            .map_err(|d| d.cause)
+    }
+
     fn pin(&self, receipt: &str) -> Result<(), String> {
         let store = self.grant.lease()?.store();
         let handles = store
