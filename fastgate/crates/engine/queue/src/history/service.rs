@@ -45,7 +45,27 @@ fn reserved(peaks: &Peaks) -> Option<u64> {
 
 impl Store {
     pub(crate) fn service_reservation(&self, project: &str, service: &str) -> Option<u64> {
-        reserved(&read(&self.service_peaks_file(project, service)).ok()??)
+        self.reservation_at(self.service_peaks_file(project, service), read)
+    }
+
+    fn reservation_at(
+        &self,
+        path: PathBuf,
+        load: impl FnOnce(&Path) -> fastgate_diag::Result<Option<Peaks>>,
+    ) -> Option<u64> {
+        use fastgate_base::{fs::inspect::Identity, sync::lock};
+        // History writers replace the file. A different writer, including a kill,
+        // invalidates every reader without changing any live generation's receipt.
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        let revision = Identity::from_path(&path, &meta).ok()?;
+        if let Some((old, bytes)) = lock(&self.service_readings).get(&path)
+            && old == &revision
+        {
+            return *bytes;
+        }
+        let bytes = reserved(&load(&path).ok()??);
+        lock(&self.service_readings).insert(path, (revision, bytes));
+        bytes
     }
 
     pub(crate) fn service_peak(
@@ -90,6 +110,31 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_scans_reuse_only_the_same_service_history_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let writer = Store::at(dir.path()).unwrap();
+        let charge = || store.service_reservation("p", "db");
+        let unchanged = || {
+            store.reservation_at(store.service_peaks_file("p", "db"), |_| {
+                panic!("a scan read an unchanged service history twice")
+            })
+        };
+        for _ in 0..3 {
+            writer.service_peak("p", "db", 300 << 20, true).unwrap();
+        }
+        assert_eq!(charge(), Some(375 << 20));
+        assert_eq!(unchanged(), Some(375 << 20));
+        writer.service_peak("p", "db", 800 << 20, false).unwrap();
+        assert_eq!(charge(), Some(1000 << 20));
+        writer
+            .record_service_kill("p", "db", 3 << 30, 64 << 30)
+            .unwrap();
+        assert_eq!(charge(), None);
+        assert_eq!(unchanged(), None);
+    }
+
     #[test]
     fn ordinary_service_history_does_not_probe_the_host() {
         let dir = tempfile::tempdir().unwrap();

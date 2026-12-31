@@ -7,7 +7,7 @@ use fastgate_run::session::resource_order::{Claim, Order, requests, selected};
 use fastgate_schedule::Request;
 use fastgate_workspace::config::{JobId, Loaded, RunKind};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 mod shared;
 pub(super) use shared::Sharing;
@@ -85,6 +85,41 @@ pub(in crate::commands) struct Budget {
     /// The charge of each kept service.
     kept: BTreeMap<String, u64>,
     ordinary: BTreeMap<String, u64>,
+}
+
+/// Only positive evidence counts. A report can omit targets answered before admission.
+pub(in crate::commands) fn fresh_targets(
+    doc: &serde_json::Value,
+) -> impl Iterator<Item = String> + '_ {
+    crate::runview::rows(doc, "targets")
+        .filter(|target| matches!(target["status"].as_str(), Some("passed" | "failed")))
+        .filter(|target| crate::commands::run::used_all(target))
+        .filter_map(|target| target["name"].as_str().map(str::to_owned))
+}
+
+/// Each service has its own set of consumers, including indirect dependencies.
+/// A fresh aggregate covers its parts, even if they weren't selected by name.
+pub(in crate::commands) fn whole_services<'a>(
+    loaded: &'a Loaded,
+    fresh: &BTreeSet<String>,
+) -> BTreeSet<&'a str> {
+    let mut covered = BTreeMap::new();
+    for (name, run) in &loaded.config.runs {
+        if run.resources.is_empty() {
+            continue;
+        }
+        let ran = loaded.config.model.run_as(name).any(|n| fresh.contains(n));
+        for key in loaded
+            .project
+            .service_closure(run.resources.iter().map(String::as_str))
+        {
+            *covered.entry(loaded.shown(key)).or_insert(true) &= ran;
+        }
+    }
+    covered
+        .into_iter()
+        .filter_map(|(name, ran)| ran.then_some(name))
+        .collect()
 }
 
 /// Adds what the services of `names` take to the run's `request`.

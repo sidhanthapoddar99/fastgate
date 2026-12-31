@@ -175,8 +175,11 @@ pub(crate) struct Pending {
 }
 
 impl crate::Lease {
-    pub fn confirm_service_use(&mut self) {
+    pub fn confirm_service_use(&mut self, whole: &std::collections::BTreeSet<&str>) {
         if let Some(mut pending) = self.service_peaks.take() {
+            pending
+                .borrowed
+                .retain(|name| whole.contains(name.as_str()));
             pending.judged = true;
         }
     }

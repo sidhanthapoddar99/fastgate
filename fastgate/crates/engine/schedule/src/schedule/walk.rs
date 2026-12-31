@@ -17,7 +17,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
         if spent.contains_key(&b.dir) {
             continue;
         }
-        let under = |l: &&Live| l.lease.ticket.bounds.contains(&b.dir) || l.is_inside(&b.dir);
+        let under = |l: &&Live| l.charged_under(&b.dir);
         let charges = leases
             .iter()
             .filter(|l| super::machine_charge(&l.lease.ticket, leases))
@@ -37,7 +37,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
 pub(super) struct Walk<'a> {
     pub room: Room,
     /// Earlier offers in this pass are charged already but have no live lease yet.
-    pub planned: Vec<(u32, u64, u64)>,
+    pub planned: Vec<(&'a Waiter, u32, u64, u64)>,
     /// The first starved run that cannot start until shared room frees up.
     pub ahead: Option<RunId>,
     /// The first starved run that waits for room below each memory limit. It holds back only the
@@ -71,7 +71,7 @@ impl Walk<'_> {
         let check = self.check(w).and_then(|offered| {
             let width = self.shared(w, offered, &pass.behind);
             let short = self
-                .too_few(t, &width, pass)
+                .too_few(w, &width, pass)
                 .or_else(|| self.below_floor(w, offered, pass.leases));
             match short {
                 Some(reason) if !starved => Err(reason),
@@ -87,16 +87,6 @@ impl Walk<'_> {
                     .map(|_| self.room.alone_memory(t, self.freed(w)))
                     .filter(|alone| *alone > memory);
                 self.start(w, threads, memory);
-                if t.parent.is_none()
-                    && threads > 0
-                    && let Some(ms) = super::share::usual(t, threads)
-                {
-                    self.planned.push((
-                        threads,
-                        memory.saturating_sub(t.ask.external_minimum()),
-                        ms,
-                    ));
-                }
                 Verdict::Granted {
                     threads,
                     memory,
@@ -142,10 +132,18 @@ impl Walk<'_> {
     /// The least room a cgroup above `w` leaves, after what is spent under it. One that cannot be
     /// read leaves none.
     pub(super) fn bound(&self, w: &Waiter) -> Option<u64> {
+        self.bound_after(w, |_| 0)
+    }
+
+    pub(super) fn bound_after(
+        &self,
+        w: &Waiter,
+        released: impl Fn(&std::path::Path) -> u64,
+    ) -> Option<u64> {
         let rooms = w.bounds.iter().map(|b| {
             let spent = self.spent.get(&b.dir).map_or(0, |s| s.other(&w.ticket));
             let room = b.read.as_ref().map_or(0, CgroupMemory::room);
-            room.saturating_sub(spent)
+            room.saturating_sub(spent).saturating_add(released(&b.dir))
         });
         rooms.min()
     }

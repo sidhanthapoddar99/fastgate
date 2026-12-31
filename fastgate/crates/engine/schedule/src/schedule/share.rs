@@ -9,7 +9,7 @@
 //! enough to finish earlier on more threads. It keeps its priority and never splits its offer.
 
 use super::walk::{Pass, Walk};
-use super::{Reason, Waiter};
+use super::{Live, Reason, Waiter};
 use crate::model::{Budget, Class, Pace, Ticket};
 
 /// A suite that ends within this on the threads it is offered starts at once: waiting costs it more
@@ -53,6 +53,36 @@ pub(super) struct Width {
     offered: u32,
     pub threads: u32,
     pub memory: u64,
+}
+
+/// An earlier offer counts against the bounds it requested. A live slice may
+/// also be inside a cgroup that was not on the original ticket.
+enum Ending<'a> {
+    Running(&'a Live),
+    Offered(&'a Waiter),
+}
+
+impl Ending<'_> {
+    fn memory(self, walk: &Walk<'_>, w: &Waiter, caps: [(i64, i64); 2], bytes: u64) -> u64 {
+        let owner = match self {
+            Self::Running(live) => &live.lease.ticket.who,
+            Self::Offered(other) => &other.ticket.who,
+        };
+        let same = owner.project == w.ticket.who.project;
+        let local = same && owner.worktree == w.ticket.who.worktree;
+        let credit = |paid: bool| if paid { bytes } else { 0 };
+        let bound = walk.bound_after(w, |dir| {
+            credit(match self {
+                Self::Running(live) => live.charged_under(dir),
+                Self::Offered(other) => other.bounds.iter().any(|b| b.dir == dir),
+            })
+        });
+        let [(_, project), (_, checkout)] = caps;
+        (project.max(0) as u64)
+            .saturating_add(credit(same))
+            .min((checkout.max(0) as u64).saturating_add(credit(local)))
+            .min(bound.unwrap_or(u64::MAX))
+    }
 }
 
 /// Check smaller grants in the same walk that counts the suites sharing CPU.
@@ -195,9 +225,35 @@ impl Walk<'_> {
         old
     }
 
-    /// Why `t` starts later rather than on `threads` now, when that gets it done sooner. It waits
-    /// only for a run that ends while `t` may still wait, because after that `t` starts anyway.
-    pub(super) fn too_few(&self, t: &Ticket, width: &Width, pass: &Pass<'_>) -> Option<Reason> {
+    /// Where and when CPU and private runner memory become available together.
+    fn endings<'a>(
+        &'a self,
+        leases: &'a [Live],
+    ) -> impl Iterator<Item = (Ending<'a>, u32, u64, u64)> + 'a {
+        let active = leases.iter().filter_map(move |live| {
+            let lease = &live.lease;
+            let expected = usual(&lease.ticket, lease.grant.threads)?;
+            let left = left_of(expected, live.age_ms)?;
+            super::machine_charge(&lease.ticket, leases).then(|| {
+                (
+                    Ending::Running(live),
+                    self.room.ending_threads(live),
+                    live.charged()
+                        .saturating_sub(lease.ticket.ask.external_minimum()),
+                    left,
+                )
+            })
+        });
+        let planned = self
+            .planned
+            .iter()
+            .map(|&(other, threads, bytes, left)| (Ending::Offered(other), threads, bytes, left));
+        active.chain(planned)
+    }
+
+    /// Wait only when a wider grant can finish sooner within this waiter's patience.
+    pub(super) fn too_few(&self, w: &Waiter, width: &Width, pass: &Pass<'_>) -> Option<Reason> {
+        let t = &w.ticket;
         let threads = width.threads;
         let pace = variable(t)?;
         let now = pace.wall_at(threads);
@@ -209,33 +265,25 @@ impl Walk<'_> {
         if threads >= part {
             return None;
         }
-        let leases = pass.leases;
-        let active = leases.iter().filter_map(|live| {
-            let lease = &live.lease;
-            if !super::machine_charge(&lease.ticket, leases) {
-                return None;
-            }
-            let expected = usual(&lease.ticket, lease.grant.threads)?;
-            Some((
-                self.room.ending_threads(live),
-                live.charged()
-                    .saturating_sub(lease.ticket.ask.external_minimum()),
-                left_of(expected, live.age_ms)?,
-            ))
-        });
-        let sooner = active
-            .chain(self.planned.iter().copied())
-            .any(|(released, bytes, left)| {
+        let caps = (t.ask.service_bytes > 0).then(|| self.room.free_shares(t));
+        let sooner = self
+            .endings(pass.leases)
+            .any(|(ending, released, bytes, left)| {
+                if left >= may_wait {
+                    return false;
+                }
                 let offered = width.offered.saturating_add(released).min(part);
-                let memory = width
-                    .memory
-                    .saturating_add(bytes)
-                    .min(t.ask.grow.map_or(width.memory, |g| g.most));
+                let memory = caps.map_or(width.memory, |caps| {
+                    width
+                        .memory
+                        .saturating_add(bytes)
+                        .min(t.ask.grow.map_or(width.memory, |g| g.most))
+                        .min(ending.memory(self, w, caps, bytes))
+                });
                 let more = t
                     .ask
                     .runner_width(offered, memory.saturating_sub(t.ask.service_bytes));
-                let sooner = left.saturating_add(pace.wall_at(more)) < now;
-                more > threads && left < may_wait && sooner
+                more > threads && left.saturating_add(pace.wall_at(more)) < now
             });
         sooner.then_some(Reason::Threads {
             need: part,

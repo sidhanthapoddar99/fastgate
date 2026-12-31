@@ -120,6 +120,14 @@ impl Report {
         crate::commands::run::gate_disk_jobs(details, self.exit())
     }
 
+    pub(super) fn service_targets(&self) -> std::collections::BTreeSet<String> {
+        self.rungs
+            .iter()
+            .filter_map(|row| row.details.as_ref())
+            .flat_map(crate::commands::resources::funding::fresh_targets)
+            .collect()
+    }
+
     /// Whether the gate is green and its worker ran every target of `targets` itself.
     pub(super) fn ran_fresh(&self, targets: &[String]) -> bool {
         let tests = self.rungs[Step::Test].details.as_ref();
