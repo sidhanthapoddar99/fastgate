@@ -11,6 +11,7 @@ use super::tracker::Tracker;
 use crate::capabilities::Proof;
 use crate::isolation::handle::{Census, Presence};
 use fastgate_base::process::Identity;
+use std::collections::BTreeSet;
 
 /// How a null signal to a process whose BSD record could not be read was answered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,51 +127,85 @@ fn members(tracker: &mut Tracker, source: &dyn ProcSource, leader: Leader) -> Op
     })
 }
 
-/// Whether the session `session`, whose launcher is `launcher`, still holds work, as a process
-/// that has only its record can tell: present while the launcher runs; once it is dead, present
-/// while any member its `ledger` names runs, or while any process still runs in the session.
-/// `ledger` is `Ok(None)` when no ledger was written. A launcher or a member that cannot be read,
-/// a ledger that cannot be read, or a scan that fails, leaves it unknown.
+/// Whether the ID of `leader` names another process now. The kernel gives no ID out again while a
+/// group or a session has it as its number. So the group or session that `leader` led has ended
+/// then, and one that has this number now belongs to somebody else.
+pub fn given_out_again(source: &dyn ProcSource, leader: &Identity) -> bool {
+    matches!(source.read(leader.pid), Read::Live(now) if now.identity != *leader)
+}
+
+/// Whether the session `session`, whose launcher is `launcher`, still holds work: whether it has
+/// [`occupants`], or that cannot be told.
 pub fn presence(
     source: &dyn ProcSource,
     launcher: &Identity,
     session: u32,
     ledger: Result<Option<Vec<Identity>>, String>,
 ) -> Presence {
-    match seen(source, launcher, Leader::NONE) {
-        Seen::Running => return Presence::Present,
-        Seen::Unread(why) => return Presence::Unknown(format!("the launcher: {why}")),
-        Seen::Ended => {}
-    }
-    let members = match ledger {
-        Ok(members) => members.unwrap_or_default(),
-        Err(why) => return Presence::Unknown(format!("the ledger: {why}")),
-    };
-    for member in &members {
-        match seen(source, member, Leader::NONE) {
-            Seen::Running => return Presence::Present,
-            Seen::Unread(why) => return Presence::Unknown(why),
-            Seen::Ended => {}
-        }
-    }
-    match in_session(source, session) {
-        Ok(true) => Presence::Present,
-        Ok(false) => Presence::Absent,
+    match occupants(source, launcher, session, ledger) {
+        Ok(pids) if pids.is_empty() => Presence::Absent,
+        Ok(_) => Presence::Present,
         Err(why) => Presence::Unknown(why),
     }
 }
 
-/// Whether any live process runs in `session`. A process that cannot be read may be one, so it
-/// leaves the answer unknown.
-pub fn in_session(source: &dyn ProcSource, session: u32) -> Result<bool, String> {
+/// The processes that hold the session `session`, as a process that has only its record can tell:
+/// its launcher while that runs, and once it is dead, each member its `ledger` names and each
+/// process in the session. `ledger` is `Ok(None)` when no ledger was written. When none is found, a
+/// launcher or a member that cannot be read, a ledger that cannot be read, or a scan that fails, is
+/// an error, because it may hide one.
+pub fn occupants(
+    source: &dyn ProcSource,
+    launcher: &Identity,
+    session: u32,
+    ledger: Result<Option<Vec<Identity>>, String>,
+) -> Result<BTreeSet<u32>, String> {
+    match seen(source, launcher, Leader::NONE) {
+        Seen::Running => return Ok([launcher.pid].into()),
+        Seen::Unread(why) => return Err(format!("the launcher: {why}")),
+        Seen::Ended => {}
+    }
+    let members = ledger.map_err(|why| format!("the ledger: {why}"))?;
+    let mut running = BTreeSet::new();
+    let mut unread = None;
+    for member in members.unwrap_or_default() {
+        match seen(source, &member, Leader::NONE) {
+            Seen::Running => {
+                running.insert(member.pid);
+            }
+            Seen::Unread(why) => unread = Some(why),
+            Seen::Ended => {}
+        }
+    }
+    if !given_out_again(source, launcher)
+        && let Err(why) = in_session(source, session, &mut running)
+    {
+        unread = Some(why);
+    }
+    match unread {
+        Some(why) if running.is_empty() => Err(why),
+        _ => Ok(running),
+    }
+}
+
+/// Adds each live process in `session` to `found`. A process that cannot be read may be one, so it
+/// is an error, once the others were read.
+fn in_session(
+    source: &dyn ProcSource,
+    session: u32,
+    found: &mut BTreeSet<u32>,
+) -> Result<(), String> {
+    let mut unread = Ok(());
     for pid in source.all()? {
         match source.read(pid) {
-            Read::Live(proc) if proc.session == session => return Ok(true),
-            Read::Unread(why) => return Err(why),
+            Read::Live(proc) if proc.session == session => {
+                found.insert(pid);
+            }
+            Read::Unread(why) => unread = Err(why),
             Read::Live(_) | Read::Exited | Read::Gone => {}
         }
     }
-    Ok(false)
+    unread
 }
 
 #[cfg(test)]

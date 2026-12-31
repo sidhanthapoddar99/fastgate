@@ -362,6 +362,18 @@ impl Store {
         })
     }
 
+    /// The processes that keep the run `record` describes present, as far as its backend names them.
+    pub(super) fn launch_occupants(&self, record: &LaunchRecord) -> Vec<u32> {
+        let phase = LaunchPhase::read(record);
+        let backend = phase
+            .unit()
+            .and_then(|unit| Some((Backend::naming(unit).ok()?, unit)));
+        let ledger = self.ledger_of(record);
+        backend.map_or_else(Vec::new, |(backend, unit)| {
+            backend.occupants(unit, ledger.as_deref())
+        })
+    }
+
     /// The ledger the launcher of `record`'s run kept of its tree's members, where it has one.
     pub(crate) fn ledger_of(&self, record: &LaunchRecord) -> Option<PathBuf> {
         let ack = record.witness_ack()?;

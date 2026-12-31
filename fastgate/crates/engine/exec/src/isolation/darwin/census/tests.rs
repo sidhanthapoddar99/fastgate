@@ -277,3 +277,39 @@ fn a_session_whose_launcher_ended_and_left_nothing_is_absent() {
         Presence::Absent
     );
 }
+
+/// The kernel gives no ID out again while a session has it as its number. So when the launcher's ID
+/// names another process, which leads a session of its own now, the launcher's session is gone.
+#[test]
+fn a_session_whose_number_was_given_out_again_is_absent_but_for_its_ledger() {
+    let table = Table::default();
+    table.put(live(LAUNCHER, 99, 1, LAUNCHER, LAUNCHER), 1);
+    table.put(live(803, 100, LAUNCHER, 803, LAUNCHER), 1);
+    assert_eq!(
+        presence(&table, &launcher(), LAUNCHER, Ok(None)),
+        Presence::Absent
+    );
+    let escapee = live(801, 8, 1, 801, 801);
+    table.put(escapee.clone(), 1);
+    let ledger = Ok(Some(vec![escapee.identity]));
+    assert_eq!(
+        presence(&table, &launcher(), LAUNCHER, ledger),
+        Presence::Present
+    );
+}
+
+#[test]
+fn everything_that_holds_a_dead_launchers_session_is_named_even_beside_what_cannot_be_read() {
+    let table = Table::default();
+    let of = |ledger| occupants(&table, &launcher(), LAUNCHER, Ok(ledger));
+    let escapee = live(801, 8, 1, 801, 801);
+    table.put(escapee.clone(), 1);
+    table.put(live(802, 9, 1, 802, LAUNCHER), 1);
+    table.put(live(804, 9, 1, 804, 804), 1);
+    table.unread(803);
+    assert_eq!(of(Some(vec![escapee.identity])), Ok([801, 802].into()));
+    table.exit(802);
+    assert!(of(None).is_err());
+    table.reap(803);
+    assert_eq!(of(None), Ok(BTreeSet::new()));
+}

@@ -197,8 +197,7 @@ mod files;
 mod room;
 mod start;
 mod threads;
-// Only Linux keeps a service between runs.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 mod warm;
 
 #[test]

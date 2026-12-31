@@ -1,12 +1,11 @@
 //! The isolation interface on macOS, where the darwin backend is the only one.
 
 use super::Driver;
-use super::census::{self, Leader};
+use super::census;
 use super::source::{Native, ProcSource};
 use super::stop::{self, Kernel};
-use super::tracker::Tracker;
 use crate::capabilities::Declared;
-use crate::isolation::handle::{Census, Handle, Membership, Presence, Swept};
+use crate::isolation::handle::{Handle, Membership, Presence, Swept};
 use crate::isolation::spec::UnitSpec;
 use crate::isolation::{Backend, CreateFault, Held, Reopened, Unit};
 use fastgate_base::process::Identity;
@@ -110,6 +109,14 @@ impl Backend {
         }
     }
 
+    /// The processes that hold the session `handle` names, as far as they can be told.
+    pub fn occupants(&self, handle: &Handle, file: Option<&Path>) -> Vec<u32> {
+        let found = session(handle).and_then(|(leader, number)| {
+            census::occupants(&Native, leader, number, ledger(file, None))
+        });
+        found.unwrap_or_default().into_iter().collect()
+    }
+
     /// A session found by its name can be shown gone; while it may hold work, only a sweep ends it.
     pub fn reopen(&self, handle: &Handle) -> Result<Reopened, String> {
         self.presence(handle, None)
@@ -131,28 +138,7 @@ impl Backend {
         self.may_sweep(handle, supervisor, "session")?;
         let (leader, number) = session(handle)?;
         let named = ledger(file, Some(leader))?.unwrap_or_default();
-        let mut tracker = Tracker::new(number, true, std::process::id());
-        tracker.scan(&Native)?;
-        let mut found = tracker.unended();
-        found.extend(named);
-        if found.is_empty() {
-            return census::presence(&Native, leader, number, Ok(None))
-                .gone("the session's launcher runs")
-                .map(|()| Swept::Gone(self.kind().retirement()));
-        }
-        let mut sweep = Tracker::new(number, true, std::process::id());
-        for member in &found {
-            if let super::source::Read::Live(now) = Native.read(member.pid)
-                && now.identity == *member
-            {
-                sweep.take(&now);
-            }
-        }
-        stop::hard(&mut sweep, &Native, &Kernel)?;
-        match census::census(&mut sweep, &Native, Leader::NONE) {
-            Census::Empty(proof) => Ok(Swept::Gone(proof)),
-            Census::Populated { .. } | Census::Unreadable(_) => Ok(Swept::Sent),
-        }
+        stop::abandoned(leader, number, named, &Native, &Kernel)
     }
 
     /// Whether the session `handle` names could be swept once `supervisor` is dead: only when the

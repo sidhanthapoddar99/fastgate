@@ -32,7 +32,8 @@ group() {
   done
 }
 
-group fastgate-exec --lib isolation::darwin::macos_tests process::native_case::unix process::capture scratch::tests
+group fastgate-base --lib fs::one_volume
+group fastgate-exec --lib isolation::darwin::macos_tests isolation::darwin::trail process::native_case::unix process::capture scratch::tests
 group fastgate-queue --lib lease::external machine::procs machine::other::tests clock::tests admit::pending::window
 group fastgate-graph --lib
 group fastgate-cache --lib graph::

@@ -15,7 +15,7 @@ pub fn name(run: &str, nonce: &str) -> String {
 
 /// A process as a ledger names it: its ID and birth.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Named {
+pub(super) struct Named {
     pid: u32,
     /// A Darwin birth: seconds and microseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -26,7 +26,7 @@ struct Named {
 }
 
 impl Named {
-    fn of(who: &Identity) -> Result<Self, String> {
+    pub(super) fn of(who: &Identity) -> Result<Self, String> {
         let (start, ticks) = match &who.birth {
             Birth::Darwin {
                 start_sec,
@@ -44,7 +44,7 @@ impl Named {
         })
     }
 
-    fn identity(&self, boot: &str) -> Result<Identity, String> {
+    pub(super) fn identity(&self, boot: &str) -> Result<Identity, String> {
         let birth = match (self.start, self.ticks) {
             (Some((start_sec, start_usec)), None) => Birth::Darwin {
                 start_sec,

@@ -125,7 +125,9 @@ knows how a platform holds that tree, through a closed set of backends:
 - macOS: `darwin`, a session its launcher leads, with process groups inside. It
   reports `memory cap: advisory`: it samples each member's footprint and stops
   work that exceeds the declared limit. An observed session escape leaves
-  retirement unknown and keeps the lease.
+  retirement unknown and keeps the lease. A command that starts or ends a
+  service also holds a lock through its input, so a later fastgate can tell
+  that nothing of a killed one is left before it runs the service's cleanup.
 
 A run's guard is refused only where the host's backend reports that it cannot
 hold the memory cap the run needs. The run engine and the whole CLI take one

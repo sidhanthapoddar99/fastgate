@@ -29,13 +29,13 @@ impl Store {
 }
 
 impl crate::Queue {
-    pub fn admit_service_cleanup(
+    pub fn admit_service_cleanup<'a>(
         &self,
         owner: &Registration,
         memory: u64,
         handle: String,
         area: &std::path::Path,
-        parent: &std::path::Path,
+        parent: impl Into<Option<&'a std::path::Path>>,
     ) -> Result<Lease> {
         let service = self
             .store
@@ -74,7 +74,7 @@ impl crate::Queue {
             pace: None,
             builds: None,
         };
-        let lease = self.grant_cleanup(request, area, parent)?;
+        let lease = self.grant_cleanup(request, area, parent.into())?;
         // Only publish the marker after the locked lease itself has
         // been flushed. An interrupted unmarked grant is reclaimable.
         self.store

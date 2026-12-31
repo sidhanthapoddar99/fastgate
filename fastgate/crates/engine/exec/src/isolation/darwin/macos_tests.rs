@@ -7,12 +7,13 @@ mod roles;
 use super::census::Leader;
 use super::group::{Group, read};
 use super::source::{Native as Libproc, ProcSource, Read};
+use super::stop::{Kernel, Sig, Signals};
 use crate::capabilities::{Enforcement, Probed, Proof};
 use crate::isolation::handle::{Census, Handle, Presence, Retirement, Swept};
 use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::{StopReason, StopStep};
 use crate::isolation::{Backend, poll};
-use fastgate_base::process::Identity;
+use fastgate_base::process::{Birth, Identity};
 use libproc::libproc::pid_rusage::{RUsageInfoV4, pidrusage};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -74,6 +75,18 @@ fn the_darwin_backend_declares_a_policed_budget_from_its_own_footprint() {
         .footprint(std::process::id())
         .expect("own footprint");
     measured("own-footprint-bytes", own);
+}
+
+/// A listing with no process in it succeeds, whatever an earlier call left in `errno`.
+#[test]
+fn a_group_and_a_parent_without_processes_are_empty_after_another_call_failed() {
+    let mut child = Command::new("/usr/bin/true").spawn().expect("started");
+    let gone = child.id();
+    child.wait().expect("reaped");
+    for list in [Libproc::group, Libproc::children] {
+        std::fs::metadata("/no/such/file").expect_err("a failed call");
+        assert_eq!(list(&Libproc, gone), Ok(Vec::new()));
+    }
 }
 
 /// Darwin cannot read the BSD record of the zombie leader its supervisor holds; the census still
@@ -474,6 +487,7 @@ fn presence_and_sweep_after_the_launcher_is_killed() {
     let present = backend.presence_in(&handle, None, Some(&ledger));
     measured("presence-after-launcher-kill", format!("{present:?}"));
     assert_eq!(present, Presence::Present, "the sleeper still runs");
+    assert!(backend.occupants(&handle, Some(&ledger)).contains(&sleeper));
     // Two sweepers that race end the session once, and neither fails.
     let racing = std::thread::scope(|scope| {
         let one = scope.spawn(|| backend.sweep(&handle, &leader, Some(&ledger)));
@@ -499,6 +513,49 @@ fn presence_and_sweep_after_the_launcher_is_killed() {
     assert!(matches!(swept, Swept::Sent | Swept::Gone(_)));
     assert!(gone, "the session reads absent once swept");
     assert!(!alive(sleeper), "the sleeper was ended");
+}
+
+/// A new session has the number of a dead launcher's, as when the launcher's ID was given out again.
+/// It is somebody else's, so a sweep for the dead launcher ends nothing in it.
+#[test]
+fn a_sweep_leaves_the_session_of_whoever_has_the_dead_launchers_id_now() {
+    let ledger = roles::scratch("stranger.members");
+    let mut shell = roles::command("launcher", ledger.to_str().unwrap())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("a session");
+    let mut lines = BufReader::new(shell.stdout.take().expect("out")).lines();
+    let line = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .find_map(|line| after(&line, "sleeper ").map(|at| at["sleeper ".len()..].to_owned()));
+    let sleeper: u32 = line.expect("its child").trim().parse().expect("a number");
+    let now = Identity::of(shell.id()).expect("read").expect("running");
+    let Birth::Darwin { start_sec, .. } = now.birth else {
+        panic!("a Darwin birth")
+    };
+    let dead = Identity {
+        birth: Birth::Darwin {
+            start_sec: start_sec - 60,
+            start_usec: 0,
+        },
+        ..now
+    };
+    let handle = Handle::Session {
+        leader: dead.clone(),
+        session: shell.id(),
+    };
+    let backend = Backend::host().expect("the host backend");
+    let presence = backend.presence_in(&handle, None, None);
+    let swept = backend.sweep(&handle, &dead, None);
+    let hit = poll::wait(Duration::from_millis(500), || {
+        !alive(shell.id()) || !alive(sleeper)
+    });
+    let _ = (shell.kill(), shell.wait());
+    let _ = Kernel.process(sleeper, Sig::Kill);
+    assert!(!hit, "{presence:?} {swept:?}");
+    assert_eq!(presence, Presence::Absent);
+    assert_eq!(swept, Ok(Swept::Gone(Proof::Observed)));
 }
 
 /// The body of the `lifecycle` role: a lease's session and a target's group, made, recorded, run,

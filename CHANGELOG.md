@@ -2,6 +2,11 @@
 
 ## 0.10.10
 
+- **Services now work on macOS**, such as a test database in Docker. A config that works on Linux works there unchanged: the service stays on between runs, each test gets its own copy with `refresh: each-test`, and `cleanup` ends it. Before, only a program with `background: true` worked.
+  - After a crash or `kill -9`, the next command that needs a service, or `fastgate resources gc`, ends what that run left running and then runs the open `cleanup`. It never does so while a command of the killed run can still use the service. One case is not seen: a program that a test started in a session of its own and left behind.
+  - Still refused on macOS: a `background: true` program that has a `refresh` with a `cleanup`, and `fastgate gate` as soon as it has a check to run (FG8011). Use `fastgate lint`, `typecheck` and `run` there.
+- `fastgate resources gc` now exits 3 and says why when it can't tell whether a killed run has ended. Before, it could say "no abandoned external resources" while a service of that run stayed on.
+- On macOS, stopping a run could fail with "process group …: No such process" when that group had ended already. This is fixed.
 - **Services reserve what they really use.** Every service used to reserve 3 GiB or more, however little it needed, and a run's own builds and tests got only the rest of its memory. That stopped runs far below what they were given. fastgate now measures local Docker services. After 10 runs that used a service, it reserves the highest use of the last 7 days on which the service ran, plus a quarter, and at least 256 MiB. The hard limit of the service stays as it was, and so does a number you set yourself.
 - A run with services starts only as many threads as its own share of the memory can feed.
 - A run stopped for memory (`FG8024`) now names the limit it hit, what the run was given, and how much of that was for its services. A waiting run shows both parts too, and the report keeps what each check used up to the stop.
