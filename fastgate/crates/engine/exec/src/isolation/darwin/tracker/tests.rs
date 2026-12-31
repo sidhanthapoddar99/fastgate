@@ -156,6 +156,30 @@ fn an_ended_member_is_still_named_but_no_longer_tracked() {
     assert_eq!(tracker.members(), [head]);
 }
 
+/// A member marked ended after a transient miss becomes tracked and live-escaped again if a later
+/// scan reads the same identity alive.
+#[test]
+fn a_member_read_alive_again_clears_ended() {
+    let table = Table::default();
+    let mut tracker = Tracker::new(WATCHER, true, WATCHER);
+    let escapee = live(201, 21, WATCHER, 201, 201);
+    table.put(escapee.clone(), 1);
+    tracker.take(&escapee);
+    assert!(tracker.tracks(201));
+    assert_eq!(
+        tracker.live_escaped(),
+        std::slice::from_ref(&escapee.identity)
+    );
+
+    tracker.ended(&escapee.identity);
+    assert!(!tracker.tracks(201));
+    assert!(tracker.live_escaped().is_empty());
+
+    tracker.scan(&table).expect("scanned");
+    assert!(tracker.tracks(201));
+    assert_eq!(tracker.live_escaped(), [escapee.identity]);
+}
+
 /// A member that forks and exits before its fork is read leaves its child to launchd; the child
 /// is still found in the tree's group.
 #[test]
