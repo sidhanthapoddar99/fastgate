@@ -3,8 +3,16 @@
 //! appears, so nothing can fork past the kill, and only then kills them all. A member is signalled
 //! alone only after its ID is shown to still name it, so a reused ID never reaches other work.
 
+#[cfg(any(target_os = "macos", test))]
+use super::census::{self, Leader};
 use super::source::{ProcSource, Read};
 use super::tracker::Tracker;
+#[cfg(any(target_os = "macos", test))]
+use crate::capabilities::Proof;
+#[cfg(any(target_os = "macos", test))]
+use crate::isolation::handle::{Census, Swept};
+#[cfg(any(target_os = "macos", test))]
+use fastgate_base::process::Identity;
 
 /// A signal a stop sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +68,41 @@ pub fn hard(
         trouble.get_or_insert(why);
     }
     trouble.map_or(Ok(()), Err)
+}
+
+/// Ends what the dead `leader` of `session` left: the members that its own ledger `named`, and every
+/// process in the session, unless that number is another's by now.
+#[cfg(any(target_os = "macos", test))]
+pub fn abandoned(
+    leader: &Identity,
+    session: u32,
+    named: Vec<Identity>,
+    source: &dyn ProcSource,
+    signals: &dyn Signals,
+) -> Result<Swept, String> {
+    let own = !census::given_out_again(source, leader);
+    let mut tracker = Tracker::new(session, own, std::process::id());
+    tracker.scan(source)?;
+    let mut found = tracker.unended();
+    found.extend(named);
+    if found.is_empty() {
+        return census::presence(source, leader, session, Ok(None))
+            .gone("the session's launcher runs")
+            .map(|()| Swept::Gone(Proof::Observed));
+    }
+    let mut sweep = Tracker::new(session, own, std::process::id());
+    for member in &found {
+        if let Read::Live(now) = source.read(member.pid)
+            && now.identity == *member
+        {
+            sweep.take(&now);
+        }
+    }
+    hard(&mut sweep, source, signals)?;
+    match census::census(&mut sweep, source, Leader::NONE) {
+        Census::Empty(proof) => Ok(Swept::Gone(proof)),
+        Census::Populated { .. } | Census::Unreadable(_) => Ok(Swept::Sent),
+    }
 }
 
 /// Sends `sig` to every group of the tree and to every unended member outside them whose ID still

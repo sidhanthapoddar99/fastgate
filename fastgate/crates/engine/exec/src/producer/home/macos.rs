@@ -8,7 +8,9 @@ use super::{Composed, HomeOs};
 use crate::capabilities::Kind;
 use crate::isolation::Unit;
 use crate::isolation::darwin::producer::Groups;
+use crate::isolation::darwin::trail::Trail;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(crate) struct DarwinHome {
@@ -35,8 +37,13 @@ impl DarwinHome {
     }
 
     pub(super) fn new(grace: Duration) -> Self {
+        Self::noted(None, grace, None)
+    }
+
+    /// Groups policed to `budget` each, whose processes `trail` names for a later process.
+    pub(super) fn noted(budget: Option<u64>, grace: Duration, trail: Option<Arc<Trail>>) -> Self {
         Self {
-            groups: Groups::new(None, grace),
+            groups: Groups::new(budget, grace).noted_in(trail),
             grace,
         }
     }

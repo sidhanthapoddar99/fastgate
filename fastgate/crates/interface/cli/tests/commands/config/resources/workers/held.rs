@@ -122,6 +122,39 @@ fn a_run_that_is_stopped_while_a_service_starts_leaves_nothing() {
     }
 }
 
+/// A record that does not say when it was written leaves open whether its processes still run.
+#[test]
+fn a_killed_run_whose_end_cannot_be_told_is_named_by_a_collection() {
+    fixture(|p, state, env| {
+        let barrier = Barrier::new();
+        waits(p, &barrier);
+        mark(state, "held");
+        let killed = barrier.kills(p, OWN, env);
+        retired(env);
+        drop(killed);
+        let records = queue(env).root().join("leases");
+        let records = fs::read_dir(records).unwrap().map(|e| e.unwrap().path());
+        let records = records.filter(|path| path.extension().is_some_and(|e| e == "run"));
+        let records: Vec<_> = records
+            .map(|path| (fs::read(&path).unwrap(), path))
+            .collect();
+        for (text, path) in &records {
+            let mut record: Value = serde_json::from_slice(text).unwrap();
+            record["boot_id"] = Value::Null;
+            fs::write(path, record.to_string()).unwrap();
+        }
+        let (doc, out) = p.json(GC, env);
+        assert_eq!(out.status.code(), Some(3), "{doc:#}");
+        assert!(doc.to_string().contains("is not known"), "{doc:#}");
+        assert_eq!(said(state, "remove"), Vec::<String>::new());
+        for (text, path) in records {
+            fs::write(path, text).unwrap();
+        }
+        passed(p, GC, env);
+        assert_eq!(said(state, "remove").len(), 1);
+    });
+}
+
 /// Its processes may still run, so its own end waits until somebody has shown them gone.
 #[test]
 fn a_command_whose_end_nobody_saw_is_followed_by_the_cleanup_only_later() {

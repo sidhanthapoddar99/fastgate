@@ -63,6 +63,18 @@ impl Home {
         };
     }
 
+    /// As [`Home::own`], policed to `budget` and noted in `trail`.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn noted(
+        budget: Option<u64>,
+        grace: Duration,
+        trail: Option<Arc<crate::isolation::darwin::trail::Trail>>,
+    ) -> Home {
+        Home {
+            os: HomeOs::Darwin(super::macos::DarwinHome::noted(budget, grace, trail)),
+        }
+    }
+
     /// No producer here runs in a cgroup slice.
     pub fn scoped(&self) -> bool {
         false

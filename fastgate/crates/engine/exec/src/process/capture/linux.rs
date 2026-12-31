@@ -124,9 +124,10 @@ impl Session {
         crate::isolation::systemd::lease::verify_memory_cap(&slice.dir, bytes).map(|_| ())
     }
 
-    pub fn recovery_parent(&self) -> Result<&Path, String> {
+    pub fn recovery_parent(&self) -> Result<Option<&Path>, String> {
         self.capture_root()
             .and_then(Path::parent)
+            .map(Some)
             .ok_or_else(|| "missing recovery manager".to_owned())
     }
 

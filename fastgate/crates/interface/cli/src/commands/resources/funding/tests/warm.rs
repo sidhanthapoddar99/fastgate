@@ -225,6 +225,8 @@ fn a_kept_service_is_one_only_for_a_repository_folder_project_and_queue() {
     assert_ne!(funds(&there(&nested), &queue, "p"), original);
 }
 
+// They need a slice for their services.
+#[cfg(all(test, target_os = "linux"))]
 mod pins;
 
 /// fastgate sized the ask itself, so it may start on less, but never on less than its container and

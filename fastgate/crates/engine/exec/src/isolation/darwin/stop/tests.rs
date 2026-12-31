@@ -1,5 +1,5 @@
 use super::*;
-use crate::isolation::darwin::source::table::{Table, live};
+use crate::isolation::darwin::source::table::{Table, live, who};
 
 const SESSION: u32 = 900;
 const WATCHER: u32 = 50;
@@ -125,4 +125,34 @@ fn a_hard_stop_freezes_before_it_kills_even_when_the_tree_holds_still() {
             ("p102".to_owned(), Sig::Kill),
         ]
     );
+}
+
+/// The launcher's ID was given out again, to the shell of a new terminal. Its session is that
+/// shell's, so only what the dead launcher's ledger names is ended.
+#[test]
+fn a_session_whose_number_was_given_out_again_is_left_alone() {
+    let table = Table::default();
+    let dead = who(SESSION, 10);
+    let shell = live(SESSION, 99, 1, SESSION, SESSION);
+    table.put(shell, 1);
+    table.put(live(901, 100, SESSION, 901, SESSION), 1);
+    let swept = abandoned(&dead, SESSION, Vec::new(), &table, &table);
+    assert_eq!(table.signals(), [], "{swept:?}");
+    assert_eq!(swept, Ok(Swept::Gone(Proof::Observed)));
+
+    table.put(live(800, 12, 1, 800, 800), 1);
+    table.put(live(801, 13, 800, 800, 800), 1);
+    let named = vec![who(800, 12), who(802, 14)];
+    let swept = abandoned(&dead, SESSION, named, &table, &table);
+    assert_eq!(names(&table.signals(), Sig::Kill), ["p800", "p801"]);
+    assert_eq!(swept, Ok(Swept::Gone(Proof::Observed)));
+}
+
+#[test]
+fn everything_in_a_dead_launchers_own_session_is_ended() {
+    let table = Table::default();
+    table.put(live(901, 11, 1, 901, SESSION), 1);
+    let swept = abandoned(&who(SESSION, 10), SESSION, Vec::new(), &table, &table);
+    assert_eq!(names(&table.signals(), Sig::Kill), ["p901"]);
+    assert_eq!(swept, Ok(Swept::Gone(Proof::Observed)));
 }
