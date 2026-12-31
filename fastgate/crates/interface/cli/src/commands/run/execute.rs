@@ -36,7 +36,7 @@ pub(super) fn execute(
     }
     let checkout = Checkout::new(&loaded.root);
     let mut selected = select(ctx, args, loaded, &checkout)?;
-    let begun = begin(ctx, args, loaded, &checkout, &mut selected)?;
+    let begun = begin(ctx, args, loaded, &checkout, &selected)?;
     let selection = selected.picked.targets.clone();
     // Keep the full selection for reporting when the starter settled some targets.
     let answered = selected.role.plan().map(WorkerPlan::answered);
@@ -98,12 +98,6 @@ fn select<'a>(
         &mut picked.targets,
         &mut picked.warnings,
     )?;
-    if matches!(role, Role::Starter)
-        && let Some(filter) = filter.as_ref()
-        && !picked.targets.is_empty()
-    {
-        refuse_unselected_filter(loaded, &picked.targets, filter)?;
-    }
     let nothing = if filter.is_some() && picked.targets.is_empty() {
         Some(runview::EmptyPlan::NoTargets)
     } else {
@@ -136,13 +130,13 @@ fn begin(
     args: &ArgMatches,
     loaded: &Loaded,
     checkout: &Checkout,
-    selected: &mut Selected<'_>,
+    selected: &Selected<'_>,
 ) -> Result<Begun, Failure> {
     let project = {
         let _span = fastgate_base::trace::span("change_detection");
         runview::project_id_with(loaded, || Ok(checkout.repo()?.common_dir()?))?
     };
-    let (home, logs, started, fresh_id) = setup(ctx, args, loaded, &project, selected)?;
+    let home = Home::open(&fastgate_store::locate()?)?;
     let commit = {
         let _span = fastgate_base::trace::span("change_detection");
         // The coordinator names the commit for every target worker.
@@ -160,6 +154,14 @@ fn begin(
         selected,
         (&home, &project, commit.as_deref()),
     );
+    // The history knows the run by now, so a refused one keeps the words it was asked with.
+    if matches!(selected.role, Role::Starter)
+        && let Some(filter) = selected.filter.as_ref()
+        && !selected.picked.targets.is_empty()
+    {
+        refuse_unselected_filter(loaded, &selected.picked.targets, filter)?;
+    }
+    let (logs, started, fresh_id) = setup(ctx, args, loaded, (&home, &project), selected)?;
     Ok(Begun {
         _logs: logs,
         home,
@@ -203,26 +205,25 @@ fn setup(
     ctx: &Ctx,
     args: &ArgMatches,
     loaded: &Loaded,
-    project: &ProjectId,
-    selected: &mut Selected<'_>,
-) -> Result<(Home, Activity, SystemTime, String), Failure> {
+    (home, project): (&Home, &ProjectId),
+    selected: &Selected<'_>,
+) -> Result<(Activity, SystemTime, String), Failure> {
     let _setup = fastgate_base::trace::span("run_setup");
-    let home = Home::open(&fastgate_store::locate()?)?;
-    let picked = &mut selected.picked;
+    let picked = &selected.picked;
     if !selected.role.is_worker() {
         let worktree = runview::canonical_worktree(&loaded.root)?;
         let advice = crate::commands::insights::asked(ctx, loaded);
-        AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, project), advice);
-        fastgate_store::logs::started::Started::now("run").keep(&home, project, &worktree);
+        AfterAnswer::leave(ctx, loaded, &picked.targets, (home, project), advice);
+        fastgate_store::logs::started::Started::now("run").keep(home, project, &worktree);
     }
-    let logs = runview::managed_logs(loaded, &home, log_flag(args))?;
+    let logs = runview::managed_logs(loaded, home, log_flag(args))?;
     let started = SystemTime::now();
     let run_id = new_run_id(started);
     prepare_stream(
         ctx,
         Stream {
             loaded,
-            home: &home,
+            home,
             project,
             run_id: &run_id,
             picked,
@@ -230,7 +231,7 @@ fn setup(
             log: log_flag(args),
         },
     );
-    Ok((home, logs, started, run_id))
+    Ok((logs, started, run_id))
 }
 
 struct Plan<'a> {
