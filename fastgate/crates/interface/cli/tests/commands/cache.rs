@@ -180,10 +180,18 @@ fn a_cmake_build_is_shown_and_goes_with_its_checkout_but_never_under_a_run() {
 fn mac_prune_skips_results_and_still_removes_old_incremental_builds() {
     let f = Fixture::new();
     let root = f.sample.dir.path();
-    fs::write(root.join("Cargo.toml"), "[package]\nname='a'\nversion='1.0.0'\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='a'\nversion='1.0.0'\n",
+    )
+    .unwrap();
     let profile = root.join("target/debug");
     fs::create_dir_all(&profile).unwrap();
-    fs::write(root.join("target/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n# created by cargo.\n").unwrap();
+    fs::write(
+        root.join("target/CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n# created by cargo.\n",
+    )
+    .unwrap();
     fs::write(profile.join(".cargo-lock"), "").unwrap();
     let version = |n| profile.join(format!("incremental/app-{n:013}"));
     for n in 0..10 {

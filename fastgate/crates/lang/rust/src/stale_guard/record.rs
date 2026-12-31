@@ -18,15 +18,16 @@ impl Session {
     pub(super) fn locate(&mut self, msg: &FirstPartyMessage) -> Result<UnitLocation, String> {
         let packages = &self.first_party.packages;
         let unit = locate::locate_unit(msg, packages, &self.target_dir, &self.build_dir)?;
-        if let FirstPartyMessage::Artifact { target, .. } = msg
-        {
+        if let FirstPartyMessage::Artifact { target, .. } = msg {
             for found in std::iter::once(&unit).chain(&unit.equal) {
                 if found.unit_dir.is_none() {
                     continue;
                 }
                 if let Some(usage) = &mut self.usage {
                     usage.keep(&found.unit_key, &target.name);
-                } else if crate::builds::old::CLEANS && self.build_dir.starts_with(&self.workspace_root) {
+                } else if crate::builds::old::CLEANS
+                    && self.build_dir.starts_with(&self.workspace_root)
+                {
                     self.checkout_units.insert(found.unit_key.clone());
                 }
             }
@@ -282,7 +283,11 @@ impl Session {
     /// for other units are saved too, never over a unit compiled here.
     pub(crate) fn record(&mut self) {
         self.finish_call_messages();
+        self.save_records();
         crate::builds::old::recent::remember(&self.build_dir, &self.checkout_units);
+    }
+
+    fn save_records(&mut self) {
         if self.clock_rolled_back {
             return;
         }

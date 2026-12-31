@@ -37,7 +37,12 @@ pub(super) struct Unit {
 #[derive(Default)]
 pub(super) struct Members(BTreeMap<PathBuf, Option<String>>);
 
-pub(super) fn read(workspace: &Path, build: &Path, path: PathBuf, members: &mut Members) -> Option<(Group, Unit)> {
+pub(super) fn read(
+    workspace: &Path,
+    build: &Path,
+    path: PathBuf,
+    members: &mut Members,
+) -> Option<(Group, Unit)> {
     if !days::unit_key(path.strip_prefix(build).ok()?) {
         return None;
     }
@@ -67,19 +72,19 @@ pub(super) fn read(workspace: &Path, build: &Path, path: PathBuf, members: &mut 
 
 impl Files {
     fn read(build: &Path, path: &Path) -> Option<Self> {
-    let mut files = Self::default();
-    for entry in fs::read_dir(path).ok()? {
-        let entry = entry.ok()?;
-        let name = entry.file_name();
-        if !matches!(name.to_str()?, "fingerprint" | "out")
-            || !entry.file_type().ok()?.is_dir()
-            || !super::same_disk(build, &entry.path())
-        {
-            return None;
+        let mut files = Self::default();
+        for entry in fs::read_dir(path).ok()? {
+            let entry = entry.ok()?;
+            let name = entry.file_name();
+            if !matches!(name.to_str()?, "fingerprint" | "out")
+                || !entry.file_type().ok()?.is_dir()
+                || !super::same_disk(build, &entry.path())
+            {
+                return None;
+            }
+            files.list(&entry.path(), name == "out")?;
         }
-        files.list(&entry.path(), name == "out")?;
-    }
-    Some(files)
+        Some(files)
     }
 }
 
@@ -133,8 +138,13 @@ impl Files {
         let path = self.json.as_ref()?;
         let stem = path.file_stem()?.to_str()?;
         let prefixes = ["lib-", "bin-", "example-", "bench-", "test-"];
-        let allowed = [stem.to_owned(), format!("dep-{stem}"), format!("output-{stem}"),
-            format!("{stem}.json"), "invoked.timestamp".to_owned()];
+        let allowed = [
+            stem.to_owned(),
+            format!("dep-{stem}"),
+            format!("output-{stem}"),
+            format!("{stem}.json"),
+            "invoked.timestamp".to_owned(),
+        ];
         if !prefixes.iter().any(|prefix| stem.starts_with(prefix))
             || !self.fingerprint.contains(&allowed[0])
             || !self.fingerprint.contains(&allowed[1])
@@ -148,10 +158,18 @@ impl Files {
 
     fn own(&self, workspace: &Path, package: &str, hash: &str, members: &mut Members) -> bool {
         let Some(dep) = &self.dep else { return false };
-        let Some(stem) = dep.file_stem().and_then(|stem| stem.to_str()) else { return false };
+        let Some(stem) = dep.file_stem().and_then(|stem| stem.to_str()) else {
+            return false;
+        };
         let output = |name: &String| {
-            let name = name.strip_prefix("lib").filter(|s| s.starts_with(stem)).unwrap_or(name);
-            matches!(name.strip_prefix(stem), Some("" | ".d" | ".rlib" | ".rmeta" | ".so" | ".dylib" | ".a"))
+            let name = name
+                .strip_prefix("lib")
+                .filter(|s| s.starts_with(stem))
+                .unwrap_or(name);
+            matches!(
+                name.strip_prefix(stem),
+                Some("" | ".d" | ".rlib" | ".rmeta" | ".so" | ".dylib" | ".a")
+            )
         };
         stem.ends_with(&format!("-{hash}"))
             && self.outputs.len() > 1
@@ -161,32 +179,42 @@ impl Files {
 }
 
 impl Members {
-/// rustc starts the dependency list with the crate root. For a workspace
-/// member Cargo passes a relative path. Registry and git sources are absolute.
-fn name(&mut self, workspace: &Path, dep: &Path) -> Option<&str> {
-    use std::io::{BufRead, BufReader, Read};
-    let file = regular::open(dep).ok()??;
-    let mut line = String::new();
-    BufReader::new(file.take(16384)).read_line(&mut line).ok()?;
-    let inputs = line.strip_prefix(dep.to_str()?)?.strip_prefix(": ")?;
-    let source = Path::new(inputs.split_whitespace().next()?);
-    if !source.components().all(|part| matches!(part, Component::Normal(_))) {
-        return None;
+    /// rustc starts the dependency list with the crate root. For a workspace
+    /// member Cargo passes a relative path. Registry and git sources are absolute.
+    fn name(&mut self, workspace: &Path, dep: &Path) -> Option<&str> {
+        use std::io::{BufRead, BufReader, Read};
+        let file = regular::open(dep).ok()??;
+        let mut line = String::new();
+        BufReader::new(file.take(16384)).read_line(&mut line).ok()?;
+        let inputs = line.strip_prefix(dep.to_str()?)?.strip_prefix(": ")?;
+        let source = Path::new(inputs.split_whitespace().next()?);
+        if !source
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return None;
+        }
+        let source = workspace.join(source);
+        self.0
+            .entry(source.clone())
+            .or_insert_with(|| member(workspace, &source))
+            .as_deref()
     }
-    let source = workspace.join(source);
-    self.0.entry(source.clone()).or_insert_with(|| member(workspace, &source)).as_deref()
-}
 }
 
 fn member(workspace: &Path, source: &Path) -> Option<String> {
     if source.canonicalize().ok()? != source || !source.is_file() {
         return None;
     }
-    let root = source.parent()?.ancestors().take_while(|p| p.starts_with(workspace))
+    let root = source
+        .parent()?
+        .ancestors()
+        .take_while(|p| p.starts_with(workspace))
         .find(|p| p.join("Cargo.toml").is_file())?;
     let bytes = regular::read(&root.join("Cargo.toml"), 1 << 20).ok()??;
     let doc: toml::Value = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
-    if root != workspace && crate::builds::workspace::root_of(root, "Cargo.toml").ok()? != workspace {
+    if root != workspace && crate::builds::workspace::root_of(root, "Cargo.toml").ok()? != workspace
+    {
         return None;
     }
     Some(doc.get("package")?.get("name")?.as_str()?.to_owned())

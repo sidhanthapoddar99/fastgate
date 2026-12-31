@@ -3,13 +3,15 @@
 //! that Cargo keeps, old temporary projects, run graphs that nobody needs or that hold far too much,
 //! and the passes, logs and history that are too old.
 //! What takes the most memory or room comes first, and what one answer has no time for is for the
-//! next. One small file says when that was, and a command that finds a look done today does nothing
-//! more. A look that could not say so would come again after every answer, so without that file is
-//! none.
+//! next. One small file keeps the daily check and the more frequent size check apart. Without
+//! that file, a look would repeat after every answer, so skip it when the file cannot be written.
 
-use super::old_builds::{Builds, automatic, cargo_runs, removed, rest};
+mod checkout;
+
+use super::old_builds::{Builds, automatic, cargo_runs, rest};
 use super::{by_days, old_servers};
 use crate::frame::spec::Ctx;
+use checkout::{Checked, own_versions};
 use fastgate_analytics::insights::Configured;
 use fastgate_base::format;
 use fastgate_base::fs::atomic;
@@ -51,20 +53,6 @@ struct Day {
     folders: Notes,
     #[serde(default)]
     sizes: BTreeMap<String, Checked>,
-}
-
-/// A checkout can fill in hours, but a warm run should only read the existing day note.
-#[derive(Default, Serialize, Deserialize)]
-struct Checked {
-    at: u64,
-    warned: u64,
-    measured: u64,
-}
-
-impl Checked {
-    fn due(&self) -> bool {
-        now_ms().abs_diff(self.at) >= 15 * 60 * 1000
-    }
 }
 
 impl Day {
@@ -218,7 +206,10 @@ impl AfterAnswer {
         let ended = every && whole_home(&self.home, &mut turn, &set, until, &mut said);
         if ended {
             turn.day.checkouts.clear();
-            turn.day.sizes.retain(|_, check| now_ms().abs_diff(check.at) < DAY_MS);
+            let now = now_ms();
+            turn.day
+                .sizes
+                .retain(|_, check| now.abs_diff(check.at) < DAY_MS);
         }
         self.checkout(&mut turn.day, every || here, &set, until, &mut said);
         if ended {
@@ -226,31 +217,6 @@ impl AfterAnswer {
         }
         turn.write();
         said
-    }
-
-    fn checkout(&self, day: &mut Day, daily: bool, set: &RetentionSection, until: Instant, said: &mut Vec<String>) {
-        let measure = self.size_due(day);
-        if self.runs.is_empty() || (!daily && !measure) {
-            return;
-        }
-        let folders = old::of_checkout(&self.root, &self.runs);
-        if daily && automatic(set).is_none_or(|rule| own_versions(&folders, rule, How::Until(until), said)) {
-            day.checkouts.insert(name(&self.root));
-        }
-        if measure {
-            let check = day.sizes.entry(name(&self.root)).or_default();
-            check.measure(&folders, set, until, said);
-        }
-    }
-
-    /// Whether a run here builds with Cargo, and nobody cleaned this checkout since the last look.
-    fn is_new(&self, day: &Day) -> bool {
-        !self.runs.is_empty() && !day.checkouts.contains(&name(&self.root))
-    }
-
-    fn size_due(&self, day: &Day) -> bool {
-        old::CLEANS && !self.runs.is_empty()
-            && day.sizes.get(&name(&self.root)).is_none_or(Checked::due)
     }
 
     /// How long the global settings keep what. Nothing goes when they cannot be read.
@@ -276,45 +242,6 @@ impl AfterAnswer {
         }
         said
     }
-
-}
-
-impl Checked {
-    fn measure(&mut self, folders: &[Folder], set: &RetentionSection, until: Instant, said: &mut Vec<String>) {
-        let now = now_ms();
-        let daily = now.abs_diff(self.measured) >= DAY_MS;
-        let enabled = set.checkout_builds > 0;
-        let limit = if enabled { set.checkout_builds } else { RetentionSection::default().checkout_builds };
-        let mut finished = true;
-        for folder in folders {
-            let since = if daily { 0 } else { self.at };
-            let (size, cleaned) = folder.trim(limit, since, enabled, Some(until));
-            finished &= !cleaned.busy && !cleaned.unfinished;
-            if size.bytes > limit && now.abs_diff(self.warned) >= DAY_MS {
-                said.push(super::old_builds::large(&size, &cleaned, limit, enabled));
-                self.warned = now;
-            }
-        }
-        if finished {
-            self.at = now;
-            if daily {
-                self.measured = now;
-            }
-        }
-    }
-}
-
-/// Removes the old versions in the checkout, and says whether that came to its end.
-fn own_versions(folders: &[Folder], rule: Rule, how: How, said: &mut Vec<String>) -> bool {
-    let mut ended = true;
-    for folder in folders.iter().filter(|folder| folder.due()) {
-        let cleaned = folder.clean(how.until(), rule);
-        ended &= !cleaned.unfinished && !cleaned.busy;
-        if cleaned.versions > 0 {
-            said.push(removed(&cleaned));
-        }
-    }
-    ended
 }
 
 /// Frees space for a run on `queue` that a disk below its floor would stop: what killed runs left

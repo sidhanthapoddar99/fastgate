@@ -205,21 +205,35 @@ fn a_run_limits_plain_cargo_builds_and_warns_only_once_without_rebuilding_a_depe
     text.push_str("\n[features]\none = []\ntwo = []\n");
     fs::write(manifest, text).unwrap();
     let units = root.join("target/debug/build/app");
-    let names = || fs::read_dir(&units).unwrap().map(|entry| entry.unwrap().path()).collect::<BTreeSet<_>>();
+    let names = || {
+        fs::read_dir(&units)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<BTreeSet<_>>()
+    };
     lab.cargo(root, &["build", "--lib", "--features", "one"]);
     let first = names();
     lab.cargo(root, &["build", "--lib", "--features", "two"]);
     let second = names();
     assert!(first.is_subset(&second) && first.len() < second.len());
-    lab.settings("reserve: {disk-floor: 0KiB}\nretention: {checkout-builds: 1, old-builds-after-days: 0}\n");
+    lab.settings(
+        "reserve: {disk-floor: 0KiB}\nretention: {checkout-builds: 1, old-builds-after-days: 0}\n",
+    );
     let run = || lab.text(root, &RUN).output().unwrap();
     let result = run();
     let said = String::from_utf8_lossy(&result.stderr);
-    assert!(result.status.success() && said.contains("Still above the limit")
-        && said.contains("cargo clean --workspace"), "{result:?}");
+    assert!(
+        result.status.success()
+            && said.contains("Still above the limit")
+            && said.contains("cargo clean --workspace"),
+        "{result:?}"
+    );
     assert!(first.is_disjoint(&names()));
     let again = run();
-    assert!(again.status.success() && !String::from_utf8_lossy(&again.stderr).contains("cargo clean --workspace"));
+    assert!(
+        again.status.success()
+            && !String::from_utf8_lossy(&again.stderr).contains("cargo clean --workspace")
+    );
     let before = lab.outside_builds();
     lab.cargo(root, &["build", "--lib", "--features", "one"]);
     assert_eq!(lab.outside_builds(), before);

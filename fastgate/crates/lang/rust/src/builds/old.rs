@@ -5,8 +5,8 @@
 //! next time when one is held. It leaves alone every folder that does not look as Cargo makes it.
 //! A version is first moved aside under the locks, at once, and deleted after them.
 
-pub(crate) mod days;
 mod checkout;
+pub(crate) mod days;
 pub(crate) mod recent;
 mod scan;
 mod versions;
@@ -145,9 +145,8 @@ fn of_workspace(
     let Ok(workspace) = workspace(cwd, manifest) else {
         return Vec::new();
     };
-    let paths = cargo_config::Config::read(cwd, env).and_then(|config| {
-        config.build_paths(cwd, &workspace, explicit)
-    });
+    let paths = cargo_config::Config::read(cwd, env)
+        .and_then(|config| config.build_paths(cwd, &workspace, explicit));
     let Ok(root) = fastgate_base::path::canonical(root) else {
         return Vec::new();
     };
@@ -160,11 +159,13 @@ fn of_workspace(
             && checkout::same_disk(&root, path)
     };
     let paths = paths.unwrap_or_default().into_iter().filter(inside);
-    paths.map(|build| Folder {
-        build,
-        workspace: Some(workspace.clone()),
-        lane: None,
-    }).collect()
+    paths
+        .map(|build| Folder {
+            build,
+            workspace: Some(workspace.clone()),
+            lane: None,
+        })
+        .collect()
 }
 
 /// The build folders of a project's lanes.
@@ -185,11 +186,13 @@ pub fn of_lints(cache: &Path) -> Vec<Folder> {
     dirs.retain(|dir| !upkeep::is_left(dir) && !starts(dir, b"rust-"));
     let below = dirs.iter().flat_map(|dir| upkeep::folders(dir));
     let units = below.filter(|dir| starts(dir, b"rust-"));
-    units.map(|build| Folder {
-        build,
-        workspace: None,
-        lane: None,
-    }).collect()
+    units
+        .map(|build| Folder {
+            build,
+            workspace: None,
+            lane: None,
+        })
+        .collect()
 }
 
 fn starts(dir: &Path, with: &[u8]) -> bool {
@@ -324,7 +327,10 @@ impl Folder {
             index.parse::<usize>().ok()?;
             checkout::same_disk(&aside, dir).then_some(())
         };
-        versions::folders(&aside).into_iter().filter(|it| batch(it).is_some()).collect()
+        versions::folders(&aside)
+            .into_iter()
+            .filter(|it| batch(it).is_some())
+            .collect()
     }
 
     fn left(&self) -> Vec<PathBuf> {
@@ -332,7 +338,12 @@ impl Folder {
         batches
             .iter()
             .flat_map(|it| versions::folders(it))
-            .filter(|path| checkout::same_disk(&self.build, path))
+            .filter(|path| {
+                let name = path.file_name().and_then(|name| name.to_str());
+                name.is_some_and(|name| {
+                    name.parse::<usize>().is_ok() || versions::krate(name).is_some()
+                }) && checkout::same_disk(&self.build, path)
+            })
             .collect()
     }
 
@@ -344,7 +355,9 @@ impl Folder {
                 return;
             }
             let Some(size) = checkout::measure(&version, None, true) else {
-                cleaned.failed.push(format!("could not measure {}", version.display()));
+                cleaned
+                    .failed
+                    .push(format!("could not measure {}", version.display()));
                 continue;
             };
             match lane::search::remove(&version) {
@@ -416,7 +429,10 @@ fn locks(profile: &Path) -> Vec<PathBuf> {
             _ => return Vec::new(),
         }
     }
-    if paths.first().is_some_and(|p| p.ends_with(".cargo-artifact-lock")) {
+    if paths
+        .first()
+        .is_some_and(|p| p.ends_with(".cargo-artifact-lock"))
+    {
         return Vec::new();
     }
     paths

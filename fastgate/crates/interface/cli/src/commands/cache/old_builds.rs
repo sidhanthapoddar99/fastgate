@@ -162,15 +162,17 @@ pub(super) fn prune(text: &mut String, apply: bool, set: &RetentionSection) -> V
         cleaned.busy |= trim.busy;
         cleaned.unfinished |= trim.unfinished;
         cleaned.failed.extend(trim.failed);
-        cleaned.versions += if apply { trim.versions } else { size.old_versions };
+        cleaned.versions += if apply {
+            trim.versions
+        } else {
+            size.old_versions
+        };
         cleaned.bytes += if apply { trim.bytes } else { size.old_bytes };
         if cleaned.versions > 0 {
             let did = if apply { "Removed" } else { "Would remove" };
             let (count, bytes) = (cleaned.versions, cleaned.bytes);
             let folder = &cleaned.folder;
-            *text += &format!(
-                "{did} {count} old Rust builds in {folder} ({bytes} bytes).\n"
-            );
+            *text += &format!("{did} {count} old Rust builds in {folder} ({bytes} bytes).\n");
         }
         if cleaned.busy {
             let folder = &cleaned.folder;
@@ -200,12 +202,17 @@ pub(super) fn large(size: &Size, cleaned: &Cleaned, limit: u64, enabled: bool) -
     let space = if enabled {
         format!("removed {} of older copies", format::bytes(cleaned.bytes))
     } else {
-        format!("{} of older copies could go with the limit on", format::bytes(size.old_bytes))
+        format!(
+            "{} of older copies could go with the limit on",
+            format::bytes(size.old_bytes)
+        )
     };
     let over = if enabled && size.bytes.saturating_sub(cleaned.bytes) > limit {
         " Still above the limit."
     } else {
         ""
     };
-    format!("Rust builds in {folder} used {bytes}, {space}.{over} Run cargo clean --workspace to free more.")
+    format!(
+        "Rust builds in {folder} used {bytes}, {space}.{over} Run cargo clean --workspace to free more."
+    )
 }

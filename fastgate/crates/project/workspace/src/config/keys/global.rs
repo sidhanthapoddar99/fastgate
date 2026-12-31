@@ -62,9 +62,8 @@ fn checkout_limit<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u64, D::
     match Limit::deserialize(input)? {
         Limit::Bytes(bytes) => Ok(bytes),
         Limit::Text(text) if text == "never" => Ok(0),
-        Limit::Text(text) => super::resource::memory(&text).ok_or_else(|| {
-            serde::de::Error::custom("use bytes, a size such as 40GiB, 0 or never")
-        }),
+        Limit::Text(text) => super::resource::memory(&text)
+            .ok_or_else(|| serde::de::Error::custom("use bytes, a size such as 40GiB, 0 or never")),
     }
 }
 

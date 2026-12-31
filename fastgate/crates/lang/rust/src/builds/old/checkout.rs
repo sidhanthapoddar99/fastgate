@@ -13,18 +13,22 @@ use std::time::Instant;
 use units::Unit;
 
 pub(super) fn same_disk(root: &Path, path: &Path) -> bool {
-    let Ok(meta) = path.symlink_metadata() else { return false };
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
     meta.is_dir() && same_device(root, &meta)
 }
 
 fn same_device(root: &Path, meta: &fs::Metadata) -> bool {
-    root.symlink_metadata().is_ok_and(|here| versions::device(&here) == versions::device(meta))
+    root.symlink_metadata()
+        .is_ok_and(|here| versions::device(&here) == versions::device(meta))
 }
 
 /// Adding another unit changes its package folder, even when Cargo wrote
 /// nothing else at the top of the profile.
 fn packages(build: &Path, profiles: &[PathBuf]) -> Vec<PathBuf> {
-    profiles.iter()
+    profiles
+        .iter()
         .map(|profile| profile.join("build"))
         .filter(|dir| same_disk(build, dir))
         .flat_map(|dir| versions::folders(&dir))
@@ -33,10 +37,11 @@ fn packages(build: &Path, profiles: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn changed(packages: &[PathBuf], since: u64) -> bool {
-    since == 0 || packages.iter().any(|dir| {
-        let written = dir.symlink_metadata().and_then(|meta| meta.modified()).ok();
-        written.and_then(unix_ms).is_none_or(|time| time >= since)
-    })
+    since == 0
+        || packages.iter().any(|dir| {
+            let written = dir.symlink_metadata().and_then(|meta| meta.modified()).ok();
+            written.and_then(unix_ms).is_none_or(|time| time >= since)
+        })
 }
 
 /// Count hard links once. Never descend into a link or another filesystem.
@@ -60,8 +65,10 @@ pub(super) fn measure(build: &Path, until: Option<Instant>, freeing: bool) -> Op
             }
             if meta.is_dir() {
                 dirs.push(entry.path());
-            } else if meta.is_file() && (!file::has_other_names(&meta)
-                || !freeing && links.insert(file::id_with_metadata(&entry.path(), &meta).ok()?)) {
+            } else if meta.is_file()
+                && (!file::has_other_names(&meta)
+                    || !freeing && links.insert(file::id_with_metadata(&entry.path(), &meta).ok()?))
+            {
                 bytes = bytes.checked_add(meta.len())?;
             }
         }
@@ -72,27 +79,50 @@ pub(super) fn measure(build: &Path, until: Option<Instant>, freeing: bool) -> Op
 impl Folder {
     /// Measures the folder after growth since `since` (zero forces a look).
     /// Preview takes the same locks but writes nothing.
-    pub fn trim(&self, limit: u64, since: u64, apply: bool, until: Option<Instant>) -> (Size, Cleaned) {
+    pub fn trim(
+        &self,
+        limit: u64,
+        since: u64,
+        apply: bool,
+        until: Option<Instant>,
+    ) -> (Size, Cleaned) {
         let folder = self.build.display().to_string();
-        let mut size = Size { folder: folder.clone(), ..Size::default() };
-        let mut cleaned = Cleaned { folder, ..Cleaned::default() };
+        let mut size = Size {
+            folder: folder.clone(),
+            ..Size::default()
+        };
+        let mut cleaned = Cleaned {
+            folder,
+            ..Cleaned::default()
+        };
         if limit == 0 || self.workspace.is_none() || !removable(&self.build) {
             return (size, cleaned);
         }
         self.trim_locked(limit, since, apply, until, &mut size, &mut cleaned);
-        if apply && size.old_versions > 0 {
+        if apply && size.old_versions > 0 && cleaned.failed.is_empty() {
             self.delete(until, &mut cleaned);
         }
         (size, cleaned)
     }
 
-    fn trim_locked(&self, limit: u64, since: u64, apply: bool, until: Option<Instant>,
-        size: &mut Size, cleaned: &mut Cleaned) {
+    fn trim_locked(
+        &self,
+        limit: u64,
+        since: u64,
+        apply: bool,
+        until: Option<Instant>,
+        size: &mut Size,
+        cleaned: &mut Cleaned,
+    ) {
         let profiles = profiles(&self.build);
-        if profiles.is_empty() || !profiles.iter().all(|dir| same_disk(&self.build, dir)) {
+        if profiles.is_empty() {
             return;
         }
-        let Some(_held) = profiles.iter().map(|dir| hold(dir)).collect::<Option<Vec<_>>>() else {
+        let Some(_held) = profiles
+            .iter()
+            .map(|dir| hold(dir))
+            .collect::<Option<Vec<_>>>()
+        else {
             cleaned.busy = true;
             return;
         };
@@ -110,8 +140,15 @@ impl Folder {
         }
     }
 
-    fn select(&self, packages: Vec<PathBuf>, limit: u64, apply: bool, until: Option<Instant>,
-        size: &mut Size, cleaned: &mut Cleaned) {
+    fn select(
+        &self,
+        packages: Vec<PathBuf>,
+        limit: u64,
+        apply: bool,
+        until: Option<Instant>,
+        size: &mut Size,
+        cleaned: &mut Cleaned,
+    ) {
         let Some(used) = recent::read(&self.build, apply) else {
             cleaned.unfinished = true;
             return;
@@ -129,12 +166,23 @@ impl Folder {
             old.push(unit.path);
         }
         size.old_versions = old.len();
-        if apply && !old.is_empty() && self.make_aside() {
-            self.retire(old, usize::MAX);
+        if apply && !old.is_empty() {
+            if self.make_aside() {
+                self.retire(old, usize::MAX);
+            } else {
+                cleaned
+                    .failed
+                    .push(format!("could not use {}", self.aside().display()));
+            }
         }
     }
 
-    fn copies(&self, packages: Vec<PathBuf>, used: BTreeSet<PathBuf>, until: Option<Instant>) -> Option<Vec<Unit>> {
+    fn copies(
+        &self,
+        packages: Vec<PathBuf>,
+        used: BTreeSet<PathBuf>,
+        until: Option<Instant>,
+    ) -> Option<Vec<Unit>> {
         let workspace = self.workspace.as_ref()?;
         let mut groups = BTreeMap::<_, Vec<Unit>>::new();
         let mut members = units::Members::default();
@@ -148,7 +196,8 @@ impl Folder {
                     return None;
                 }
                 if same_disk(&self.build, &path)
-                    && let Some((group, unit)) = units::read(workspace, &self.build, path, &mut members)
+                    && let Some((group, unit)) =
+                        units::read(workspace, &self.build, path, &mut members)
                 {
                     groups.entry(group).or_default().push(unit);
                 }
@@ -157,7 +206,11 @@ impl Folder {
         self.older(groups, &used)
     }
 
-    fn older(&self, groups: BTreeMap<units::Group, Vec<Unit>>, used: &BTreeSet<PathBuf>) -> Option<Vec<Unit>> {
+    fn older(
+        &self,
+        groups: BTreeMap<units::Group, Vec<Unit>>,
+        used: &BTreeSet<PathBuf>,
+    ) -> Option<Vec<Unit>> {
         let mut old = Vec::new();
         for copies in groups.into_values() {
             let newest = copies.iter().max_by_key(|unit| unit.written)?;

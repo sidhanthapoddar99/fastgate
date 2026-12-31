@@ -146,8 +146,13 @@ pub(super) fn prune(
     };
     let (mut text, mut rows) = (String::new(), serde_json::Map::new());
     let projects = if cfg!(target_os = "macos") {
-        text.push_str("On macOS, fastgate can clean builds but cannot prune saved results or traces yet.\n");
-        let ids = home.map(|home| home.projects_in(Area::Cache)).transpose()?.unwrap_or_default();
+        text.push_str(
+            "On macOS, fastgate can clean builds but cannot prune saved results or traces yet.\n",
+        );
+        let ids = home
+            .map(|home| home.projects_in(Area::Cache))
+            .transpose()?
+            .unwrap_or_default();
         ids.into_iter()
             .filter(|id| project.is_none_or(|asked| asked == id))
             .map(|id| (id.as_str().to_owned(), maintenance::Pruned::default()))
@@ -179,11 +184,11 @@ pub(super) fn prune(
             count => format!(" and {count} cache traces"),
         };
         if !cfg!(target_os = "macos") {
-        let _ = writeln!(
-            text,
-            "{id} — {action} {} results passes{traces} ({} bytes).",
-            old.passes, old.bytes
-        );
+            let _ = writeln!(
+                text,
+                "{id} — {action} {} results passes{traces} ({} bytes).",
+                old.passes, old.bytes
+            );
         }
         let project = ProjectId::explicit(id)?;
         let builds = home
