@@ -20,7 +20,7 @@ pub fn is_program(name: &std::ffi::OsStr) -> bool {
 // Keep the hint on tmpfs beside the catalogue. Other versions can
 // then keep treating every catalogue entry as a checkout directory.
 fn write(root: &Path, when: u64, stamp: u64) -> io::Result<()> {
-    let dir = &disk::private_dir(&root.with_extension("idle"))?;
+    let (ref dir, _) = disk::private_dir(&root.with_extension("idle"))?;
     // There is only one writer under the catalogue lock. Recover a
     // temporary file left by a previous owner without following links.
     match fs::unlinkat(dir, STAGING, AtFlags::empty()) {

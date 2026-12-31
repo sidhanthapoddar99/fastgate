@@ -33,6 +33,7 @@ pub(super) struct Pending {
     inventory: Option<u64>,
     /// Polling a stalled slice must not evict another checkout on every attempt.
     tried_slice_cache: bool,
+    saving_ram: std::sync::Weak<()>,
     tried: Option<(u64, Instant)>,
     settling: settling::Settling,
     counted: counted::Counted,
@@ -215,6 +216,7 @@ impl Queue {
             last_wait: None,
             inventory: None,
             tried_slice_cache: false,
+            saving_ram: std::sync::Weak::new(),
             tried: None,
             settling: settling::Settling::default(),
             counted: counted::Counted::default(),
@@ -317,6 +319,7 @@ impl Queue {
                                 short,
                                 None,
                                 self.save_build,
+                                &mut pending.saving_ram,
                             );
                         tried_ram_cache = true;
                         continue;
@@ -386,7 +389,13 @@ impl Queue {
         if short > 0 && !*tried_ram_cache && !(limit.is_some() && pending.tried_slice_cache) {
             pending.file.touch()?;
             *tried_ram_cache = true;
-            if crate::builds::idle_for_admission(&self.store, short, limit, self.save_build) {
+            if crate::builds::idle_for_admission(
+                &self.store,
+                short,
+                limit,
+                self.save_build,
+                &mut pending.saving_ram,
+            ) {
                 pending.tried_slice_cache |= limit.is_some();
                 return Ok(None);
             }

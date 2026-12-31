@@ -126,14 +126,19 @@ pub(super) fn save(ram: &Path, package: &Path, written: &AtomicU64) -> io::Resul
     let (held, identity) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
     // A previous publication may have exchanged the link before it
     // could retire the RAM copy. Never overwrite a later Cargo build.
-    match unit.symlink_metadata() {
+    let target = match unit.symlink_metadata() {
         Ok(meta) if meta.is_dir() => return Ok(Box::new(|| Ok(()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Box::new(|| Ok(()))),
         Err(e) => return Err(e),
-        Ok(_) if fs::read_link(&unit)? != ram || !directory(ram, true) => {
-            return Err(rustix::io::Errno::STALE.into());
-        }
-        Ok(_) => {}
+        Ok(_) => fs::read_link(&unit)?,
+    };
+    if target.file_name() != ram.file_name() || !directory(&target, true) {
+        return Err(rustix::io::Errno::STALE.into());
+    }
+    // Promotion copies the entire published unit before switching its
+    // link. A different checkout now owns that copy and any later edits.
+    if target != ram {
+        return Ok(Box::new(|| Ok(())));
     }
     drop(held);
     let publish = materialize(&unit, ram, Mode::Spill, written)?;
@@ -209,4 +214,33 @@ fn retry_after_publication_does_not_spill_the_same_unit_twice() {
     save(&ram, &package, &written).unwrap()().unwrap();
     assert_eq!(fs::read(disk.join("file")).unwrap(), b"newer");
     assert_eq!(written.into_inner(), 8);
+}
+
+#[test]
+fn retry_after_another_checkout_promotes_the_lane_keeps_both_generations_work() {
+    let lane = tempfile::tempdir().unwrap();
+    let memory = tempfile::tempdir_in("/dev/shm").unwrap();
+    let unit = "unit-0123456789abcdef";
+    let old = memory.path().join("first").join(unit);
+    let new = memory.path().join("second").join(unit);
+    let package = lane.path().join("target/debug/build/app");
+    let disk = index(&old, &package).unwrap();
+    fs::create_dir_all(&package).unwrap();
+    fs::create_dir_all(&old).unwrap();
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(parent(&new).unwrap()).unwrap();
+    fs::write(old.join("inherited"), b"old only").unwrap();
+    fs::write(old.join("changed"), b"first").unwrap();
+    symlink(&old, &disk).unwrap();
+    let written = AtomicU64::new(0);
+    save(&old, &package, &written).unwrap()().unwrap();
+    // Simulate losing the saver after publication but before retirement.
+    promote(&disk, &new).unwrap();
+    fs::write(new.join("changed"), b"second").unwrap();
+    save(&old, &package, &written).unwrap()().unwrap();
+    fs::remove_dir_all(&old).unwrap();
+    assert_eq!(fs::read_link(&disk).unwrap(), new);
+    assert_eq!(fs::read(disk.join("inherited")).unwrap(), b"old only");
+    assert_eq!(fs::read(disk.join("changed")).unwrap(), b"second");
+    assert_eq!(written.into_inner(), 13);
 }

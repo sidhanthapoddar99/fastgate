@@ -38,25 +38,29 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
             parent.display()
         )));
     }
-    private_dir(&root)?;
+    let (_, stats) = private_dir(&root)?;
+    check_reserve(&stats)?;
     Ok(root)
 }
 
-pub(super) fn private_dir(path: &Path) -> io::Result<std::os::fd::OwnedFd> {
+pub(super) fn private_dir(path: &Path) -> io::Result<(std::os::fd::OwnedFd, rx::StatFs)> {
     match DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
     let fd = tree::catalog_dir(path)?;
-    check_root(&rx::fstatfs(&fd)?)?;
-    Ok(fd)
-}
-
-fn check_root(fs: &rx::StatFs) -> io::Result<()> {
-    if !is_tmpfs_stat(fs) {
+    let stats = rx::fstatfs(&fd)?;
+    #[cfg(test)]
+    let stats = tests::with_test_inodes(stats);
+    if !is_tmpfs_stat(&stats) {
         return Err(io::Error::other("the RAM build root is not on tmpfs"));
     }
+    Ok((fd, stats))
+}
+
+// Only a new build needs the reserve. Cleanup still has to write its deadline.
+fn check_reserve(fs: &rx::StatFs) -> io::Result<()> {
     // tmpfs can run out of file slots while it still has bytes free. An unlimited mount
     // reports zero total inodes, so it needs no reserve.
     if fs.f_ffree < fs.f_files.div_ceil(5) {
@@ -393,6 +397,38 @@ pub(super) fn take_walks() -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
+    thread_local! {
+        static LOW_INODES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn with_test_inodes(mut stats: rx::StatFs) -> rx::StatFs {
+        if LOW_INODES.get() {
+            stats.f_files = 100_000;
+            stats.f_ffree = 19_500;
+        }
+        stats
+    }
+
+    #[test]
+    fn a_clear_can_retire_the_deadline_below_the_inode_reserve() {
+        use super::super::{clear_idle, fixture_cache, fixture_tmpfs};
+        let temp = fixture_tmpfs();
+        let home = temp.path();
+        let store = Store::at(&home.join("queue")).unwrap();
+        let cache =
+            fixture_cache(&store, home).with_expiry(home, Some(std::time::Duration::from_secs(60)));
+        let bucket = super::super::tests::end_with(&store, cache, 8192);
+        LOW_INODES.set(true);
+        let reservation = root(&store);
+        let result = clear_idle(&store, u64::MAX, |_, _, _| panic!("no packages"));
+        LOW_INODES.set(false);
+        assert!(reservation.unwrap_err().to_string().contains("inodes"));
+        assert!(result.unwrap() >= 8192);
+        assert!(!bucket.exists());
+        let marker = fs::read(path(&store).with_extension("idle").join("deadline")).unwrap();
+        assert_eq!(&marker[..8], &u64::MAX.to_le_bytes());
+    }
+
     #[test]
     fn a_large_owner_record_takes_only_a_few_reads_under_the_catalogue_lock() {
         let calls = || {
@@ -425,13 +461,13 @@ mod tests {
         let mut fs = rx::statfs("/dev/shm").expect("fixture tmpfs");
         fs.f_files = 100;
         fs.f_ffree = 20;
-        check_root(&fs).expect("exactly a fifth free");
+        check_reserve(&fs).expect("exactly a fifth free");
         fs.f_files = 101;
-        let error = check_root(&fs).expect_err("less than a fifth free");
+        let error = check_reserve(&fs).expect_err("less than a fifth free");
         assert!(error.to_string().contains("inodes"));
         fs.f_files = 0;
         fs.f_ffree = 0;
-        check_root(&fs).expect("no inode limit");
+        check_reserve(&fs).expect("no inode limit");
     }
 
     #[test]

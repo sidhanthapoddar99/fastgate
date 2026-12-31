@@ -73,6 +73,7 @@ pub(crate) fn idle_for_admission(
     _: u64,
     _: Option<&std::path::Path>,
     _: Option<Stage>,
+    _: &mut std::sync::Weak<()>,
 ) -> bool {
     false
 }

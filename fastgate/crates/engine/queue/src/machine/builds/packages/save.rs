@@ -121,6 +121,7 @@ pub(in crate::machine::builds) fn before_removal(
     entry: super::Entry,
     stage: Option<Stage>,
     removal: &disk::Removal,
+    end: Option<std::time::Instant>,
 ) -> io::Result<()> {
     let mut jobs = Vec::new();
     let boot = entry.boot.clone();
@@ -129,6 +130,13 @@ pub(in crate::machine::builds) fn before_removal(
     jobs.sort_by_key(Job::shutdown_order);
     let written = AtomicU64::new(0);
     for job in jobs {
+        // Check between units so a published copy always gets retired.
+        if fastgate_base::stop::asked() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if end.is_some_and(|at| std::time::Instant::now() >= at) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         super::super::check_deadline()?;
         let stage = stage.ok_or_else(|| io::Error::other("no compiler saver available"))?;
         job.transfer(&boot, stage, &written, None, Some(removal))?;

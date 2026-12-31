@@ -5,6 +5,7 @@ use crate::machine::cgroup;
 use fastgate_base::{bounded_io, io_pool::IoPool, kernel_files};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 pub mod alarm;
@@ -47,7 +48,15 @@ pub(crate) fn idle_for_admission(
     needed: u64,
     limit: Option<&Path>,
     stage: Option<Stage>,
+    running: &mut Weak<()>,
 ) -> bool {
+    // After a timeout this waiter's previous publication can still be
+    // finishing. Let admission remeasure before choosing another tree.
+    if running.strong_count() != 0 {
+        return false;
+    }
+    let active = Arc::new(());
+    *running = Arc::downgrade(&active);
     let store = store.clone();
     let limit = limit.map(Path::to_owned);
     // A compiler save can outlast a small-file read. Bound the wait
@@ -56,6 +65,7 @@ pub(crate) fn idle_for_admission(
     let end = Instant::now() + bounded_io::remaining(super::SETTLE);
     SAVERS
         .run_unless(end, &fastgate_base::stop::asked, move || {
+            let _active = active;
             reclaim(&store, needed, limit.as_deref(), stage, end)
         })
         .unwrap_or(false)
@@ -92,7 +102,7 @@ fn clear_before(store: &Store, cutoff: u64, stage: Stage, next: &mut u64) -> io:
     let mut freed = 0u64;
     let mut failure = None;
     for cache in candidates(store, cutoff, None, next)? {
-        match cache.remove(Some(stage)) {
+        match cache.remove(Some(stage), None) {
             Ok(()) => freed = freed.saturating_add(cache.bytes),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 *next = (*next).min(cache.entry.used_at)
@@ -142,7 +152,7 @@ fn evict(
         if Instant::now() >= end || fastgate_base::stop::asked() {
             break;
         }
-        if cache.remove(stage).is_err() {
+        if cache.remove(stage, Some(end)).is_err() {
             continue;
         }
         let mut freed = cache.bytes;
@@ -213,7 +223,7 @@ fn candidate(
 }
 
 impl Idle {
-    fn remove(&self, stage: Option<Stage>) -> io::Result<()> {
+    fn remove(&self, stage: Option<Stage>, end: Option<Instant>) -> io::Result<()> {
         let path = &self.path;
         let catalogue = packages::lock(path)?;
         let pin = disk::pin(path)?;
@@ -235,7 +245,7 @@ impl Idle {
             }
             if !pool.discardable() {
                 drop(catalogue);
-                packages::save::before_removal(path, entry, stage, &removal)?;
+                packages::save::before_removal(path, entry, stage, &removal, end)?;
                 catalogue = packages::lock(path)?;
                 let current = disk::entry(path, &self.entry.boot)?;
                 if !current
