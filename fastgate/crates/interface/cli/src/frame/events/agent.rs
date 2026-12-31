@@ -4,6 +4,7 @@
 //! running, `next`, and the log's path. Plain text with short words and unpadded numbers, so it costs the fewest tokens. The
 //! log takes the same lines, and the headless mode prints none of them.
 
+use super::RunLimits;
 use super::seen::CaseSeen;
 use crate::frame::emit::Printed;
 use crate::runview::failures::Failure;
@@ -21,7 +22,7 @@ use std::time::Instant;
 const MORE_CAUSE: usize = 2;
 
 /// `fastgate run: 14 checks · about 1,203 cases · about 1m40s`, with the queue wait if any.
-pub(super) fn start_line(command: &str, snap: &Snapshot) -> String {
+pub(super) fn start_line(command: &str, snap: &Snapshot, limits: RunLimits) -> String {
     let expected = snap.cases.expected.map_or_else(
         || "cases unknown".to_owned(),
         |n| format!("about {}", cases(n)),
@@ -41,6 +42,10 @@ pub(super) fn start_line(command: &str, snap: &Snapshot) -> String {
     };
     if let Some(queue) = &snap.queue {
         line.push_str(&format!(" · {}", wait_text(&queue.wait, queue.start_ms)));
+    }
+    for note in limits.notes() {
+        line.push_str(" · ");
+        line.push_str(&note);
     }
     line
 }
@@ -291,20 +296,46 @@ fn more_cause(f: &Failure) -> impl Iterator<Item = &String> {
 
 /// The agent's end: the verdict line, the failures that fit under `max` lines with the start line
 /// counted, `next`, and the log. Diagnostics stay on stderr only when no log keeps them.
-pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&str>) {
+pub(super) fn end(
+    printed: &mut Printed,
+    doc: &Value,
+    max: usize,
+    kept: Option<&str>,
+    limits: RunLimits,
+) {
     if kept.is_some() {
         printed.stderr.clear();
     }
     // With a log kept, stderr is cleared, so an error's notes are printed here; without one, stderr
     // prints every diagnostic whole.
-    printed.stdout = result(doc, max, (kept, kept.is_some()));
+    printed.stdout = with_limits(doc, max, (kept, kept.is_some()), limits);
 }
 
 /// What `end` prints, and with `noted` the notes of an error, which often hold its cause. `gate`
 /// shows the same for its test step.
-pub(crate) fn result(doc: &Value, max: usize, (kept, noted): (Option<&str>, bool)) -> String {
+pub(crate) fn result(doc: &Value, max: usize, log: (Option<&str>, bool)) -> String {
+    let cores = doc
+        .get("cores")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    with_limits(
+        doc,
+        max,
+        log,
+        RunLimits {
+            cores,
+            serial: None,
+        },
+    )
+}
+
+fn with_limits(
+    doc: &Value,
+    max: usize,
+    (kept, noted): (Option<&str>, bool),
+    limits: RunLimits,
+) -> String {
     let mut lines = stale_guard_lines(doc);
-    lines.push(verdict_line(doc));
+    lines.push(verdict_line(doc, limits));
     if noted {
         lines.extend(crate::runview::faults::verdict_notes(doc));
     }
@@ -454,7 +485,7 @@ pub(super) fn silent(printed: &mut Printed, kept: Option<&str>) {
     }
 }
 
-fn verdict_line(doc: &Value) -> String {
+fn verdict_line(doc: &Value, limits: RunLimits) -> String {
     let v = &doc["verdict"];
     let t = &v["targets"];
     let n = |key: &str| t[key].as_u64().unwrap_or(0) as usize;
@@ -499,6 +530,7 @@ fn verdict_line(doc: &Value) -> String {
     if ran && doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
         parts.push(busy_text(doc, doc["width"].as_u64()));
     }
+    parts.extend(limits.notes());
     if let Ok(checkout) = serde_json::from_value::<Place>(doc["checkout"].clone()) {
         parts.push(single_line(&format!("in {checkout}")));
     }

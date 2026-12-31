@@ -224,7 +224,7 @@ pub(super) fn runnable(
 }
 
 fn ceiling(config: &fastgate_workspace::config::Config, batch: &Batch, id: &JobId) -> u32 {
-    let cases = super::order::cases(&batch.times, id);
+    let cases = super::order::cases(batch, id);
     fastgate_run::width::useful_width(&config.runs[id.run_name()].kind, cases)
 }
 

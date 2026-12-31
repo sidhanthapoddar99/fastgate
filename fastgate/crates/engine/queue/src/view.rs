@@ -159,6 +159,9 @@ fn zero(n: &u64) -> bool {
 /// A run that waits.
 #[derive(Debug, Clone, Serialize)]
 pub struct Waiting {
+    /// The starter whose CPU mask the queue can show while it waits.
+    #[serde(skip)]
+    pub pid: u32,
     pub run: RunId,
     pub project: String,
     pub worktree: PathBuf,
@@ -504,6 +507,7 @@ fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
         Verdict::Granted { .. } => (0, None),
     };
     Waiting {
+        pid: t.who.pid,
         run: t.run.clone(),
         project: t.who.project.clone(),
         worktree: t.who.worktree.clone(),
@@ -598,6 +602,7 @@ mod tests {
 
     fn row(run: &str, reason: Reason) -> Waiting {
         Waiting {
+            pid: 0,
             run: RunId::new(run).expect("id"),
             project: "p".into(),
             worktree: PathBuf::from("/w"),

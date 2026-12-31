@@ -707,6 +707,37 @@ fn a_payload_gets_the_callers_runtime_folder_and_bus_unchanged() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_on_one_cpu_keeps_the_affinity_limit_in_its_report() {
+    let of = fastgate_queue::machine::cpu_ticks().unwrap().cpus;
+    if of <= 1 {
+        return;
+    }
+    let s = sample();
+    let app = "paths: ['**']\ncustom: { unit: { type: test, run: ['true'], reads: [] } }\n";
+    s.config(&[("boundaries/app.yaml", app)]);
+    let out = s
+        .command_of(std::path::Path::new("taskset"))
+        .args([
+            "-c",
+            "0",
+            env!("CARGO_BIN_EXE_fastgate"),
+            "run",
+            "app.unit",
+            "--no-cache",
+            "--json",
+        ])
+        .output()
+        .expect("taskset runs");
+    let doc = assert_json_exit(&out, 0);
+    let path = doc["log"]["report"].as_str().expect("report path");
+    let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["cores"]["by"], "affinity", "{saved}");
+    assert_eq!(saved["cores"]["threads"], 1);
+    assert_eq!(saved["cores"]["of"], of);
+}
+
 #[test]
 fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
     let s = sample();

@@ -152,11 +152,12 @@ impl Starter<'_> {
         let (work, queue) = (self.work, self.queue);
         let _sizing = fastgate_base::trace::span("queue_sizing");
         let mut request = request(queue, work)?;
-        serial_width(work, &mut request.ask);
         if let Some(graph) = &graph {
             work.size_threads(&mut request.ask, Some(graph));
             let (threads, memory) = queue.stable_capacity(&request)?;
             (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
+        } else {
+            serial_width(self.home, work, &mut request.ask);
         }
         let role = launch_role(work, graph);
         let (history, why) = forecast::load(queue, self.home, work, &mut request, warnings)?;

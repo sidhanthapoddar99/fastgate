@@ -735,7 +735,10 @@ mod tests {
             allowance: None,
             ooms: None,
             warnings: Vec::new(),
-            times: BTreeMap::new(),
+            counts: super::super::Counts {
+                times: BTreeMap::new(),
+                pieces: BTreeMap::new(),
+            },
         };
         (batch, config)
     }
@@ -824,7 +827,7 @@ mod tests {
         let demand = |check: &str, cases: u32| {
             let (mut batch, config) = with_check(check);
             batch.width = 8;
-            batch.times = seen(5, cases);
+            batch.counts.times = seen(5, cases);
             super::super::charge::demand(&config, &batch)
         };
         assert_eq!(demand(JEST, 3), 3);
@@ -842,7 +845,7 @@ mod tests {
         };
         assert!(ends(&batch, None, 8), "nothing runs, so it starts now");
         assert!(!ends(&batch, Some(&id), 8), "one starts beside it");
-        batch.times = seen(5, 3);
+        batch.counts.times = seen(5, 3);
         assert!(ends(&batch, Some(&id), 1), "both end together");
         assert!(!ends(&batch, Some(&id), 2), "it would end after the other");
         // Recipes hold threads, and nobody knows until when.

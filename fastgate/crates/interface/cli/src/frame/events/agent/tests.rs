@@ -50,6 +50,31 @@ fn doc(state: &str, failures: Vec<Value>) -> Value {
 }
 
 #[test]
+fn the_start_and_verdict_show_the_same_limits_after_the_estimate_and_width() {
+    use fastgate_queue::machine::{By, Limit};
+    let now = Instant::now();
+    let snap = Model::new(now, Vec::new()).snapshot(now);
+    let doc = doc("green", Vec::new());
+    let plain = RunLimits::default();
+    let start = start_line("run", &snap, plain);
+    let end = verdict_line(&doc, plain);
+    assert!(!start.contains("cores"));
+    assert!(end.ends_with("width 3.8 of 32 · idle 35%"));
+    let limited = RunLimits {
+        cores: Some(Limit {
+            threads: 4,
+            of: 32,
+            by: By::Affinity,
+        }),
+        serial: Some("one test at a time in each check (--set checks.parallel=false)"),
+    };
+    let notes = " · may use only 4 of 32 cores (CPU affinity of the command that started it, \
+                 as taskset sets it) · one test at a time in each check (--set checks.parallel=false)";
+    assert_eq!(start_line("run", &snap, limited), format!("{start}{notes}"));
+    assert_eq!(verdict_line(&doc, limited), format!("{end}{notes}"));
+}
+
+#[test]
 fn a_green_run_prints_three_lines_with_the_start() {
     let mut out = printed();
     end(
@@ -57,6 +82,7 @@ fn a_green_run_prints_three_lines_with_the_start() {
         &doc("green", Vec::new()),
         30,
         Some("/tmp/fastgate/r/run.log"),
+        RunLimits::default(),
     );
     assert_eq!(
         out.stdout,
@@ -78,7 +104,13 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
         .map(|i| failure(&format!("grants::case_{i}"), &cause))
         .collect();
     let mut out = printed();
-    end(&mut out, &doc("red", many), 30, Some("/tmp/r/run.log"));
+    end(
+        &mut out,
+        &doc("red", many),
+        30,
+        Some("/tmp/r/run.log"),
+        RunLimits::default(),
+    );
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert!(
         lines.len() < 30,
@@ -114,7 +146,7 @@ fn an_unmeasured_run_says_its_width_is_unknown_never_zero() {
     unmeasured["effective_width"] = Value::Null;
     unmeasured["waiting_share"] = Value::Null;
     let mut out = printed();
-    end(&mut out, &unmeasured, 30, None);
+    end(&mut out, &unmeasured, 30, None, RunLimits::default());
     assert_eq!(
         out.stdout,
         "fastgate run: green · 14 checks · 1,203 cases · 1m42s · width unknown\n"
@@ -155,12 +187,12 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
         vec![plan(Some(100), Some(1203)), plan(Some(40), Some(1))],
     );
     assert_eq!(
-        start_line("run", &known.snapshot(origin)),
+        start_line("run", &known.snapshot(origin), RunLimits::default()),
         "fastgate run: 2 checks · about 1,204 cases · about 1m40s"
     );
     let unknown = Model::new(origin, vec![plan(None, None)]);
     assert_eq!(
-        start_line("run", &unknown.snapshot(origin)),
+        start_line("run", &unknown.snapshot(origin), RunLimits::default()),
         "fastgate run: 1 check · cases unknown · time unknown"
     );
     assert_eq!(
@@ -189,7 +221,7 @@ fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
         model
     };
     let mut model = units(vec![test]);
-    let start = start_line("gate", &model.snapshot(at(2)));
+    let start = start_line("gate", &model.snapshot(at(2)), RunLimits::default());
     assert_eq!(
         start,
         "fastgate gate: 1 check with tests · about 9 cases · time unknown"
@@ -210,7 +242,7 @@ fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
     );
 
     let alone = units(Vec::new());
-    let start = start_line("gate", &alone.snapshot(at(2)));
+    let start = start_line("gate", &alone.snapshot(at(2)), RunLimits::default());
     assert_eq!(start, "fastgate gate: no tests · time unknown");
     let line = heartbeat(&alone.snapshot(at(60)));
     assert_eq!(line, "… 1m00s · lint clippy runs for 58s");

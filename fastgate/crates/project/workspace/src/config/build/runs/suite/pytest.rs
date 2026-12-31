@@ -27,10 +27,21 @@ pub(super) const RULES: Rules = Rules {
 };
 
 pub(super) fn tool(def: &TargetDef) -> SuiteTool {
+    let split = def.split.as_ref().is_none_or(|split| split.value);
+    let (workers, share) = workers(def, split);
     SuiteTool::Pytest {
-        split: def.split.as_ref().is_none_or(|split| split.value),
-        workers: workers(def),
+        split,
+        workers,
+        share,
     }
+}
+
+/// What a free worker can take from the suite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PytestShare {
+    Files,
+    Tests,
+    Unknown,
 }
 
 /// The processes that pytest-xdist starts for one pytest, beside that one.
@@ -55,6 +66,8 @@ struct Said<'a> {
     count: Option<&'a str>,
     /// The value of `--maxprocesses`.
     most: Option<&'a str>,
+    /// How xdist hands out the tests.
+    dist: Option<&'a str>,
     /// Each worker is named by itself, as with `--tx`. A count wins over that.
     named: bool,
     /// The plugin is turned off.
@@ -85,6 +98,8 @@ impl<'a> Said<'a> {
             match option {
                 "n" | "--numprocesses" => self.count = Some(value()),
                 "--maxprocesses" => self.most = Some(value()),
+                "--dist" => self.dist = Some(value()),
+                "d" => self.dist = Some("load"),
                 "--tx" | "--px" => (_, self.named) = (value(), true),
                 "p" => self.off |= value() == "no:xdist",
                 "c" | "--config-file" => (_, self.settings) = (value(), Settings::Elsewhere),
@@ -105,6 +120,18 @@ impl<'a> Said<'a> {
             _ if self.off => PytestWorkers::Fixed(0),
             None if self.named => PytestWorkers::Open,
             count => counted(count, self.most, own),
+        }
+    }
+
+    fn share(&self, workers: PytestWorkers, split: bool) -> PytestShare {
+        use PytestShare::*;
+        match self.dist {
+            _ if workers == PytestWorkers::Fixed(0) && split => Files,
+            _ if workers == PytestWorkers::Fixed(0) => Unknown,
+            None if self.settings == Settings::Elsewhere => Unknown,
+            Some("loadfile") => Files,
+            None | Some("load" | "worksteal" | "loadscope" | "loadgroup") => Tests,
+            Some(_) => Unknown,
         }
     }
 }
@@ -143,7 +170,7 @@ fn own_count(def: &TargetDef) -> Option<&str> {
 
 /// The workers that pytest starts for the settings of the project, [`ADDED_ENV`] and the arguments,
 /// which it takes in this order.
-fn workers(def: &TargetDef) -> PytestWorkers {
+fn workers(def: &TargetDef, split: bool) -> (PytestWorkers, PytestShare) {
     let env = def.env.get(ADDED_ENV);
     let env = env.map(|env| pytest_words(&env.value)).unwrap_or_default();
     let line = || env.iter().map(String::as_str).chain(args(def));
@@ -158,7 +185,9 @@ fn workers(def: &TargetDef) -> PytestWorkers {
         Settings::Given(words) => pytest_words(words),
     };
     let settings = Said::default().then(settings.iter().map(String::as_str));
-    settings.then(line()).workers(own_count(def))
+    let said = settings.then(line());
+    let workers = said.workers(own_count(def));
+    (workers, said.share(workers, split))
 }
 
 /// `asked` is the value of `--numprocesses`, `most` that of `--maxprocesses`, where `0` is no limit,
@@ -180,7 +209,7 @@ fn counted(asked: Option<&str>, most: Option<&str>, own: Option<&str>) -> Pytest
 
 #[cfg(test)]
 mod tests {
-    use super::{PytestWorkers as W, Said, counted, workers};
+    use super::{PytestShare::*, PytestWorkers as W, Said, counted, workers};
     use crate::config::build::read::read_project;
     use crate::config::de::Sink;
     use crate::config::keys::target::TargetDef;
@@ -262,7 +291,29 @@ mod tests {
             ("", "", "-k n4", W::Fixed(0)),
         ] {
             let def = target(settings, env, args);
-            assert_eq!(workers(&def), expected, "{settings:?} {env:?} {args:?}");
+            let (actual, _) = workers(&def, true);
+            assert_eq!(actual, expected, "{settings:?} {env:?} {args:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_distribution_says_what_a_free_worker_gets() {
+        for (settings, env, args, share) in [
+            ("", "", "", Files),
+            ("-nauto", "", "", Tests),
+            ("-nauto --dist loadfile", "-d", "", Tests),
+            ("-nauto", "-d", "--dist=loadfile", Files),
+            ("-nauto --dist each", "", "--dist loadfile", Files),
+            ("-nauto", "", "--dist=each", Unknown),
+            ("-nauto", "", "--dist=other", Unknown),
+            ("--dist=loadfile", "", "-c other.ini", Unknown),
+            ("", "", "-c other.ini --dist loadfile", Files),
+            ("-nauto", "", "--dist=loadgroup", Tests),
+            ("-nauto", "", "--dist=loadscope", Tests),
+            ("-nauto", "", "--dist=worksteal", Tests),
+        ] {
+            let def = target(settings, env, args);
+            assert_eq!(workers(&def, true).1, share, "{settings} {env} {args}");
         }
     }
 

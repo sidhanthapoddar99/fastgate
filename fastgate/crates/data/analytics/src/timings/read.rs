@@ -5,7 +5,7 @@ use super::cases::{Scope, histories};
 use super::{CaseHistory, CaseStats, Stats};
 use crate::Reader;
 use crate::store::{BUSY_TIMEOUT, COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
-pub use dispatch::{Dispatch, dispatch_stats, filtered_pass};
+pub use dispatch::{Dispatch, Sample, dispatch_stats, dispatch_with, filtered_pass};
 use fastgate_store::{Area, Home};
 use rusqlite::Connection;
 use std::path::Path;
@@ -420,6 +420,68 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn dispatch_names_only_the_latest_complete_pass_and_counts_a_retry_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).unwrap();
+        let mut retry = case("new", 4);
+        retry.attempt = 2;
+        let mut failed = target(1);
+        failed.status = "failed".into();
+        let mut stopped = target(1);
+        stopped.completion = Completion::Stopped;
+        let changed = vec![case("new", 2), case("extra", 3), retry];
+        for (at, filter, row, cases) in [
+            (0, None, target(1), vec![case("old", 1)]),
+            (1, Some("a"), target(1), changed),
+            (2, Some("b"), target(1), vec![case("other", 5)]),
+            (3, None, stopped, vec![case("partial", 6)]),
+            (4, Some("a"), failed, vec![case("crashed", 7)]),
+        ] {
+            let mut r = run(&format!("r{at}"), at);
+            r.filter = filter.map(str::to_owned);
+            record(&mut store, &r, &[row], &cases, 10).unwrap();
+        }
+        let reader = Reader::open(&path, MIGRATIONS).unwrap();
+        let names = |text: &str| {
+            let mut ids = Vec::new();
+            let hints = dispatch_with(&reader, "p", [("t", false)], |_, sample| {
+                ids = sample.newest_cases(text).unwrap();
+            })
+            .unwrap();
+            assert_eq!(hints["t"].tests, Some(Duration::from_millis(1)));
+            ids
+        };
+        assert_eq!(names("a"), ["new", "extra"]);
+        assert_eq!(names("b"), ["other"]);
+        assert_eq!(names("c"), ["old"]);
+    }
+
+    #[test]
+    fn a_failed_run_can_raise_the_case_count_but_cannot_set_it_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).unwrap();
+        for (at, status, count, expected) in [
+            (0, "failed", 1, None),
+            (1, "passed", 4, Some(4)),
+            (2, "failed", 1, Some(4)),
+            (3, "failed", 6, Some(6)),
+        ] {
+            let mut row = target(1);
+            row.status = status.into();
+            let cases: Vec<_> = (0..count).map(|i| case(&format!("case{i}"), 1)).collect();
+            let r = run(&format!("r{at}"), at);
+            record(&mut store, &r, &[row], &cases, 10).unwrap();
+            let reader = Reader::open(&path, MIGRATIONS).unwrap();
+            let hints = dispatch_stats(&reader, "p", [("t", false)]).unwrap();
+            let hint = &hints["t"];
+            assert_eq!(hint.cases.map(|n| n.get()), expected, "run {at}");
+            assert_eq!(hint.tests, Some(Duration::from_millis(count)));
+        }
+    }
+
+    #[test]
     fn a_filtered_run_never_stands_for_the_target_or_pushes_a_whole_run_out() {
         let dir = tempfile::tempdir().expect("temp");
         let path = dir.path().join("store.sqlite");
@@ -539,6 +601,10 @@ mod case_key_tests {
         .expect("legacy history");
         drop(old);
         let reader = Reader::open(&path, MIGRATIONS).expect("unmigrated reader");
+        dispatch_with(&reader, "p", [("t", false)], |_, sample| {
+            assert!(sample.newest_cases("same").unwrap().is_empty());
+        })
+        .unwrap();
         let stats = target_stats(&reader, "p", "t").unwrap().unwrap();
         assert_eq!((stats.runs, stats.last_ms), (1, 2.0));
         drop(reader);

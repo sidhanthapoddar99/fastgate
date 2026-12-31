@@ -14,7 +14,7 @@ use crate::config::keys::target::{Runner, TargetDef, WebRuntime};
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::path::PathBuf;
 
-pub use pytest::PytestWorkers;
+pub use pytest::{PytestShare, PytestWorkers};
 
 /// Whether fastgate gives the tool of `runner` this argument itself, so a target may not.
 pub(crate) fn suite_owns_flag(runner: Runner, arg: &str) -> bool {
@@ -138,6 +138,8 @@ pub enum SuiteTool {
         /// What the arguments and pytest's own settings say, so it adds nothing to them.
         #[serde(skip)]
         workers: PytestWorkers,
+        #[serde(skip)]
+        share: PytestShare,
     },
     Vitest {
         runtime: WebRuntime,

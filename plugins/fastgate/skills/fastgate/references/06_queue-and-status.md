@@ -49,7 +49,9 @@ When Rust groups share threads, listing tests, rerunning failures and trying unt
 | run the tests of one group one after another | `parallel: false`. The build before it still uses more threads |
 | let a `custom` use several threads | read `$FASTGATE_LEASE_THREADS` in it. fastgate sees the name in `run`, `env` or `wrap`. When only a script names it, write `parallel: true`. Any other `custom` counts as one thread |
 | give a service room for all tests | size it for many: a Rust or Vitest group starts up to one test for each thread, and a Rust group more while a core is idle. `at-once` in the service holds the number down (`18_resources.md`). When too many at once made tests fail, fastgate finds out by itself (`07_flaky-and-slow.md`) |
-| have fewer compiler jobs | `env: { CARGO_BUILD_JOBS: "4" }` |
+| have fewer compiler jobs | Set `env: { CARGO_BUILD_JOBS: "4" }` on the check. Its tests keep all their threads. |
+| keep the tests fast | Don't start fastgate under `taskset`. It limits the tests too, and fastgate can't leave those cores. |
+| share a test database | Set `at-once` in the service (`18_resources.md`). A shared database needs no `checks.parallel=false`. |
 | keep one gate small | `--max-threads`, `--max-memory` |
 | keep more of the machine free for everything else | `reserve` in `~/.fastgate/fastgate.yaml`, on the user's word |
 

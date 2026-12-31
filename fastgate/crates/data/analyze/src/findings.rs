@@ -60,6 +60,9 @@ pub struct Finding {
     pub sure: Sure,
     /// What the time is, and what the records do not say of it.
     pub why: String,
+    /// Most of the time alone at the end came from runs of selected files or tests.
+    #[serde(skip)]
+    pub(crate) mostly_filtered: bool,
     #[serde(skip)]
     pub next: Next,
 }
@@ -226,15 +229,26 @@ fn ranked(runs: &[&Command], days: &[Day], most: usize, improve: bool) -> Findin
 /// The time of each part of a run that earlier findings count.
 type Counted<'a> = HashMap<(&'a str, Part), Duration>;
 
-fn told<'a>((project, found): (String, Found<'a>), counted: &mut Counted<'a>) -> Finding {
+fn told<'a>((project, mut found): (String, Found<'a>), counted: &mut Counted<'a>) -> Finding {
     let mut before = Duration::ZERO;
+    let mut total = Duration::ZERO;
+    let mut filtered = Duration::ZERO;
     for claim in &found.claims {
+        total += claim.time;
+        if claim.run.filter.is_some() {
+            filtered += claim.time;
+        }
         let part = counted.entry((&claim.run.id, claim.part)).or_default();
         before = before.saturating_add(claim.time.min(*part));
         *part = part.saturating_add(claim.time);
     }
-    let time = millis(found.time());
+    let mostly_filtered = found.rule == Rule::SetsTheEnd && filtered > total / 2;
+    if mostly_filtered {
+        ends::explain_filter(&mut found, filtered, total);
+    }
+    let time = millis(total);
     Finding {
+        mostly_filtered,
         rule: found.rule,
         project,
         target: found.about.map(|about| about.target.to_owned()),

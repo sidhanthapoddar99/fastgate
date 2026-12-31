@@ -118,6 +118,18 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     }]
 }
 
+pub(super) fn explain_filter(found: &mut Found<'_>, filtered: Duration, total: Duration) {
+    found.evidence.push_str(&format!(
+        ". Runs that named files or tests accounted for {} of the {} it ran alone",
+        said(filtered),
+        said(total)
+    ));
+    found.why = format!(
+        "Splitting the check can only help runs without a filter. Those account for {}",
+        said(total - filtered)
+    );
+}
+
 fn repeated_unopened(target: &TargetCost) -> bool {
     target
         .rerun_cause

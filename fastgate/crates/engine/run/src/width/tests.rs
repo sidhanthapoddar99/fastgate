@@ -2,7 +2,7 @@ use super::{Held, Load, Ready, leaf_width, useful_width};
 use fastgate_schedule::run_table::{Allowance, Answer, Ask, Long, Table};
 use fastgate_workspace::config::keys::target::RunIgnored;
 use fastgate_workspace::config::{
-    GoTest, PytestWorkers, RunKind, RustBuild, RustTargets, RustTest, Suite, SuiteTool,
+    GoTest, PytestShare, PytestWorkers, RunKind, RustBuild, RustTargets, RustTest, Suite, SuiteTool,
 };
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -441,7 +441,16 @@ fn pytest(split: bool) -> SuiteTool {
 }
 
 fn with_workers(split: bool, workers: PytestWorkers) -> SuiteTool {
-    SuiteTool::Pytest { split, workers }
+    let share = match workers {
+        PytestWorkers::Fixed(0) if split => PytestShare::Files,
+        PytestWorkers::Fixed(0) => PytestShare::Unknown,
+        _ => PytestShare::Tests,
+    };
+    SuiteTool::Pytest {
+        split,
+        workers,
+        share,
+    }
 }
 
 /// One pytest runs one test after another, so it holds one thread, and with workers of its own one for
@@ -522,6 +531,14 @@ fn a_suite_takes_no_more_threads_than_it_has_tests() {
     assert_eq!(useful_width(&suite(SuiteTool::Jest, false), cases), 1);
     assert_eq!(useful_width(&go(true), cases), u32::MAX, "Go builds first");
     assert_eq!(useful_width(&command(true), cases), u32::MAX);
+    let four = suite(with_workers(false, PytestWorkers::Fixed(4)), true);
+    assert_eq!(
+        useful_width(&four, cases),
+        4,
+        "pytest starts all four anyway"
+    );
+    let told = suite(with_workers(false, PytestWorkers::Told(4)), true);
+    assert_eq!(useful_width(&told, cases), 3);
 
     let ready = || {
         let few = with_tests("few", &jest, 3);

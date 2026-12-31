@@ -1,7 +1,10 @@
 //! How many threads a test program can use, and how many one asks for that starts all its processes
 //! on them.
 
+mod filtered;
+
 use fastgate_workspace::config::RunKind;
+pub use filtered::pieces;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -17,10 +20,12 @@ pub fn leaf_width(kind: &RunKind) -> u32 {
     }
 }
 
-/// The most threads a leaf can use when a full run of it had at most `cases` tests, and `cases` is
-/// `None` when nobody knows. The count it had then says nothing of one that builds first.
+/// The most threads a leaf can use when its selection has at most `cases` pieces, and `cases` is
+/// `None` when nobody knows. The count it had then says nothing of one that builds first, or of a
+/// suite whose own words fix how many workers it starts, because it starts them for one test too.
 pub fn useful_width(kind: &RunKind, cases: Option<NonZeroU32>) -> u32 {
-    let tests = cases.filter(|_| kind.bounded_by_cases());
+    let fixed = kind.suite().and_then(|suite| suite.fixed_processes());
+    let tests = cases.filter(|_| kind.bounded_by_cases() && fixed.is_none());
     leaf_width(kind).min(tests.map_or(u32::MAX, NonZeroU32::get))
 }
 
@@ -31,7 +36,7 @@ pub struct Ready<'a> {
     pub work: Option<Duration>,
     /// Whether that is only the least that it takes.
     pub at_least: bool,
-    /// The most tests that a full run of it had.
+    /// The pieces the filter left, or the most tests that a full run had.
     pub cases: Option<NonZeroU32>,
 }
 

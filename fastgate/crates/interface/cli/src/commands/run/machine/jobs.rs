@@ -1,6 +1,7 @@
 //! Dispatch selected targets inside the supervisor's one verified queue lease.
 
 mod parallel;
+mod pieces;
 mod reports;
 mod suites;
 #[cfg(test)]

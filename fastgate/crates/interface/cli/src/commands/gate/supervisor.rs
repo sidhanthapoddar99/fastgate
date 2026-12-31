@@ -440,8 +440,15 @@ impl Coordinator<'_, '_> {
         }
         // The queue is asked for what the stored passes left.
         let (project, admission) = (self.project, self.admission);
-        let (request, history) =
-            run::gate_request(queue, loaded, project, &left, &id, admission, warnings)?;
+        let (request, history) = run::gate_request(
+            (queue, self.home),
+            loaded,
+            project,
+            &left,
+            &id,
+            admission,
+            warnings,
+        )?;
         if interrupt.requested() {
             report.interrupt_worker();
             return Ok(None);

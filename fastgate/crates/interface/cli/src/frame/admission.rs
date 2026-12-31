@@ -92,8 +92,15 @@ impl Waits {
         lock(&self.memory).insert(run.as_str().to_owned(), why);
     }
 
-    /// `text`, which says why `run` waits, and why it asks for so much when it waits for memory.
-    fn told(&self, run: &str, reason: &Reason, text: String) -> String {
+    /// `text`, which says why `run` waits, with whose limit it is when the command may use only some
+    /// cores, and why it asks for so much when it waits for memory.
+    fn told(&self, run: &str, reason: &Reason, mut text: String) -> String {
+        if matches!(reason, Reason::Threads { .. } | Reason::Narrow { .. })
+            && let Some(cores) = self.live.get().and_then(|live| live.limits().cores)
+        {
+            text.push_str(&format!("; this command {cores}"));
+            return text;
+        }
         let memory = matches!(
             reason,
             Reason::Memory { .. }
@@ -176,7 +183,8 @@ impl Waits {
         let told = last.is_some_and(|last| same_check(last, &reason));
         drop(tickets);
         if let Some(live) = self.live.get().filter(|_| !told) {
-            live.lane(&fastgate_schedule::reason::reason_text(&reason));
+            let why = fastgate_schedule::reason::reason_text(&reason);
+            live.lane(&self.told(run.as_str(), &reason, why));
         }
         self.observe(run, target, &Verdict::Waits { reason, place: 0 });
     }

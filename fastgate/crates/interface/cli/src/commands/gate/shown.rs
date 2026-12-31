@@ -39,6 +39,7 @@ impl Shown {
     ) {
         let live = self.view.live();
         live.plan(Plan {
+            limits: crate::frame::events::RunLimits::of(loaded),
             command: "gate",
             targets: runview::expected((home, project), (&loaded.config, &picked.targets), None),
             header: picked.header.clone(),

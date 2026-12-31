@@ -5,6 +5,8 @@
 - **`fastgate gate` and `fastgate merge` now work on macOS.** Gates run under the same policed hard memory budget as `fastgate run`, with no soft memory limit. A gate stopped at its budget retries once with more memory (`FG8038`), reusing rungs that already passed.
 - On macOS, a run's launcher now keeps a ledger of live processes that left its session, so after a `kill -9` tracked `setsid` processes are ended before service cleanup runs. Only a program that detaches completely, such as a double-forking daemon, is not seen.
 - On macOS, a run or gate that reserves memory for a kept service now polices its own memory budget to the runner's share instead of the full grant.
+- `fastgate run` now says when it can use only some cores or runs one test at a time in each check. `fastgate queue` shows which runs can use only some cores.
+- With `--filter`, a pytest check that starts its own workers (pytest-xdist) now starts at most one per selected file or test, and each worker loads only the chosen files. A run with a single test check asks the queue for no more threads than that check had tests in its last full runs. `fastgate analyze` no longer shows 0ms to build and 0ms to test when both times are unknown. `fastgate improve` no longer suggests splitting a check when filtered runs account for most of the time it kept the run waiting.
 
 ## 0.10.10
 

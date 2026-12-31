@@ -1,4 +1,4 @@
-//! The passed first attempts of one target in one run, for the insights' sample.
+//! Cases from one run of one target, for insights and scheduling.
 
 use super::names::{self, Name, Places};
 use super::pack::{Attempt, unpack};
@@ -56,18 +56,20 @@ pub(in crate::timings) fn passed_first_attempts(
 }
 
 /// The times of all cases of one run of a target, added up, and zero for one that kept none. When it
-/// `has_parts`, also by part, which the name of each case begins with.
+/// `has_parts`, also by part. When asked, keep the case IDs of this run in the same pass.
 pub(in crate::timings) fn added_up(
     reader: &Reader,
     (run, target): (&str, &str),
     has_parts: bool,
+    mut ids: Option<&mut Vec<String>>,
 ) -> fastgate_diag::Result<(Duration, BTreeMap<String, Duration>)> {
     let Some((group, packed)) = packed(reader, run, target)? else {
         return Ok(Default::default());
     };
     let attempts = unpack(&packed).ok_or_else(|| damaged(run, target))?;
     let mut known = Known::default();
-    let names = if has_parts {
+    let read_names = has_parts || ids.is_some();
+    let names = if read_names {
         known.of(reader, group)?
     } else {
         &[]
@@ -77,8 +79,20 @@ pub(in crate::timings) fn added_up(
     for attempt in &attempts {
         let time = attempt.duration().unwrap_or_default();
         all = all.saturating_add(time);
-        let name = places.of(attempt.number).map(|at| &names[at].id);
-        if let Some((part, _)) = name.and_then(|name| name.split_once("::")) {
+        if !read_names {
+            continue;
+        }
+        let at = places
+            .of(attempt.number)
+            .ok_or_else(|| damaged(run, target))?;
+        let name = &names[at];
+        if let Some(ids) = &mut ids
+            && attempt.attempt == 1
+            && !name.whole
+        {
+            ids.push(name.id.clone());
+        }
+        if has_parts && let Some((part, _)) = name.id.split_once("::") {
             let sum = parts.entry(part.to_owned()).or_default();
             *sum = sum.saturating_add(time);
         }

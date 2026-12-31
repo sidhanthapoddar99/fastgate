@@ -20,6 +20,10 @@ fn parse(status: &str) -> Option<Vec<u32>> {
     let list = status
         .lines()
         .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))?;
+    parse_list(list)
+}
+
+pub(super) fn parse_list(list: &str) -> Option<Vec<u32>> {
     let mut ids = Vec::new();
     for part in list.trim().split(',') {
         let (start, end) = part.split_once('-').unwrap_or((part, part));
@@ -30,6 +34,11 @@ fn parse(status: &str) -> Option<Vec<u32>> {
 
 pub(crate) fn own() -> Vec<u32> {
     mask(std::process::id()).unwrap_or_default()
+}
+
+/// The cores in another process's current mask, without guessing at its CPU quota.
+pub fn mask_threads(pid: u32) -> Option<u32> {
+    u32::try_from(mask(pid)?.len()).ok()
 }
 
 fn overlap(own: &[u32], peer: &[u32]) -> (u32, u32) {
