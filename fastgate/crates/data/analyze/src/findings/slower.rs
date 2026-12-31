@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// The day from which a target took longer, for one command.
-pub(super) struct Growth<'a> {
+struct Growth<'a> {
     what: TargetKey,
     about: About<'a>,
     day: Day,
@@ -30,20 +30,10 @@ struct Usual {
     cases: f64,
 }
 
-impl Growth<'_> {
-    pub(super) fn time(&self) -> Duration {
-        self.runs.iter().map(|(_, time)| *time).sum()
-    }
-
-    pub(super) fn began_ms(&self) -> i64 {
-        self.day.from_ms
-    }
-}
-
 type Ran<'a> = (&'a Command, &'a TargetCost, Sample);
 
 /// Where the last clear change of the target's time for each case was one to more.
-pub(super) fn growths<'a>(runs: &[&'a Command], about: About<'a>, days: &[Day]) -> Vec<Growth<'a>> {
+fn growths<'a>(runs: &[&'a Command], about: About<'a>, days: &[Day]) -> Vec<Growth<'a>> {
     let turned = case_turns(runs, about.target, days).into_iter();
     let turned = turned.filter(|(what, _)| what.kind == about.kind);
     let growth = |(what, mut turns): (TargetKey, Vec<crate::Turn>)| {

@@ -269,18 +269,14 @@ fn id(run: &Command) -> String {
 
 /// What the suggestions about a target can win back, by the same rules as the findings.
 pub struct TargetCosts<'a> {
-    runs: Vec<&'a Command>,
     ends: ends::Ends<'a>,
-    days: &'a [Day],
 }
 
 impl<'a> TargetCosts<'a> {
-    /// Over the runs of one project, oldest first, with their local days.
-    pub fn of(runs: Vec<&'a Command>, days: &'a [Day]) -> Self {
+    /// Over the runs of one project, oldest first.
+    pub fn of(runs: &[&'a Command]) -> Self {
         Self {
-            ends: ends::Ends::of(&runs),
-            runs,
-            days,
+            ends: ends::Ends::of(runs),
         }
     }
 
@@ -298,14 +294,5 @@ impl<'a> TargetCosts<'a> {
         // A gate knows the names of what it ran and not their kinds.
         let named = self.ends.abouts().filter(|about| about.target == target);
         named.filter_map(|about| self.ends.time(about, most)).max()
-    }
-
-    /// What it cost that the target of this kind is slower than it was, from a day that began by
-    /// `by_ms`: a later one is another turn. `None` when no such day is clear.
-    pub fn got_slower(&self, kind: &str, target: &str, by_ms: i64) -> Option<Duration> {
-        let mut grown = slower::growths(&self.runs, About { kind, target }, self.days);
-        grown.retain(|growth| growth.began_ms() <= by_ms);
-        let times = grown.iter().map(slower::Growth::time);
-        (!grown.is_empty()).then(|| times.sum())
     }
 }

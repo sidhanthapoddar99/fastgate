@@ -106,7 +106,7 @@ fn a_time_that_nobody_knows_reads_unknown_and_never_zero() {
     let mut doc = story();
     // Its key names one case, and the kept runs know targets.
     let tracked = &mut stored(&mut doc).projects[0].tracked;
-    tracked[2].key = "FG6914:test:fastgate:queue one".into();
+    tracked[2].key = "FG6915:test:fastgate:queue one".into();
     let screen = at(&doc, "l");
     let row = rows(&screen)
         .into_iter()

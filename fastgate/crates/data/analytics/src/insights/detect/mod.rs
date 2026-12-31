@@ -24,7 +24,6 @@ const LONG_POLE: &str = "FG6910";
 const LONG_TAIL: &str = "FG6911";
 const CONCENTRATION: &str = "FG6912";
 const IMBALANCE: &str = "FG6913";
-const TREND: &str = "FG6914";
 const VARIANCE: &str = "FG6915";
 const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
@@ -44,8 +43,6 @@ pub enum Wins {
     AtMost,
     /// The same, and only in a run whose target ran into its time limit.
     Stopped,
-    /// Its target is as fast as it was.
-    OldTime,
 }
 
 /// What the suggestion of this code wins. `None` when no time of a run says it: the kept runs know
@@ -59,8 +56,6 @@ pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
         }
         // Which test ran into its limit is not known by a run's target.
         LIMITS if subject == Some(limits::TIMEOUT) => Some(Wins::Stopped),
-        // Another version of fastgate also named single cases.
-        TREND if subject.is_none() => Some(Wins::OldTime),
         _ => None,
     }
 }
@@ -71,14 +66,13 @@ pub(super) fn needs_config(code: &str) -> bool {
 }
 
 /// What the suggestion of this code asks for, in a few words that stand behind the name of its
-/// target. Every suggestion that was ever stored has them, also one that no analysis finds any more.
+/// target.
 pub fn to_do(code: &str, subject: Option<&str>) -> String {
     let of_target = match code {
         LONG_POLE => "split the case that it waits for",
         LONG_TAIL => "review its slowest cases",
         CONCENTRATION => "move out its largest case group",
         IMBALANCE => "split it into checks that run side by side",
-        TREND => "find what made it slower",
         VARIANCE => "find why its time varies",
         LOGS => "write less output",
         MEMORY => "review its share of the memory",
@@ -283,7 +277,7 @@ impl Insight {
         let (target, kind) = unit;
         let args = match (code, kind) {
             (CONCENTRATION | IMBALANCE | SPLIT, _) => vec!["fastgate", "plan", "--json"],
-            (LONG_POLE | LONG_TAIL | TREND | VARIANCE | SETUP, UnitKind::Test) => {
+            (LONG_POLE | LONG_TAIL | VARIANCE | SETUP, UnitKind::Test) => {
                 vec!["fastgate", "times", "--slowest", "20", "--", target]
             }
             (LIMITS, _) => {

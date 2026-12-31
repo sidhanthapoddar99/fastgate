@@ -4,7 +4,7 @@
 
 - A run with one Rust target now retries after a brief write failure so its tests can use the extra threads and memory the run was granted.
 - Lint, format and type checks now name files a tool skipped, even when a saved pass answers. If the tool didn't say which files it read, fastgate says so and keeps the pass.
-- The suggestion "Investigate the slowdown" (`FG6914`) no longer names a single test. The time of one test swings with the load of the machine, so the hint was right no more often than chance. It still names a whole group. For one test, `fastgate times` shows how long it took.
+- The suggestion "Investigate the slowdown" (`FG6914`) is gone. Most of the checks it named did no more work than before, their runs only took longer on the clock. One that an older version saved no longer appears. Run `fastgate analyze` to see what got slower.
 
 ## 0.10.8
 

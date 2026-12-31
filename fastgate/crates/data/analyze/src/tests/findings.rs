@@ -24,11 +24,7 @@ fn find(runs: &[Command]) -> Findings {
 
 /// What the suggestions about a target of this kind can win.
 fn at_the_end(runs: &[Command], kind: &str, target: &str) -> Option<Duration> {
-    TargetCosts::of(runs.iter().collect(), &[]).at_the_end(kind, target)
-}
-
-fn got_slower(runs: &[Command], kind: &str, by_ms: i64) -> Option<Duration> {
-    TargetCosts::of(runs.iter().collect(), &days()).got_slower(kind, "api", by_ms)
+    TargetCosts::of(&runs.iter().collect::<Vec<_>>()).at_the_end(kind, target)
 }
 
 /// What the rule says of the target.
@@ -479,15 +475,6 @@ fn a_target_whose_waits_can_explain_its_time_did_not_get_slower() {
 }
 
 #[test]
-fn a_slowdown_counts_for_a_suggestion_of_its_kind_that_was_there_by_then() {
-    let runs = [worked(0, &[(40, 100); 5]), worked(1, &[(60, 100); 5])].concat();
-    let day = |at: i64| at * DAY_MINUTES * 60_000;
-    assert_eq!(got_slower(&runs, "test", day(1)), Some(secs(100)));
-    assert_eq!(got_slower(&runs, "test", day(1) - 1), None, "a later one");
-    assert_eq!(got_slower(&runs, "lint", day(1)), None);
-}
-
-#[test]
 fn the_most_hours_come_first_and_the_later_one_says_what_it_shares() {
     let runs = [saved(run("a", 1), 7), saved(run("b", 2), 7)];
     let found = find(&runs);
@@ -570,8 +557,8 @@ fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_was_measured_of_it() 
     late.targets.push(target("web", 15, 88));
     // `api` ends 80 s and 7 s after everything else.
     let runs = [run("a", 0), late];
-    let costs = TargetCosts::of(runs.iter().collect(), &[]);
-    let wins = |key: &str, most: Option<Duration>| costs.can_win((key, 0), 0, most.map(Most::from));
+    let costs = TargetCosts::of(&runs.each_ref());
+    let wins = |key: &str, most: Option<Duration>| costs.can_win(key, most.map(Most::from));
     assert_eq!(wins("FG6911:test:api:", None), Ok(secs(87)));
     let one = "FG6910:test:api:cart::empties";
     let setup = "FG6920:test:api:";
@@ -585,12 +572,12 @@ fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_was_measured_of_it() 
     assert_eq!(wins("FG6911:test:docs:", None), Err(NoTime::Unknown));
     // A lower limit wins only of a run that ran into the old one: `api` took 80 s and passed.
     let limit = |runs: &[Command]| {
-        let costs = TargetCosts::of(runs.iter().collect(), &[]);
+        let costs = TargetCosts::of(&runs.iter().collect::<Vec<_>>());
         let most = Most {
             of_a_run: secs(50),
             stopped_at: Some(secs(60)),
         };
-        costs.can_win(("FG6921:test:api:timeout", 0), 0, Some(most))
+        costs.can_win("FG6921:test:api:timeout", Some(most))
     };
     assert_eq!(limit(&runs), Ok(Duration::ZERO));
     let mut hung = runs.clone();
@@ -599,9 +586,6 @@ fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_was_measured_of_it() 
     hung[1].targets[0].status = "failed".into();
     hung[1].targets[0].wall = secs(59);
     assert_eq!(limit(&hung), Ok(secs(50)), "it ended before the limit");
-    // A slowdown from before these runs.
-    let old = costs.can_win(("FG6914:test:api:", 5), 6, None);
-    assert_eq!(old, Err(NoTime::Older));
 }
 
 #[test]

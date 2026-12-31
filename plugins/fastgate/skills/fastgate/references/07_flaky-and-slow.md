@@ -67,11 +67,14 @@ Do not wait for the time limit. Run that test alone with `--case`, and look for 
 
 ## Suggestions for a faster suite
 
-`fastgate improve` lists what would make the project's runs faster, with the time that it can win at most, the most first (`19_analyze.md` § What is worth doing). With `--json`, each one in `tracked` has a `message` and a `next` command. No run or gate works them out for its own report, so ask for them when you want them. A suggestion never changes a verdict. At a terminal a person sees the new ones after the verdict; `show-insights: false` hides them there.
+`fastgate improve` lists what would make the project's runs faster, with the largest potential saving first (`19_analyze.md` § What is worth doing). With `--json`, each current suggestion in `tracked` has a `message` and a `next` command. Run and gate reports omit suggestions. A suggestion never changes a verdict. At a terminal a person sees new or worsening problems after the verdict. Set `show-insights: false` to hide those hints.
+
+Use `fastgate analyze` to see what got slower. For a check such as `api.unit`, run `fastgate analyze trend api.unit` to see when its time changed. A busy machine can make a few runs take longer.
 
 | Code | It says | Do |
 |---|---|---|
 | FG6910 | one test decides when the group ends | split that test, or make it faster |
+| FG6915 | the time of a check or test varies widely | check for waits and setup that depends on machine load |
 | FG6918 | one group takes a minute or more, and its time spreads over several parts | cut it into several groups along the parts that it names, so a change runs only the one that it reaches |
 | FG6920 | the setup of the tests takes more time than the tests | give the fixture that it names a wider scope, or make it cheaper |
 | FG6921 | a `limit` or `case-limit` in the config is ten times what the tests need | write the value that it names |

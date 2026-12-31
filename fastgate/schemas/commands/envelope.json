@@ -467,7 +467,7 @@
           "description": "What costs the time, as the rule of a finding of fastgate analyze. Null for a suggestion whose cause no rule has, such as one about output or memory."
         },
         "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "The most that one change of the entry wins, over the runs of the period. Null when no_time says why there is none."},
-        "no_time": {"enum": ["closed", "older", "unknown", null], "description": "Why time_ms is null, as in tracked_row."},
+        "no_time": {"enum": ["closed", "unknown", null], "description": "Why time_ms is null, as in tracked_row."},
         "sure": {"enum": ["measured", "at_most", "likely", null], "description": "How sure the time is. Null without one."},
         "left_out": {
           "enum": ["not_found", "no_gain", null],
@@ -505,7 +505,7 @@
           "description": "The command that shows more, as an argument vector; null once the suggestion stopped."
         },
         "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "How much time the runs of the period can win by it at most, by the rules of the findings of fastgate analyze. Suggestions about one target share one time. Null when no_time says why there is none."},
-        "no_time": {"enum": ["closed", "older", "unknown", null], "description": "Why time_ms is null. closed: it stands under closed. older: its target got slower before the period, whose runs do not know the old time. unknown: the kept runs do not say. Null when there is a time."}
+        "no_time": {"enum": ["closed", "unknown", null], "description": "Why time_ms is null. A closed suggestion has no time to win. For unknown, the kept runs do not say. Null when there is a time."}
       }
     },
     "packages": {
@@ -531,7 +531,7 @@
       "additionalProperties": false,
       "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
       "properties": {
-        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919", "FG6920", "FG6921", "FG6922"]},
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919", "FG6920", "FG6921", "FG6922"]},
         "target": {"type": "string", "minLength": 1},
         "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
         "subject": {"type": ["string", "null"]},

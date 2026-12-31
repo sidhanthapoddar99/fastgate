@@ -13,7 +13,7 @@
     },
     "show-insights": {
       "type": "boolean",
-      "description": "Show hints after a run, such as a check that got slower. Normal: `true`.",
+      "description": "Show hints after a run, such as a check whose time varies widely. Normal: `true`.",
       "default": true
     },
     "reserve": {

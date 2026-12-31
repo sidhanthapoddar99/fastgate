@@ -103,25 +103,26 @@ fn cases() -> CaseLists {
 
 /// What the projects' own analysis found when their last runs ended.
 pub(crate) fn insights() -> ProjectInsights {
-    let slower = |target: &str, before: u64, now: u64| Insight {
-        code: "FG6914".into(),
+    let varies = |target: &str, median: u64, p95: u64| Insight {
+        code: "FG6915".into(),
         target: target.into(),
         kind: UnitKind::Test,
         subject: None,
-        // As the analysis gives them: the medians of the last three runs and the three before.
         evidence: BTreeMap::from([
-            ("recent_median_ms".into(), now * 1_000),
-            ("older_median_ms".into(), before * 1_000),
-            ("growth_bp".into(), (now - before) * 10_000 / before),
-            ("runs_per_window".into(), 3),
+            ("median_ms".into(), median * 1_000),
+            ("p95_ms".into(), p95 * 1_000),
+            ("p95_over_median_bp".into(), p95 * 10_000 / median),
+            ("samples".into(), 12),
         ]),
         message: format!(
-            "Investigate the slowdown in {target}. The recent median rose from {before}.0s to \
-             {now}.0s."
+            "Check {target} for real-time waits or load-sensitive setup. Its p95 is {p95}.0s \
+             against a {median}.0s median."
         ),
         next: times(target),
-        strength: (now - before) * 10_000 / before,
+        strength: p95 * 10_000 / median,
     };
+    let suite = varies("fastgate", 183, 412);
+    let api = varies("api", 60, 152);
     let split = Insight {
         code: "FG6910".into(),
         target: "fastgate".into(),
@@ -233,18 +234,8 @@ pub(crate) fn insights() -> ProjectInsights {
     let tracked = [
         followed(&split, "5a1c09e2", "in-progress", (6, 4)),
         followed(&slowest, "7e20b6a4", "not-started", (5, 4)),
-        followed(
-            &slower("fastgate", 152, 192),
-            "0b7d4f13",
-            "not-started",
-            (3, 2),
-        ),
-        followed(
-            &slower("api", 116, 152),
-            "c3e8a2d0",
-            "not-addressed",
-            (9, 6),
-        ),
+        followed(&suite, "0b7d4f13", "not-started", (3, 2)),
+        followed(&api, "c3e8a2d0", "not-addressed", (9, 6)),
         followed(&setup, "91f4b7c6", "not-started", (4, 3)),
         followed(&limit, "2d6e80a5", "not-started", (4, 3)),
         followed(&never_red, "e07c35d1", "not-started", (2, 1)),
@@ -261,8 +252,8 @@ pub(crate) fn insights() -> ProjectInsights {
     };
     ProjectInsights {
         projects: vec![
-            of(FASTGATE, vec![split, slowest, slower("fastgate", 152, 192)]),
-            of(HARBOR, vec![slower("api", 116, 152), setup, limit]),
+            of(FASTGATE, vec![split, slowest, suite]),
+            of(HARBOR, vec![api, setup, limit]),
             of(AGENT_KS, vec![never_red]),
         ],
         read_at_ms: READ,
