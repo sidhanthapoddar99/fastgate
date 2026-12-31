@@ -11,7 +11,7 @@ mod platform {
     use std::{
         collections::{HashMap, HashSet, VecDeque},
         ffi::OsString,
-        fs,
+        fs, io,
         os::unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::MetadataExt,
@@ -190,14 +190,27 @@ mod platform {
         }
         let changed = (meta.ctime(), meta.ctime_nsec());
         let read = fs::read_dir(path).ok()?;
+        let (entries, children) = collect_entries(
+            path,
+            cache,
+            read.map(|item| item.map(|entry| (entry.file_name(), entry.file_type()))),
+        )?;
+        Some((FolderListing { changed, entries }, children))
+    }
+
+    type Entries = Vec<(OsString, EntryKind)>;
+
+    fn collect_entries(
+        path: &Path,
+        cache: Option<Marker<'_>>,
+        items: impl IntoIterator<Item = io::Result<(OsString, io::Result<fs::FileType>)>>,
+    ) -> Option<(Entries, Vec<PathBuf>)> {
         let mut entries = Vec::new();
         let mut children = Vec::new();
         let mut has_marker = false;
-        for item in read {
-            let item = item.ok()?;
-            let file_type = item.file_type().ok()?;
-            let name = item.file_name();
-            let kind = classify(file_type);
+        for item in items {
+            let (name, file_type) = item.ok()?;
+            let kind = classify(file_type.ok()?);
             if kind == EntryKind::File && cache.is_some_and(|m| name.as_os_str() == m.name) {
                 has_marker = true;
             } else if kind == EntryKind::Dir {
@@ -208,7 +221,7 @@ mod platform {
         if has_marker && cache.is_some_and(|m| (m.marks)(path)) {
             children.clear();
         }
-        Some((FolderListing { changed, entries }, children))
+        Some((entries, children))
     }
 
     fn classify(file_type: fs::FileType) -> EntryKind {
@@ -291,6 +304,33 @@ mod platform {
         fn slice(&mut self) -> Option<&'a [u8]> {
             let len = self.usize()?;
             self.take(len)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn folder_with_unknown_entry_type_is_left_out() {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("good"), "ok").unwrap();
+            let good_type = fs::read_dir(dir.path())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_type()
+                .unwrap();
+            let ok_only = [Ok((OsString::from("good"), Ok(good_type)))];
+            let (entries, _) = collect_entries(dir.path(), None, ok_only).expect("valid folder");
+            assert_eq!(entries, vec![(OsString::from("good"), EntryKind::File)]);
+
+            let with_unknown = [
+                Ok((OsString::from("good"), Ok(good_type))),
+                Ok((OsString::from("bad"), Err(io::Error::other("unknown")))),
+            ];
+            assert!(collect_entries(dir.path(), None, with_unknown).is_none());
         }
     }
 }

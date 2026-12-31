@@ -105,11 +105,57 @@ fn write_watch_listing(
 
 #[cfg(test)]
 mod tests {
+    use super::super::shares_watch_listing;
     use super::Handoff;
+    use fastgate_base::RunId;
+    use fastgate_run::session::graph::{Completion, Graph, Observation};
     use fastgate_run::verdict_cache::Handed;
+    use fastgate_workspace::config::{Find, JobId, LoadOptions, load, test_project};
+    use std::collections::BTreeSet;
 
     fn handed(bytes: &[u8]) -> Handed {
         Handed::write(tempfile::NamedTempFile::new().unwrap(), bytes).unwrap()
+    }
+
+    fn two_job_graph() -> (Graph<RunId>, JobId, JobId) {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "paths: ['**']\ncustom:\n  a: { type: test, run: ['true'] }\n  \
+                    b: { type: test, run: ['true'] }\n";
+        test_project::write(dir.path(), &[("boundaries/s.yaml", text)]);
+        let loaded = load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap();
+        let chosen = ["s.a".to_owned(), "s.b".to_owned()];
+        let graph = Graph::select(&loaded.config.graph, &chosen, None, false).unwrap();
+        (
+            graph,
+            JobId::Target("s.a".into()),
+            JobId::Target("s.b".into()),
+        )
+    }
+
+    #[test]
+    fn at_most_one_fresh_job_makes_no_watch_listing() {
+        let (mut graph, a, b) = two_job_graph();
+        let empty = BTreeSet::new();
+        let one_reused = BTreeSet::from([&a]);
+        assert!(shares_watch_listing(&graph, &empty));
+        assert!(!shares_watch_listing(&graph, &one_reused));
+
+        // One ready and one submitted -> still two unsettled jobs (listing).
+        let handle = RunId::generate();
+        graph
+            .submit_ready_where(|id| *id == a, |_| Ok::<_, ()>(handle.clone()))
+            .unwrap();
+        assert!(shares_watch_listing(&graph, &empty));
+
+        // One ready and one finished -> only one unsettled job left (no listing).
+        graph
+            .observe(&a, handle, Observation::Finished(Completion::Passed))
+            .unwrap();
+        assert!(!shares_watch_listing(&graph, &empty));
+        assert_eq!(
+            graph.state(&b),
+            Some(fastgate_run::session::graph::State::Ready)
+        );
     }
 
     #[test]
