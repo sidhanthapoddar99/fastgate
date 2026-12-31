@@ -21,7 +21,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod need;
 mod service;
 mod width;
-pub(crate) use service::SERVICE_FLOOR;
 pub use service::service_budget_in;
 
 pub use width::TooWide;
@@ -235,8 +234,10 @@ impl Store {
         service: &str,
         machine_memory: u64,
     ) -> fastgate_diag::Result<Option<u64>> {
-        service::budget_at(&self.service_peaks_file(project, service), machine_memory)
-            .map(|(limit, _)| limit)
+        service::budget_at(&self.service_peaks_file(project, service), || {
+            Some(machine_memory)
+        })
+        .map(|(limit, _)| limit)
     }
 
     /// Records that `service` of `project` was killed for memory with `had` bytes, and returns what
@@ -290,7 +291,7 @@ pub fn service_memory_in(
     service: &str,
     machine_memory: u64,
 ) -> fastgate_diag::Result<Option<u64>> {
-    service_budget_in(kept, project, service, machine_memory).map(|(limit, _)| limit)
+    service_budget_in(kept, project, service, || Some(machine_memory)).map(|(limit, _)| limit)
 }
 
 fn push_sample(peaks: &mut Peaks, sample: Sample, keep: usize) {
@@ -300,10 +301,19 @@ fn push_sample(peaks: &mut Peaks, sample: Sample, keep: usize) {
 }
 
 fn update_peaks(path: &Path, change: impl FnOnce(&mut Peaks)) -> fastgate_diag::Result<()> {
+    update_if(path, |peaks| {
+        change(peaks);
+        true
+    })
+}
+
+fn update_if(path: &Path, change: impl FnOnce(&mut Peaks) -> bool) -> fastgate_diag::Result<()> {
     make_dir(path.parent().unwrap_or(path))?;
     let _lock = lock(&path.with_extension("lock"))?;
     let mut peaks = read(path)?.unwrap_or_default();
-    change(&mut peaks);
+    if !change(&mut peaks) {
+        return Ok(());
+    }
     peaks.format = FORMAT;
     let tmp = temp_beside(path);
     let text = encode(path, &mut peaks)?;

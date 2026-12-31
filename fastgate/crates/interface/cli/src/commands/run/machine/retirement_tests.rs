@@ -96,10 +96,16 @@ fn a_failed_cleanup_is_reported_beside_any_report() {
 #[test]
 fn a_service_stop_retains_the_highest_reported_leaf_peak() {
     let mut samples = super::peaks::Samples::default();
-    samples.observe("api", "child", None);
-    assert_eq!(samples.running("api").collect::<Vec<_>>(), ["child"]);
-    samples.observe("api", "child", Some(300));
-    samples.observe("api", "second", Some(100));
+    samples.observe("api", "child", None, Some("capture".into()));
+    assert_eq!(
+        samples
+            .running("api")
+            .map(|(run, _)| run)
+            .collect::<Vec<_>>(),
+        ["child"]
+    );
+    samples.observe("api", "child", Some(300), None);
+    samples.observe("api", "second", Some(100), None);
     assert!(samples.running("api").next().is_none());
     assert_eq!(samples.peak("api"), Some(300));
 }

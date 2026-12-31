@@ -50,6 +50,7 @@ fn useful_width(pace: Pace, budget: u32) -> u32 {
 
 /// What a suite starts on.
 pub(super) struct Width {
+    offered: u32,
     pub threads: u32,
     pub memory: u64,
 }
@@ -104,11 +105,15 @@ impl Walk<'_> {
     /// The part of the `offered` threads that `w` takes with `behind` waiting after it, each with
     /// the budget it plans on, in their order.
     pub(super) fn shared(&self, w: &Waiter, offered: u32, behind: &[(&Waiter, Budget)]) -> Width {
-        let ordinary = |threads, kept| {
-            let memory = self.grant_memory(w, threads, kept);
+        let ordinary = |offered, kept| {
+            let memory = self.grant_memory(w, offered, kept);
             let ask = &w.ticket.ask;
-            let threads = ask.runner_width(threads, memory.saturating_sub(ask.service_bytes));
-            Width { threads, memory }
+            let threads = ask.runner_width(offered, memory.saturating_sub(ask.service_bytes));
+            Width {
+                offered,
+                threads,
+                memory,
+            }
         };
         // Whether it leaves threads idle is a matter of the whole machine, the same at every place
         // of the walk, so each suite that waits with it reaches the same part.
@@ -180,7 +185,11 @@ impl Walk<'_> {
             let part = p.free / p.count as u64;
             let memory = ordinary(threads, 0).memory.min(part);
             if memory < old.memory && threads >= least {
-                return Width { threads, memory };
+                return Width {
+                    offered: threads,
+                    threads,
+                    memory,
+                };
             }
         }
         old
@@ -188,7 +197,8 @@ impl Walk<'_> {
 
     /// Why `t` starts later rather than on `threads` now, when that gets it done sooner. It waits
     /// only for a run that ends while `t` may still wait, because after that `t` starts anyway.
-    pub(super) fn too_few(&self, t: &Ticket, threads: u32, pass: &Pass<'_>) -> Option<Reason> {
+    pub(super) fn too_few(&self, t: &Ticket, width: &Width, pass: &Pass<'_>) -> Option<Reason> {
+        let threads = width.threads;
         let pace = variable(t)?;
         let now = pace.wall_at(threads);
         let may_wait = remaining_wait(t, pass.waited_ms);
@@ -208,13 +218,22 @@ impl Walk<'_> {
             let expected = usual(&lease.ticket, lease.grant.threads)?;
             Some((
                 self.room.ending_threads(live),
+                live.charged()
+                    .saturating_sub(lease.ticket.ask.external_minimum()),
                 left_of(expected, live.age_ms)?,
             ))
         });
         let sooner = active
             .chain(self.planned.iter().copied())
-            .any(|(released, left)| {
-                let more = threads.saturating_add(released).min(part);
+            .any(|(released, bytes, left)| {
+                let offered = width.offered.saturating_add(released).min(part);
+                let memory = width
+                    .memory
+                    .saturating_add(bytes)
+                    .min(t.ask.grow.map_or(width.memory, |g| g.most));
+                let more = t
+                    .ask
+                    .runner_width(offered, memory.saturating_sub(t.ask.service_bytes));
                 let sooner = left.saturating_add(pace.wall_at(more)) < now;
                 more > threads && left < may_wait && sooner
             });

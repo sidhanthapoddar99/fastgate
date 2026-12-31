@@ -17,6 +17,8 @@ fn widths() -> Widths {
         at_ms,
         threads,
         memory_bytes: u64::from(threads) << 30,
+        runner_memory_bytes: None,
+        service_memory_bytes: None,
         queue_saw,
     };
     let saw = Saw {

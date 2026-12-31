@@ -388,7 +388,10 @@ fn running(
     };
     Running {
         cleanup_pending: record.is_some_and(|r| {
-            r.stage == crate::store::Stage::Ended
+            matches!(
+                r.stage,
+                crate::store::Stage::Ended | crate::store::Stage::Running
+            ) && r.registered == Some(t.seq)
                 && !r.external_services.is_empty()
                 && r.external_memory
                     .is_some_and(|b| b.get() == l.lease.grant.memory)

@@ -352,3 +352,40 @@ fn only_a_gates_worker_names_units_and_each_before_it_tells_of_it() {
         assert_eq!(done(&stream), 0, "a unit is no target");
     }
 }
+
+#[test]
+fn a_peaks_only_coordinator_sends_no_test_events() {
+    for &link in Link::every() {
+        let seen = Arc::new(Mutex::new(0));
+        let count = seen.clone();
+        let peaks = Arc::new(Mutex::new(Vec::new()));
+        let samples = peaks.clone();
+        let mut channel = Channel::local(
+            link,
+            "run-1",
+            vec!["target".into()],
+            None,
+            move |_| *lock(&count) += 1,
+            || {},
+        )
+        .unwrap()
+        .with_peaks(move |leaf| lock(&samples).push(leaf.peak));
+        let mut client = Client::coordinator(channel.address(), "run-1", true).unwrap();
+        client.send(start("target", None));
+        client.send(failed_case("target"));
+        client.observation(
+            None,
+            Some(Leaf {
+                run: fastgate_base::RunId::new("leaf").unwrap(),
+                target: "target".into(),
+                peak: Some(4096),
+                worker: None,
+            }),
+        );
+        drop(client);
+        let (pid, birth) = me();
+        while !channel.read(pid, birth) {}
+        assert_eq!(*lock(&peaks), [Some(4096)]);
+        assert_eq!(*lock(&seen), 0);
+    }
+}

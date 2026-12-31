@@ -283,7 +283,7 @@ impl Lease {
     }
 
     fn wait_observed(
-        &self,
+        &mut self,
         started: Started,
         interrupt: &Interrupt,
         mut observe: impl FnMut(&Path),
@@ -302,7 +302,14 @@ impl Lease {
             },
             coordinated,
         );
-        peaks.finish(self.store(), &ticket.who.project);
+        let exit = match &result {
+            Ok(Finished {
+                ended: Ended::Exited(status),
+                ..
+            }) if !interrupt.requested() => status.code(),
+            _ => None,
+        };
+        self.service_peaks = peaks.pending(self.store(), ticket, exit);
         result
     }
 

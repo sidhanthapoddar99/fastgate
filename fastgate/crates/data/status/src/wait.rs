@@ -18,7 +18,7 @@ pub struct QueueWait {
     pub threads: u32,
     /// The memory it asked for, in bytes.
     pub memory: u64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub service_bytes: u64,
     /// Why it waits, in one line.
     pub why: String,
@@ -27,6 +27,10 @@ pub struct QueueWait {
     pub start_ms: Option<u64>,
     /// The runs that hold the machine now.
     pub holders: Vec<Holder>,
+}
+
+pub(crate) fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl QueueWait {

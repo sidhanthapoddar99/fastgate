@@ -37,10 +37,7 @@ fn warm_copy_receipt_cannot_be_reclassified_or_moved_to_another_service() {
             digest: "f".repeat(64),
         },
     });
-    assert_eq!(
-        service.stop.as_ref().unwrap().recovery_memory(true),
-        256 << 20
-    );
+    assert_eq!(service.stop.as_ref().unwrap().recovery_memory(), 256 << 20);
     entry.pin = Some(Pin::for_service(&service).unwrap());
     let encoded = entry.encode().unwrap();
     let prefix = Entry::home_prefix("home");
@@ -52,4 +49,17 @@ fn warm_copy_receipt_cannot_be_reclassified_or_moved_to_another_service() {
     assert!(read(&encoded.replacen(service.token.as_str(), "different", 1)).is_err());
     assert!(read(&encoded.replacen(&pool, &prefix, 1)).is_err());
     assert!(read(&encoded.replacen(&id, &"b".repeat(64), 1)).is_err());
+}
+
+#[test]
+fn a_copy_cleanup_needs_only_a_small_helper() {
+    let mut stop = Entry::decode(STORED.lines().next().unwrap(), "home", "run", 7)
+        .unwrap()
+        .unwrap()
+        .stop
+        .unwrap();
+    stop.runner_memory = 11 << 30;
+    assert_eq!(stop.recovery_memory(), 256 << 20);
+    stop.runner_memory = 64 << 20;
+    assert_eq!(stop.recovery_memory(), 64 << 20);
 }

@@ -409,13 +409,14 @@ impl Started {
             if interrupt.requested() {
                 self.pass_on(interrupt, command.filter(|_| coordinated), &mut asking)?;
             }
+            // A leaf announced since the last wait can lose its slice before the next one.
+            self.poll_command(command);
             if self.foreground.is_none()
                 && let Some(slice) = &self.slice
             {
                 observe(&slice.dir());
                 self.sample_slice(slice, startup, &mut sampled);
             }
-            self.poll_command(command);
             if self.launcher_exited(pidfd)? {
                 self.poll_command(command);
                 let status = self

@@ -109,6 +109,8 @@ impl Ask {
 /// A service's stable identity includes its hard limit. Its reservation can change between runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Service {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed: bool,
     pub name: String,
     pub limit: u64,
 }

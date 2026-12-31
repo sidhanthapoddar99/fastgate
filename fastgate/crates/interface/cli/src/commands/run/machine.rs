@@ -669,6 +669,7 @@ pub(super) fn gate_launch(
     let plan = crate::frame::WorkerPlan::Run {
         targets: work.selection.to_vec(),
         retryable: false,
+        peaks_only: false,
         coordinator: Some(crate::frame::worker::Coordinator::current(RunId::new(
             work.run_id,
         )?)?),
@@ -883,6 +884,9 @@ fn supervised(
                         &leaf.target,
                         leaf.run.as_str(),
                         leaf.peak,
+                        leaf.worker.and_then(|(pid, tick)| {
+                            fastgate_queue::machine::worker_slice(pid, tick)
+                        }),
                     );
                 })
             })
@@ -921,7 +925,7 @@ fn supervised(
     if let Some(leaves) = leaves {
         let samples = fastgate_base::sync::lock(&leaves);
         for (name, peak) in work.picked.targets.iter().zip(peaks) {
-            *peak = (*peak).max(samples.peak(name));
+            *peak = (*peak).max(samples.peak(name)).filter(|bytes| *bytes > 0);
         }
     }
     // The worker's end is read before its servers retire, so an interrupt during a slow cleanup
@@ -1007,14 +1011,19 @@ fn sample_peaks(
             Some(RunKind::Parts(parts)) => parts.len(),
             _ => 0,
         };
-        let read = |run: &str, index| {
+        let read = |slice: &Path, run: &str, index| {
             fastgate_exec::isolation::leased_target_peak(slice, run, index, parts)
         };
         let reading = match leaves {
-            Some(samples) => samples.running(name).filter_map(|run| read(run, 0)).max(),
-            None => read(work.run_id, index),
+            Some(samples) => samples
+                .running(name)
+                .filter(|(_, dir)| dir.starts_with(slice))
+                .filter_map(|(run, dir)| read(dir, run, 0))
+                .max(),
+            None => read(slice, work.run_id, index),
         };
-        *peak = (*peak).max(reading);
+        // A newly created slice may still be empty at its last readable sample.
+        *peak = (*peak).max(reading.filter(|bytes| *bytes > 0));
     }
 }
 

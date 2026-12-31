@@ -37,7 +37,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
 pub(super) struct Walk<'a> {
     pub room: Room,
     /// Earlier offers in this pass are charged already but have no live lease yet.
-    pub planned: Vec<(u32, u64)>,
+    pub planned: Vec<(u32, u64, u64)>,
     /// The first starved run that cannot start until shared room frees up.
     pub ahead: Option<RunId>,
     /// The first starved run that waits for room below each memory limit. It holds back only the
@@ -71,7 +71,7 @@ impl Walk<'_> {
         let check = self.check(w).and_then(|offered| {
             let width = self.shared(w, offered, &pass.behind);
             let short = self
-                .too_few(t, width.threads, pass)
+                .too_few(t, &width, pass)
                 .or_else(|| self.below_floor(w, offered, pass.leases));
             match short {
                 Some(reason) if !starved => Err(reason),
@@ -91,7 +91,11 @@ impl Walk<'_> {
                     && threads > 0
                     && let Some(ms) = super::share::usual(t, threads)
                 {
-                    self.planned.push((threads, ms));
+                    self.planned.push((
+                        threads,
+                        memory.saturating_sub(t.ask.external_minimum()),
+                        ms,
+                    ));
                 }
                 Verdict::Granted {
                     threads,

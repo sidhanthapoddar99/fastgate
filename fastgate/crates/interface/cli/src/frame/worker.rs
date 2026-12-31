@@ -93,6 +93,9 @@ pub(crate) enum WorkerPlan {
     Run {
         targets: Vec<String>,
         coordinator: Option<Coordinator>,
+        /// A supervisor tracking leaf memory without a live display.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        peaks_only: bool,
         /// A cap stop can restart this run. Preserve prior test failures.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         retryable: bool,
@@ -483,6 +486,7 @@ mod tests {
             targets: current.clone(),
             retryable: false,
             coordinator: None,
+            peaks_only: false,
             lane: None,
             borrows: false,
             answered: Answered::default(),

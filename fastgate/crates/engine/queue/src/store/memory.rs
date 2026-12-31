@@ -437,7 +437,7 @@ impl Store {
             .registered(payer)
             .filter(|live| funding.is_none() || live.lease.ticket.service_release())
             .ok_or_else(|| super::unknown(&owner.run, "missing cleanup reservation"))?;
-        let record = self.registered_launch(owner)?;
+        let record = self.service_launch(owner)?;
         if !record.external_services.contains(key)
             || self.launch_presence(&record) != Presence::Absent
         {

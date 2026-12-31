@@ -476,6 +476,7 @@
         "waiting": { "type": "integer", "minimum": 0 },
         "threads": { "type": "integer", "minimum": 0 },
         "memory": { "type": "integer", "minimum": 0 },
+        "service_bytes": { "type": "integer", "minimum": 0 },
         "why": { "type": "string" },
         "start_ms": {
           "type": ["integer", "null"],

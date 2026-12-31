@@ -101,6 +101,9 @@ impl Coordinator<'_, '_> {
         if can_repeat && report.confirm(&self.inputs.loaded.config) {
             return Ok(Some(Retry::Confirm));
         }
+        if can_repeat && report.exit() == 0 {
+            lease.confirm_service_use();
+        }
         let again = stop.as_mut().and_then(|stop| stop.again.take());
         if let Some(stopped) = again
             && settled.is_err()
