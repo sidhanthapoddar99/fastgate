@@ -95,6 +95,8 @@ fn a_cap_during_startup_is_not_a_timed_out_workload() {
         &shim,
         r#"#!/bin/sh
 if [ "$4" = fastgate-guard ]; then
+  # As the guard does: start nothing before the group it may be stopped with holds it.
+  read -r reply
   printf ready > "$5"
   echo preflight-only
   touch "${0%/*}/guard-preflight"
