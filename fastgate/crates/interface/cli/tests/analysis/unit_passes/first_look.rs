@@ -127,3 +127,101 @@ fn a_checkout_edited_while_the_check_looks_is_no_pass() {
         "nothing ran and nothing was asked for: {doc}"
     );
 }
+
+#[test]
+fn an_ignored_json_file_while_typecheck_waits_does_not_stop_it() {
+    let project = Project::new();
+    project.write(".gitignore", "log/\n");
+    crate::common::commit(project.root(), "ignore log/");
+    let args = ["typecheck", "--json", "ts.typecheck"];
+    let log = project.root().join("log/run.json");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+
+    // New, changed, then removed while waiting for the machine.
+    for (step, edit) in [
+        ("new", Some("{\"step\":1}\n")),
+        ("changed", Some("{\"step\":2}\n")),
+        ("removed", None),
+    ] {
+        project.write("web/a.ts", &format!("export const a = '{step}';\n"));
+        let busy = Busy::new(&project.sample);
+        let (run, _) = busy.waiting(&args, &[]);
+        match edit {
+            Some(text) => fs::write(&log, text).unwrap(),
+            None => fs::remove_file(&log).unwrap(),
+        }
+        busy.free();
+        let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+        assert_eq!(doc["units"][0]["status"], "passed", "{step}: {doc}");
+    }
+}
+
+#[test]
+fn a_waiting_typecheck_uses_updated_ignored_source_and_never_reuses_it_for_old_content() {
+    let project = Project::new();
+    let root = project.root().canonicalize().unwrap();
+    project.write(".gitignore", "gen/\n");
+    let custom_tsc = super::TSC.replace(
+        "if [ -e ../.git/fail ];",
+        "if grep -qs broken ../gen/types.ts || [ -e ../.git/fail ];",
+    );
+    project.write("web/tsc", &custom_tsc);
+    crate::common::commit(project.root(), "tsc reads ignored gen/types.ts");
+    let gen_file = root.join("gen/types.ts");
+    fs::create_dir_all(gen_file.parent().unwrap()).unwrap();
+    fs::write(&gen_file, "export const v = 1;\n").unwrap();
+    fs::write(root.join(".git/read"), format!("{}\n", gen_file.display())).unwrap();
+
+    let args = ["typecheck", "--json", "ts.typecheck"];
+    project.write("web/a.ts", "export const a = 10;\n");
+    let busy = Busy::new(&project.sample);
+    let (run, _) = busy.waiting(&args, &[]);
+    // Change ignored file while waiting: worker must judge the new content (v = 2).
+    fs::write(&gen_file, "export const v = 2;\n").unwrap();
+    busy.free();
+    let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+    assert_eq!(doc["units"][0]["status"], "passed", "{doc}");
+    let after_first = project.checks("ts");
+
+    // Changing back to v = 1 must NOT reuse the pass stored for v = 2.
+    fs::write(&gen_file, "export const v = 1;\n").unwrap();
+    let (doc, exit) = project.check("ts");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(
+        project.checks("ts"),
+        after_first + 1,
+        "must not reuse v = 2 pass for v = 1: {doc}"
+    );
+
+    // Changing to broken while waiting must fail (judges the new content).
+    project.write("web/a.ts", "export const a = 11;\n");
+    let busy = Busy::new(&project.sample);
+    let (run, _) = busy.waiting(&args, &[]);
+    fs::write(&gen_file, "export const broken = 1;\n").unwrap();
+    busy.free();
+    let doc = assert_json_exit(&run.wait_with_output().unwrap(), 1);
+    assert_eq!(doc["units"][0]["status"], "failed", "{doc}");
+}
+
+#[test]
+fn an_untracked_source_or_tsconfig_still_stops_a_waiting_typecheck() {
+    let args = ["typecheck", "--json", "ts.typecheck"];
+
+    let project = Project::new();
+    project.write("web/a.ts", "export const a = 2;\n");
+    let busy = Busy::new(&project.sample);
+    let (run, _) = busy.waiting(&args, &[]);
+    project.write("web/untracked.ts", "export const u = 1;\n");
+    busy.free();
+    let doc = assert_json_exit(&run.wait_with_output().unwrap(), 3);
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+
+    let project = Project::new();
+    project.write("web/a.ts", "export const a = 2;\n");
+    let busy = Busy::new(&project.sample);
+    let (run, _) = busy.waiting(&args, &[]);
+    project.write("web/tsconfig.json", "{\"strict\": true}\n");
+    busy.free();
+    let doc = assert_json_exit(&run.wait_with_output().unwrap(), 3);
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+}

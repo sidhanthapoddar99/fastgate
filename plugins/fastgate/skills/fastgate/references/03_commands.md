@@ -149,6 +149,8 @@ Each runs one rung of the gate alone, both the built-in tools and the project's 
 
 For a short report, use `fastgate lint --changed main --agent` or `fastgate typecheck --agent`. The summary counts all checks and shows up to 30 native findings. A failed check with no error shown and a check that could not run each get a line with the cause. Add `--json` for the full document. It takes precedence over `--agent`. Both commands still compare against HEAD by default and exit 0 when no change needed a check.
 
+While a `tsc` check waits for its turn, a change to an ignored file that `tsc` does not read, such as a test's JSON log, does not stop it. While `tsc` runs, that holds only in Cargo's build folder: a write to any other ignored folder ends the check with FG9013, which names the file. An ignored file that `tsc` reads always counts.
+
 ## Services
 
 - `fastgate resources status` lists the services that fastgate started and still keeps, with their memory and who uses them. It asks no service whether it works.
