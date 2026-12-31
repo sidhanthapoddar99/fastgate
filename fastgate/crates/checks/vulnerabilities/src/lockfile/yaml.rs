@@ -3,13 +3,23 @@
 
 use saphyr_parser::{Event, Parser, StrInput};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 
 /// No lockfile is nested deeper.
 const DEEPEST: usize = 32;
 
 /// The last document of `text`. pnpm 11 writes its own settings as a document before the packages.
 pub(super) fn read(text: &str) -> Result<Value, String> {
-    let mut reader = Reader(Parser::new_from_str(text));
+    last(Reader(Parser::new_from_str(text), None))
+}
+
+/// The same for a file that people write. The alias of a text is that text. One of a list or a
+/// mapping is null, because what it repeats is read where it stands.
+pub(super) fn read_with_aliases(text: &str) -> Result<Value, String> {
+    last(Reader(Parser::new_from_str(text), Some(HashMap::new())))
+}
+
+fn last(mut reader: Reader<'_>) -> Result<Value, String> {
     let mut last = Value::Null;
     loop {
         match reader.next()? {
@@ -23,7 +33,8 @@ pub(super) fn read(text: &str) -> Result<Value, String> {
     }
 }
 
-struct Reader<'a>(Parser<'a, StrInput<'a>>);
+/// The second part holds each text with an anchor, where aliases are allowed.
+struct Reader<'a>(Parser<'a, StrInput<'a>>, Option<HashMap<usize, String>>);
 
 impl<'a> Reader<'a> {
     fn next(&mut self) -> Result<Event<'a>, String> {
@@ -39,7 +50,13 @@ impl<'a> Reader<'a> {
             return Err("it is nested too deeply".to_owned());
         }
         match event {
-            Event::Scalar(text, ..) => Ok(Value::String(text.into_owned())),
+            Event::Scalar(text, _, anchor, _) => {
+                let text = text.into_owned();
+                if let (1.., Some(anchors)) = (anchor, &mut self.1) {
+                    anchors.insert(anchor, text.clone());
+                }
+                Ok(Value::String(text))
+            }
             Event::SequenceStart(..) => {
                 let mut items = Vec::new();
                 loop {
@@ -61,6 +78,10 @@ impl<'a> Reader<'a> {
                     map.insert(key, self.value(value, depth + 1)?);
                 }
             }
+            Event::Alias(anchor) if self.1.is_some() => {
+                let text = self.1.as_ref().and_then(|anchors| anchors.get(&anchor));
+                Ok(text.cloned().map_or(Value::Null, Value::String))
+            }
             _ => Err("it uses a part of YAML that lockfiles do not".to_owned()),
         }
     }
@@ -76,7 +97,9 @@ mod tests {
         let expected = serde_json::json!({ "v": "1.10", "list": ["true", "x"], "empty": "~" });
         assert_eq!(read["v"], expected["v"]);
         assert_eq!(read["list"], expected["list"]);
-        assert!(super::read("a: *b").is_err());
+        assert!(super::read("a: &b c\nd: *b").is_err());
+        let own = read_with_aliases("a: &a x\nb: &b [y]\nc: [*a, *b]").expect("reads");
+        assert_eq!(own["c"], serde_json::json!(["x", null]));
         assert!(super::read("a: [").is_err());
         assert_eq!(super::read("").expect("reads"), Value::Null);
     }

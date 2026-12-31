@@ -45,17 +45,24 @@ pub(super) fn findings(report: &Report) -> String {
     }
 }
 
+/// `9 packages in 1 lockfile and 28 steps in 4 CI files`.
+fn looked(report: &Report) -> String {
+    let of = |ci: bool, thing: &str, place: &str| {
+        let files = (report.lockfiles.iter()).filter(|file| file.language.is_ci() == ci);
+        let (files, things) = files.fold((0, 0), |(files, things), file| {
+            (files + 1, things + file.packages)
+        });
+        (files > 0).then(|| format!("{} in {}", count(things, thing), count(files, place)))
+    };
+    let both = [
+        of(false, "package", "lockfile"),
+        of(true, "step", "CI file"),
+    ];
+    Vec::from_iter(both.into_iter().flatten()).join(" and ")
+}
+
 fn checked(out: &mut String, report: &Report) {
-    let packages: usize = report
-        .lockfiles
-        .iter()
-        .map(|lockfile| lockfile.packages)
-        .sum();
-    let looked = format!(
-        "{} in {}",
-        count(packages, "package"),
-        count(report.lockfiles.len(), "lockfile")
-    );
+    let looked = looked(report);
     let unknown = match report.unknown.len() {
         0 => String::new(),
         n => format!("; {} could not be checked", count(n, "thing")),
@@ -110,6 +117,10 @@ pub(super) fn line(report: &Report) -> Option<String> {
     if listed {
         said.push(summary(report));
     }
+    if let Some(loose) = loose(report) {
+        said.push(loose);
+        listed = true;
+    }
     let stops = report.fail_on.is_some();
     let mut unknown = (report.unknown.iter()).filter(|unknown| {
         stops || !matches!(unknown.about, About::Off | About::Manifest | About::Finding)
@@ -137,6 +148,18 @@ pub(super) fn line(report: &Report) -> Option<String> {
     Some(crate::runview::verdict::single_line(&line))
 }
 
+fn loose(report: &Report) -> Option<String> {
+    let mut all = report.loose().into_iter();
+    let first = all.next()?;
+    let more = match all.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    Some(format!(
+        "not known for {first}{more}, because the file gives no whole version"
+    ))
+}
+
 fn summary(report: &Report) -> String {
     let mut found = findings(report);
     steps::updates(&mut found, &report.steps);
@@ -158,7 +181,7 @@ fn brief(finding: &Finding) -> String {
     let found = &finding.found;
     let id = found.ids.first().map(String::as_str).unwrap_or_default();
     let fix = fix(&[finding]);
-    format!("{} {} ({id}){fix}", found.package, found.version)
+    format!("{} {} ({id}){fix}", found.package, finding.version())
 }
 
 /// The findings the project calls red, as the errors that fail it.
@@ -206,7 +229,7 @@ fn listed(out: &mut String, report: &Report, all: bool) {
     let hidden = report
         .findings
         .iter()
-        .filter(|finding| !finding.open())
+        .filter(|finding| !finding.open() && !finding.is_loose())
         .count();
     if hidden > 0 && !all {
         let _ = writeln!(
@@ -232,7 +255,8 @@ fn one(out: &mut String, group: &[&Finding]) {
     let _ = writeln!(
         out,
         "\n{label}{red}  {} {}{fix}",
-        found.package, found.version
+        found.package,
+        first.version()
     );
     if !found.title.is_empty() {
         let _ = writeln!(out, "    {}", found.title);

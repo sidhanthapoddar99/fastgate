@@ -21,10 +21,9 @@ pub(super) fn found(package: &str, version: &str, fixed: Option<&str>) -> Match 
 }
 
 pub(super) fn file(path: &str, matches: Vec<Match>) -> Lockfile {
-    let name = path.rsplit('/').next().expect("a file name");
     Lockfile {
         path: path.to_owned(),
-        language: lockfile::kind(name).expect("a lockfile").0,
+        language: lockfile::kind(path).expect("a lockfile").0,
         key: None,
         outcome: Outcome::Read {
             packages: matches.len(),

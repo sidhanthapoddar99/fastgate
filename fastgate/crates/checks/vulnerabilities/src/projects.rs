@@ -37,6 +37,8 @@ struct Noted {
     without_lockfile: Vec<(String, Language)>,
     of_others: usize,
     excluded: Vec<String>,
+    #[serde(default)]
+    unread: Vec<String>,
     policy: Policy,
 }
 
@@ -141,6 +143,7 @@ pub fn projects(home: &Home, every: Every, now: u64, today: &str) -> Result<Mach
             without_lockfile: noted.without_lockfile,
             of_others: noted.of_others,
             excluded: noted.excluded,
+            unread: noted.unread,
             lockfiles,
         };
         projects.push(Seen {
@@ -205,6 +208,7 @@ impl Noted {
             without_lockfile: checked.without_lockfile.clone(),
             of_others: checked.of_others,
             excluded: checked.excluded.clone(),
+            unread: checked.unread.clone(),
             policy: policy.clone(),
         }
     }

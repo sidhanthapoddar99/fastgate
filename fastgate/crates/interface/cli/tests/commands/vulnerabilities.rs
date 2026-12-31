@@ -186,6 +186,45 @@ fn without_an_update_the_steps_say_what_to_remove_raise_or_wait_for() {
 }
 
 #[test]
+fn a_ci_step_is_a_finding_and_a_loose_tag_and_what_nobody_read_are_named() {
+    let (sample, osv, address) = project();
+    let ci = Language::GithubActions;
+    osv.put(ci, record("GHSA-step", ci, "Taken/over", "46.0.1", 1));
+    let text = "jobs:\n  a:\n    container: alpine:3\n    steps:\n      - uses: taken/over@v45\n      \
+                - uses: taken/over@v46\n      - uses: own/safe@v1.0.0\n";
+    sample.write(".github/workflows/ci.yml", text);
+    assert_eq!(code(&refresh(&sample, &address, &[])), 0);
+    let out = sample.run(COMMAND);
+    let text = stdout(&out);
+    assert_eq!(code(&out), 0, "{text}");
+    let (steps, findings) = sections(&text);
+    let expected = [
+        "2 packages in 1 lockfile and 3 steps in 1 CI file: 2 findings: 2 high.",
+        "Raise taken/over in .github/workflows/ci.yml: ends 1 finding, high",
+        "taken/over v45 has to become 46.0.1 or later",
+    ];
+    includes(steps, &expected);
+    let listed = [
+        "high  taken/over v45 (every 45.x) → 46.0.1",
+        ".github/workflows/ci.yml",
+        "Not checked:",
+        "  1 image",
+        "  taken/over v46 (every 46.x): only some of these versions are affected",
+    ];
+    includes(findings, &listed);
+
+    let (doc, out) = sample.json(COMMAND);
+    assert_eq!(code(&out), 0);
+    conforms(&sample, COMMAND, &doc);
+    let said = &doc["vulnerabilities"];
+    assert_eq!(said["unknown"], json!([]));
+    let findings = said["findings"].as_array().expect("a list").iter();
+    let of: Vec<_> = findings.map(|f| (&f["version"], &f["certain"])).collect();
+    assert!(of.contains(&(&json!("v45"), &json!(true))), "{of:?}");
+    assert!(of.contains(&(&json!("v46"), &json!(false))), "{of:?}");
+}
+
+#[test]
 fn show_names_an_advisory_by_any_of_its_ids_or_says_what_was_looked_through() {
     let (sample, _osv, address) = project();
     assert_eq!(code(&refresh(&sample, &address, &[])), 0);

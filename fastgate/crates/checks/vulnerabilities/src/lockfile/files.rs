@@ -37,7 +37,7 @@ pub(crate) fn find(files: &[String]) -> Files {
     let mut all = Files::default();
     for path in files {
         let name = path.rsplit('/').next().unwrap_or(path);
-        let lockfile = kind(name);
+        let lockfile = kind(path);
         let manifest = manifest(name);
         if lockfile.is_none() && manifest.is_none() {
             continue;
@@ -125,7 +125,7 @@ impl Manifest {
                     names_a_package(&file, self.language)
                 }),
             Language::Dotnet => text.contains("<PackageReference"),
-            Language::Go => true,
+            Language::Go | Language::GithubActions => true,
         }
     }
 }
@@ -181,11 +181,16 @@ mod tests {
     #[test]
     fn lockfiles_are_found_anywhere_but_in_other_peoples_code() {
         let files = paths(&[
+            ".github/workflows/actions.lock",
+            ".github/workflows/ci.yaml",
+            ".github/workflows/more/ci.yml",
             "Cargo.lock",
             "Cargo.toml",
             "node_modules/a/package-lock.json",
             "requirements-dev.txt",
             "src/main.rs",
+            "tool/action.yml",
+            "tool/sub/.github/workflows/ci.yml",
             "vendor/b/Cargo.lock",
             "web/bun.lock",
             "web/package.json",
@@ -197,8 +202,11 @@ mod tests {
         } = find(&files);
         let found: Vec<_> = found.iter().map(|f| (f.path.as_str(), f.format)).collect();
         let expected = [
+            (".github/workflows/actions.lock", Format::ActionsLock),
+            (".github/workflows/ci.yaml", Format::Uses),
             ("Cargo.lock", Format::Cargo),
             ("requirements-dev.txt", Format::Requirements),
+            ("tool/action.yml", Format::Uses),
             ("web/bun.lock", Format::Bun),
         ];
         assert_eq!(found, expected);

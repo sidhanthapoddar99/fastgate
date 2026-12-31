@@ -294,13 +294,13 @@ Use `fastgate config schema --rules` for the file format. See
 
 ## Known vulnerabilities
 
-fastgate looks up the packages of every lockfile without any setting (`03_commands.md` § `fastgate vulnerabilities`). This makes a finding stop the gate:
+fastgate looks up the packages of every lockfile and the steps of GitHub's workflows without any setting (`03_commands.md` § `fastgate vulnerabilities`). This makes a finding stop the gate:
 
 ```yaml
 # .fastgate/fastgate.yaml
 vulnerabilities:
   fail-on: high                 # low, medium, high, critical; normal: none, only a line
-  exclude: [examples/**]        # lockfiles, and manifests without one, that don't count
+  exclude: [examples/**]        # lockfiles, CI files, and manifests without a lockfile, that don't count
   development: false            # packages that only development needs don't stop it
   accept:
     - id: GHSA-xvch-5gv4-984h   # any ID of the finding, such as its CVE number
@@ -310,6 +310,8 @@ vulnerabilities:
 ```
 
 - With `fail-on` a gate exits 1 for a finding as bad or worse, and 3 for what could not be checked: a list that was never read here, a manifest without a lockfile, a finding without a severity.
+- A step with a loose version, such as `@v4`, stops the gate only when every version that it stands for is affected. When only some are, the line names it and the gate goes on.
+- A computer or a CI cache from before fastgate knew CI steps has no list of them yet, so the first gate with `fail-on` exits 3. `fastgate vulnerabilities refresh` brings it with the others, 0.1 MB.
 - Ask the user before you accept a finding or widen `exclude`, because the risk is theirs.
 - `development: false` trusts the lockfile. Cargo, Go, NuGet, yarn and `requirements.txt` do not say what only development needs, so there every finding counts.
 

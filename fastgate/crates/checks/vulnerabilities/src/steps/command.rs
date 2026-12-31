@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 
 pub(super) fn update(lockfile: &str, packages: &[Affected]) -> Option<String> {
-    let (_, format) = lockfile::kind(lockfile.rsplit('/').next()?)?;
+    let (_, format) = lockfile::kind(lockfile)?;
     let (start, before, end) = match format {
         Format::Cargo => return cargo(packages),
         Format::Bun => ("bun update", " ", ""),
@@ -17,6 +17,7 @@ pub(super) fn update(lockfile: &str, packages: &[Affected]) -> Option<String> {
         Format::Poetry => ("poetry update", " ", ""),
         Format::Go => return go(packages),
         Format::Yarn | Format::Requirements | Format::Nuget | Format::Unread => return None,
+        Format::ActionsLock | Format::Uses => return None,
     };
     let mut command = start.to_owned();
     let mut seen = HashSet::new();

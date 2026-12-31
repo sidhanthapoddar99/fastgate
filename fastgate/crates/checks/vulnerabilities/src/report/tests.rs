@@ -39,6 +39,7 @@ fn checked(matches: Vec<Match>) -> Checked {
         lists: vec![(Language::Rust, state)],
         excluded: Vec::new(),
         of_others: 0,
+        unread: Vec::new(),
     }
 }
 
@@ -119,6 +120,41 @@ fn an_accepted_finding_stays_visible_and_counts_again_when_its_day_comes() {
         over.findings[0].accepted.is_some(),
         "it says that the day has come"
     );
+}
+
+#[test]
+fn a_loose_version_is_named_and_stops_no_gate_unless_all_it_can_mean_is_affected() {
+    let step = |version: &str, certain| {
+        let mut found = found("GHSA-1", Some(Severity::High));
+        found.version = version.to_owned();
+        found.certain = certain;
+        let mut checked = checked(vec![found]);
+        checked.lockfiles[0].language = Language::GithubActions;
+        judge(checked, &fail_on(Severity::High))
+    };
+    let some = step("v4", false);
+    assert_eq!(some.verdict, Verdict::Passed);
+    assert_eq!(
+        (some.unknown.len(), some.counts().len(), some.steps.len()),
+        (0, 0, 0)
+    );
+    assert_eq!(Vec::from_iter(some.loose()), ["web v4 (every 4.x)"]);
+    let said = "web v4 (every 4.x): only some of these versions are affected";
+    assert_eq!(some.not_checked, [said]);
+    let every = step("v4", true);
+    assert_eq!(every.verdict, Verdict::Red);
+    assert!(every.loose().is_empty() && every.not_checked.is_empty());
+    // A whole version that cannot be compared still stops it.
+    assert_eq!(step("v4.1.2", false).verdict, Verdict::Unknown);
+}
+
+#[test]
+fn a_form_that_nothing_reads_is_said_and_stops_no_gate() {
+    let mut checked = checked(Vec::new());
+    checked.unread = vec!["11 images".to_owned()];
+    let report = judge(checked, &fail_on(Severity::Low));
+    assert_eq!(report.verdict, Verdict::Passed);
+    assert_eq!(report.not_checked, ["11 images"]);
 }
 
 #[test]

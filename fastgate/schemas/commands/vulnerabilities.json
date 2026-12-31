@@ -115,7 +115,7 @@
                   },
                   "certain": {
                     "type": "boolean",
-                    "description": "false: the version cannot be compared, so nobody knows whether it is affected."
+                    "description": "false: nobody knows whether the version is affected. Either it cannot be compared, and then `unknown` names it too, or it is a loose version of a CI step, such as `v4`, and only some of those it stands for are affected, which stops no gate."
                   },
                   "language": {
                     "enum": [
@@ -123,7 +123,8 @@
                       "npm",
                       "python",
                       "go",
-                      "dotnet"
+                      "dotnet",
+                      "github-actions"
                     ]
                   },
                   "lockfile": {
@@ -197,7 +198,8 @@
                       "npm",
                       "python",
                       "go",
-                      "dotnet"
+                      "dotnet",
+                      "github-actions"
                     ]
                   },
                   "lockfile": {
@@ -317,6 +319,7 @@
                       "python",
                       "go",
                       "dotnet",
+                      "github-actions",
                       null
                     ]
                   },
@@ -349,7 +352,8 @@
                       "npm",
                       "python",
                       "go",
-                      "dotnet"
+                      "dotnet",
+                      "github-actions"
                     ]
                   },
                   "packages": {
@@ -358,7 +362,7 @@
                   }
                 }
               },
-              "description": "The lockfiles that were read."
+              "description": "The lockfiles and CI files that were read. A step of a CI file counts as a package."
             },
             "lists": {
               "type": "array",
@@ -376,7 +380,8 @@
                       "npm",
                       "python",
                       "go",
-                      "dotnet"
+                      "dotnet",
+                      "github-actions"
                     ]
                   },
                   "refreshed_ms": {

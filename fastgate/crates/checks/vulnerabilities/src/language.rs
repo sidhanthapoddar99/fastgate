@@ -1,9 +1,10 @@
-//! The languages whose packages are checked, and how each spells a package's name.
+//! The public lists, one for each language's packages and one for the steps of a CI system, and how
+//! each spells a name.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// One language's packages, which is one list of known vulnerabilities.
+/// One list of known vulnerabilities: a language's packages, or the steps of a CI system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Language {
@@ -13,10 +14,19 @@ pub enum Language {
     Python,
     Go,
     Dotnet,
+    /// Steps that a workflow takes from another repository, by the repository's name and a tag.
+    GithubActions,
 }
 
 impl Language {
-    pub const ALL: [Self; 5] = [Self::Rust, Self::Npm, Self::Python, Self::Go, Self::Dotnet];
+    pub const ALL: [Self; 6] = [
+        Self::Rust,
+        Self::Npm,
+        Self::Python,
+        Self::Go,
+        Self::Dotnet,
+        Self::GithubActions,
+    ];
 
     /// The name in JSON and in the table.
     pub const fn id(self) -> &'static str {
@@ -26,11 +36,17 @@ impl Language {
             Self::Python => "python",
             Self::Go => "go",
             Self::Dotnet => "dotnet",
+            Self::GithubActions => "github-actions",
         }
     }
 
     pub fn named(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|language| language.id() == id)
+    }
+
+    /// Whether it is about the steps of a CI system and not about packages.
+    pub const fn is_ci(self) -> bool {
+        matches!(self, Self::GithubActions)
     }
 
     /// What OSV calls the language's packages, in a record and in an address.
@@ -41,6 +57,7 @@ impl Language {
             Self::Python => "PyPI",
             Self::Go => "Go",
             Self::Dotnet => "NuGet",
+            Self::GithubActions => "GitHub Actions",
         }
     }
 
@@ -50,11 +67,24 @@ impl Language {
             Self::Npm | Self::Go => name.to_owned(),
             Self::Rust => name.replace('_', "-").to_lowercase(),
             Self::Dotnet => name.to_lowercase(),
+            Self::GithubActions => {
+                let name = name.to_lowercase();
+                name.trim_start_matches("https://github.com/").to_owned()
+            }
             Self::Python => {
                 let parts = name.split(['-', '_', '.']).filter(|part| !part.is_empty());
                 parts.collect::<Vec<_>>().join("-").to_lowercase()
             }
         }
+    }
+
+    /// The names under which a list may know `name`. A step in a folder of a repository has the
+    /// repository's version, and most records name the repository alone.
+    pub(crate) fn names(self, name: &str) -> Vec<String> {
+        let name = self.name(name);
+        let folder = name.match_indices('/').nth(1).filter(|_| self.is_ci());
+        let repository = folder.map(|(at, _)| name[..at].to_owned());
+        std::iter::once(name).chain(repository).collect()
     }
 }
 
@@ -66,6 +96,7 @@ impl fmt::Display for Language {
             Self::Python => "Python",
             Self::Go => "Go",
             Self::Dotnet => ".NET",
+            Self::GithubActions => "GitHub Actions",
         })
     }
 }
@@ -80,6 +111,14 @@ mod tests {
         assert_eq!(Language::Dotnet.name("Newtonsoft.Json"), "newtonsoft.json");
         assert_eq!(Language::Npm.name("JSONStream"), "JSONStream");
         assert_eq!(Language::Rust.name("serde_json"), "serde-json");
+        let actions = Language::GithubActions;
+        assert_eq!(actions.names("Some/Tool"), ["some/tool"]);
+        let folder = ["some/tool/sub/dir", "some/tool"];
+        assert_eq!(
+            actions.names("https://github.com/some/Tool/sub/dir"),
+            folder
+        );
+        assert_eq!(Language::Go.names("a.b/c/d"), ["a.b/c/d"]);
         for language in Language::ALL {
             assert_eq!(Language::named(language.id()), Some(language));
         }

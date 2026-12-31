@@ -104,6 +104,8 @@ impl Act {
         match found.fixed.as_deref() {
             _ if found.kind == Kind::Malware => Self::Remove,
             None => Self::Wait,
+            // A step runs with the version that its file names, so only an edit ends it.
+            Some(_) if finding.language.is_ci() => Self::Raise,
             Some(to) if version::near(finding.language, &found.version, to) => Self::Update,
             Some(_) => Self::Raise,
         }

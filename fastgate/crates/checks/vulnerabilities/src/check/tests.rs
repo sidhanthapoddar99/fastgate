@@ -4,6 +4,8 @@ use crate::list::{Source, When, refresh};
 use crate::testing::{Osv, home, record};
 use serde_json::json;
 
+mod ci;
+
 fn cargo_lock(packages: &[(&str, &str)]) -> String {
     let needs: Vec<_> = packages
         .iter()
