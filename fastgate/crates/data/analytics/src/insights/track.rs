@@ -7,7 +7,7 @@ mod rows;
 pub(crate) use rows::{observed, set_in};
 pub use rows::{read, read_all};
 
-use super::{Insight, UnitKind};
+use super::{Insight, UnitKind, to_do};
 use crate::commands::ShownBy;
 use sha2::{Digest, Sha256};
 
@@ -271,13 +271,10 @@ pub fn parts(key: &str) -> Option<Parts<'_>> {
     })
 }
 
-/// Whether `text` is a key as [`key_of`] makes it: its detector's code, then the unit's word.
-pub fn is_key(text: &str) -> bool {
-    let (code, rest) = text.split_once(':').unwrap_or_default();
-    let number = code.strip_prefix("FG").unwrap_or_default();
-    let numbered = number.len() == 4 && number.bytes().all(|b| b.is_ascii_digit());
-    let word = rest.split(':').next().unwrap_or_default();
-    numbered && matches!(word, "test" | "lint" | "typecheck" | GATE)
+/// Whether this fastgate makes the suggestion with this key. Another version can have left one that
+/// it does not make: every reader takes that as absent, and the next write forgets it.
+pub(super) fn made(key: &str) -> bool {
+    parts(key).is_some_and(|parts| to_do(parts.code, parts.subject).is_some())
 }
 
 /// Eight hex digits of the key's hash: short to type, and the same in every refresh.

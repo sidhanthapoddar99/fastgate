@@ -42,23 +42,6 @@ fn only(input: &Input, code: &str) -> Vec<Insight> {
 }
 
 #[test]
-fn a_kept_suggestion_that_no_analysis_finds_any_more_still_says_what_it_wins() {
-    let kept = Insight {
-        code: SERVER.into(),
-        target: "suite".into(),
-        kind: UnitKind::Test,
-        subject: None,
-        evidence: [("most_saved_ms".to_owned(), 10_000)].into(),
-        message: "Run the database of suite on another image.".into(),
-        next: Vec::new(),
-        strength: 10_000,
-    };
-    assert_eq!(most_wins(&kept), Some(Duration::from_secs(10).into()));
-    assert_eq!(wins(&kept.code, None), Some(Wins::AtMost));
-    assert!(to_do(&kept.code, None).contains("sorts text in another order"));
-}
-
-#[test]
 fn a_pole_must_exceed_the_shared_work_floor_at_the_observed_width() {
     let mut suite = target(vec![
         case("slow", 5_000),

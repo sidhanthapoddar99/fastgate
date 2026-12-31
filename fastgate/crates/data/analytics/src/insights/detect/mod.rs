@@ -28,8 +28,6 @@ const VARIANCE: &str = "FG6915";
 const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
 const SPLIT: &str = "FG6918";
-/// No analysis finds it any more, and a kept snapshot can still name it.
-const SERVER: &str = "FG6919";
 const SETUP: &str = "FG6920";
 const LIMITS: &str = "FG6921";
 const NEVER_RED: &str = "FG6922";
@@ -50,7 +48,7 @@ pub enum Wins {
 pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
     match code {
         LONG_POLE if subject.is_some() => Some(Wins::AtMost),
-        SERVER | SETUP => Some(Wins::AtMost),
+        SETUP => Some(Wins::AtMost),
         LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT | NEVER_RED => {
             Some(Wins::EarlierEnd)
         }
@@ -66,8 +64,8 @@ pub(super) fn needs_config(code: &str) -> bool {
 }
 
 /// What the suggestion of this code asks for, in a few words that stand behind the name of its
-/// target.
-pub fn to_do(code: &str, subject: Option<&str>) -> String {
+/// target. `None` for a code that no analysis here finds, so a new one needs its words.
+pub fn to_do(code: &str, subject: Option<&str>) -> Option<String> {
     let of_target = match code {
         LONG_POLE => "split the case that it waits for",
         LONG_TAIL => "review its slowest cases",
@@ -77,25 +75,23 @@ pub fn to_do(code: &str, subject: Option<&str>) -> String {
         LOGS => "write less output",
         MEMORY => "review its share of the memory",
         SPLIT => "split it into smaller checks",
-        SERVER => "run its database on a Debian image, which sorts text in another order",
         SETUP => "cut the setup of its tests",
         LIMITS if subject == Some(limits::BUDGET) => {
-            return "lower the time limit of its cases".into();
+            return Some("lower the time limit of its cases".into());
         }
-        LIMITS => return "lower its time limit".into(),
+        LIMITS => return Some("lower its time limit".into()),
         NEVER_RED => "run it less often, because it was never red",
-        // Another version of fastgate stored it.
-        _ => return format!("{code}, which this fastgate does not know"),
+        _ => return None,
     };
     let of_case = match code {
         VARIANCE => "find why the time of one case varies",
         LOGS => "write less output in one case",
         _ => of_target,
     };
-    match subject {
+    Some(match subject {
         Some(subject) => format!("{of_case}, {}", printable(subject)),
         None => of_target.to_owned(),
-    }
+    })
 }
 
 /// What one run wins at most.
@@ -125,7 +121,7 @@ pub fn most_wins(found: &Insight) -> Option<Most> {
             Some(alone) => alone,
             None => of(shape::MEDIAN)?.saturating_sub(of(shape::PEER_FLOOR)?),
         },
-        SERVER | SETUP => of(setup::MOST)?,
+        SETUP => of(setup::MOST)?,
         LIMITS => {
             let limit = of(limits::LIMIT)?;
             return Some(Most {

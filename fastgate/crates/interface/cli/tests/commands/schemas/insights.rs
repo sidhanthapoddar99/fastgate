@@ -197,8 +197,9 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     );
 }
 
-/// Add a retired suggestion beside the split in both places a previous version kept it.
-fn keep_retired(home: &Home, project: &ProjectId) -> &'static str {
+/// Leaves a suggestion that this fastgate does not make beside the split, in both places where
+/// another version kept it.
+fn keep_one_no_longer_made(home: &Home, project: &ProjectId) -> &'static str {
     let file = Area::Runs
         .path(home.root())
         .join(project.folder_name())
@@ -208,7 +209,7 @@ fn keep_retired(home: &Home, project: &ProjectId) -> &'static str {
     let old = json!({
         "code": "FG6914", "target": "cli-tests", "kind": "test", "subject": null,
         "evidence": {"recent_median_ms": 6000, "older_median_ms": 4000},
-        "message": "Retired hint", "next": ["fastgate", "times", "cli-tests"], "strength": 5000
+        "message": "Investigate the slowdown", "next": ["fastgate", "times", "cli-tests"], "strength": 5000
     });
     let both = json!([old, snapshot["suggestions"][0]]);
     snapshot["suggestions"] = both.clone();
@@ -248,34 +249,28 @@ fn only_the_split_is_visible(sample: &Sample, id: &str) {
 }
 
 #[test]
-fn a_retired_suggestion_is_hidden_and_its_stored_status_is_untouched() {
+fn a_suggestion_that_this_fastgate_does_not_make_is_absent_and_the_next_write_forgets_it() {
     let (sample, project) = tracked_sample();
     let project = ProjectId::explicit(&project).unwrap();
     let home = home_of(&sample);
-    let key = keep_retired(&home, &project);
+    let key = keep_one_no_longer_made(&home, &project);
     let id = track::id(key);
     let kept = insights::read(home.root(), &project).unwrap().unwrap();
     for list in [kept.suggestions, kept.new_or_worse] {
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].code, "FG6918");
+        let codes: Vec<_> = list.iter().map(|found| found.code.as_str()).collect();
+        assert_eq!(codes, ["FG6918"]);
     }
     only_the_split_is_visible(&sample, &id);
     let (doc, out) = sample.json(&["improve", "set", &id, "fixed"]);
     assert_eq!(code(&out), 2, "{doc}");
     let why = "no suggestion of this project has the id";
     assert!(doc.to_string().contains(why), "{doc}");
-    let stale = track::Named::Key(key);
-    let set = insights::set_status(&home, &project, stale, track::Status::Fixed, "1.0.0");
-    assert!(set.unwrap().is_none());
     let out = sample.run(&["improve", "set", SPLIT_ID, "fixed"]);
     assert_eq!(code(&out), 0);
     let reader = open_reader(&home).unwrap().unwrap();
-    let sql = "SELECT status FROM suggestion WHERE project = ?1 AND key = ?2";
-    let status: String = reader
-        .connection()
-        .query_row(sql, [project.as_str(), key], |row| row.get(0))
-        .unwrap();
-    assert_eq!(status, "in-progress");
+    let sql = "SELECT count(*) FROM suggestion WHERE key = ?1";
+    let left: u32 = (reader.connection().query_row(sql, [key], |row| row.get(0))).unwrap();
+    assert_eq!(left, 0);
 }
 
 #[test]
