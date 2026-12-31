@@ -1,7 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.10.10
 
+- **Services reserve what they really use.** Every service used to reserve 3 GiB or more, however little it needed, and a run's own builds and tests got only the rest of its memory. That stopped runs far below what they were given. fastgate now measures local Docker services. After 10 runs that used a service, it reserves the highest use of the last 7 days on which the service ran, plus a quarter, and at least 256 MiB. The hard limit of the service stays as it was, and so does a number you set yourself.
+- A run with services starts only as many threads as its own share of the memory can feed.
+- A run stopped for memory (`FG8024`) now names the limit it hit, what the run was given, and how much of that was for its services. A waiting run shows both parts too, and the report keeps what each check used up to the stop.
+- **An ended run gives its memory back**, even when a copy of its database can't be removed. The message now shows why the removal failed, and `fastgate queue why` names `fastgate resources gc`.
+- **Rust builds use the RAM cache far more often.** A build goes to RAM once fastgate knows its size. Gates never saved that size, and it counted only for exactly the same number of compiler jobs. Both now work.
+- **The RAM cache empties itself.** `ram.empty-after`, 4 hours by default, says how long a checkout may go without a Rust build before its files leave the RAM. A run that waits for memory gets the RAM of idle builds at once. `fastgate cache clear-ram` and the button "Clear cache" in the live view do it by hand. A running build is never touched, and what took a minute or more to compile is saved to the disk first.
+- `fastgate drift` checks the whole project from any folder in it.
 - **`fastgate vulnerabilities`, every run and every gate now check the steps that your GitHub workflows and actions take from others**, against the public list of known vulnerabilities. A finding names the file and the version to write. The version comes from the `uses:` line, and GitHub's `actions.lock` adds the steps that a step takes in itself. The list is 0.1 MB and comes with the others.
   - With `fail-on`, the first gate after the update exits 3 until that list is here. `fastgate vulnerabilities refresh` fetches it, so a CI that has this step needs no change.
   - A tag such as `@v4` stands for every 4.x. When all of them are affected, that is a finding. When only some are, or for a branch such as `@main`, fastgate names the step as "not known", and that never stops a gate.
