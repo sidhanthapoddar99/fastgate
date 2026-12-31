@@ -141,7 +141,7 @@ impl Bindings<'_> {
 
 /// The form of a memory size above zero.
 #[cfg(feature = "schema")]
-const MEMORY_PATTERN: &str = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$";
+pub(super) const MEMORY_PATTERN: &str = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$";
 
 /// Machine-wide cap, separate from the image and the consumer's environment.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
