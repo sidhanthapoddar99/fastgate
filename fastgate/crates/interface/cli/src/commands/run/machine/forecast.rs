@@ -108,7 +108,6 @@ pub(super) struct Judged {
     reused: Vec<String>,
     /// Go's own cache answered cases, which used no memory.
     cached: bool,
-    pub(super) service_targets: std::collections::BTreeSet<String>,
 }
 
 impl Judged {
@@ -132,14 +131,12 @@ impl Judged {
             disk_jobs: disk_jobs(targets),
             reused,
             cached,
-            service_targets: if doc["admission"]["service_memory_bytes"].is_u64() {
-                crate::commands::resources::funding::fresh_targets(doc).collect()
-            } else {
-                Default::default()
-            },
         })
     }
 
+    /// Whether the run did all the work of the targets `picked` itself. The report also holds the
+    /// targets that stored passes answered before the run asked the queue. They are no part of the
+    /// work its history is kept for.
     fn fresh(&self, picked: &[String]) -> bool {
         !picked.iter().any(|name| self.reused.contains(name))
     }
@@ -195,9 +192,7 @@ fn cached_by_go(target: &serde_json::Value) -> bool {
 
 /// Whether the target did all of its work, so the memory of the run is that of the whole target.
 pub(in crate::commands) fn used_all(target: &serde_json::Value) -> bool {
-    ran_whole(target)
-        && !cached_by_go(target)
-        && target["reused_program_cases"].as_u64().unwrap_or(0) == 0
+    ran_whole(target) && !cached_by_go(target)
 }
 
 /// Whether a run that stopped at its first failure had no case, part or target left by then.

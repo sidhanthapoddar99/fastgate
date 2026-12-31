@@ -283,16 +283,16 @@ impl Lease {
     }
 
     fn wait_observed(
-        &mut self,
+        &self,
         started: Started,
         interrupt: &Interrupt,
         mut observe: impl FnMut(&Path),
         coordinated: bool,
     ) -> fastgate_diag::Result<Finished> {
-        let Some(mut pending) = self.service_peaks.take().filter(|_| started.owns) else {
-            return started.wait_with(interrupt, observe, coordinated);
-        };
         let ticket = &self.record().ticket;
+        if !started.owns || ticket.ask.services.is_empty() {
+            return started.wait_with(interrupt, observe, coordinated);
+        }
         let mut peaks = crate::store::meter::Peaks::new(ticket);
         let result = started.wait_with(
             interrupt,
@@ -302,15 +302,7 @@ impl Lease {
             },
             coordinated,
         );
-        let exit = match &result {
-            Ok(Finished {
-                ended: Ended::Exited(status),
-                ..
-            }) if !interrupt.requested() => status.code(),
-            _ => None,
-        };
-        peaks.settle(&mut pending, ticket, exit);
-        self.service_peaks = Some(pending);
+        peaks.settle(self.store(), ticket);
         result
     }
 

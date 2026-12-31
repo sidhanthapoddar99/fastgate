@@ -27,7 +27,6 @@ fn a_red_run_counts_only_with_a_result_for_every_case() {
         disk_jobs: None,
         reused: Vec::new(),
         cached: false,
-        service_targets: Default::default(),
     });
     let passed = target("passed", 0, 0);
     assert_eq!(judged(&[passed, red.clone()], Value::Null, 1), whole);
@@ -255,11 +254,4 @@ fn cases_from_gos_cache_say_nothing_about_a_threads_memory() {
     assert!(!super::used_all(&go));
     let read = judged(&[go], Value::Null, 0).expect("a whole run");
     assert!(read.fresh(&["go".into()]) && read.cached);
-}
-
-#[test]
-fn cached_program_cases_do_not_prove_full_service_use() {
-    let mut row = target("passed", 0, 0);
-    row["reused_program_cases"] = json!(2);
-    assert!(!super::used_all(&row));
 }

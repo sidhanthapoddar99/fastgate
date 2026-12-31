@@ -88,8 +88,8 @@ pub struct Loaded {
     pub compiled: crate::select::Compiled,
     /// Remembered higher memory for services that were killed for memory, keyed by shown name.
     pub service_memory: BTreeMap<String, u64>,
-    /// Service-wide reservation for each measured check, by service and target.
-    pub service_reservations: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Reservation from recent peaks, keyed by the same service name.
+    pub service_reservations: BTreeMap<String, u64>,
     pub warnings: Vec<Diagnostic>,
 }
 

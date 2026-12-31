@@ -258,69 +258,21 @@ fn a_smaller_reservation_keeps_the_live_generation_and_its_hard_limit() {
     }
     let (dir, mut explicit, queue) = fixture(KEPT);
     let db = "store.db";
-    explicit
-        .service_reservations
-        .insert(db.into(), BTreeMap::from([("api.a".into(), 400 << 20)]));
-    let ask = |loaded: &Loaded| request(loaded, &queue, "one", &["api.a"]).ask;
-    assert_eq!(ask(&explicit).memory, 2 << 30);
+    explicit.service_reservations.insert(db.into(), 400 << 20);
+    let ask = |loaded: &Loaded, checks: &[&str]| request(loaded, &queue, "one", checks).ask;
+    assert_eq!(ask(&explicit, &["api.a"]).memory, 2 << 30);
     std::fs::write(dir.path().join("home/fastgate.yaml"), "{}").unwrap();
     let mut loaded = read(dir.path());
-    let cold = ask(&loaded);
-    loaded
-        .service_reservations
-        .insert(db.into(), BTreeMap::from([("api.a".into(), 400 << 20)]));
-    let warm = ask(&loaded);
-    for names in [
-        vec!["api.b"],
-        vec!["api.b", "api.a"],
-        vec!["api.a", "api.b"],
-    ] {
-        assert_eq!(
-            request(&loaded, &queue, "other", &names).ask.memory,
-            4 << 30,
-            "{names:?}"
-        );
-    }
+    let cold = ask(&loaded, &["api.a"]);
+    loaded.service_reservations.insert(db.into(), 400 << 20);
+    let warm = ask(&loaded, &["api.a"]);
+    assert_eq!(ask(&loaded, &["api.b"]).memory, warm.memory);
+    assert_eq!(ask(&loaded, &["api.b", "api.a"]).memory, warm.memory);
+    assert_eq!(ask(&loaded, &["api.a", "api.b"]).memory, warm.memory);
     assert_eq!(warm.memory, (1 << 30) + (400 << 20));
     assert_eq!(loaded.resource_memory(db), 3 << 30);
     assert_eq!(
         cold.shared_memory.keys().next(),
         warm.shared_memory.keys().next()
     );
-}
-
-#[test]
-fn each_check_that_ran_fresh_teaches_its_services() {
-    use serde_json::json;
-    let dir = tempfile::tempdir().unwrap();
-    let cache = format!("{KEPT}, depends-on: [db]");
-    let checks = [("light", &["cache"][..]), ("heavy", &["db"][..])];
-    let loaded = project(
-        dir.path(),
-        "1GiB",
-        &[("db", KEPT), ("cache", &cache)],
-        (COMMAND, &checks),
-    );
-    let light = json!({"name":"api.light", "status":"passed"});
-    let heavy = json!({"name":"api.heavy", "status":"passed"});
-    let covered = |targets: serde_json::Value| {
-        let fresh: Vec<_> = fresh_targets(&json!({"targets": targets})).collect();
-        service_checks(&loaded, fresh.iter(), None)
-    };
-    let only_light = covered(json!([light]));
-    assert_eq!(
-        only_light.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["store.cache", "store.db"]
-    );
-    assert_eq!(covered(json!([light, heavy]))["store.db"].len(), 2);
-    for (key, value) in [
-        ("reused", json!({"origin":"previous"})),
-        ("parts", json!([{"reused":{"origin":"previous"}}, {}])),
-        ("cached_by_go", json!({"cases":1})),
-        ("reused_program_cases", json!(1)),
-    ] {
-        let mut cached = heavy.clone();
-        cached[key] = value;
-        assert_eq!(covered(json!([light, cached])), only_light, "{key}");
-    }
 }
