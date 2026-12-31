@@ -12,7 +12,7 @@ use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, CANNOT_START};
 use fastgate_lang_rust::builds::lane::{self, Held, Lanes};
 use fastgate_lang_rust::builds::{locked_folder, native, turn};
 use fastgate_queue::Queue;
-use fastgate_queue::builds::{Budget, Cache};
+use fastgate_queue::builds::{Budget, Cache, PlacementSummary};
 use fastgate_run::contract::BUILT;
 use fastgate_run::placement::Lane;
 use fastgate_schedule::model::Builds;
@@ -345,47 +345,114 @@ pub(in crate::commands::run) fn settle(cache: &Cache, passed: bool) -> Option<Di
 
 /// Save writes belong to the coordinator. The compiler charge already counts
 /// each tool's writes and must not also count the coordinator's copies.
-pub(in crate::commands::run) fn account(mut outcome: Outcome, cache: Option<&Cache>) -> Outcome {
-    if let Some(cache) = cache {
-        let bytes = cache.saved_bytes();
-        let (notes, admitted, spilled) = cache.placement_report();
-        let value = serde_json::json!({
-            "save_bytes":bytes,"notes":notes,
-            "output_admitted_bytes":admitted,"output_spilled_bytes":spilled
-        });
-        if let Some(output) = outcome.supervised_output()
-            && let Some(doc) = &mut output.run_document
-        {
-            doc["ram_builds"] = value;
-        } else {
-            outcome = outcome.field("ram_builds", value);
+pub(in crate::commands::run) fn account(
+    outcome: Outcome,
+    cache: Option<&Cache>,
+    folder: Option<&BuildFolder>,
+) -> Outcome {
+    let Some(cache) = cache else {
+        return outcome;
+    };
+    let bytes = cache.saved_bytes();
+    let summary = cache.placement_summary();
+    apply_account(outcome, bytes, summary, folder)
+}
+
+fn apply_account(
+    mut outcome: Outcome,
+    save_bytes: u64,
+    summary: PlacementSummary,
+    folder: Option<&BuildFolder>,
+) -> Outcome {
+    let update = placement_update(&summary, folder);
+    let value = serde_json::json!({
+        "save_bytes": save_bytes,
+        "notes": summary.notes,
+        "output_admitted_bytes": summary.admitted,
+        "output_spilled_bytes": summary.spilled,
+        "units": summary.units,
+        "units_in_ram": summary.units_in_ram,
+    });
+    if let Some(output) = outcome.supervised_output()
+        && let Some(doc) = &mut output.run_document
+    {
+        doc["ram_builds"] = value;
+        if let Some((placement, reason)) = &update {
+            apply_placement(doc.get_mut("targets"), placement, reason);
         }
+    } else {
+        if let Some((placement, reason)) = &update {
+            apply_placement(outcome.field_mut("targets"), placement, reason);
+        }
+        outcome = outcome.field("ram_builds", value);
     }
     outcome
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn copies_fit_only_above_a_measured_peak_and_its_margin() {
-        let gib = 1 << 30;
-        assert!(surplus(32 * gib, None).is_err());
-        assert!(surplus(32 * gib, Some(26 * gib)).is_err());
-        assert_eq!(surplus(32 * gib, Some(12 * gib)), Ok(17 * gib));
-    }
-
-    #[test]
-    fn the_compilers_and_tests_keep_the_same_width_with_a_ram_folder() {
-        let disk = Allowance {
-            memory: 32 << 30,
-            most: Some(2 << 30),
-        };
-        let shared = Capacity::beside(disk, 16);
-        assert_eq!(shared.jobs, 16);
-        assert_eq!(Capacity::alone(disk, 16).jobs, 16);
-        assert_eq!(surplus(shared.memory, Some(12 << 30)), Ok(17 << 30));
-        assert_eq!(disk.width(16, fastgate_lang_rust::jobs::CASE_BYTES), 16);
+fn apply_placement(targets: Option<&mut serde_json::Value>, placement: &str, reason: &str) {
+    let Some(targets) = targets.and_then(serde_json::Value::as_array_mut) else {
+        return;
+    };
+    for target in targets {
+        if target["build_placement"] == "ram" {
+            target["build_placement"] = serde_json::json!(placement);
+            target["build_placement_reason"] = serde_json::json!(reason);
+        }
     }
 }
+
+fn format_reasons(reasons: &[(String, usize)]) -> String {
+    let top = &reasons[..reasons.len().min(3)];
+    match top {
+        [] => "unknown reason".to_owned(),
+        [(only, _)] => only.clone(),
+        many => many
+            .iter()
+            .map(|(why, count)| format!("{why} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+fn placement_update(
+    summary: &PlacementSummary,
+    folder: Option<&BuildFolder>,
+) -> Option<(&'static str, String)> {
+    if summary.units == 0 || summary.units_in_ram == summary.units {
+        return None;
+    }
+    let lane = match folder {
+        Some(BuildFolder::Lane(lane)) => Some(lane.name.as_str()),
+        _ => None,
+    };
+    let reasons = format_reasons(&summary.disk_reasons);
+    let (placement, detail) = if summary.units_in_ram > 0 {
+        (
+            "ram",
+            format!(
+                "{} of {} crate builds. The others: {reasons}",
+                summary.units_in_ram, summary.units
+            ),
+        )
+    } else {
+        let placement = if summary.admitted > 0 {
+            "ram"
+        } else if lane.is_some() {
+            "lane"
+        } else {
+            "disk"
+        };
+        (
+            placement,
+            format!("0 of {} crate builds in RAM: {reasons}", summary.units),
+        )
+    };
+    let reason = match lane {
+        Some(name) => format!("{name}. {detail}"),
+        None => detail,
+    };
+    Some((placement, reason))
+}
+
+#[cfg(test)]
+mod tests;

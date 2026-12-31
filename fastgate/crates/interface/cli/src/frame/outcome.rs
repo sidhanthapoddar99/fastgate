@@ -198,6 +198,11 @@ impl Outcome {
         )
     }
 
+    /// Mutable access to an already-set JSON field.
+    pub(crate) fn field_mut(&mut self, key: &str) -> Option<&mut Value> {
+        self.fields.get_mut(key)
+    }
+
     /// Move the fields into a parent command's report while keeping the text for its log.
     pub(crate) fn take_fields(&mut self) -> Map<String, Value> {
         std::mem::take(&mut self.fields)

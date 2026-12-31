@@ -16,6 +16,7 @@
 - **`fastgate gate` is no longer green when an edit during its tests selects a check that did not run** (FG9013). It now stops with exit 3 and names both the changed file and the unrun check.
 - **A waiting type check no longer stops for ignored files that `tsc` doesn't read** (FG9013), such as a JSON log that a test writes. In Cargo's build folder they don't stop a running one either. A write to another ignored folder while `tsc` runs still does, and the message names the file. A file that `tsc` reads always counts, ignored or not.
 - A Rust test run no longer stores a pass when the compiler changed and changed back during that run and Cargo was slow to say which one it used. This was rare and needed a busy computer.
+- **RAM build reports now say how many crate builds actually ran in RAM.** When a run gets a RAM folder, `fastgate run --json` includes `ram_builds.units` and `ram_builds.units_in_ram`, and `build_placement_reason` names the top reasons when some crate builds fell back to disk. When zero crate builds and zero outputs used RAM, `build_placement` reports `disk` (or `lane`) instead of `ram`.
 
 ## 0.10.10
 

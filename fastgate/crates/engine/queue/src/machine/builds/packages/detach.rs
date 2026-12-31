@@ -32,7 +32,7 @@ impl Usage {
             return Err(io::Error::other("space kept for compiler notes"));
         }
         if size == 0 {
-            return Err(io::Error::other("no measured incremental session"));
+            return Err(io::Error::other("no earlier build of it on the disk"));
         }
         if self.fits(bucket, entry, pool, growth)? {
             return Ok(Some(Vec::new()));

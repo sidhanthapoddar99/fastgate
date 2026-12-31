@@ -4,7 +4,7 @@
 #[path = "budget.rs"]
 mod budget;
 
-pub use budget::{Budget, Holding, Inventory};
+pub use budget::{Budget, Holding, Inventory, PlacementSummary};
 
 use crate::store::Store;
 use std::io;
@@ -90,6 +90,10 @@ impl Cache {
         match *self {}
     }
     pub fn placement_report(&self) -> (Vec<String>, u64, u64) {
+        match *self {}
+    }
+
+    pub fn placement_summary(&self) -> PlacementSummary {
         match *self {}
     }
     pub fn directory(&self) -> &std::path::Path {

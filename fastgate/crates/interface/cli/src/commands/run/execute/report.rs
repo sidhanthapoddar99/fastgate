@@ -60,7 +60,8 @@ impl Plan<'_> {
             .machine
             .as_ref()
             .and_then(machine::Reserved::claimed_builds);
-        Ok(machine::builds::account(outcome, cache))
+        let folder = ready.machine.as_ref().map(machine::Reserved::build_folder);
+        Ok(machine::builds::account(outcome, cache, folder))
     }
 
     fn warnings(&self, tracked: Option<&[String]>) -> Result<Vec<Diagnostic>, Failure> {

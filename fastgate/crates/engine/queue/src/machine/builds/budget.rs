@@ -42,6 +42,18 @@ pub struct Inventory {
     pub recent_peak_bytes: Option<u64>,
 }
 
+/// Summary of RAM build cache activity for one run, including per-crate incremental note outcomes.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PlacementSummary {
+    pub notes: Vec<String>,
+    pub admitted: u64,
+    pub spilled: u64,
+    pub units: usize,
+    pub units_in_ram: usize,
+    /// Distinct reasons crate builds fell back to disk, sorted most frequent first.
+    pub disk_reasons: Vec<(String, usize)>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
