@@ -104,7 +104,7 @@ fn the_version_of_a_run_the_store_dropped_stays_and_its_short_id_goes() {
 fn what_a_person_set_stays_across_runs_with_the_version_that_set_it() {
     let dir = tempfile::tempdir().expect("temp");
     let mut store = open(dir.path());
-    let key = Named::Key("improve:unused:p");
+    let key = Named::Key("FG6918:test:p:");
     // A person may set a status before any run held a suggestion.
     let now = (1, "3.0.0");
     let set = track::set_in(&mut store, "p", key, Status::Fixed, now).expect("set");
@@ -156,10 +156,25 @@ fn the_history_from_before_the_step_is_filled_in_where_one_run_fits() {
     }
     let ended = |start: i64| start + 3_980;
     let rows = [
-        ("both", ended(NOON), Some(ended(NOON + 60_000)), 2),
-        ("two", ended(NOON), Some(ended(NOON + 120_000)), 2),
-        ("other", ended(NOON + 180_000), Some(ended(NOON)), 2),
-        ("person", ended(NOON), None, 0),
+        (
+            "FG6918:test:both:",
+            ended(NOON),
+            Some(ended(NOON + 60_000)),
+            2,
+        ),
+        (
+            "FG6918:test:two:",
+            ended(NOON),
+            Some(ended(NOON + 120_000)),
+            2,
+        ),
+        (
+            "FG6918:test:other:",
+            ended(NOON + 180_000),
+            Some(ended(NOON)),
+            2,
+        ),
+        ("FG6918:test:person:", ended(NOON), None, 0),
     ];
     let fill = |tx: &rusqlite::Transaction<'_>| -> rusqlite::Result<()> {
         for (key, first, last, seen) in rows {
@@ -180,7 +195,8 @@ fn the_history_from_before_the_step_is_filled_in_where_one_run_fits() {
 
     let mut store = open(dir.path());
     let followed = followed(dir.path(), "p");
-    let of = |key: &str| {
+    let of = |target: &str| {
+        let key = format!("FG6918:test:{target}:");
         let entry = followed
             .iter()
             .find(|entry| entry.key == key)
@@ -207,12 +223,12 @@ fn the_history_from_before_the_step_is_filled_in_where_one_run_fits() {
     // The build before still writes the store, and what it writes has no holder.
     let mut before = Store::open_at(&path, &MIGRATIONS[..BEFORE]).expect("opens it still");
     let replaced = "INSERT OR REPLACE INTO suggestion (project, key, first_ms, last_seen_ms, seen,
-        missing, status) VALUES ('p', 'both', 1, 2, 2, 0, 'not-started')";
+        missing, status) VALUES ('p', 'FG6918:test:both:', 1, 2, 2, 0, 'not-started')";
     before.batch(|tx| tx.execute(replaced, [])).expect("writes");
     let again = self::followed(dir.path(), "p");
     let both = again
         .iter()
-        .find(|entry| entry.key == "both")
+        .find(|entry| entry.key == "FG6918:test:both:")
         .expect("kept");
     assert_eq!((&both.first, &both.last, &both.set), (&None, &None, &None));
     end(&mut store, &command("g", NOON + 300_000), &["t"]);

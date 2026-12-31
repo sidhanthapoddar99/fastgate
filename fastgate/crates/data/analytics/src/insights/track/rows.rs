@@ -2,18 +2,15 @@
 //! reads a project's rows, moves them, and writes them back in one write transaction, so two
 //! writers never lose each other's move.
 
-use super::{Named, Refresh, Set, SetBy, Status, Tracked, observe, set};
+use super::{Named, Refresh, Set, SetBy, Status, Tracked, made, observe, set};
 use crate::commands::{SHOWN_COLUMNS, ShownBy, shown, shown_columns};
-use crate::insights::{Insight, RETIRED};
+use crate::insights::Insight;
 use crate::store::{HOLDERS_SCHEMA, Reader, Store, TRACKED_SCHEMA};
 use rusqlite::{Connection, Row, params};
 
 /// The columns [`replace`] writes after the project.
 const COLUMNS: &str = "key, first_ms, last_seen_ms, seen, missing, status, set_by, set_ms,
     set_fastgate, first_run, first_fastgate, last_run, last_fastgate";
-
-/// Only replace the rows we read. The first parameter is the retired code in both queries.
-const VISIBLE: &str = "key NOT GLOB (?1 || ':*')";
 
 /// The query [`entry`] reads, in a store at schema `written`, each holder with the short ID of its
 /// command while the store keeps that.
@@ -58,11 +55,6 @@ pub(crate) fn set_in(
     status: Status,
     now: (u64, &str),
 ) -> fastgate_diag::Result<Option<Tracked>> {
-    if let Named::Key(key) = named
-        && super::parts(key).is_some_and(|parts| parts.code == RETIRED)
-    {
-        return Ok(None);
-    }
     store.batch(|tx| {
         let mut tracked = load(tx, HOLDERS_SCHEMA, project)?;
         let entry = set(&mut tracked, named, status, now);
@@ -90,13 +82,15 @@ pub fn read_all(reader: &Reader) -> fastgate_diag::Result<Vec<(String, Vec<Track
         return Ok(Vec::new());
     }
     let read = || -> rusqlite::Result<Vec<(String, Vec<Tracked>)>> {
-        let sql = format!("{} WHERE {VISIBLE} ORDER BY s.project", select(written));
+        let sql = format!("{} ORDER BY s.project", select(written));
         let mut statement = reader.connection().prepare(&sql)?;
         let mut projects: Vec<(String, Vec<Tracked>)> = Vec::new();
-        let mut rows = statement.query([RETIRED])?;
+        let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let project: String = row.get(0)?;
-            let entry = entry(row)?;
+            let Some(entry) = entry(row)? else {
+                continue;
+            };
             match projects.last_mut() {
                 Some((last, list)) if *last == project => list.push(entry),
                 _ => projects.push((project, vec![entry])),
@@ -111,18 +105,18 @@ pub fn read_all(reader: &Reader) -> fastgate_diag::Result<Vec<(String, Vec<Track
 }
 
 fn load(conn: &Connection, written: u32, project: &str) -> rusqlite::Result<Vec<Tracked>> {
-    let sql = format!("{} WHERE s.project = ?2 AND {VISIBLE}", select(written));
+    let sql = format!("{} WHERE s.project = ?1", select(written));
     let mut statement = conn.prepare(&sql)?;
-    let rows = statement.query_map([RETIRED, project], entry)?;
-    let mut tracked = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = statement.query_map([project], entry)?;
+    let made = rows.filter_map(Result::transpose);
+    let mut tracked = made.collect::<rusqlite::Result<Vec<_>>>()?;
     tracked.sort_by_key(|entry| std::cmp::Reverse(entry.touched()));
     Ok(tracked)
 }
 
-/// Replaces the project's visible rows, forgetting keys no longer in the list.
+/// Writes `tracked` as the project's whole list: a key no longer in it is forgotten.
 fn replace(conn: &Connection, project: &str, tracked: &[Tracked]) -> rusqlite::Result<()> {
-    let delete = format!("DELETE FROM suggestion WHERE project = ?2 AND {VISIBLE}");
-    conn.execute(&delete, [RETIRED, project])?;
+    conn.execute("DELETE FROM suggestion WHERE project = ?1", [project])?;
     let sql = format!(
         "INSERT INTO suggestion (project, {COLUMNS})
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
@@ -151,9 +145,13 @@ fn replace(conn: &Connection, project: &str, tracked: &[Tracked]) -> rusqlite::R
     Ok(())
 }
 
-/// One row of [`select`]. A word the table's checks allow but this build does not know is an
-/// error, never a guess.
-fn entry(row: &Row<'_>) -> rusqlite::Result<Tracked> {
+/// One row of [`select`]. `None` for a suggestion that this fastgate does not make. A word the
+/// table's checks allow but this build does not know is an error, never a guess.
+fn entry(row: &Row<'_>) -> rusqlite::Result<Option<Tracked>> {
+    let key: String = row.get(1)?;
+    if !made(&key) {
+        return Ok(None);
+    }
     let unknown = |column: usize, word: String| {
         rusqlite::Error::FromSqlConversionFailure(
             column,
@@ -171,8 +169,8 @@ fn entry(row: &Row<'_>) -> rusqlite::Result<Tracked> {
         Some(other) => return Err(unknown(7, other.to_owned())),
     };
     let (set_ms, set_fastgate): (Option<i64>, _) = (row.get(8)?, row.get(9)?);
-    Ok(Tracked {
-        key: row.get(1)?,
+    Ok(Some(Tracked {
+        key,
         first_ms: count(row.get(2)?),
         last_seen_ms: row.get::<_, Option<i64>>(3)?.map(count),
         first: holder(row, 10)?,
@@ -185,7 +183,7 @@ fn entry(row: &Row<'_>) -> rusqlite::Result<Tracked> {
             at_ms,
             fastgate: set_fastgate,
         }),
-    })
+    }))
 }
 
 /// The holder whose columns start at `at`, known when its command and its version are.

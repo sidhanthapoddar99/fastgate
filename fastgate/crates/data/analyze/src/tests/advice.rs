@@ -205,8 +205,6 @@ fn every_suggestion_has_words_and_none_shows_its_key() {
             assert!(says.ends_with(subject), "{key}: {says}");
         }
     }
-    let newer = to_do("FG6999:test:api:");
-    assert_eq!(newer, "FG6999, which this fastgate does not know");
 }
 
 #[test]

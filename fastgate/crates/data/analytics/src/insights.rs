@@ -15,9 +15,6 @@ use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::Path};
 
-/// Omit this code from both saved snapshots and tracked keys, leaving its status in the store.
-const RETIRED: &str = "FG6914";
-
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
 pub struct Snapshot {
     /// The end of the newest command that it knows.
@@ -169,7 +166,7 @@ pub fn refresh(home: &Home, project: &ProjectId, configured: Configured) -> Opti
 }
 
 /// Sets the status of one of `project`'s suggestions in the home's store, as a person chose it
-/// with the version `fastgate`. `None` for an unknown id or a retired suggestion.
+/// with the version `fastgate`. `None` when no suggestion has the id given.
 pub fn set_status(
     home: &Home,
     project: &ProjectId,
