@@ -24,7 +24,7 @@ pub struct Home {
     pub checks: HomeChecks,
     /// Look once a day for a newer fastgate. Normal: `true`.
     pub check_updates: Option<Sourced<bool>>,
-    /// Show hints after a run, such as a test that got slower. Normal: `true`.
+    /// Show hints after a run, such as a check that got slower. Normal: `true`.
     pub show_insights: Option<Sourced<bool>>,
     /// What stays free for other programs, and how the runs share the rest.
     pub reserve: Reserve,

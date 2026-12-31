@@ -55,7 +55,7 @@
 {"label":"normal","says":"Tests have the priority of the shell that starts them, and Rust builds go after them. On Linux with systemd a whole suite already gets a smaller share than other programs.","warns":false,"sketch":{"lines":["1  your editor, other programs, and tests","2  Rust builds"]}},
 {"label":"low","says":"Everything a run starts gives way to your other programs, so a run takes longer while they work, and a test with a tight time limit can run over it. A container keeps the priority Docker gives it.","warns":false,"sketch":{"lines":["1  your editor and every other program","2  tests, lint and type checks","3  Rust builds"]}}
 ]},
-{"key":"show-insights","title":"Tips after a run","short":"Tips","helps":"fastgate keeps the time of every test, so it can see a test become slower, or a new slow test appear.","shows":"The end of a run","recommended":0,"picked":0,"theme":false,"options":[
+{"key":"show-insights","title":"Tips after a run","short":"Tips","helps":"fastgate keeps the time of every test, so it can see a group of tests become slower, or a new slow test appear.","shows":"The end of a run","recommended":0,"picked":0,"theme":false,"options":[
 {"label":"on","says":"A line or two after the result, only when something is new: what got slower, and the command that shows why.","warns":false,"sketch":{"lines":["✓ 412 passed in 8.2s","Investigate the slowdown in core. The recent median rose from 6.1s to 8.2s.","  `fastgate times --slowest 20 -- core`"]}},
 {"label":"off","says":"The result alone. `fastgate times` and the live view still show the times.","warns":false,"sketch":{"lines":["✓ 412 passed in 8.2s"]}}
 ]},

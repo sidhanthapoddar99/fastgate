@@ -73,8 +73,8 @@ pub(super) fn insights() -> Def {
         spot: Spot::Home("show-insights"),
         title: "Tips after a run",
         short: "Tips",
-        helps: "fastgate keeps the time of every test, so it can see a test become slower, or a \
-                new slow test appear."
+        helps: "fastgate keeps the time of every test, so it can see a group of tests become \
+                slower, or a new slow test appear."
             .to_owned(),
         shows: "The end of a run".to_owned(),
         options: vec![

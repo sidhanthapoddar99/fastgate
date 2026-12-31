@@ -59,6 +59,7 @@ pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
         }
         // Which test ran into its limit is not known by a run's target.
         LIMITS if subject == Some(limits::TIMEOUT) => Some(Wins::Stopped),
+        // Another version of fastgate also named single cases.
         TREND if subject.is_none() => Some(Wins::OldTime),
         _ => None,
     }
@@ -93,7 +94,6 @@ pub fn to_do(code: &str, subject: Option<&str>) -> String {
         _ => return format!("{code}, which this fastgate does not know"),
     };
     let of_case = match code {
-        TREND => "find what made one case slower",
         VARIANCE => "find why the time of one case varies",
         LOGS => "write less output in one case",
         _ => of_target,

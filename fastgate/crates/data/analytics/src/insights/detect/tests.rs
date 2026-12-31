@@ -231,11 +231,11 @@ fn imbalance_compares_one_gate_and_requires_shorter_peers() {
 }
 
 #[test]
-fn trend_compares_two_medians_and_checks_both_growth_floors() {
+fn trend_compares_two_medians_of_a_target_and_never_of_a_case() {
     let mut target = target(vec![case("changed", 0)]);
     target.kind = UnitKind::Lint;
     target.own = Own::exact(&[2_500, 2_500, 2_450, 2_000, 2_000, 1_950]);
-    target.cases[0].timings_ms = vec![1_025, 1_025, 1_025, 800, 800, 800];
+    target.cases[0].timings_ms = vec![9_000, 9_000, 9_000, 800, 800, 800];
     let mut input = Input {
         targets: vec![target],
         ..Input::default()
@@ -243,6 +243,7 @@ fn trend_compares_two_medians_and_checks_both_growth_floors() {
     let findings = only(&input, TREND);
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].kind, UnitKind::Lint);
+    assert_eq!(findings[0].subject, None);
     assert_eq!(findings[0].evidence["growth_bp"], 2_500);
     assert_eq!(
         findings[0].next,

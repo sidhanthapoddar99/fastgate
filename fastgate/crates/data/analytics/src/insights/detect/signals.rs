@@ -30,15 +30,13 @@ const CASE_LOG_MIN_GROWTH_BYTES: u64 = 16 * 1024;
 const MEMORY_NEAR_CAP_BP: u64 = 8_500;
 
 pub(super) fn detect(target: &Target, found: &mut Vec<Insight>) {
-    found.extend(trend(target, None, &target.own));
+    found.extend(trend(target));
     found.extend(variance(target, None, &target.own));
     found.extend(logs(target, None, &target.log_bytes));
     found.extend(memory(target));
-    for test in [trend, variance] {
-        found.extend(strongest_case(target, |case| {
-            test(target, Some(&case.name), &Own::exact(&case.timings_ms))
-        }));
-    }
+    found.extend(strongest_case(target, |case| {
+        variance(target, Some(&case.name), &Own::exact(&case.timings_ms))
+    }));
     found.extend(strongest_case(target, |case| {
         logs(target, Some(&case.name), &case.log_bytes)
     }));
@@ -53,17 +51,18 @@ fn strongest_case(target: &Target, signal: impl Fn(&Case) -> Option<Insight>) ->
 }
 
 /// A target that waited longer for others did not get slower, so the least that the recent runs can
-/// have taken is held against the most that the older ones can have.
-fn trend(target: &Target, subject: Option<&str>, own: &Own) -> Option<Insight> {
-    let recent = median(own.least_ms.get(..TREND_WINDOW)?)?;
-    let older = median(own.most_ms.get(TREND_WINDOW..2 * TREND_WINDOW)?)?;
+/// have taken is held against the most that the older ones can have. Never asked of one case: its
+/// time swings so much with the load of the machine that a rise says no more than chance.
+fn trend(target: &Target) -> Option<Insight> {
+    let recent = median(target.own.least_ms.get(..TREND_WINDOW)?)?;
+    let older = median(target.own.most_ms.get(TREND_WINDOW..2 * TREND_WINDOW)?)?;
     let growth = recent.checked_sub(older)?;
     let rate = basis_points(growth, older)?;
     (growth >= TREND_MIN_GROWTH_MS && rate >= TREND_MIN_GROWTH_BP).then(|| {
         Insight::new(
             TREND,
             target.unit(),
-            subject,
+            None,
             [
                 ("recent_median_ms", recent),
                 ("older_median_ms", older),
@@ -73,7 +72,7 @@ fn trend(target: &Target, subject: Option<&str>, own: &Own) -> Option<Insight> {
             rate,
             format!(
                 "Investigate the slowdown in {}. The recent median rose from {} to {}.",
-                printable(subject.unwrap_or(&target.name)),
+                printable(&target.name),
                 seconds(older),
                 seconds(recent),
             ),
