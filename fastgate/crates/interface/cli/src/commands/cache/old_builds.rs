@@ -196,6 +196,13 @@ fn line(size: &Size) -> String {
     format!("Rust builds in {folder} — {bytes} bytes, {old_bytes} of them old")
 }
 
+/// What a person reads when a build folder is too large to measure after an answer.
+pub(super) fn unmeasured(folder: &str) -> String {
+    format!(
+        "{folder} is too large to measure after a run, so nothing there was trimmed. Run fastgate cache prune --apply to trim it."
+    )
+}
+
 /// The size is from before cleanup. A soft limit never forces the newest unit out.
 pub(super) fn large(size: &Size, cleaned: &Cleaned, limit: u64) -> String {
     let bytes = format::bytes(size.bytes);

@@ -1,6 +1,6 @@
 //! Checkout cleanup runs after the answer. Age and size have independent clocks.
 
-use super::super::old_builds::{large, removed};
+use super::super::old_builds::{large, removed, unmeasured};
 use super::{
     AfterAnswer, DAY_MS, Day, Folder, How, Instant, RetentionSection, Rule, automatic, name,
     now_ms, old,
@@ -18,7 +18,7 @@ pub(super) struct Checked {
     /// When the time budget ran out while deleting moved units, finish on the next run.
     #[serde(default)]
     pub(super) pending_delete: bool,
-    /// When the walk ran out of its 2 s budget, wait a day before trying again.
+    /// The walk had the whole time budget and still ran out, so wait a day before trying again.
     #[serde(default)]
     slow: bool,
 }
@@ -59,7 +59,7 @@ impl AfterAnswer {
         }
         if measure {
             let check = day.sizes.entry(name(&self.root)).or_default();
-            check.measure(&folders, set, until, said);
+            check.measure(&folders, set, (until, daily), said);
         }
     }
 
@@ -76,11 +76,13 @@ impl AfterAnswer {
 }
 
 impl Checked {
+    /// Looks at the size of each folder. A walk that ran out of time after the `daily` cleaning used
+    /// some of it proves nothing about the folder, so the check stays due for the next run.
     fn measure(
         &mut self,
         folders: &[Folder],
         set: &RetentionSection,
-        until: Instant,
+        (until, daily): (Instant, bool),
         said: &mut Vec<String>,
     ) {
         let limit = set.checkout_builds;
@@ -89,24 +91,33 @@ impl Checked {
         }
         let now = now_ms();
         self.pending_delete = false;
-        self.slow = false;
+        let mut ran_out = false;
         for folder in folders {
             let key = folder.build_key();
             let seen = self.stamps.get(&key).map(String::as_str);
             let trimmed = folder.trim(limit, seen, true, Some(until));
             self.pending_delete |= trimmed.pending_delete;
-            self.slow |= trimmed.cleaned.unfinished && !trimmed.pending_delete;
+            let cut = trimmed.cleaned.unfinished && !trimmed.pending_delete;
+            ran_out |= cut;
             if let Some(stamp) = trimmed.stamp {
                 self.stamps.insert(key, stamp);
             } else if trimmed.cleaned.unfinished {
                 self.stamps.remove(&key);
             }
-            if trimmed.size.bytes > limit && now.abs_diff(self.warned) >= DAY_MS {
-                said.push(large(&trimmed.size, &trimmed.cleaned, limit));
+            let line = if trimmed.size.bytes > limit {
+                large(&trimmed.size, &trimmed.cleaned, limit)
+            } else if cut && !daily {
+                unmeasured(&folder.build_key())
+            } else {
+                continue;
+            };
+            if now.abs_diff(self.warned) >= DAY_MS {
+                said.push(line);
                 self.warned = now;
             }
         }
-        if !self.pending_delete {
+        self.slow = ran_out && !daily;
+        if !self.pending_delete && !(ran_out && daily) {
             self.at = self.at.max(now);
         }
     }
@@ -185,7 +196,7 @@ mod tests {
         let until = Instant::now() + std::time::Duration::from_secs(10);
         let mut check = Checked::default();
         let mut said = Vec::new();
-        check.measure(&folders, &off, until, &mut said);
+        check.measure(&folders, &off, (until, false), &mut said);
         assert!(said.is_empty() && check.at == 0 && check.stamps.is_empty());
     }
 
@@ -202,13 +213,13 @@ mod tests {
         let until = Instant::now() + std::time::Duration::from_secs(10);
         let mut check = Checked::default();
         let mut said = Vec::new();
-        check.measure(&folders, &on, until, &mut said);
+        check.measure(&folders, &on, (until, false), &mut said);
         assert_eq!(said.len(), 1);
         assert!(!check.stamps.is_empty() && check.at > 0);
         said.clear();
         check.at = check.at.saturating_sub(2 * DAY_MS);
         check.warned = check.warned.saturating_sub(2 * DAY_MS);
-        check.measure(&folders, &on, until, &mut said);
+        check.measure(&folders, &on, (until, false), &mut said);
         assert!(said.is_empty(), "unchanged folder must not be walked again");
         let extra = sub
             .parent()
@@ -220,7 +231,7 @@ mod tests {
             .join("0000000000000002");
         std::fs::create_dir_all(&extra).unwrap();
         check.at = check.at.saturating_sub(16 * 60 * 1000);
-        check.measure(&folders, &on, until, &mut said);
+        check.measure(&folders, &on, (until, false), &mut said);
         assert_eq!(said.len(), 1, "changed folder must be walked again");
     }
 
@@ -236,18 +247,29 @@ mod tests {
         };
         let mut check = Checked::default();
         let mut said = Vec::new();
-        check.measure(&folders, &on, Instant::now(), &mut said);
+        check.measure(&folders, &on, (Instant::now(), true), &mut said);
+        assert!(
+            check.due() && check.stamps.is_empty() && said.is_empty(),
+            "the daily cleaning took the time, so the next run looks again"
+        );
+        check.measure(&folders, &on, (Instant::now(), false), &mut said);
         assert!(
             check.stamps.is_empty(),
             "timed-out walk must not be stamped"
         );
-        assert!(check.at > 0 && said.is_empty());
+        assert!(check.at > 0);
+        assert!(
+            said.len() == 1 && said[0].contains("fastgate cache prune --apply"),
+            "{said:?}"
+        );
+        said.clear();
         check.at = check.at.saturating_sub(16 * 60 * 1000);
         assert!(!check.due(), "must wait a day before retrying a slow walk");
         check.at = check.at.saturating_sub(DAY_MS);
         assert!(check.due(), "must retry after a day");
+        check.warned = check.warned.saturating_sub(2 * DAY_MS);
         let until = Instant::now() + std::time::Duration::from_secs(10);
-        check.measure(&folders, &on, until, &mut said);
+        check.measure(&folders, &on, (until, false), &mut said);
         assert_eq!(said.len(), 1);
         assert!(!check.stamps.is_empty());
     }
