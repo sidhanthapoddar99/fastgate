@@ -69,19 +69,12 @@ impl Room {
             memory: self.bounded(t, bound),
             threads: self.threads,
         };
-        let project = self.projects.get(&t.who.project);
-        let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
-        let empty = super::Share::default();
-        let shares = [
-            (project.map(|p| &p.total), t.cap),
-            (checkout, t.checkout_cap),
-        ];
         let by_threads = growth
             .base
             .saturating_add(growth.per_thread.saturating_mul(u64::from(threads)));
-        let (part, most) = shares
+        let (part, most) = self
+            .free_shares(t)
             .into_iter()
-            .map(|(share, cap)| share.unwrap_or(&empty).free(cap, &self.budget, t))
             .map(|(free, memory)| Free {
                 memory,
                 threads: free.min(self.threads),

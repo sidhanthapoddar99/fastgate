@@ -332,21 +332,25 @@ impl Room {
         self.budget.threads >= t.ask.threads_min && memory >= as_i64(grow::least(t, memory))
     }
 
-    /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share
-    /// stops it.
-    pub(super) fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
+    /// Remaining room under the strictest project and checkout caps, respectively.
+    pub(super) fn free_shares(&self, t: &Ticket) -> [(i64, i64); 2] {
         let project = self.projects.get(&t.who.project);
         let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
         let empty = Share::default();
-        let (project_threads, project_memory) =
-            project
-                .map(|p| &p.total)
-                .unwrap_or(&empty)
-                .free(t.cap, &self.budget, t);
-        let (local_threads, local_memory) =
-            checkout
-                .unwrap_or(&empty)
-                .free(t.checkout_cap, &self.budget, t);
+        [
+            (project.map(|p| &p.total), t.cap),
+            (checkout, t.checkout_cap),
+        ]
+        .map(|(share, cap)| share.unwrap_or(&empty).free(cap, &self.budget, t))
+    }
+
+    /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share
+    /// stops it.
+    pub(super) fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
+        let [
+            (project_threads, project_memory),
+            (local_threads, local_memory),
+        ] = self.free_shares(t);
         let credit = self.children.share_credit(t);
         let (threads, memory) = (
             project_threads

@@ -359,3 +359,50 @@ fn a_suite_starts_when_released_threads_would_still_lack_runner_memory() {
     );
     assert_eq!(grants(&plan), [(4, 13)]);
 }
+
+#[test]
+fn an_unrelated_finish_cannot_expand_a_capped_runner() {
+    let m = machine();
+    let mut project = with_service();
+    project.cap.memory = Some(13 * GIB);
+    let mut checkout = with_service();
+    checkout.checkout_cap.memory = Some(13 * GIB);
+    let mut peer = ending(1, 20 * GIB);
+    peer.lease.ticket.who.project = checkout.who.project.clone();
+    peer.lease.ticket.who.worktree = "another".into();
+    // Credit a release below all three limits, then change just the checkout.
+    let mut shared = with_service();
+    shared.cap.memory = Some(33 * GIB);
+    shared.checkout_cap.memory = Some(33 * GIB);
+    let waiter = memory::under(shared, 33, 0);
+    let mut same = peer.clone();
+    same.lease.ticket.who.worktree = waiter.ticket.who.worktree.clone();
+    same.lease.ticket.bounds = waiter.ticket.bounds.clone();
+    let shared_plan = plan(&budget(&m), &m, &[same], &[waiter], 1_000);
+    assert!(matches!(
+        reason(&shared_plan, "db-tests"),
+        Reason::Threads { free: 4, .. }
+    ));
+    let project_plan = run(&m, &[ending(1, 20 * GIB)], vec![project]);
+    let local_plan = run(&m, &[peer], vec![checkout]);
+    let group = memory::under(with_service(), 13, 0);
+    let group_plan = plan(&budget(&m), &m, &[ending(1, 20 * GIB)], &[group], 1_000);
+    assert_eq!(
+        [project_plan, local_plan, group_plan].map(|p| grants(&p)),
+        [vec![(4, 13)], vec![(4, 13)], vec![(4, 13)]],
+    );
+}
+
+#[test]
+fn an_earlier_offer_cannot_expand_another_projects_cap() {
+    let mut first = ticket("first", "q", Class::Suite, (1, 1), 20, 0);
+    first.expected_ms = Some(2_000);
+    let mut next = with_service();
+    next.seq = 1;
+    next.registered_tick = 1;
+    next.cap.memory = Some(13 * GIB);
+    assert_eq!(
+        grants(&run(&machine(), &[], vec![first, next])),
+        [(1, 20), (4, 13)]
+    );
+}

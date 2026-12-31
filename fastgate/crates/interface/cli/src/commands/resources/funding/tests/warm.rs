@@ -273,3 +273,36 @@ fn a_smaller_reservation_keeps_the_live_generation_and_its_hard_limit() {
         warm.shared_memory.keys().next()
     );
 }
+
+#[test]
+fn a_service_needs_fresh_results_from_each_of_its_users() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let checks = [("light", &["db", "cache"][..]), ("heavy", &["db"][..])];
+    let loaded = project(
+        dir.path(),
+        "1GiB",
+        &[("db", KEPT), ("cache", KEPT)],
+        (COMMAND, &checks),
+    );
+    let light = json!({"name":"api.light", "status":"passed"});
+    let heavy = json!({"name":"api.heavy", "status":"passed"});
+    let covered = |targets: serde_json::Value| {
+        let fresh = fresh_targets(&json!({"targets": targets})).collect();
+        whole_services(&loaded, &fresh)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(covered(json!([light])), ["store.cache"]);
+    assert_eq!(covered(json!([light, heavy])), ["store.cache", "store.db"]);
+    for (key, value) in [
+        ("reused", json!({"origin":"previous"})),
+        ("parts", json!([{"reused":{"origin":"previous"}}, {}])),
+        ("cached_by_go", json!({"cases":1})),
+        ("reused_program_cases", json!(1)),
+    ] {
+        let mut cached = heavy.clone();
+        cached[key] = value;
+        assert_eq!(covered(json!([light, cached])), ["store.cache"], "{key}");
+    }
+}
