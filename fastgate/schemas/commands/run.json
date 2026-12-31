@@ -205,6 +205,17 @@
           "items": { "type": "string" },
           "description": "The `--set <key>=<value>` overrides passed to this run, in command-line order."
         },
+        "cores": {
+          "description": "The command can use only this many of the computer's online cores.",
+          "type": "object",
+          "required": ["threads", "of", "by"],
+          "additionalProperties": false,
+          "properties": {
+            "threads": { "type": "integer", "minimum": 1 },
+            "of": { "type": "integer", "minimum": 2 },
+            "by": { "enum": ["affinity", "cpu-set", "quota"] }
+          }
+        },
         "only_when_asked": {
           "description": "The checks with `when: asked` that a named boundary or change reached and that this run left out. Absent when there are none.",
           "type": "object",

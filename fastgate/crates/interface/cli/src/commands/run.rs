@@ -397,6 +397,7 @@ fn show_run(ctx: &Ctx<'_>, s: Stream<'_>, open_log: bool) {
         let filter = s.filter.map(|f| session::kept_filter(&s.loaded.config, f));
         let filter = filter.map(|f| f.shown(str::to_owned));
         live.plan(crate::frame::events::Plan {
+            limits: crate::frame::events::RunLimits::of(s.loaded),
             command: "run",
             targets: runview::expected(
                 (s.home, s.project),

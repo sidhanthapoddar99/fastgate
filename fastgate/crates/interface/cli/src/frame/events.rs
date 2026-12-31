@@ -5,6 +5,7 @@
 
 mod agent;
 mod foreground;
+mod limits;
 mod live;
 mod log;
 mod observe;
@@ -14,6 +15,7 @@ mod wire;
 pub(crate) mod worker;
 pub(crate) use agent::{result as agent_result, skipped};
 pub(super) use foreground::{Foreground, stopped};
+pub(crate) use limits::RunLimits;
 pub(crate) use log::{Place as LogPlace, report_text, save};
 pub(crate) use observe::Plan;
 pub(crate) use view::View;
@@ -220,6 +222,12 @@ impl Stream {
             state.first.as_ref(),
             self.live.mode,
         );
+        // The run's own unit can stand outside the limit that its starter has.
+        if doc["targets"].is_array()
+            && let Some(limit) = state.progress.limits.cores
+        {
+            doc["cores"] = json!(limit);
+        }
         if let Some(retention) = state.retention.take() {
             retain(retention, doc, printed, self.live.mode);
         }
@@ -240,6 +248,7 @@ impl Stream {
             doc["checkout"] = json!(Place::of(root.as_ref()));
         }
         let scheme = state.progress.scheme();
+        let limits = state.progress.limits;
         let origin = state.origin.take();
         drop(state);
         drop(report_span);
@@ -261,7 +270,13 @@ impl Stream {
             Mode::Json => printed.stdout = json_document(doc),
             Mode::Usage => {}
             Mode::Live => live::end(printed, doc, scheme, log_path.as_deref()),
-            Mode::Agent => agent::end(printed, doc, self.live.max_output, log_path.as_deref()),
+            Mode::Agent => agent::end(
+                printed,
+                doc,
+                self.live.max_output,
+                log_path.as_deref(),
+                limits,
+            ),
             Mode::Headless => agent::silent(printed, log_path.as_deref()),
         }
         costs
@@ -578,7 +593,7 @@ fn retain(
 #[cfg(test)]
 #[allow(dead_code, reason = "only the Linux-only test modules read it")]
 pub(crate) fn agent_end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&str>) {
-    agent::end(printed, doc, max, kept);
+    agent::end(printed, doc, max, kept, RunLimits::default());
 }
 
 #[cfg(test)]

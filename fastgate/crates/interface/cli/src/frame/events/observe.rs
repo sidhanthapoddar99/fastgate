@@ -25,6 +25,7 @@ const SYSTEMD: (&str, &str) = (
 /// What a run plans before it starts: its targets with what the store expects of them, and where
 /// its log goes.
 pub(crate) struct Plan {
+    pub limits: super::RunLimits,
     /// The command that shows itself by it: `run`, or a gate, which runs the targets as one rung.
     pub command: &'static str,
     pub targets: Vec<Planned>,
@@ -39,6 +40,7 @@ pub(crate) struct Plan {
 /// The progress part of the frame's state.
 #[derive(Debug, Default)]
 pub(super) struct Progress {
+    pub(super) limits: super::RunLimits,
     model: Option<Model>,
     /// What the lines call the command.
     command: &'static str,
@@ -189,6 +191,10 @@ impl Live {
         p.model.is_some() && (drawn || p.log_open || p.shares)
     }
 
+    pub(crate) fn limits(&self) -> super::RunLimits {
+        self.lock().progress.limits
+    }
+
     /// The run's plan: the model starts, and the log opens and takes its first lines.
     pub(crate) fn plan(&self, plan: Plan) {
         let now = Instant::now();
@@ -205,6 +211,7 @@ impl Live {
             p.theme = plan.theme;
         }
         p.command = plan.command;
+        p.limits = plan.limits;
         p.model = Some(Model::new(self.started, plan.targets));
         match plan.log {
             None => {}
@@ -439,7 +446,7 @@ impl Live {
             return;
         }
         let snap = self.snapshot(state, now);
-        let line = agent::start_line(state.progress.command, &snap);
+        let line = agent::start_line(state.progress.command, &snap, state.progress.limits);
         if self.mode == Mode::Agent {
             state.progress.printed = Some(now);
             self.enqueue(Line::Out(line.clone()));

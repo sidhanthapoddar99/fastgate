@@ -14,6 +14,7 @@ fn oversized_event_retains_the_refused_verdict() {
     let log = dir.path().join("run.log");
     let stream = Stream::start(Mode::Events, 30);
     stream.live.plan(Plan {
+        limits: Default::default(),
         command: "run",
         targets: Vec::new(),
         header: "nothing".into(),
@@ -61,6 +62,7 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
         let log = dir.path().join("run.log");
         let stream = Stream::start(mode, 30);
         stream.live.plan(Plan {
+            limits: Default::default(),
             command: "run",
             targets: Vec::new(),
             header: "nothing".into(),
@@ -97,6 +99,47 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
             "{mode:?}: {report}"
         );
     }
+}
+
+#[test]
+fn the_settled_report_keeps_the_starters_core_limit() {
+    use fastgate_queue::machine::{By, Limit};
+
+    let finish = |limits: RunLimits| {
+        let dir = tempfile::tempdir().expect("a log folder");
+        let log = dir.path().join("run.log");
+        let stream = Stream::start(Mode::Agent, 30);
+        stream.live.plan(Plan {
+            limits,
+            command: "run",
+            targets: Vec::new(),
+            header: "nothing".into(),
+            log: Some(Ok(LogPlace::named(&log))),
+            theme: None,
+        });
+        let mut doc = says_green();
+        doc["no_work"] = json!("every_change_ignored");
+        let printed = Printed {
+            run_document: Some(doc),
+            ..Printed::new(0, String::new(), String::new())
+        };
+        assert_eq!(stream.finish_with(printed, |_| Ok(())), 0);
+        let bytes = std::fs::read(dir.path().join("run.report.json")).expect("the report");
+        serde_json::from_slice::<Value>(&bytes).expect("JSON")
+    };
+    let limited = finish(RunLimits {
+        cores: Some(Limit {
+            threads: 4,
+            of: 32,
+            by: By::Quota,
+        }),
+        serial: None,
+    });
+    assert_eq!(limited["cores"]["by"], "quota", "{limited}");
+    assert_eq!(limited["cores"]["threads"], 4, "{limited}");
+    assert_eq!(limited["cores"]["of"], 32, "{limited}");
+    let plain = finish(RunLimits::default());
+    assert!(plain.get("cores").is_none(), "{plain}");
 }
 
 #[test]
@@ -361,6 +404,7 @@ fn a_command_that_begins_again_says_why_and_goes_on_with_its_time() {
     let live = &stream.live;
     let plan = || {
         live.plan(Plan {
+            limits: Default::default(),
             command: "gate",
             targets: vec![test("early"), test("work")],
             header: "all".into(),
