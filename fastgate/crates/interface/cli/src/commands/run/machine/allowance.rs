@@ -41,8 +41,8 @@ fn left(grant: u64, copies: u64, whole: bool, threads: u32) -> Allowance {
     Allowance { memory, most }
 }
 
-/// What the services that the run starts for `targets` take of its own grant. That is none where
-/// their memory is split off the grant, as [`Lease::external_memory`] says.
+/// What the services that the run starts for `targets` take of its own grant. That is none for
+/// memory that is split off the grant, as [`Lease::external_memory`] says.
 pub(super) fn shared_copies(lease: &Lease, loaded: &Loaded, targets: &[String]) -> u64 {
     if !fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
         return 0;
@@ -51,6 +51,7 @@ pub(super) fn shared_copies(lease: &Lease, loaded: &Loaded, targets: &[String]) 
     // left for a build or a case, and each says so.
     crate::commands::resources::funding::Budget::selected(loaded, targets, None)
         .and_then(|budget| budget.fit(lease.memory()))
+        .map(|bytes| bytes.saturating_sub(lease.external_memory()))
         .unwrap_or_else(|_| lease.memory())
 }
 

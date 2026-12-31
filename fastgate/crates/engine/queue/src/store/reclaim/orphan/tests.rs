@@ -410,6 +410,155 @@ fn claimed_lease(dir: &Path, state: Orphan) -> (Store, RunId, LaunchRecord) {
     (store, run, record)
 }
 
+/// A run with a service whose launcher leads a group with one command, `pid`.
+struct Killable {
+    _dir: tempfile::TempDir,
+    store: Store,
+    run: RunId,
+    launcher: std::process::Child,
+    pid: u32,
+    record: LaunchRecord,
+}
+
+fn ticks(pid: u32) -> u64 {
+    let who = Identity::of(pid).expect("read").expect("it lives");
+    let Birth::LinuxTicks { ticks, .. } = who.birth else {
+        panic!("a Linux birth")
+    };
+    ticks
+}
+
+impl Killable {
+    fn new() -> Self {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().expect("scratch");
+        let said = dir.path().join("pid");
+        let script = "sleep 60 & echo $! > \"$1.new\"; mv \"$1.new\" \"$1\"; exec sleep 60";
+        let mut launcher = std::process::Command::new("sh");
+        launcher.args(["-c", script, "sh"]).arg(&said);
+        let launcher = launcher.process_group(0).spawn().expect("a launcher");
+        let started = ticks(launcher.id());
+        assert!(poll::wait(PATIENCE, || said.exists()));
+        let pid = std::fs::read_to_string(&said).expect("its ID");
+
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let guard = store.admission().expect("the lock");
+        let mut ticket = fastgate_schedule::model::Ticket::fixture("killed", 1, 1 << 30);
+        ticket.seq = store.next_seq(&guard).expect("a number");
+        let lease = fastgate_schedule::model::Lease::fixture(ticket, 1);
+        drop(store.write_lease(&guard, &lease).expect("a lease"));
+        drop(guard);
+        let mut record = LaunchRecord::admitted();
+        record.stage = crate::store::Stage::Running;
+        record.boot_id = Some(crate::store::boot_id().expect("boot ID").to_owned());
+        record.registered = Some(lease.ticket.seq);
+        record.supervisor = Some((launcher.id(), started));
+        record.group = Some((launcher.id(), started));
+        record.ack = Some("killed+fixture.ack".into());
+        record.external_services.insert("home/mail".into());
+        let path = store.launch_path(lease.run());
+        std::fs::write(path, serde_json::to_vec(&record).expect("JSON")).expect("its record");
+        Self {
+            run: lease.run().clone(),
+            pid: pid.trim().parse().expect("a number"),
+            _dir: dir,
+            store,
+            launcher,
+            record,
+        }
+    }
+
+    fn kill_launcher(&mut self) {
+        self.launcher.kill().expect("killed");
+        self.launcher.wait().expect("reaped");
+    }
+
+    /// Writes what the launcher noted of its processes.
+    fn note(&self, text: &str) {
+        let ledger = self.store.ledger_of(&self.record).expect("its ledger");
+        std::fs::create_dir_all(ledger.parent().expect("a folder")).expect("its folder");
+        std::fs::write(ledger, text).expect("its ledger");
+    }
+
+    /// Reaps the command once it ends, because another test can have made this process the one that
+    /// inherits orphans.
+    fn reaps(&self) -> std::thread::JoinHandle<()> {
+        let pid = rustix::process::Pid::from_raw(self.pid.cast_signed()).expect("its ID");
+        std::thread::spawn(move || {
+            let _ = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty());
+        })
+    }
+
+    fn free(&self) -> usize {
+        let free = self.store.abandoned_services_matching("home/");
+        free.expect("a look").len()
+    }
+}
+
+/// The launcher was killed, and a command that it started runs on in its group.
+#[test]
+fn what_a_killed_run_with_a_service_left_running_is_ended_and_only_then_its_service_is_free() {
+    let mut killed = Killable::new();
+    let pid = killed.pid;
+    let soon = Duration::from_millis(100);
+    let left = |prefix, within| killed_left(&killed.store, prefix, within);
+    assert_eq!(
+        left("home/", soon),
+        [killed.run.clone()],
+        "its launcher lives"
+    );
+    assert!(runs(pid) && killed.free() == 0);
+    killed.kill_launcher();
+    let left = |prefix, within| killed_left(&killed.store, prefix, within);
+    assert_eq!(left("other/", soon), []);
+    assert!(runs(pid) && killed.free() == 0, "not a run of that home");
+    let unproved = left("home/", soon);
+    assert_eq!(
+        unproved,
+        [killed.run.clone()],
+        "nothing ties the process to it"
+    );
+    assert!(runs(pid) && killed.free() == 0);
+    let (launcher, started) = killed.record.supervisor.expect("a launcher");
+    let named = serde_json::json!({
+        "boot_id": killed.record.boot_id,
+        "launcher": { "pid": launcher, "ticks": started },
+        "members": [{ "pid": pid, "ticks": ticks(pid) }],
+    });
+    killed.note(&named.to_string());
+    let reaps = killed.reaps();
+    assert_eq!(left("home/", PATIENCE), []);
+    reaps.join().expect("reaped");
+    assert!(!runs(pid) && killed.free() == 1);
+}
+
+fn killed_left(store: &Store, prefix: &str, within: Duration) -> Vec<RunId> {
+    let left = store.end_leftovers(prefix, within).expect("a look");
+    assert!(left.iter().all(|run| run.still.is_ok()), "{left:?}");
+    left.into_iter().map(|run| run.run).collect()
+}
+
+/// Its note of its processes is damaged, so one that left the group can still run.
+#[test]
+fn a_killed_run_whose_end_cannot_be_told_is_returned() {
+    let mut killed = Killable::new();
+    killed.kill_launcher();
+    let reaps = killed.reaps();
+    let command = rustix::process::Pid::from_raw(killed.pid.cast_signed()).expect("its ID");
+    rustix::process::kill_process(command, rustix::process::Signal::KILL).expect("killed");
+    reaps.join().expect("reaped");
+    killed.note("torn");
+    let soon = Duration::from_millis(100);
+    let left = killed.store.end_leftovers("home/", soon).expect("a look");
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].run, killed.run);
+    let why = left[0].still.as_ref().expect_err("it cannot be told");
+    assert!(why.contains("members.json"), "{why}");
+    assert_eq!(killed.store.leftovers("home/").expect("a look"), left);
+    assert_eq!(killed.store.leftovers("other/").expect("a look"), []);
+    assert_eq!(killed.free(), 0);
+}
+
 /// The sweep step runs outside the admission lock, so it checks the lease again before it acts:
 /// only a `claimed` claim is swept, and only while the lease's lock is free and its record still
 /// names the run the claim was made for. Its result never overwrites a claim a later look moved.

@@ -94,12 +94,13 @@ fn heartbeat(file: &TicketFile, work: impl FnOnce() -> Result<bool>) -> Result<b
 
 impl Queue {
     /// Only an already verified release gets this path. It never queues.
-    /// Publish the grant and the recovery scope together under admission.
+    /// Publish the grant and the recovery scope together under admission. `parent` is the cgroup
+    /// that the commands run in, where the platform has one.
     pub(crate) fn grant_cleanup(
         &self,
         mut req: super::Request,
         area: &std::path::Path,
-        parent: &std::path::Path,
+        parent: Option<&std::path::Path>,
     ) -> Result<crate::Lease> {
         use fastgate_schedule::model;
         let start = Instant::now();
@@ -108,9 +109,10 @@ impl Queue {
         // Charge the original project and checkout, but check space in
         // the sealed recovery area where commands actually run.
         ticket.who.worktree = checkout;
-        for dir in
-            std::iter::once(parent.to_owned()).chain(crate::machine::cgroup::ancestors(parent))
-        {
+        let around = |dir: &std::path::Path| {
+            std::iter::once(dir.to_owned()).chain(crate::machine::cgroup::ancestors(dir))
+        };
+        for dir in parent.into_iter().flat_map(around) {
             if !ticket.bounds.contains(&dir) {
                 ticket.bounds.push(dir);
             }

@@ -73,7 +73,7 @@ pub(super) fn read(root: &Path) -> Loaded {
     load(&options).unwrap()
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 pub(super) mod linux {
     /// A service that stays on for later runs.
     pub(in super::super) const KEPT: &str =

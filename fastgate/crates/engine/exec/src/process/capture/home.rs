@@ -17,9 +17,18 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+#[path = "home/macos.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "home/windows.rs"]
+mod os;
+
 pub struct Session {
     folder: tempfile::TempDir,
     retained: AtomicBool,
+    /// Shows a later process whether this capture's commands have ended.
+    scope: os::Scope,
 }
 
 impl Drop for Session {
@@ -42,26 +51,31 @@ impl Session {
         true
     }
 
-    pub fn cap_recovery(&self, _bytes: u64) -> Result<(), String> {
-        Err("cannot cap a foreign recovery scope".into())
+    /// Holds each command of this capture to `bytes`.
+    pub fn cap_recovery(&self, bytes: u64) -> Result<(), String> {
+        self.scope.cap(bytes)
     }
 
-    pub fn recovery_parent(&self) -> Result<&Path, String> {
-        Err("cannot recover a foreign scope".into())
+    /// The cgroup around the capture's own, which no capture has here.
+    pub fn recovery_parent(&self) -> Result<Option<&Path>, String> {
+        Ok(None)
     }
 
+    /// What a later process needs to prove that none of this capture's commands runs any more.
     pub fn recovery_scope(&self) -> Result<String, String> {
-        Err("cleanup requires an independently recoverable scope".into())
+        self.scope.record(self.folder.path())
     }
 
-    pub fn recover_scope(_record: &str) -> Result<(), String> {
-        Err("cannot recover a foreign scope".into())
+    /// Proves that no command of the capture in `record` runs any more. It ends none.
+    pub fn recover_scope(record: &str) -> Result<(), String> {
+        os::recover(record)
     }
 
     pub fn new() -> Result<Self, Failed> {
         Ok(Self {
             folder: tempfile::tempdir().map_err(|e| Failed::Start(e.to_string()))?,
             retained: AtomicBool::new(false),
+            scope: os::Scope::new(),
         })
     }
 
@@ -120,7 +134,7 @@ impl Session {
             cwd: &cwd,
             marker: self.folder.path().join("ready"),
         };
-        let home = Home::own(None, GRACE);
+        let home = self.scope.home();
         super::wait_for_room(check, limit)?;
         let started = Instant::now();
         let deadline = started + limit;
@@ -183,7 +197,7 @@ impl Session {
             cwd: &cwd,
             marker: self.folder.path().join("ready"),
         };
-        let home = Home::own(None, GRACE);
+        let home = self.scope.home();
         if let Err(why) = super::wait_for_room(Some(check), startup_limit) {
             return failed(why);
         }

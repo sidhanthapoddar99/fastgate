@@ -25,6 +25,11 @@ pub const WITHIN: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_XDEV)
     .union(ResolveFlags::NO_SYMLINKS);
 
+/// Opens the folder `name` of `parent`, with no link followed and no mount crossed.
+pub fn open_within(parent: &impl AsFd, name: impl Arg) -> rustix::io::Result<OwnedFd> {
+    openat2(parent, name, DIRECTORY, Mode::empty(), WITHIN)
+}
+
 /// Removes everything in `directory`. It goes on after an entry it cannot remove, and gives the
 /// first error.
 pub fn clear(directory: &impl AsFd) -> io::Result<()> {

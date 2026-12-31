@@ -3,7 +3,8 @@
 //! owner of a file still lives; the era of a folder, which a full disk still lets anyone end; a lock on a record others read; a pinned folder whose entries are
 //! named relative to it; the identity of a file or folder, read without following a link; an absolute
 //! path reached one folder at a time, through the system's own links only; a folder whose entries are
-//! looked at only beneath it; the clearing of a private folder tree; the removal of a whole tree on
+//! looked at only beneath it; the clearing of a private folder tree, and of one that stays on one
+//! volume where the kernel refuses no mount; the removal of a whole tree on
 //! every platform; a folder this process made for itself; a link made the same way on every platform;
 //! the memory disk an account keeps its short-lived files on; whether a full disk would end a process
 //! that writes a mapped file;
@@ -23,6 +24,8 @@ pub mod link;
 pub mod mapped;
 #[cfg(target_os = "linux")]
 pub mod memory;
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+mod one_volume;
 pub mod own_output;
 #[cfg(unix)]
 pub mod reach;
