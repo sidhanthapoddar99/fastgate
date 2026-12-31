@@ -271,10 +271,14 @@ pub fn parts(key: &str) -> Option<Parts<'_>> {
     })
 }
 
-/// Whether this fastgate makes the suggestion with this key. Another version can have left one that
-/// it does not make: every reader takes that as absent, and the next write forgets it.
-pub(super) fn made(key: &str) -> bool {
-    parts(key).is_some_and(|parts| to_do(parts.code, parts.subject).is_some())
+/// Whether this fastgate makes a suggestion with this key: a code that has words, then the unit's
+/// word. Another version can have left one that it does not make: every reader takes that as absent,
+/// and the next write forgets it. An export shows a key only when this holds.
+pub fn made(key: &str) -> bool {
+    parts(key).is_some_and(|parts| {
+        matches!(parts.kind, "test" | "lint" | "typecheck" | GATE)
+            && to_do(parts.code, parts.subject).is_some()
+    })
 }
 
 /// Eight hex digits of the key's hash: short to type, and the same in every refresh.
