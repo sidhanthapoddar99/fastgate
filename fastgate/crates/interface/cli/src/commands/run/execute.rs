@@ -137,6 +137,8 @@ fn begin(
         runview::project_id_with(loaded, || Ok(checkout.repo()?.common_dir()?))?
     };
     let home = Home::open(&fastgate_store::locate()?)?;
+    // Before the commit is read, so an edit after it counts as one during the run.
+    let started = SystemTime::now();
     let commit = {
         let _span = fastgate_base::trace::span("change_detection");
         // The coordinator names the commit for every target worker.
@@ -161,7 +163,7 @@ fn begin(
     {
         refuse_unselected_filter(loaded, &selected.picked.targets, filter)?;
     }
-    let (logs, started, fresh_id) = setup(ctx, args, loaded, (&home, &project), selected)?;
+    let (logs, fresh_id) = setup(ctx, args, loaded, (&home, &project, started), selected)?;
     Ok(Begun {
         _logs: logs,
         home,
@@ -205,9 +207,9 @@ fn setup(
     ctx: &Ctx,
     args: &ArgMatches,
     loaded: &Loaded,
-    (home, project): (&Home, &ProjectId),
+    (home, project, started): (&Home, &ProjectId, SystemTime),
     selected: &Selected<'_>,
-) -> Result<(Activity, SystemTime, String), Failure> {
+) -> Result<(Activity, String), Failure> {
     let _setup = fastgate_base::trace::span("run_setup");
     let picked = &selected.picked;
     if !selected.role.is_worker() {
@@ -217,7 +219,6 @@ fn setup(
         fastgate_store::logs::started::Started::now("run").keep(home, project, &worktree);
     }
     let logs = runview::managed_logs(loaded, home, log_flag(args))?;
-    let started = SystemTime::now();
     let run_id = new_run_id(started);
     prepare_stream(
         ctx,
@@ -231,7 +232,7 @@ fn setup(
             log: log_flag(args),
         },
     );
-    Ok((logs, started, run_id))
+    Ok((logs, run_id))
 }
 
 struct Plan<'a> {
