@@ -243,3 +243,8 @@ mod tests {
         assert!(off <= 3_000, "{off} ms apart");
     }
 }
+
+/// There are no local Linux container counters on this platform.
+pub fn service_containers(_: &[&str]) -> Vec<String> {
+    Vec::new()
+}

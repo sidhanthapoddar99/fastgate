@@ -166,6 +166,7 @@ impl Starter<'_> {
             work.filter,
             &mut request,
             queue,
+            history.as_ref(),
         )?;
         let fitted = queue
             .fit_default_memory(&mut request)
@@ -429,6 +430,11 @@ impl Starter<'_> {
             self.work.picked.targets.iter().zip(peaks),
             next_ask,
         )?;
+        if matches!(finished.0.ended, fastgate_queue::Ended::Retired(_)) {
+            settled.outcome = settled
+                .outcome
+                .field("admission", crate::runview::output::admission(&grant.lease));
+        }
         if self.may_confirm
             && clean
             && !grant.interrupt.requested()

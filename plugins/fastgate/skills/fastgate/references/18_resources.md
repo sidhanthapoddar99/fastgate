@@ -137,7 +137,7 @@ Making copies one by one starts a script for each. With `several: true` one call
 - **Another name for the tests:** `env: { TEST_DATABASE_URL: "{DATABASE_URL}" }` in the group, or at the top of the boundary for all of them. An address with something added goes there too, `"{DATABASE_URL}?sslmode=disable"`, and not in the service, because each copy has an address of its own.
 - **The commands see little of your shell:** `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, `TZ`, the names in `checks.variables.keep`, and `env`. So a `DATABASE_URL` of yours never leads a test to a real database. For a key that a script needs, name it in `keep`.
 - **Never read a `.env` file**, and never hand it to a tool. It holds a person's settings and passwords.
-- `$FASTGATE_RUN_DIR` is a folder of the run for a command's own files. `$FASTGATE_MEMORY` is the memory that is kept free for the service, in bytes. `$FASTGATE_OWNER_PID` is a process that lives as long as what the command makes is needed.
+- `$FASTGATE_RUN_DIR` is a folder of the run for a command's own files. `$FASTGATE_MEMORY` is the service's hard limit in bytes. `$FASTGATE_OWNER_PID` is a process that lives as long as what the command makes is needed.
 
 What the service counts, its tests count too. So an edit to a migration in `reads` runs them again.
 
@@ -155,7 +155,9 @@ With `cleanup: [db-client, remove, "{DB_NAME}"]`, `fastgate resources gc` can fi
 
 ## Memory
 
-fastgate can't see how much memory a container needs before it ran once. So the queue keeps 3 GiB free for each service that starts, or `resources.container-memory` of `~/.fastgate/fastgate.yaml`. When it saw a higher use, it keeps that much the next time.
+The queue starts with 3 GiB for each service. On Linux, give a local Docker container its own name with `request: { INSTANCE: name }` and `docker run --name "$INSTANCE" --memory "$FASTGATE_MEMORY" …`. For Compose use that name as its project. fastgate samples the service's working memory, excluding clean file cache that Linux can drop. With three measurements it reserves the highest of the last three plus a quarter, rounded up to MiB, with a minimum of 256 MiB and a maximum of the hard limit. Three peaks of 200, 240 and 220 MiB leave a reservation of 300 MiB. The service can still grow to 3 GiB. The queue counts any extra use before admitting more work.
+
+An explicit `resources.container-memory` in the home file keeps the full reservation. A remote engine, a service without a generated name or a container without a readable local memory limit cannot teach fastgate a smaller reservation.
 
 **Hold the service to it:** hand `$FASTGATE_MEMORY` on, as `docker run --memory "$FASTGATE_MEMORY"` or `mem_limit: ${FASTGATE_MEMORY}` in a Compose file. Else a server that grows takes the memory of the tests. Data in `tmpfs` counts too.
 

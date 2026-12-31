@@ -282,6 +282,8 @@ impl LaunchRecord {
                     at_ms,
                     threads,
                     memory_bytes,
+                    runner_memory_bytes: None,
+                    service_memory_bytes: None,
                     queue_saw: saw,
                 });
             }

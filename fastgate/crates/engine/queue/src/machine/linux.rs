@@ -1,5 +1,8 @@
 //! The Linux half of the machine: `/proc`, pressure stall information and the cgroup tree.
 
+mod containers;
+pub use containers::service_containers;
+
 use fastgate_base::kernel_files::{self, CpuTicks};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::isolation::systemd::cgroup::usage::Usage;

@@ -174,9 +174,14 @@ impl Report {
         check: &dyn Fn() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()> {
         let done = self.each(store, root, records, gc, check);
-        let stuck = std::mem::take(&mut self.stuck);
-        self.errors.extend(stuck.into_iter().map(|copy| copy.error));
+        self.report_stuck();
         done
+    }
+
+    /// Once no more services can retire, unresolved copies retain their own failure.
+    fn report_stuck(&mut self) {
+        self.errors
+            .extend(self.stuck.drain(..).map(|copy| copy.error));
     }
 
     fn each(

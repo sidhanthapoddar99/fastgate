@@ -53,6 +53,9 @@ impl Driver<'_, '_> {
         (job, leaf): (&TargetJob, LeafWork),
         watch: &Watch<'_>,
     ) -> Result<Settled, Failure> {
+        if let Some(client) = lock(&self.forward).as_mut() {
+            client.leaf(job, None);
+        }
         let Launched {
             exit,
             report,
@@ -63,6 +66,15 @@ impl Driver<'_, '_> {
             Ok(ObservedExit::Exited(Some(exit))) => self
                 .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
                 .map(|mut packet| {
+                    if let Some(peak) = packet
+                        .worker
+                        .document
+                        .pointer("/targets/0/peak_bytes")
+                        .and_then(|v| v.as_u64())
+                        && let Some(client) = lock(&self.forward).as_mut()
+                    {
+                        client.leaf(job, Some(peak));
+                    }
                     let row = packet.worker.document.pointer_mut("/targets/0");
                     crate::runview::waited::add(row, waited);
                     Settled::Judged(Box::new(packet))

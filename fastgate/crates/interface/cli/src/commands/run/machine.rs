@@ -19,6 +19,7 @@ mod jobs;
 pub(super) mod last_round;
 pub(super) mod look;
 mod lost;
+mod peaks;
 #[cfg(test)]
 mod retirement_tests;
 mod starter;
@@ -861,6 +862,33 @@ fn supervised(
         work.picked.targets.clone(),
         None,
     );
+    let leaves = matches!(role, Role::Coordinator)
+        .then(|| std::sync::Arc::new(std::sync::Mutex::new(peaks::Samples::default())));
+    let channel = if let Some(samples) = leaves.clone() {
+        channel
+            .or_else(|| {
+                Channel::local(
+                    fastgate_link::Link::host(),
+                    work.run_id,
+                    work.picked.targets.clone(),
+                    None,
+                    |_| {},
+                    || {},
+                )
+                .ok()
+            })
+            .map(|channel| {
+                channel.with_peaks(move |leaf| {
+                    fastgate_base::sync::lock(&samples).observe(
+                        &leaf.target,
+                        leaf.run.as_str(),
+                        leaf.peak,
+                    );
+                })
+            })
+    } else {
+        channel
+    };
     let worker = work
         .worker_args(lease, plan, channel.as_ref().map(Channel::address))
         .map_err(output_fault)?;
@@ -880,9 +908,22 @@ fn supervised(
             if let Some(channel) = channel {
                 channel.observe(started);
             }
-            |slice: &Path| sample_peaks(slice, work, peaks)
+            |slice: &Path| {
+                sample_peaks(
+                    slice,
+                    work,
+                    peaks,
+                    leaves.as_deref().map(fastgate_base::sync::lock).as_deref(),
+                )
+            }
         },
     );
+    if let Some(leaves) = leaves {
+        let samples = fastgate_base::sync::lock(&leaves);
+        for (name, peak) in work.picked.targets.iter().zip(peaks) {
+            *peak = (*peak).max(samples.peak(name));
+        }
+    }
     // The worker's end is read before its servers retire, so an interrupt during a slow cleanup
     // cannot make its finished report read as interrupted.
     let interrupted = interrupt.requested();
@@ -954,15 +995,25 @@ fn started(finished: &fastgate_diag::Result<Option<fastgate_queue::Finished>>) -
     matches!(finished, Ok(Some(f)) if !matches!(f.ended, Ended::Cancelled(None) | Ended::NotRun(_)))
 }
 
-fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
+fn sample_peaks(
+    slice: &Path,
+    work: &Work<'_>,
+    peaks: &mut [Option<u64>],
+    leaves: Option<&peaks::Samples>,
+) {
     for (index, (name, peak)) in work.picked.targets.iter().zip(peaks).enumerate() {
         use fastgate_workspace::config::RunKind;
         let parts = match work.loaded.config.runs.get(name).map(|run| &run.kind) {
             Some(RunKind::Parts(parts)) => parts.len(),
             _ => 0,
         };
-        let reading =
-            fastgate_exec::isolation::leased_target_peak(slice, work.run_id, index, parts);
+        let read = |run: &str, index| {
+            fastgate_exec::isolation::leased_target_peak(slice, run, index, parts)
+        };
+        let reading = match leaves {
+            Some(samples) => samples.running(name).filter_map(|run| read(run, 0)).max(),
+            None => read(work.run_id, index),
+        };
         *peak = (*peak).max(reading);
     }
 }

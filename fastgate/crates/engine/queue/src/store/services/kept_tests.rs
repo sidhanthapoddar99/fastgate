@@ -359,3 +359,29 @@ fn kept_generation_cannot_launch_after_an_incomplete_helper_flush() {
     assert!(scan.damaged.is_empty());
     assert_eq!(store.registered_services().unwrap().len(), 1);
 }
+
+#[test]
+fn an_ended_borrower_only_holds_the_service_until_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "stuck");
+    let owner = first.registration();
+    first.register_service("copy".to_owned()).unwrap();
+    let mut record = store.registered_launch(&owner).unwrap();
+    record.external_memory = std::num::NonZeroU64::new(COST);
+    let write = |record: &super::LaunchRecord| {
+        let lock = store.admission().unwrap();
+        store.write_launch(&lock, &owner.run, record).unwrap();
+    };
+    let charged = || store.scan_leases().unwrap().leases[0].charged();
+    write(&record);
+    assert_eq!(charged(), 3 * COST);
+    record.stage = crate::store::Stage::Ended;
+    write(&record);
+    drop(first);
+    assert_eq!(charged(), COST);
+    store
+        .services_retired(&owner, &BTreeSet::from(["copy".into()]))
+        .unwrap();
+    assert!(store.scan_leases().unwrap().leases.is_empty());
+}

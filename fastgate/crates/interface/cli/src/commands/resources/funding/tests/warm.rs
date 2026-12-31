@@ -249,3 +249,27 @@ fn a_run_with_a_container_waits_until_the_container_fits() {
         }
     }
 }
+
+#[test]
+fn a_smaller_reservation_keeps_the_live_generation_and_its_hard_limit() {
+    if !in_its_own_home("warm::a_smaller_reservation_keeps_the_live_generation_and_its_hard_limit")
+    {
+        return;
+    }
+    let (dir, mut explicit, queue) = fixture(KEPT);
+    let db = "store.db";
+    explicit.service_reservations.insert(db.into(), 400 << 20);
+    let ask = |loaded: &Loaded| request(loaded, &queue, "one", &["api.a"]).ask;
+    assert_eq!(ask(&explicit).memory, 2 << 30);
+    std::fs::write(dir.path().join("home/fastgate.yaml"), "{}").unwrap();
+    let mut loaded = read(dir.path());
+    let cold = ask(&loaded);
+    loaded.service_reservations.insert(db.into(), 400 << 20);
+    let warm = ask(&loaded);
+    assert_eq!(warm.memory, (1 << 30) + (400 << 20));
+    assert_eq!(loaded.resource_memory(db), 3 << 30);
+    assert_eq!(
+        cold.shared_memory.keys().next(),
+        warm.shared_memory.keys().next()
+    );
+}

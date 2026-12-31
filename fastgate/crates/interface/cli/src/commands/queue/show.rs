@@ -129,6 +129,14 @@ fn waits_for(w: &Waiting) -> String {
     word.map(|word| format!(" {word}")).unwrap_or_default()
 }
 
+fn waiting_reason(w: &Waiting) -> std::borrow::Cow<'_, str> {
+    if w.service_bytes == 0 {
+        return std::borrow::Cow::Borrowed(&w.why);
+    }
+    let split = fastgate_status::wait::memory_text(w.memory, w.service_bytes);
+    format!("needs {split} · {}", w.why).into()
+}
+
 fn waiting_line(w: &Waiting) -> String {
     let place = if w.place > 0 {
         format!("{}.", w.place)
@@ -149,7 +157,7 @@ fn waiting_line(w: &Waiting) -> String {
         duration(w.waited_ms),
         waits_for(w),
         w.started_by.label(),
-        w.why
+        waiting_reason(w)
     )
 }
 
@@ -196,7 +204,7 @@ pub(crate) fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
             .chain(
                 snap.running
                     .iter()
-                    .filter(|r| r.waiting_to_start)
+                    .filter(|r| r.waiting_to_start || r.cleanup_pending)
                     .map(|r| &r.run),
             )
             .map(|run| one(&snap, run))
@@ -213,7 +221,16 @@ pub(crate) fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
         .text(text)
         .diagnostics(warnings)
         .field("why", &whys)
-        .next("fastgate queue"))
+        .next(
+            if whys
+                .iter()
+                .any(|w| w.running.is_some_and(|r| r.cleanup_pending))
+            {
+                "fastgate resources gc"
+            } else {
+                "fastgate queue"
+            },
+        ))
 }
 
 fn one<'a>(snap: &'a Snapshot, run: &'a RunId) -> Result<Why<'a>, Failure> {
@@ -261,6 +278,13 @@ fn damaged(run: &str, reason: &str) -> Diagnostic {
 
 fn why_text(w: &Why) -> String {
     if let Some(r) = w.running {
+        if r.cleanup_pending {
+            return format!(
+                "run {} ended and still holds {} for services. Retry cleanup with fastgate resources gc\n",
+                w.run,
+                bytes(r.memory)
+            );
+        }
         let mut text = format!(
             "run {} {}: {} threads and {}, for {}",
             w.run,
@@ -299,7 +323,7 @@ fn why_text(w: &Why) -> String {
     if wait.place > 0 {
         let _ = write!(out, " at place {}", wait.place);
     }
-    let _ = write!(out, "{}: {}", waits_for(wait), wait.why);
+    let _ = write!(out, "{}: {}", waits_for(wait), waiting_reason(wait));
     if !w.ahead.is_empty() {
         let names: Vec<String> = w.ahead.iter().map(ToString::to_string).collect();
         let _ = write!(out, "; ahead of it: {}", names.join(", "));
@@ -345,6 +369,7 @@ mod tests {
             holder_alive: true,
             machine_charge: true,
             waiting_to_start: false,
+            cleanup_pending: false,
             parent_project: None,
             claim: false,
             targets: None,
@@ -367,6 +392,7 @@ mod tests {
             threads_min: 1,
             threads_max: 2,
             memory: 1 << 30,
+            service_bytes: 0,
             waited_ms,
             place: 1,
             reason: None,
@@ -519,5 +545,15 @@ mod tests {
         };
         let said = "run run-b waits at place 1 for memory: it needs 2 threads\n";
         assert_eq!(why_text(&why), said);
+        let mut service = waiting(48_000, None);
+        service.memory = 13 << 30;
+        service.service_bytes = 9 << 30;
+        let why = Why {
+            waiting: Some(&service),
+            ..why
+        };
+        let split = "4.0 GiB for the run and 9.0 GiB for its services";
+        assert!(waiting_line(&service).contains(split));
+        assert!(why_text(&why).contains(split));
     }
 }

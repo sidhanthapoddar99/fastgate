@@ -24,6 +24,8 @@ impl Ask {
             memory,
             slots: Default::default(),
             shared_memory: Default::default(),
+            services: Default::default(),
+            service_bytes: 0,
             alone: false,
             grow: None,
             no_loan: false,
@@ -45,6 +47,29 @@ impl Ask {
         if let Some(growth) = self.grow.as_mut().filter(|growth| growth.wanted > 0) {
             growth.wanted = growth.wanted.saturating_add(bytes).min(ceiling);
         }
+    }
+
+    /// Never spend the same memory on the runner and on its services. Keep a proven
+    /// width if it still fits, even when there is no space for the usual margin.
+    pub(crate) fn runner_width(&self, offered: u32, runner: u64) -> u32 {
+        let Some(growth) = self.grow.filter(|_| self.service_bytes > 0) else {
+            return offered;
+        };
+        let each = growth.runner_cost();
+        let Some(fits) = runner.checked_div(each) else {
+            return offered;
+        };
+        let proven = growth
+            .proven
+            .filter(|(_, used)| *used <= runner)
+            .map_or(0, |(threads, _)| threads);
+        offered.min(
+            u32::try_from(fits)
+                .unwrap_or(u32::MAX)
+                .max(proven)
+                .max(self.threads_min)
+                .max(1),
+        )
     }
 
     /// Lets the granted run borrow threads on what each one used in earlier runs, where its plan
@@ -117,6 +142,16 @@ impl super::Ask {
     }
 }
 
+impl super::Growth {
+    pub(crate) fn runner_cost(self) -> u64 {
+        if self.measured > 0 {
+            self.measured
+        } else {
+            self.each.max(self.per_thread)
+        }
+    }
+}
+
 impl super::Lease {
     /// An existing hard limit cannot be raised by lending CPU. A run borrows threads only as far
     /// as its memory reaches, until it has the most it can get or enough for any width.
@@ -127,6 +162,9 @@ impl super::Lease {
         if ticket.parent.is_some() || ticket.explicit_share() || !ask.slots.is_empty() || ask.alone
         {
             return current;
+        }
+        if ask.service_bytes > 0 {
+            return current.max(ask.runner_width(ask.threads_max, runner_memory));
         }
         let mut limit = ask.threads_max;
         // A live run's runner memory is checked against `growth.live`, with service memory apart.

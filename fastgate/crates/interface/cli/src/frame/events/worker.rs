@@ -26,7 +26,18 @@ struct Observation {
     seen: Option<Seen>,
     #[serde(default)]
     case_failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    leaf: Option<Leaf>,
 }
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Leaf {
+    pub target: String,
+    pub run: fastgate_base::RunId,
+    pub peak: Option<u64>,
+}
+
+type ObservePeak = Box<dyn FnMut(Leaf) + Send + Sync + std::panic::UnwindSafe>;
 
 pub(crate) struct Channel<'a> {
     tail: EventTail,
@@ -37,6 +48,7 @@ pub(crate) struct Channel<'a> {
     part: Option<String>,
     /// Whether the worker names more of what it runs as it goes.
     names_units: bool,
+    peak: Option<ObservePeak>,
 }
 
 impl<'a> Channel<'a> {
@@ -86,6 +98,7 @@ impl<'a> Channel<'a> {
             targets,
             part,
             names_units: false,
+            peak: None,
         })
     }
 
@@ -93,6 +106,14 @@ impl<'a> Channel<'a> {
     /// each one before it says anything of it.
     pub(crate) fn with_units(mut self) -> Self {
         self.names_units = true;
+        self
+    }
+
+    pub(crate) fn with_peaks(
+        mut self,
+        observe: impl FnMut(Leaf) + Send + Sync + std::panic::UnwindSafe + 'static,
+    ) -> Self {
+        self.peak = Some(Box::new(observe));
         self
     }
 
@@ -168,6 +189,15 @@ impl<'a> Channel<'a> {
         if event.version != VERSION || event.run != self.run || event.part != self.part {
             return false;
         }
+        if let Some(leaf) = event.leaf {
+            if event.seen.is_some() || event.case_failed || !self.targets.contains(&leaf.target) {
+                return false;
+            }
+            if let Some(peak) = self.peak.as_mut() {
+                peak(leaf);
+            }
+            return true;
+        }
         match (event.seen, event.case_failed) {
             (Some(seen), false) if self.owns(&seen) => {
                 if let Seen::Unit { name, .. } = &seen
@@ -223,11 +253,25 @@ impl Client {
     }
 
     pub(crate) fn send(&mut self, seen: Seen) {
+        self.observation(Some(seen), None)
+    }
+
+    pub(crate) fn leaf(&mut self, job: &crate::frame::TargetJob, peak: Option<u64>) {
+        let leaf = Leaf {
+            target: job.target.clone(),
+            run: job.run.clone(),
+            peak,
+        };
+        self.observation(None, Some(leaf))
+    }
+
+    fn observation(&self, seen: Option<Seen>, leaf: Option<Leaf>) {
         let event = Observation {
             version: VERSION,
             run: self.run.clone(),
             part: self.part.clone(),
-            seen: Some(seen),
+            seen,
+            leaf,
             case_failed: false,
         };
         if let Ok(bytes) = serde_json::to_vec(&event) {
@@ -243,6 +287,7 @@ impl Client {
             part: self.part.clone(),
             seen: None,
             case_failed: true,
+            leaf: None,
         };
         lock(&self.sink).deliver(&serde_json::to_vec(&event)?)
     }

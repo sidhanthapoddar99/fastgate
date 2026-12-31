@@ -136,6 +136,7 @@ fn load_found(
         setting_sources: OnceLock::new(),
         compiled,
         service_memory: BTreeMap::new(),
+        service_reservations: BTreeMap::new(),
         warnings: found.warnings,
     })
 }

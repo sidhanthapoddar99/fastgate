@@ -278,3 +278,73 @@ fn a_returned_service_does_not_wait_for_an_unrelated_check() {
     assert_eq!(said(&doc, "FG8038").len(), 1, "{doc}");
     assert_eq!(read(&sample, "early"), "yes\n", "{doc}");
 }
+
+#[test]
+fn a_stuck_copy_after_a_memory_stop_only_keeps_the_service() {
+    if guard_off() || fastgate_exec::outside::reran() {
+        return;
+    }
+    let sample = project(TAKES);
+    sample.write(
+        "drop.sh",
+        &format!(
+            "if ! test -f '{}/.git/allow'; then echo 'copy still in use' >&2; exit 9; fi\n",
+            sample.dir.path().display()
+        ),
+    );
+    commit(sample.dir.path(), "copy cleanup fails until allowed");
+    let run = |args: &[&str]| {
+        sample
+            .kept_command()
+            .args(args)
+            .envs([COLD])
+            .output()
+            .unwrap()
+    };
+    let (doc, exit) = document(&run(&["run", "api.work", "--json"]));
+    assert_eq!(exit, 3, "{doc}");
+    assert!(!said(&doc, "FG8024").is_empty(), "{doc}");
+    assert!(
+        doc.to_string().contains("resource stop failed (exit 9)"),
+        "{doc}"
+    );
+    assert!(
+        !doc.to_string().contains("copy still in use"),
+        "withheld output: {doc}"
+    );
+    assert!(said(&doc, "FG8040").is_empty(), "{doc}");
+    for key in ["runner_memory_bytes", "service_memory_bytes"] {
+        assert_eq!(
+            doc["widths"]["entries"][0][key], doc["admission"][key],
+            "{doc}"
+        );
+    }
+    let owner = doc["admission"]["run_id"].as_str().unwrap();
+    for action in ["why", "cancel"] {
+        let out = run(&["queue", action, owner]);
+        let text = format!(
+            "{}{}",
+            crate::common::stdout(&out),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(text.contains("fastgate resources gc"), "{text}");
+    }
+    let (waiting, exit) = document(&run(&[
+        "queue",
+        "exec",
+        "--no-wait",
+        "--edit",
+        "--json",
+        "--memory",
+        "3904MiB",
+        "--",
+        "true",
+    ]));
+    assert_eq!(exit, 0, "{waiting}");
+    sample.write(".git/allow", "yes");
+    let (gc, exit) = document(&run(&["resources", "gc", "--json"]));
+    assert_eq!(exit, 0, "{gc}");
+    let (queue, exit) = document(&run(&["queue", "--json"]));
+    assert_eq!(exit, 0, "{queue}");
+    assert_eq!(queue["queue"]["running"], serde_json::json!([]), "{queue}");
+}

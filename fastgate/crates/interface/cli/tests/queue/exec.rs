@@ -432,6 +432,8 @@ fn explicit_exec_cutoff_child() {
             memory: 32 << 20,
             slots: Default::default(),
             shared_memory: Default::default(),
+            services: Default::default(),
+            service_bytes: 0,
             alone: false,
             grow: None,
             no_loan: false,

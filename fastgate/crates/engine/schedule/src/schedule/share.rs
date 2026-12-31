@@ -104,9 +104,11 @@ impl Walk<'_> {
     /// The part of the `offered` threads that `w` takes with `behind` waiting after it, each with
     /// the budget it plans on, in their order.
     pub(super) fn shared(&self, w: &Waiter, offered: u32, behind: &[(&Waiter, Budget)]) -> Width {
-        let ordinary = |threads, kept| Width {
-            threads,
-            memory: self.grant_memory(w, threads, kept),
+        let ordinary = |threads, kept| {
+            let memory = self.grant_memory(w, threads, kept);
+            let ask = &w.ticket.ask;
+            let threads = ask.runner_width(threads, memory.saturating_sub(ask.service_bytes));
+            Width { threads, memory }
         };
         // Whether it leaves threads idle is a matter of the whole machine, the same at every place
         // of the walk, so each suite that waits with it reaches the same part.

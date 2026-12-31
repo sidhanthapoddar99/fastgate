@@ -15,8 +15,17 @@ impl crate::Queue {
         let service = self
             .store
             .read_lease(&self.store.lease_path(&owner.run))?
-            .filter(|l| l.kept_service() && l.ticket.registration() == *owner)
+            .filter(|l| l.ticket.registration() == *owner)
             .ok_or_else(|| unknown(&owner.run, "prepared service registration changed"))?;
+        if !service.kept_service() {
+            let record = self.store.registered_launch(owner)?;
+            if record.external_services.is_empty()
+                || record.external_memory.is_none()
+                || self.store.launch_presence(&record) != super::Presence::Absent
+            {
+                return Err(unknown(&owner.run, "cleanup requires an abandoned service"));
+            }
+        }
         let who = service.ticket.who;
         let request = Request {
             run: fastgate_base::RunId::generate(),

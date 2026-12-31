@@ -27,6 +27,11 @@ pub struct Width {
     pub at_ms: u64,
     pub threads: u32,
     pub memory_bytes: u64,
+    /// Present together for grants split between the runner and external services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_memory_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_memory_bytes: Option<u64>,
     /// `None` where the queue was not looked at, as when a run gives threads back.
     pub queue_saw: Option<Saw>,
 }
@@ -132,6 +137,8 @@ mod tests {
             at_ms,
             threads: 3,
             memory_bytes: 4096,
+            runner_memory_bytes: None,
+            service_memory_bytes: None,
             queue_saw: Some(Saw {
                 granted: Cores::of(5.0),
                 busy: Some(Cores::of(2.346)),

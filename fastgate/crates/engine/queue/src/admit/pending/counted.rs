@@ -69,6 +69,8 @@ impl Counted {
                 at_ms: came_ms,
                 threads: 0,
                 memory_bytes: 0,
+                runner_memory_bytes: None,
+                service_memory_bytes: None,
                 queue_saw: average(),
             });
         }
@@ -77,6 +79,8 @@ impl Counted {
             at_ms: self.last.map_or(came_ms, |(at, _)| at),
             threads,
             memory_bytes,
+            runner_memory_bytes: None,
+            service_memory_bytes: None,
             queue_saw: self.last.map(|(_, saw)| saw),
         });
         widths

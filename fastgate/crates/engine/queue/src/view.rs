@@ -93,6 +93,9 @@ pub struct Running {
     /// The launch receipt says the payload has not passed the resource check yet.
     #[serde(skip)]
     pub waiting_to_start: bool,
+    /// Only the external services of this run are left.
+    #[serde(skip)]
+    pub cleanup_pending: bool,
     /// The project of the live run whose grant holds it, exactly when it is not charged. Its use
     /// is measured inside that run's slice. It is not in the queue's JSON.
     #[serde(skip)]
@@ -137,6 +140,7 @@ impl Running {
             holder_alive,
             machine_charge: true,
             waiting_to_start: false,
+            cleanup_pending: false,
             parent_project: None,
             claim: false,
             targets: None,
@@ -146,6 +150,10 @@ impl Running {
             launch_uncertainty: None,
         }
     }
+}
+
+fn zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A run that waits.
@@ -162,6 +170,8 @@ pub struct Waiting {
     pub threads_min: u32,
     pub threads_max: u32,
     pub memory: u64,
+    #[serde(skip_serializing_if = "zero")]
+    pub service_bytes: u64,
     pub waited_ms: u64,
     /// From 1 in the runnable plan. Zero means there is no place in that plan.
     pub place: usize,
@@ -377,6 +387,12 @@ fn running(
         Ok(false)
     };
     Running {
+        cleanup_pending: record.is_some_and(|r| {
+            r.stage == crate::store::Stage::Ended
+                && !r.external_services.is_empty()
+                && r.external_memory
+                    .is_some_and(|b| b.get() == l.lease.grant.memory)
+        }),
         waiting_to_start: waiting.as_ref().is_ok_and(|waiting| *waiting),
         machine_charge: parent.is_none(),
         parent_project: parent.map(|p| p.lease.ticket.who.project.clone()),
@@ -495,11 +511,13 @@ fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
         threads_min: t.ask.threads_min,
         threads_max: t.ask.threads_max,
         memory: t.ask.memory,
+        service_bytes: t.ask.service_bytes,
         waited_ms: now.saturating_sub(t.asked_at_ms),
         place,
-        why: reason
-            .as_ref()
-            .map_or_else(|| "it starts at its next check".to_owned(), reason_text),
+        why: reason.as_ref().map_or_else(
+            || "it starts at its next check".to_owned(),
+            |reason| fastgate_schedule::reason::waiting_text(reason, t.ask.service_bytes),
+        ),
         reason,
         expected_ms: t.expected_ms,
         ahead: Vec::new(),
@@ -587,6 +605,7 @@ mod tests {
             threads_min: 1,
             threads_max: 1,
             memory: 1,
+            service_bytes: 0,
             waited_ms: 0,
             place: 1,
             why: String::new(),

@@ -106,6 +106,13 @@ impl Ask {
     }
 }
 
+/// A service's stable identity includes its hard limit. Its reservation can change between runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Service {
+    pub name: String,
+    pub limit: u64,
+}
+
 /// What a run asks for. Threads are a range, because a runner fixes its width when it starts:
 /// it gets as many as fit, up to `threads_max`, and waits until at least `threads_min` fit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +128,10 @@ pub struct Ask {
     /// count it again for every borrower, which can only reduce admission.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shared_memory: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub services: BTreeMap<String, Service>,
+    #[serde(default, skip_serializing_if = "unmeasured")]
+    pub service_bytes: u64,
     /// It starts only when no other run holds a lease, and nothing new starts beside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alone: bool,
@@ -169,6 +180,9 @@ pub struct Growth {
     /// says how many threads a run may borrow on the memory it has, never what memory it gets.
     #[serde(default, skip_serializing_if = "unmeasured")]
     pub measured: u64,
+    /// A complete runner beside services that fit this many threads in this many bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proven: Option<(u32, u64)>,
     /// What the run is worth giving on any number of threads, once that much is free: more than a
     /// thread's part. The run never waits for it. 0 when nothing says so.
     #[serde(default)]

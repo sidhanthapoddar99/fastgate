@@ -71,6 +71,9 @@
             "run_id": { "type": "string" },
             "threads": { "type": "integer", "minimum": 0 },
             "memory_bytes": { "type": "integer", "minimum": 0 },
+            "runner_memory_bytes": { "type": "integer", "minimum": 0 },
+            "service_memory_bytes": { "type": "integer", "minimum": 0 },
+            "services": { "type": "array", "items": { "type": "string" } },
             "reserve_threads": { "type": ["integer", "null"], "minimum": 0 },
             "reserve_memory_bytes": { "type": ["integer", "null"], "minimum": 0 },
             "memory_floor_bytes": { "type": ["integer", "null"], "minimum": 0 }

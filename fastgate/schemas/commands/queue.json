@@ -361,6 +361,7 @@
           "type": "integer",
           "minimum": 0
         },
+        "service_bytes": { "type": "integer", "minimum": 0 },
         "waited_ms": {
           "type": "integer",
           "minimum": 0

@@ -18,6 +18,8 @@ pub struct QueueWait {
     pub threads: u32,
     /// The memory it asked for, in bytes.
     pub memory: u64,
+    #[serde(default)]
+    pub service_bytes: u64,
     /// Why it waits, in one line.
     pub why: String,
     /// How long until it may start, from the running leases' typical times. `None` when a lease
@@ -25,6 +27,25 @@ pub struct QueueWait {
     pub start_ms: Option<u64>,
     /// The runs that hold the machine now.
     pub holders: Vec<Holder>,
+}
+
+impl QueueWait {
+    pub fn memory_text(&self) -> String {
+        memory_text(self.memory, self.service_bytes)
+    }
+}
+
+/// The minimum memory of a waiting run, including its service reservation.
+pub fn memory_text(total: u64, services: u64) -> String {
+    use fastgate_base::format::bytes;
+    if services == 0 || services >= total {
+        return bytes(total);
+    }
+    format!(
+        "{} for the run and {} for its services",
+        bytes(total - services),
+        bytes(services)
+    )
 }
 
 /// A run that holds a lease while another waits.
@@ -47,6 +68,7 @@ pub fn of(view: &QueueView, run: &str) -> Option<QueueWait> {
         waiting: view.waiting.iter().filter(|w| w.place > 0).count(),
         threads: row.threads_min,
         memory: row.memory,
+        service_bytes: row.service_bytes,
         why: row.why.clone(),
         start_ms: if row.place == 0 && row.kind.is_none() {
             Some(0)
