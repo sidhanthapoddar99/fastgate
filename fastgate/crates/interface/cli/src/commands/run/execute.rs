@@ -20,6 +20,7 @@ use fastgate_run::verdict_cache::Answered;
 use fastgate_store::{Home, ProjectId, logs::Activity};
 use fastgate_workspace::config::Loaded;
 use role::Role;
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::time::SystemTime;
 
@@ -93,6 +94,12 @@ fn select<'a>(
         picked.only_go_source = false;
     }
     let role = Role::select(ctx.run_worker.as_ref(), &mut picked.targets)?;
+    if matches!(role, Role::Starter)
+        && let Some(filter) = filter.as_ref()
+        && !picked.targets.is_empty()
+    {
+        refuse_unselected_filter(loaded, &picked.targets, filter)?;
+    }
     let nothing = if filter.is_some() && picked.targets.is_empty() {
         Some(runview::EmptyPlan::NoTargets)
     } else {
@@ -267,5 +274,76 @@ impl Selected<'_> {
             answers_always: false,
             audit: reuse::audit(args).is_some(),
         }
+    }
+}
+
+/// Refuses a filter up front when no selected leaf can take it, before queuing or running recipes.
+fn refuse_unselected_filter(
+    loaded: &Loaded,
+    targets: &[String],
+    filter: &Filter,
+) -> Result<(), Failure> {
+    let leaves: Vec<_> = targets
+        .iter()
+        .flat_map(|name| loaded.config.graph.leaves(name).into_iter().flatten())
+        .collect();
+    if leaves.is_empty()
+        || leaves
+            .iter()
+            .any(|leaf| session::resource_order::selected(loaded, &leaf.id, Some(filter)))
+    {
+        return Ok(());
+    }
+    let shown = session::kept_filter(&loaded.config, filter).shown(|text| format!("`{text}`"));
+    let names: BTreeSet<_> = leaves.iter().map(|leaf| leaf.id.run_name()).collect();
+    let names = listed_checks(names);
+    let all_commands = leaves.iter().all(|leaf| {
+        matches!(
+            loaded.config.runs[leaf.id.run_name()].kind,
+            fastgate_workspace::config::RunKind::Command { .. }
+        )
+    });
+    let way_out = if all_commands {
+        "these checks run as one command each, so leave the filter out or name a check"
+    } else {
+        "no part matches the requested case, so leave the filter out or name a part's case"
+    };
+    Err(fastgate_diag::Diagnostic::error(
+        &fastgate_diag::codes::run::FILTER_MATCHES_NOTHING,
+        format!("{shown} matches none of {names}; {way_out}"),
+    )
+    .into())
+}
+
+fn listed_checks<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let mut all = names.into_iter();
+    let head: Vec<String> = all
+        .by_ref()
+        .take(5)
+        .map(|name| format!("`{name}`"))
+        .collect();
+    let rest = all.count();
+    let mut text = head.join(", ");
+    if rest > 0 {
+        text.push_str(&format!(" and {rest} more"));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::listed_checks;
+
+    #[test]
+    fn listed_checks_caps_at_five_names() {
+        assert_eq!(listed_checks(["a", "b"]), "`a`, `b`");
+        assert_eq!(
+            listed_checks(["a", "b", "c", "d", "e"]),
+            "`a`, `b`, `c`, `d`, `e`"
+        );
+        assert_eq!(
+            listed_checks(["a", "b", "c", "d", "e", "f", "g"]),
+            "`a`, `b`, `c`, `d`, `e` and 2 more"
+        );
     }
 }

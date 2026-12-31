@@ -46,7 +46,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6024 | 3 | on macOS: a service with `background: true` has a `refresh` with a `cleanup` | Start it with `run` and `cleanup` instead, or take `refresh` out (`18_resources.md` § On a Mac) |
 | FG6025 | 3 | a recipe failed, or nobody can say what it did | Read its log for the error or the time limit. When the cause names a changed path: name it in `writes` of the block that makes it, or stop the other program that writes it (`21_recipes.md` § Traps) |
 | FG6027 | 3 | a command left a process running | Make it wait for everything that it starts. A server belongs into a resource. The log names the program |
-| FG6030 | 2 | a `--filter` or `--case` fits no test | Read the names in `fastgate last`, or in the log |
+| FG6030 | 2 | a `--filter` or `--case` fits no test, or no chosen check can take it | Read the names in the message, in `fastgate last` or in the log. A check that runs as one command has only its own name: leave the filter out, or name the check |
 | FG6031 | 3 | fastgate can't start its memory guard | In CI: `09_wiring.md` § In CI. On a person's machine ask the user, because the user's systemd is broken there |
 | FG6034 | warning | a failed check lost an input or its contents changed, or a shared build's inputs or compiler changed | Run again to test the current code. A new file alone does not date a failed result |
 | FG6036 to FG6038, FG6042, FG2048, FG2051 | 3 or a warning | a file changed or was read behind a pass | `04_reuse.md` § How fastgate checks itself and § Files that a run writes |

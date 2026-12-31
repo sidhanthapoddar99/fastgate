@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A filter that no check can take stops the run at once** (FG6030). A check that runs as one command takes a `--filter` only when it fits the check's name. When none of the chosen checks could take it, fastgate still waited in the queue and ran their recipes first. And when only some can take it, the recipes of the others no longer run.
+
 ## 0.10.10
 
 - **Services now work on macOS**, such as a test database in Docker. A config that works on Linux works there unchanged: the service stays on between runs, each test gets its own copy with `refresh: each-test`, and `cleanup` ends it. Before, only a program with `background: true` worked.
