@@ -1,46 +1,94 @@
-//! A kill raises the hard limit. A smaller working set only changes the reservation.
+//! Kills raise the service limit. The last three fresh peaks of each check size its share.
 use super::*;
-
-const WINDOW: usize = 3;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Even a service that was idle throughout the window can become busy between samples.
 const SERVICE_FLOOR: u64 = 256 << 20;
 
-/// The remembered hard limit and the recent reservation, from one locked writer's snapshot.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Check {
+    /// Most recent first. A zero is an empty place, never an observation.
+    recent: [u64; 3],
+    /// An unfinished check can raise the charge without qualifying as a fresh result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spike: Option<(u64, usize)>,
+}
+
+impl Check {
+    fn record(&mut self, peak: u64, fresh: bool) -> bool {
+        let before = *self;
+        if fresh {
+            self.recent.rotate_right(1);
+            self.recent[0] = peak;
+            if let Some((raised, left)) = self.spike {
+                self.spike = (left > 1 && raised > peak).then(|| (raised, left - 1));
+            }
+        } else if peak > self.recent[0] && self.spike.is_none_or(|(raised, _)| peak >= raised) {
+            self.spike = Some((peak, self.recent.len()));
+        }
+        *self != before
+    }
+
+    fn highest(&self) -> u64 {
+        self.recent
+            .iter()
+            .copied()
+            .chain(self.spike.map(|s| s.0))
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+fn reserved(peaks: &Peaks) -> Option<u64> {
+    if !peaks.checks.values().any(|check| check.recent[0] > 0) {
+        return None;
+    }
+    let highest = peaks.checks.values().map(Check::highest).max()?;
+    Some(round_mib(with_headroom(highest)).max(SERVICE_FLOOR))
+}
+
+/// Each measured check gets the same service-wide high-water mark. An absent
+/// check still needs the full limit, but only when that check is picked.
 pub fn service_budget_in(
     kept: &Path,
     project: &str,
     service: &str,
+    users: &BTreeSet<String>,
     machine: impl FnOnce() -> Option<u64>,
-) -> fastgate_diag::Result<(Option<u64>, Option<u64>)> {
+) -> fastgate_diag::Result<(Option<u64>, BTreeMap<String, u64>)> {
     let path = service_peaks_path(&crate::store::kept_folder(kept, "peaks"), project, service);
-    budget_at(&path, machine)
-}
-
-pub(super) fn budget_at(
-    path: &Path,
-    machine: impl FnOnce() -> Option<u64>,
-) -> fastgate_diag::Result<(Option<u64>, Option<u64>)> {
-    let Some(peaks) = read(path)? else {
-        return Ok((None, None));
+    let Some(mut peaks) = read(&path)? else {
+        return Ok(Default::default());
     };
+    if peaks.checks.keys().any(|k| !users.contains(k)) {
+        // Admission also reads idle services without their project configuration.
+        // Prune under the writer lock so a concurrent observation survives.
+        update_if(&path, |current| {
+            let before = current.checks.len();
+            current.checks.retain(|key, _| users.contains(key));
+            let changed = current.checks.len() != before;
+            peaks.checks.clone_from(&current.checks);
+            peaks.stopped_at = current.stopped_at;
+            changed
+        })?;
+    }
     let limit = if let Some(had) = peaks.stopped_at {
         let Some(total) = machine() else {
-            return Ok((None, None));
+            return Ok(Default::default());
         };
         Some(next_service_memory(had, total))
     } else {
         None
     };
-    Ok((limit, reserved(&peaks)))
-}
-
-fn reserved(peaks: &Peaks) -> Option<u64> {
-    let recent = peaks.runs.iter().rev().take(WINDOW);
-    let reserve = (recent.len() == WINDOW)
-        .then(|| recent.map(|run| run.measured.peak).max())
-        .flatten();
-    reserve.map(|bytes| round_mib(with_headroom(bytes)).max(SERVICE_FLOOR))
+    let mut charges = BTreeMap::new();
+    if let Some(bytes) = reserved(&peaks) {
+        for (name, check) in peaks.checks {
+            if check.recent[0] > 0 {
+                charges.insert(name, bytes);
+            }
+        }
+    }
+    Ok((limit, charges))
 }
 
 impl Store {
@@ -73,43 +121,90 @@ impl Store {
         project: &str,
         service: &str,
         peak: u64,
-        whole: bool,
+        picked: &BTreeSet<String>,
+        fresh: &BTreeSet<String>,
     ) -> fastgate_diag::Result<()> {
-        let measured = Measured {
-            peak,
-            at_ms: fastgate_base::time::now_ms(),
-            cpu_usec: None,
-            wall_ms: 0,
-        };
         update_if(&self.service_peaks_file(project, service), |peaks| {
-            // An incomplete workload cannot start or age the window. If its peak is
-            // higher, keep it until three complete observations have displaced it.
-            if !whole {
-                let Some(last) = peaks.runs.last_mut().filter(|s| s.measured.peak < peak) else {
-                    return false;
-                };
-                last.measured = measured;
-                last.used = Some(peak);
-                return true;
+            let mut changed = false;
+            // A combined peak bounds every check that ran. If none finished
+            // fresh, keep a possible spike without aging any check's readings.
+            let whole = !picked.is_disjoint(fresh);
+            for name in picked {
+                if !whole || fresh.contains(name) {
+                    let check = peaks.checks.entry(name.clone()).or_default();
+                    changed |= check.record(peak, whole);
+                }
             }
-            push_sample(
-                peaks,
-                Sample {
-                    measured,
-                    used: Some(peak),
-                    threads: None,
-                    width: None,
-                    rest: Map::new(),
-                },
-                WINDOW,
-            );
-            true
+            changed
         })
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn names(checks: &[&str]) -> BTreeSet<String> {
+        checks.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn record(store: &Store, checks: &[&str], peak: u64, fresh: &[&str]) {
+        store
+            .service_peak("p", "db", peak << 20, &names(checks), &names(fresh))
+            .unwrap();
+    }
+
+    fn charges(dir: &Path, users: &[&str]) -> BTreeMap<String, u64> {
+        service_budget_in(dir, "p", "db", &names(users), || Some(64 << 30))
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn twelve_checks_learn_their_shared_service_one_run_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let all = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+        for (i, name) in all.iter().enumerate() {
+            record(&store, &all, 400 + 4 * i as u64, &[name]);
+            let cost = charges(dir.path(), &all);
+            assert_eq!(cost.len(), i + 1);
+            assert!(cost.values().all(|n| *n == (500 + 5 * i as u64) << 20));
+        }
+    }
+
+    #[test]
+    fn removing_a_service_user_releases_its_peak_even_while_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        record(&store, &["db", "api"], 800, &["db", "api"]);
+        for _ in 0..3 {
+            record(&store, &["db", "api"], 80, &["api"]);
+        }
+        assert_eq!(charges(dir.path(), &["db", "api"])["api"], 1000 << 20);
+        assert_eq!(charges(dir.path(), &["api"])["api"], SERVICE_FLOOR);
+        assert_eq!(store.service_reservation("p", "db"), Some(SERVICE_FLOOR));
+    }
+
+    #[test]
+    fn a_partial_spike_never_qualifies_a_cold_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        record(&store, &["a"], 80, &["a"]);
+        record(&store, &["b"], 800, &[]);
+        let cost = || charges(dir.path(), &["a", "b"]);
+        assert_eq!(cost()["a"], 1000 << 20);
+        assert!(!cost().contains_key("b"));
+        for _ in 0..3 {
+            record(&store, &["a"], 80, &["a"]);
+        }
+        for _ in 0..3 {
+            assert_eq!(cost()["a"], 1000 << 20);
+            record(&store, &["b"], 80, &["b"]);
+        }
+        assert_eq!(cost()["b"], SERVICE_FLOOR);
+    }
+
     #[test]
     fn repeated_scans_reuse_only_the_same_service_history_revision() {
         let dir = tempfile::tempdir().unwrap();
@@ -121,12 +216,10 @@ mod tests {
                 panic!("a scan read an unchanged service history twice")
             })
         };
-        for _ in 0..3 {
-            writer.service_peak("p", "db", 300 << 20, true).unwrap();
-        }
+        record(&writer, &["a"], 300, &["a"]);
         assert_eq!(charge(), Some(375 << 20));
         assert_eq!(unchanged(), Some(375 << 20));
-        writer.service_peak("p", "db", 800 << 20, false).unwrap();
+        record(&writer, &["a"], 800, &[]);
         assert_eq!(charge(), Some(1000 << 20));
         writer
             .record_service_kill("p", "db", 3 << 30, 64 << 30)
@@ -139,26 +232,34 @@ mod tests {
     fn ordinary_service_history_does_not_probe_the_host() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
-        let read =
-            || service_budget_in(dir.path(), "p", "db", || panic!("no kill to size")).unwrap();
-        assert_eq!(read(), (None, None));
-        for _ in 0..3 {
-            store.service_peak("p", "db", 400 << 20, true).unwrap();
-        }
-        assert_eq!(read(), (None, Some(500 << 20)));
+        let read = || {
+            service_budget_in(dir.path(), "p", "db", &names(&["a"]), || {
+                panic!("no kill to size")
+            })
+            .unwrap()
+        };
+        assert_eq!(read(), (None, BTreeMap::new()));
+        record(&store, &["a"], 400, &["a"]);
+        assert_eq!(read().1["a"], 500 << 20);
     }
 
     #[test]
-    fn service_budget_falls_only_after_three_runs_and_jumps_at_once() {
+    fn one_fresh_check_sets_a_budget_and_three_new_readings_displace_its_peak() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
         let mib = 1 << 20;
-        let budget = || service_budget_in(dir.path(), "p", "db", || Some(64 << 30)).unwrap();
-        let ran = |n| store.service_peak("p", "db", n * mib, true).unwrap();
+        let budget = || {
+            let (limit, charges) =
+                service_budget_in(dir.path(), "p", "db", &names(&["a"]), || Some(64 << 30))
+                    .unwrap();
+            (limit, charges.get("a").copied())
+        };
+        let ran = |n| record(&store, &["a"], n, &["a"]);
         assert_eq!(budget(), (None, None));
         ran(200);
+        assert_eq!(budget(), (None, Some(SERVICE_FLOOR)));
         ran(240);
-        assert_eq!(budget(), (None, None));
+        assert_eq!(budget(), (None, Some(300 * mib)));
         ran(200);
         assert_eq!(budget(), (None, Some(300 * mib)));
         ran(800);
@@ -173,12 +274,13 @@ mod tests {
         ran(1);
         assert_eq!(budget(), (None, Some(256 * mib)));
         let peaks = read(&store.service_peaks_file("p", "db")).unwrap().unwrap();
-        assert_eq!(peaks.runs.len(), WINDOW);
+        assert_eq!(peaks.checks["a"].recent, [mib; 3]);
         store
             .record_service_kill("p", "db", 3 << 30, 64 << 30)
             .unwrap();
         assert_eq!(budget(), (Some(6 << 30), None));
     }
+
     #[test]
     fn an_old_service_kill_keeps_its_limit_when_reservations_fall() {
         let dir = tempfile::tempdir().unwrap();
@@ -190,11 +292,14 @@ mod tests {
             serde_json::json!({"format":FORMAT,"stopped_at":3221225472u64,"runs":[]}).to_string(),
         )
         .unwrap();
-        let budget = || service_budget_in(dir.path(), "p", "db", || Some(64 << 30)).unwrap();
+        let budget = || {
+            let (limit, charges) =
+                service_budget_in(dir.path(), "p", "db", &names(&["a"]), || Some(64 << 30))
+                    .unwrap();
+            (limit, charges.get("a").copied())
+        };
         assert_eq!(budget(), (Some(6 << 30), None));
-        for _ in 0..3 {
-            store.service_peak("p", "db", 400 << 20, true).unwrap();
-        }
+        record(&store, &["a"], 400, &["a"]);
         assert_eq!(budget(), (Some(6 << 30), Some(500 << 20)));
     }
 
@@ -202,12 +307,13 @@ mod tests {
     fn a_spike_during_learning_survives_until_three_whole_runs() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
-        let record = |peak: u64, whole| store.service_peak("p", "db", peak << 20, whole).unwrap();
+        let record =
+            |peak: u64, whole| record(&store, &["a"], peak, if whole { &["a"] } else { &[] });
         let charge = || store.service_reservation("p", "db");
         record(80, true);
         record(80, true);
         record(1600, false);
-        assert_eq!(charge(), None);
+        assert_eq!(charge(), Some(2000 << 20));
         for _ in 0..2 {
             record(80, true);
             assert_eq!(charge(), Some(2000 << 20));
@@ -220,7 +326,8 @@ mod tests {
     fn partial_runs_raise_but_cannot_lower_a_service_reservation() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
-        let record = |peak: u64, whole| store.service_peak("p", "db", peak << 20, whole).unwrap();
+        let record =
+            |peak: u64, whole| record(&store, &["a"], peak, if whole { &["a"] } else { &[] });
         let charge = || store.service_reservation("p", "db");
         for _ in 0..3 {
             record(1000, true);

@@ -37,15 +37,15 @@ const ALL: u32 = 1 << 16;
 impl Claim {
     /// What one group claims of the service `name` and of those that it depends on. All groups of
     /// a run use one running service, whatever way each of them asks for it.
-    fn of_service(&mut self, loaded: &Loaded, name: &str) {
+    fn of_service(&mut self, loaded: &Loaded, name: &str, target: &str) {
         let spec = &loaded.project.resource[name].value;
         let service = &spec.service;
         for other in &service.depends_on {
-            self.of_service(loaded, &other.value);
+            self.of_service(loaded, &other.value, target);
         }
         let one = loaded.one_name(name);
         let kept = spec.release.is_some();
-        let bytes = loaded.resource_charge(name);
+        let bytes = loaded.resource_charge(name, target);
         if kept {
             self.warm.insert(one.to_owned(), bytes);
         }
@@ -87,6 +87,10 @@ fn clients(jobs: &Requests) -> BTreeMap<String, usize> {
 }
 
 impl Order {
+    pub fn kept(&self) -> &Sizes {
+        &self.warm
+    }
+
     pub fn plan(mut pending: Requests, fixed: bool) -> Result<Self, String> {
         // Reserve the kept services up front. Their copies occupy places,
         // but use only memory already paid for by the service or runner.
@@ -95,7 +99,11 @@ impl Order {
             claim
                 .shared
                 .retain(|name, _| !claim.warm.contains_key(name));
-            warm.append(&mut claim.warm);
+            // A single unmeasured check needs the full allowance, in either order.
+            for (name, bytes) in std::mem::take(&mut claim.warm) {
+                let charge = warm.entry(name).or_default();
+                *charge = (*charge).max(bytes);
+            }
         }
         let mut order = Self::ordinary(pending, fixed)?;
         let kept = sum(&warm);
@@ -460,7 +468,7 @@ fn claim(loaded: &Loaded, id: &JobId) -> Option<Claim> {
     }
     let mut claim = Claim::default();
     for name in names {
-        claim.of_service(loaded, name);
+        claim.of_service(loaded, name, id.names().0);
     }
     Some(claim)
 }

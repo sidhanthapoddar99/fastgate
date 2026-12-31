@@ -448,12 +448,10 @@ impl Starter<'_> {
             drop(grant);
             return self.repeat(Turn::Confirm(check));
         }
-        if clean
-            && let Some(judged) = &settled.judged
-            && !judged.service_targets.is_empty()
-        {
-            let whole = funding::whole_services(self.work.loaded, &judged.service_targets);
-            grant.lease.confirm_service_use(&whole);
+        if clean && let Some(judged) = &mut settled.judged {
+            grant
+                .lease
+                .confirm_service_use(std::mem::take(&mut judged.service_targets));
         }
         self.report(&grant.lease, history, *finished.0, settled)
     }
