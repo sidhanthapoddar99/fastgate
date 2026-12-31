@@ -104,8 +104,8 @@ impl Turn {
         std::mem::take(&mut self.day.folders)
     }
 
-    /// Keeps what a look saw of the build folders.
-    pub(super) fn keep(mut self, look: Look) {
+    /// Keeps what a look saw of the build folders without releasing the lock.
+    pub(super) fn keep(&mut self, look: Look) {
         self.day.folders = look.into_notes();
         self.write();
     }
@@ -193,6 +193,9 @@ impl AfterAnswer {
         let Some(set) = self.settings() else {
             return Vec::new();
         };
+        if !day.is_over() && !self.is_new(&day) && set.checkout_builds == 0 {
+            return Vec::new();
+        }
         // Another command that looks now does it for this one too.
         let Some(mut turn) = Turn::take(&self.home, false) else {
             return Vec::new();
@@ -209,7 +212,7 @@ impl AfterAnswer {
             let now = now_ms();
             turn.day
                 .sizes
-                .retain(|_, check| now.abs_diff(check.at) < DAY_MS);
+                .retain(|_, check| check.pending_delete || now.abs_diff(check.at) < 30 * DAY_MS);
         }
         self.checkout(&mut turn.day, every || here, &set, until, &mut said);
         if ended {

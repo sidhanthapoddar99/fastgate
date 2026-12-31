@@ -288,8 +288,9 @@ applies to files eligible for manual pruning. Graphs have their own retention.
 ### Rust build folders
 
 On local Linux and macOS disks, fastgate checks for growth after a Rust run or gate, at most
-once every 15 minutes per checkout. It measures the whole Cargo build folder on the first
-look each day or when package folders change. A large folder gets one warning a day.
+once every 15 minutes per checkout. It walks the Cargo build folder only when its layout
+changed since the last look, without holding Cargo's locks during the walk. A large folder
+gets one warning a day.
 To change the limit for this machine, put this in `~/.fastgate/fastgate.yaml`.
 
 ```yaml
@@ -306,8 +307,7 @@ Dependencies, build scripts and older layouts with separate fingerprints stay. A
 folder waits for a later look. These rules can leave the folder above the limit.
 Run `fastgate cache prune` to preview or add `--apply` to clean now. On macOS this skips
 saved results and traces. For more space, `cargo clean --workspace` removes even the newest
-workspace builds. Use `0` or `never` to disable the size limit. The daily size warning
-still uses 40 GiB.
+workspace builds. Use `0` or `never` to turn off size checks and trimming completely.
 
 A run, a gate or a lint also cleans Cargo's `incremental` folders, at
 most once a day for each build folder: the checkout's own, when it lies in the checkout, and

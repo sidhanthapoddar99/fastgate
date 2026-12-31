@@ -236,7 +236,7 @@ pub(super) fn prune(
             text.push_str("  Kept artifacts in use or with unverified retirement.\n");
         }
     }
-    if let Some(turn) = turn {
+    if let Some(turn) = &mut turn {
         turn.keep(look);
     }
     // The checkout around the current folder may be another project's than the one that was named.
@@ -244,6 +244,7 @@ pub(super) fn prune(
         None => old_builds::prune(&mut text, apply, &global.global.retention),
         Some(_) => Vec::new(),
     };
+    drop(turn);
     let faults = builds
         .iter_mut()
         .flat_map(|it| std::mem::take(&mut it.failed));

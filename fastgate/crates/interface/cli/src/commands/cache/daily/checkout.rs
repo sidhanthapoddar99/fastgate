@@ -6,20 +6,23 @@ use super::{
     now_ms, old,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// A checkout can fill in hours, but a warm run should only read the existing day note.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Checked {
     pub(super) at: u64,
     warned: u64,
-    measured: u64,
-    /// When the time budget ran out, repeat the full look next time.
-    retry: bool,
+    #[serde(default)]
+    stamps: BTreeMap<String, String>,
+    /// When the time budget ran out while deleting moved units, finish on the next run.
+    #[serde(default)]
+    pub(super) pending_delete: bool,
 }
 
 impl Checked {
     fn due(&self) -> bool {
-        now_ms().abs_diff(self.at) >= 15 * 60 * 1000
+        self.pending_delete || now_ms().saturating_sub(self.at) >= 15 * 60 * 1000
     }
 }
 
@@ -32,14 +35,21 @@ impl AfterAnswer {
         until: Instant,
         said: &mut Vec<String>,
     ) {
-        let measure = self.size_due(day);
-        if self.runs.is_empty() || (!daily && !measure) {
+        if self.runs.is_empty() {
+            return;
+        }
+        let versions = daily && automatic(set).is_some();
+        let measure = set.checkout_builds > 0 && self.size_due(day);
+        if daily && !versions {
+            day.checkouts.insert(name(&self.root));
+        }
+        if !versions && !measure {
             return;
         }
         let folders = old::of_checkout(&self.root, &self.runs);
-        if daily
-            && automatic(set)
-                .is_none_or(|rule| own_versions(&folders, rule, How::Until(until), said))
+        if versions
+            && let Some(rule) = automatic(set)
+            && own_versions(&folders, rule, How::Until(until), said)
         {
             day.checkouts.insert(name(&self.root));
         }
@@ -69,31 +79,27 @@ impl Checked {
         until: Instant,
         said: &mut Vec<String>,
     ) {
+        let limit = set.checkout_builds;
+        if limit == 0 {
+            return;
+        }
         let now = now_ms();
-        let daily = self.retry || now.abs_diff(self.measured) >= DAY_MS;
-        let enabled = set.checkout_builds > 0;
-        let limit = if enabled {
-            set.checkout_builds
-        } else {
-            RetentionSection::default().checkout_builds
-        };
-        let mut busy = false;
-        self.retry = false;
+        self.pending_delete = false;
         for folder in folders {
-            let since = if daily { 0 } else { self.at };
-            let (size, cleaned) = folder.trim(limit, since, enabled, Some(until));
-            busy |= cleaned.busy;
-            self.retry |= cleaned.unfinished || !cleaned.failed.is_empty();
-            if size.bytes > limit && now.abs_diff(self.warned) >= DAY_MS {
-                said.push(large(&size, &cleaned, limit, enabled));
+            let key = folder.build_key();
+            let seen = self.stamps.get(&key).map(String::as_str);
+            let trimmed = folder.trim(limit, seen, true, Some(until));
+            self.pending_delete |= trimmed.pending_delete;
+            if let Some(stamp) = trimmed.stamp {
+                self.stamps.insert(key, stamp);
+            }
+            if trimmed.size.bytes > limit && now.abs_diff(self.warned) >= DAY_MS {
+                said.push(large(&trimmed.size, &trimmed.cleaned, limit));
                 self.warned = now;
             }
         }
-        if !busy {
-            self.at = now;
-            if daily && !self.retry {
-                self.measured = now;
-            }
+        if !self.pending_delete {
+            self.at = self.at.max(now);
         }
     }
 }
@@ -128,5 +134,85 @@ mod tests {
         assert!(!check.due());
         check.at -= 16 * 60 * 1000;
         assert!(check.due());
+    }
+
+    #[test]
+    fn a_clock_jump_back_does_not_make_the_size_check_due() {
+        let check = Checked {
+            at: now_ms() + 30 * 60 * 1000,
+            ..Checked::default()
+        };
+        assert!(!check.due());
+    }
+
+    fn sample_checkout() -> (tempfile::TempDir, Vec<Folder>, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("Cargo.toml"), "[package]\nname='a'\n").unwrap();
+        std::fs::create_dir_all(root.join("target/debug/incremental")).unwrap();
+        let sub = root.join("target/debug/build/a/0000000000000001/out/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            root.join("target/CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55\n# created by cargo.\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("target/debug/.cargo-build-lock"), "").unwrap();
+        std::fs::write(sub.join("data"), "payload").unwrap();
+        let folders = old::around(root);
+        assert_eq!(folders.len(), 1);
+        (dir, folders, sub)
+    }
+
+    #[test]
+    fn checkout_builds_never_does_not_lock_or_walk() {
+        if !old::CLEANS {
+            return;
+        }
+        let (_dir, folders, _sub) = sample_checkout();
+        let off = RetentionSection {
+            checkout_builds: 0,
+            ..RetentionSection::default()
+        };
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let mut check = Checked::default();
+        let mut said = Vec::new();
+        check.measure(&folders, &off, until, &mut said);
+        assert!(said.is_empty() && check.at == 0 && check.stamps.is_empty());
+    }
+
+    #[test]
+    fn an_unchanged_folder_is_not_walked_again_even_a_day_later() {
+        if !old::CLEANS {
+            return;
+        }
+        let (_dir, folders, sub) = sample_checkout();
+        let on = RetentionSection {
+            checkout_builds: 1,
+            ..RetentionSection::default()
+        };
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let mut check = Checked::default();
+        let mut said = Vec::new();
+        check.measure(&folders, &on, until, &mut said);
+        assert_eq!(said.len(), 1);
+        assert!(!check.stamps.is_empty() && check.at > 0);
+        said.clear();
+        check.at = check.at.saturating_sub(2 * DAY_MS);
+        check.warned = check.warned.saturating_sub(2 * DAY_MS);
+        check.measure(&folders, &on, until, &mut said);
+        assert!(said.is_empty(), "unchanged folder must not be walked again");
+        let extra = sub
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("0000000000000002");
+        std::fs::create_dir_all(&extra).unwrap();
+        check.at = check.at.saturating_sub(16 * 60 * 1000);
+        check.measure(&folders, &on, until, &mut said);
+        assert_eq!(said.len(), 1, "changed folder must be walked again");
     }
 }

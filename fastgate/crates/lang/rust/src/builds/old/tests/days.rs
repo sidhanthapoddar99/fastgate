@@ -8,7 +8,7 @@ impl Fixture {
         Folder {
             build: self.path("target"),
             workspace: None,
-            lane: Some(self.root.path().to_owned()),
+            lane: Some(self.dir.clone()),
         }
     }
 
@@ -60,7 +60,7 @@ fn building_days_keep_active_worktrees_and_matching_incremental_versions() {
     f.versions("debug", "app", 4, 24);
     f.days(10, &[(&a, 8), (&b, 10), (&expired, 5)]);
     let lane = f.lane();
-    let held = hold_lane(f.root.path()).unwrap();
+    let held = hold_lane(&f.dir).unwrap();
     // A fork in another thread duplicates the descriptor until the child calls exec.
     let _child = held.as_fd().try_clone_to_owned().unwrap();
     assert!(lane.clean(None, RULE).busy);
@@ -79,7 +79,7 @@ fn building_days_resume_after_an_interrupted_cleanup_without_half_a_unit() {
     f.days(8, &[(&live, 8), (&old, 1)]);
     let lane = f.lane();
     assert!(lane.make_aside());
-    assert!(lane.move_aside(&f.path("target/debug"), 0, RULE));
+    assert!(lane.move_aside(&f.path("target/debug"), RULE));
     assert!(!old.exists() && live.join("out/lib.rlib").exists());
     let left = lane.left();
     assert_eq!(left.len(), 1);
@@ -136,7 +136,7 @@ fn building_days_alternate_compilers_and_features_across_a_holiday() {
         assert!(days.update(calendar, true, built.clone()));
         assert!(!days.update(calendar, true, built.clone()));
         assert!(!days.update(calendar + 6, false, built));
-        assert!(days.save(f.root.path()));
+        assert!(days.save(&f.dir));
         assert_eq!(lane.clean(None, RULE).versions, 0);
         assert!(units.keys().all(|key| lane.build.join(key).exists()));
     }
@@ -172,4 +172,29 @@ fn only_idle_marked_helper_folders_go_and_a_build_protects_them() {
     assert_eq!(folder.clean(None, RULE).versions, 1);
     assert!(!old.exists());
     assert!(recent.exists() && wrong.exists() && foreign.exists() && missing.exists());
+}
+
+#[test]
+fn a_retired_unit_with_a_symlink_is_deleted_without_following_the_link() {
+    let f = Fixture::new();
+    let unit = f.path("target/debug/build/sys/0000000000000001");
+    f.write(
+        "target/debug/build/sys/0000000000000001/run/invoked.timestamp",
+        "",
+    );
+    f.write(
+        "target/debug/build/sys/0000000000000001/out/lib.rlib",
+        "made",
+    );
+    let outside_file = f.write("outside/file.txt", "keep");
+    let outside_inside = f.write("outside_dir/inside.txt", "stay");
+    symlink(&outside_file, unit.join("out/file-link")).unwrap();
+    symlink(outside_inside.parent().unwrap(), unit.join("out/dir-link")).unwrap();
+    f.days(6, &[(&unit, 1)]);
+    let cleaned = f.lane().clean(None, RULE);
+    assert!(cleaned.failed.is_empty(), "{cleaned:?}");
+    assert_eq!((cleaned.versions, cleaned.bytes), (1, 4), "{cleaned:?}");
+    assert!(!unit.exists() && f.lane().left().is_empty());
+    assert_eq!(fs::read_to_string(outside_file).unwrap(), "keep");
+    assert_eq!(fs::read_to_string(outside_inside).unwrap(), "stay");
 }

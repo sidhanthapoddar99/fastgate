@@ -158,7 +158,8 @@ pub(super) fn prune(text: &mut String, apply: bool, set: &RetentionSection) -> V
                 ..Cleaned::default()
             }
         };
-        let (size, trim) = folder.trim(set.checkout_builds, 0, apply, None);
+        let trimmed = folder.trim(set.checkout_builds, None, apply, None);
+        let (size, trim) = (trimmed.size, trimmed.cleaned);
         cleaned.busy |= trim.busy;
         cleaned.unfinished |= trim.unfinished;
         cleaned.failed.extend(trim.failed);
@@ -196,18 +197,11 @@ fn line(size: &Size) -> String {
 }
 
 /// The size is from before cleanup. A soft limit never forces the newest unit out.
-pub(super) fn large(size: &Size, cleaned: &Cleaned, limit: u64, enabled: bool) -> String {
+pub(super) fn large(size: &Size, cleaned: &Cleaned, limit: u64) -> String {
     let bytes = format::bytes(size.bytes);
     let folder = &size.folder;
-    let space = if enabled {
-        format!("removed {} of older copies", format::bytes(cleaned.bytes))
-    } else {
-        format!(
-            "{} of older copies could go with the limit on",
-            format::bytes(size.old_bytes)
-        )
-    };
-    let over = if enabled && size.bytes.saturating_sub(cleaned.bytes) > limit {
+    let space = format!("removed {} of older copies", format::bytes(cleaned.bytes));
+    let over = if size.bytes.saturating_sub(cleaned.bytes) > limit {
         " Still above the limit."
     } else {
         ""

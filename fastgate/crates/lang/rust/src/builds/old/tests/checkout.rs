@@ -45,13 +45,15 @@ fn the_limit_keeps_each_newest_target_recent_units_and_outside_packages() {
     fs::create_dir(crate::stale_guard::store_dir(&folder.build)).unwrap();
     let key = recent.strip_prefix(&folder.build).unwrap().to_owned();
     recent::remember(&folder.build, &[key].into());
-    let (preview, _) = folder.trim(1, 0, false, None);
+    let preview = folder.trim(1, None, false, None).size;
     assert_eq!(preview.old_versions, 1, "{preview:?}");
     assert!(preview.old_bytes > 4096 && old.exists());
-    assert_eq!(folder.trim(0, 0, true, None).1.versions, 0);
-    assert_eq!(folder.trim(preview.bytes, 0, true, None).1.versions, 0);
-    assert_eq!(folder.trim(1, u64::MAX, true, None).0.bytes, 0);
-    let (_, gone) = folder.trim(1, 0, true, None);
+    assert_eq!(folder.trim(0, None, true, None).cleaned.versions, 0);
+    let under = folder.trim(preview.bytes, None, true, None);
+    assert_eq!(under.cleaned.versions, 0);
+    let stamp = under.stamp.as_deref().expect("stamp");
+    assert_eq!(folder.trim(1, Some(stamp), true, None).size.bytes, 0);
+    let gone = folder.trim(1, None, true, None).cleaned;
     assert_eq!((gone.versions, gone.bytes), (1, preview.old_bytes));
     assert!(!old.exists());
     for kept in [newest, recent, test, other, prior, same_name] {
@@ -68,10 +70,10 @@ fn the_checkout_limit_respects_each_cargo_lock() {
     for lock in locks(&f.path("target/debug")) {
         let file = File::open(lock).unwrap();
         file.lock_shared().unwrap();
-        let (_, cleaned) = f.folder().trim(1, 0, true, None);
+        let cleaned = f.folder().trim(1, None, true, None).cleaned;
         assert!(cleaned.busy && old.exists());
     }
-    assert_eq!(f.folder().trim(1, 0, true, None).1.versions, 1);
+    assert_eq!(f.folder().trim(1, None, true, None).cleaned.versions, 1);
 }
 
 #[test]
@@ -90,7 +92,7 @@ fn a_link_foreign_file_or_split_layout_is_never_a_candidate() {
     );
     let stray = f.write("target/.fastgate-old-builds/1-1/other/file", "keep");
     let real = f.own(4);
-    assert_eq!(f.folder().trim(1, 0, true, None).1.versions, 1);
+    assert_eq!(f.folder().trim(1, None, true, None).cleaned.versions, 1);
     assert!(!real.exists());
     assert!(
         [linked, odd, mine, legacy, keep, stray]
@@ -113,8 +115,8 @@ fn a_trim_stops_with_room_below_the_limit_and_keeps_the_most_recent_duplicates()
     let f = Fixture::new();
     let units = (1..=6).map(|id| f.own(id)).collect::<Vec<_>>();
     let folder = f.folder();
-    let size = folder.trim(u64::MAX, 0, false, None).0.bytes;
-    let (_, gone) = folder.trim(size - 1, 0, true, None);
+    let size = folder.trim(u64::MAX, None, false, None).size.bytes;
+    let gone = folder.trim(size - 1, None, true, None).cleaned;
     assert_eq!(gone.versions, 2);
     assert!(units[..4].iter().all(|p| p.exists()));
     assert!(units[4..].iter().all(|p| !p.exists()));
@@ -140,7 +142,8 @@ fn cargo_rebuilds_only_the_discarded_feature_set() {
     };
     build(&[]);
     build(&["--features", "two"]);
-    let (size, gone) = f.folder().trim(1, 0, true, None);
+    let trimmed = f.folder().trim(1, None, true, None);
+    let (size, gone) = (trimmed.size, trimmed.cleaned);
     assert_eq!(gone.versions, 1, "{size:?} {gone:?}");
     assert!(!build(&["--features", "two"]).contains("Compiling"));
     assert_eq!(build(&[]).matches("Compiling fixture").count(), 1);
@@ -153,10 +156,11 @@ fn linked_metadata_stays_in_incremental_and_is_not_counted_as_freed() {
     f.own(1);
     let old = f.own(2);
     let folder = f.folder();
-    let bytes = folder.trim(1, 0, false, None).0.old_bytes;
+    let bytes = folder.trim(1, None, false, None).size.old_bytes;
     let shared = f.write("target/debug/incremental/shared", "shared metadata");
     fs::hard_link(&shared, old.join("out/libfixture-0000000000000002.rmeta")).unwrap();
-    let (plan, applied) = folder.trim(1, 0, true, None);
+    let trimmed = folder.trim(1, None, true, None);
+    let (plan, applied) = (trimmed.size, trimmed.cleaned);
     assert!(bytes > 0 && !old.exists());
     assert_eq!((plan.old_bytes, applied.bytes), (bytes, bytes));
     assert_eq!(fs::read_to_string(shared).unwrap(), "shared metadata");
@@ -171,10 +175,10 @@ fn a_linked_lock_or_a_missing_cargo_tag_stops_the_size_cleanup() {
     let lock = f.path("target/debug/.cargo-build-lock");
     fs::remove_file(&lock).unwrap();
     symlink(f.write("elsewhere", ""), &lock).unwrap();
-    assert_eq!(folder.trim(1, 0, true, None).1.versions, 0);
+    assert_eq!(folder.trim(1, None, true, None).cleaned.versions, 0);
     fs::remove_file(lock).unwrap();
     fs::remove_file(f.path("target/CACHEDIR.TAG")).unwrap();
-    assert_eq!(folder.trim(1, 0, true, None).1.versions, 0);
+    assert_eq!(folder.trim(1, None, true, None).cleaned.versions, 0);
     assert!(old.exists());
 }
 
@@ -199,6 +203,130 @@ fn a_different_profile_and_a_tie_for_newest_both_stay() {
     )
     .unwrap();
     f.own(4);
-    assert_eq!(f.folder().trim(1, 0, true, None).1.versions, 1);
+    assert_eq!(f.folder().trim(1, None, true, None).cleaned.versions, 1);
     assert!(newest.exists() && tied.exists() && profile.exists());
+}
+
+#[test]
+fn an_interrupted_trim_deletes_leftover_units_even_when_under_the_limit() {
+    let f = Fixture::new();
+    f.own(1);
+    let left = f.write("target/.fastgate-old-builds/1-0/0/out/lib.rlib", "stale");
+    let folder = f.folder();
+    let timed_out = folder.trim(u64::MAX, None, true, Some(Instant::now()));
+    assert!(timed_out.cleaned.unfinished && timed_out.pending_delete && left.exists());
+    let gone = folder.trim(u64::MAX, None, true, None);
+    assert!(gone.cleaned.failed.is_empty(), "{gone:?}");
+    assert_eq!(
+        (gone.cleaned.versions, gone.cleaned.bytes),
+        (1, 5),
+        "{gone:?}"
+    );
+    assert!(!left.exists() && !gone.pending_delete && folder.left().is_empty());
+}
+
+#[test]
+fn a_cargo_build_lock_does_not_block_a_look_that_retires_nothing() {
+    let f = Fixture::new();
+    f.own(1);
+    f.own(2);
+    let lock = File::open(f.path("target/debug/.cargo-build-lock")).unwrap();
+    lock.lock_shared().unwrap();
+    let folder = f.folder();
+    let preview = folder.trim(1, None, false, None);
+    assert!(!preview.cleaned.busy && preview.size.bytes > 0 && preview.size.old_versions == 1);
+    let under = folder.trim(u64::MAX, None, true, None);
+    assert!(!under.cleaned.busy && under.size.bytes > 0 && under.cleaned.versions == 0);
+}
+
+#[test]
+fn a_clock_jump_back_does_not_make_the_newest_build_look_old() {
+    let f = Fixture::new();
+    let before_jump = f.own(1);
+    let newest = f.own(2);
+    let future = SystemTime::now() + Duration::from_secs(3600);
+    File::open(before_jump.join("fingerprint/invoked.timestamp"))
+        .unwrap()
+        .set_modified(future)
+        .unwrap();
+    let gone = f.folder().trim(1, None, true, None).cleaned;
+    assert_eq!(gone.versions, 0, "{gone:?}");
+    assert!(newest.exists() && before_jump.exists());
+}
+
+#[test]
+fn two_cleaners_at_once_report_no_false_fault() {
+    for _ in 0..3 {
+        let f = Fixture::new();
+        for i in 0..30 {
+            for j in 0..10 {
+                f.write(
+                    &format!("target/.fastgate-old-builds/1-0/{i}/sub/{j}"),
+                    "payload",
+                );
+            }
+        }
+        let folder = f.folder();
+        let start = std::sync::Barrier::new(2);
+        let (one, two) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                start.wait();
+                folder.clean(None, RULE)
+            });
+            let b = scope.spawn(|| {
+                start.wait();
+                folder.clean(None, RULE)
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert!(
+            one.failed.is_empty() && two.failed.is_empty(),
+            "{one:?} {two:?}"
+        );
+        assert!(folder.left().is_empty());
+    }
+}
+
+#[test]
+fn same_millisecond_retires_do_not_collide_on_batch_names() {
+    let f = Fixture::new();
+    let a = f.own(1);
+    let b = f.own(2);
+    let folder = f.folder();
+    assert!(folder.make_aside());
+    folder.retire(vec![a.clone()]);
+    folder.retire(vec![b.clone()]);
+    assert!(!a.exists() && !b.exists());
+    assert_eq!(folder.left().len(), 2);
+}
+
+#[test]
+fn a_release_profile_without_incremental_is_still_trimmed() {
+    let f = Fixture::new();
+    fs::remove_dir_all(f.path("target/debug")).unwrap();
+    f.write("target/release/.cargo-build-lock", "");
+    f.write("src/lib.rs", "pub fn f() {}");
+    for id in [1_u64, 2] {
+        let hash = format!("{id:016x}");
+        let dir = format!("target/release/build/fixture/{hash}");
+        let stamp = f.write(&format!("{dir}/fingerprint/invoked.timestamp"), "");
+        aged(&stamp, id);
+        f.write(
+            &format!("{dir}/fingerprint/lib-fixture"),
+            "123456789abcdef0",
+        );
+        f.write(&format!("{dir}/fingerprint/dep-lib-fixture"), "");
+        f.write(
+            &format!("{dir}/fingerprint/lib-fixture.json"),
+            r#"{"rustc":1,"target":3,"profile":9,"path":5}"#,
+        );
+        let dep = format!("{dir}/out/fixture-{hash}.d");
+        f.write(&dep, &format!("{}: src/lib.rs\n", f.path(&dep).display()));
+        f.write(
+            &format!("{dir}/out/libfixture-{hash}.rlib"),
+            &"x".repeat(4096),
+        );
+    }
+    let gone = f.folder().trim(1, None, true, None).cleaned;
+    assert_eq!(gone.versions, 1, "{gone:?}");
 }

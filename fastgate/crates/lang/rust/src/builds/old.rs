@@ -5,8 +5,10 @@
 //! next time when one is held. It leaves alone every folder that does not look as Cargo makes it.
 //! A version is first moved aside under the locks, at once, and deleted after them.
 
+mod aside;
 mod checkout;
 pub(crate) mod days;
+mod measure;
 pub(crate) mod recent;
 mod scan;
 mod versions;
@@ -18,7 +20,6 @@ use fastgate_base::fs::flock::FileLock;
 use fastgate_base::fs::upkeep::{self, bytes};
 use fastgate_base::fs::{atomic, file, regular};
 use fastgate_base::ignored::{CACHE_TAG, CARGO_LOCKS};
-use fastgate_base::time::now_ms;
 use fastgate_workspace::config::Run;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -84,6 +85,17 @@ pub struct Cleaned {
     pub failed: Vec<String>,
 }
 
+/// Outcome of a checkout size trim, including the layout stamp for skipping unchanged folders.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Trimmed {
+    pub size: Size,
+    pub cleaned: Cleaned,
+    /// Layout stamp after the look, when nothing blocked or remained to delete.
+    pub stamp: Option<String>,
+    /// True when retired units still wait in `.fastgate-old-builds/`.
+    pub pending_delete: bool,
+}
+
 const HELPERS: &str = "fastgate-bins";
 const MARKER: &str = ".fastgate-helper";
 const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -142,14 +154,17 @@ fn of_workspace(
     (cwd, manifest, explicit): (&Path, &str, Option<&str>),
     env: &BTreeMap<String, String>,
 ) -> Vec<Folder> {
-    let Ok(workspace) = workspace(cwd, manifest) else {
-        return Vec::new();
-    };
-    let paths = cargo_config::Config::read(cwd, env)
-        .and_then(|config| config.build_paths(cwd, &workspace, explicit));
     let Ok(root) = fastgate_base::path::canonical(root) else {
         return Vec::new();
     };
+    let Ok(cwd) = fastgate_base::path::canonical(cwd) else {
+        return Vec::new();
+    };
+    let Ok(workspace) = workspace(&cwd, manifest) else {
+        return Vec::new();
+    };
+    let paths = cargo_config::Config::read(&cwd, env)
+        .and_then(|config| config.build_paths(&cwd, &workspace, explicit));
     // A path with a link in it has another real path.
     let inside = |path: &PathBuf| {
         workspace.starts_with(&root)
@@ -201,9 +216,9 @@ fn starts(dir: &Path, with: &[u8]) -> bool {
 }
 
 impl Folder {
-    /// Beside a lane's build folder, because a lane that changes hands clears what is in it.
-    fn aside(&self) -> PathBuf {
-        self.lane.as_ref().unwrap_or(&self.build).join(ASIDE)
+    /// Stable text key for this build folder in cleanup state files.
+    pub fn build_key(&self) -> String {
+        self.build.to_string_lossy().into_owned()
     }
 
     /// Whether a day is over since the last cleanup here that ended.
@@ -251,8 +266,8 @@ impl Folder {
         }
         self.delete(until, &mut cleaned);
         if !cleaned.unfinished {
-            for (number, profile) in profiles.iter().enumerate() {
-                cleaned.busy |= !self.move_aside(profile, number, rule);
+            for profile in &profiles {
+                cleaned.busy |= !self.move_aside(profile, rule);
             }
             self.delete(until, &mut cleaned);
         }
@@ -274,7 +289,11 @@ impl Folder {
         let mut builds = versions::folders(&self.build);
         builds.retain(|dir| clippy::is_own(dir));
         builds.push(self.build.clone());
-        let mut all: Vec<_> = builds.iter().flat_map(|build| profiles(build)).collect();
+        let with_build = self.lane.is_some();
+        let mut all: Vec<_> = builds
+            .iter()
+            .flat_map(|build| profiles(build, with_build))
+            .collect();
         let helpers = self.build.join(HELPERS);
         if versions::is_folder(&helpers) {
             let idle = |dir: &PathBuf| helper_age(dir).is_some_and(|age| age > WEEK);
@@ -283,15 +302,8 @@ impl Folder {
         all
     }
 
-    /// Makes the folder for what is moved aside. No when something else has its name.
-    fn make_aside(&self) -> bool {
-        let aside = self.aside();
-        let _ = fs::create_dir(&aside);
-        versions::is_folder(&aside) && checkout::same_disk(&self.build, &aside)
-    }
-
     /// Moves a profile's old versions aside, or says no when a build holds the profile or the lane.
-    fn move_aside(&self, profile: &Path, number: usize, rule: Rule) -> bool {
+    fn move_aside(&self, profile: &Path, rule: Rule) -> bool {
         let lane = self.lane.as_deref().map(hold_lane);
         if lane.as_ref().is_some_and(Option::is_none) {
             return false;
@@ -300,88 +312,20 @@ impl Folder {
             return false;
         };
         let old = self.scan(profile, rule, true).old;
-        self.retire(old, number);
+        self.retire(old);
         true
-    }
-
-    fn retire(&self, old: Vec<PathBuf>, number: usize) {
-        let batch = self.aside().join(format!("{}-{number}", now_ms()));
-        if !old.is_empty() && fs::create_dir(&batch).is_ok() {
-            for (index, path) in old.into_iter().enumerate() {
-                // One that cannot be moved stays, and the next cleanup finds it again.
-                let _ = fs::rename(path, batch.join(index.to_string()));
-            }
-        }
-    }
-
-    /// What was moved aside and is still there.
-    fn batches(&self) -> Vec<PathBuf> {
-        let aside = self.aside();
-        if !checkout::same_disk(&self.build, &aside) {
-            return Vec::new();
-        }
-        let batch = |dir: &PathBuf| {
-            let name = dir.file_name()?.to_str()?;
-            let (time, index) = name.split_once('-')?;
-            time.parse::<u64>().ok()?;
-            index.parse::<usize>().ok()?;
-            checkout::same_disk(&aside, dir).then_some(())
-        };
-        versions::folders(&aside)
-            .into_iter()
-            .filter(|it| batch(it).is_some())
-            .collect()
-    }
-
-    fn left(&self) -> Vec<PathBuf> {
-        let batches = self.batches();
-        batches
-            .iter()
-            .flat_map(|it| versions::folders(it))
-            .filter(|path| {
-                let name = path.file_name().and_then(|name| name.to_str());
-                name.is_some_and(|name| {
-                    name.parse::<usize>().is_ok() || versions::krate(name).is_some()
-                }) && checkout::same_disk(&self.build, path)
-            })
-            .collect()
-    }
-
-    /// Deletes what was moved aside, one version after the other, until `until`.
-    fn delete(&self, until: Option<Instant>, cleaned: &mut Cleaned) {
-        for version in self.left() {
-            if until.is_some_and(|until| Instant::now() >= until) {
-                cleaned.unfinished = true;
-                return;
-            }
-            let Some(size) = checkout::measure(&version, None, true) else {
-                cleaned
-                    .failed
-                    .push(format!("could not measure {}", version.display()));
-                continue;
-            };
-            match lane::search::remove(&version) {
-                Ok(()) => {
-                    cleaned.bytes += size;
-                    cleaned.versions += 1;
-                }
-                Err(why) => cleaned.failed.push(why),
-            }
-        }
-        for batch in self.batches() {
-            let _ = fs::remove_dir(batch);
-        }
     }
 }
 
 /// The folders of the profiles that Cargo built in `build`, when this is a folder of Cargo's.
-fn profiles(build: &Path) -> Vec<PathBuf> {
+fn profiles(build: &Path, include_build_only: bool) -> Vec<PathBuf> {
     if !of_cargo(build) {
         return Vec::new();
     }
     let is_profile = |dir: &PathBuf| {
         checkout::same_disk(build, dir)
-            && checkout::same_disk(dir, &dir.join(versions::INCREMENTAL))
+            && (checkout::same_disk(dir, &dir.join(versions::INCREMENTAL))
+                || (include_build_only && checkout::same_disk(dir, &dir.join("build"))))
             && !locks(dir).is_empty()
     };
     let mut first = versions::folders(build);

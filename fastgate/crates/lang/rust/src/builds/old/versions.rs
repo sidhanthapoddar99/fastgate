@@ -113,3 +113,13 @@ pub(super) fn device(meta: &Metadata) -> u64 {
 pub(super) fn device(_: &Metadata) -> u64 {
     0
 }
+
+#[cfg(unix)]
+pub(super) fn nlink(meta: &Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::nlink(meta)
+}
+
+#[cfg(not(unix))]
+pub(super) fn nlink(_: &Metadata) -> u64 {
+    0
+}
