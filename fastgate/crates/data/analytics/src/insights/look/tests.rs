@@ -83,7 +83,10 @@ fn native_variance_keeps_the_times_of_two_rungs_apart() {
     let latest = found(&home, Configured::default());
     let units: Vec<_> = latest.iter().map(|s| (s.code.as_str(), s.kind)).collect();
     assert_eq!(units, [("FG6915", UnitKind::Lint)]);
-    assert_eq!(latest[0].next, ["fastgate", "status", "--machine", "--json"]);
+    assert_eq!(
+        latest[0].next,
+        ["fastgate", "status", "--machine", "--json"]
+    );
 }
 
 #[test]

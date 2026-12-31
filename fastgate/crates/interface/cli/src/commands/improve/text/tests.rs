@@ -104,7 +104,10 @@ fn what_is_left_out_is_counted_and_all_lists_it() {
     aside.left_out = Some(Aside::NoGain);
     let list = list(vec![one, aside], Vec::new());
     let said = text(&list, false, "1.1.0");
-    assert!(!said.contains("api:") && !said.contains("unknown"), "{said}");
+    assert!(
+        !said.contains("api:") && !said.contains("unknown"),
+        "{said}"
+    );
     let says = "left out: 1 with no measured gain. `fastgate improve --all` lists them\n";
     assert!(said.contains(says), "{said}");
     let said = text(&list, true, "1.1.0");

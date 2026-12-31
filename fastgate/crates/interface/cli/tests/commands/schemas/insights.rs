@@ -245,7 +245,10 @@ fn only_the_split_is_visible(sample: &Sample, id: &str) {
     assert_eq!(doc["tracked"][0]["id"], SPLIT_ID);
     let shown = crate::common::stdout(&sample.run(&["improve", "--all"]));
     assert!(shown.contains(SPLIT_ID) && !shown.contains(id), "{shown}");
-    assert!(shown.contains("left out: 1 with no measured gain"), "{shown}");
+    assert!(
+        shown.contains("left out: 1 with no measured gain"),
+        "{shown}"
+    );
 }
 
 #[test]

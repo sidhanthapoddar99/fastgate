@@ -104,7 +104,11 @@ fn what_nobody_can_act_on_is_counted_in_the_last_line_and_l_shows_it() {
         assert!(last.starts_with("1 more left out. l shows it"), "{screen}");
         // A person marked the hint about api, so it stays even without a measured gain.
         let unknown = listed.iter().filter(|row| row.ends_with("unknown"));
-        assert_eq!(unknown.count(), usize::from(project == "harbor"), "{screen}");
+        assert_eq!(
+            unknown.count(),
+            usize::from(project == "harbor"),
+            "{screen}"
+        );
         let why = "Left out 1 with no measured gain";
         assert!(said(&screen).contains(why), "{screen}");
         for key in ["l", "enter"] {

@@ -1,7 +1,9 @@
 //! What is saved of each project beside its run records: the suggestions of the last look, and what
 //! only the ends of its newest runs could tell. The store keeps everything else that a look reads.
 
-use super::{GateSample, Insight, MemorySample, NativeUnit, Observation, Snapshot, UnitKind, track};
+use super::{
+    GateSample, Insight, MemorySample, NativeUnit, Observation, Snapshot, UnitKind, track,
+};
 use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_store::{Area, Home, ProjectId, entry_dir};
 use serde::{Deserialize, Serialize};

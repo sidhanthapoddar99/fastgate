@@ -156,9 +156,24 @@ fn the_history_from_before_the_step_is_filled_in_where_one_run_fits() {
     }
     let ended = |start: i64| start + 3_980;
     let rows = [
-        ("FG6918:test:both:", ended(NOON), Some(ended(NOON + 60_000)), 2),
-        ("FG6918:test:two:", ended(NOON), Some(ended(NOON + 120_000)), 2),
-        ("FG6918:test:other:", ended(NOON + 180_000), Some(ended(NOON)), 2),
+        (
+            "FG6918:test:both:",
+            ended(NOON),
+            Some(ended(NOON + 60_000)),
+            2,
+        ),
+        (
+            "FG6918:test:two:",
+            ended(NOON),
+            Some(ended(NOON + 120_000)),
+            2,
+        ),
+        (
+            "FG6918:test:other:",
+            ended(NOON + 180_000),
+            Some(ended(NOON)),
+            2,
+        ),
         ("FG6918:test:person:", ended(NOON), None, 0),
     ];
     let fill = |tx: &rusqlite::Transaction<'_>| -> rusqlite::Result<()> {
