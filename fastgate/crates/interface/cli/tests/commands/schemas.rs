@@ -225,6 +225,7 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     uninstall: "uninstall";
     cache: "cache";
     cache_status: "cache status";
+    cache_clear_ram: "cache clear-ram";
     cache_prune: "cache prune";
     projects: "projects";
     projects_remove: "projects remove";

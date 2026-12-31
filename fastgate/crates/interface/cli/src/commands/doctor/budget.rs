@@ -80,13 +80,23 @@ impl Report {
     ) -> Result<(), String> {
         let seen = machine::probe().map_err(|d| d.cause)?;
         let limits = crate::commands::queue::limits(&global.reserve).map_err(|d| d.cause)?;
-        let budget = crate::commands::queue::ram_budget(&global.ram, seen.memory_total)?;
+        let budget = crate::commands::queue::ram_budget(&global.ram, || Ok(seen.memory_total))?;
         self.record_budget(budget);
         self.shutdown_unit = builds::shutdown_unit();
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
         self.occupied_bytes = Some(inventory.occupied_bytes);
         self.checkouts = std::mem::take(&mut inventory.checkouts);
+        let after = global
+            .ram
+            .empty_after()
+            .map_err(|d| d.cause)?
+            .map(fastgate_base::time::millis);
+        for row in &mut self.checkouts {
+            row.empty_in_ms = after
+                .zip(row.idle_ms)
+                .map(|(delay, idle)| delay.saturating_sub(idle));
+        }
         let (retained, grant, source) = measurements(args, &inventory)
             .ok_or("provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation")?;
         self.retained_per_checkout_bytes = Some(retained);
@@ -153,9 +163,18 @@ impl Report {
             let _ = writeln!(text, "  {} occupied", bytes(used));
         }
         for holder in &self.checkouts {
+            use fastgate_base::format::duration;
+            let activity = match (holder.idle_ms, holder.empty_in_ms) {
+                (None, _) => "active".to_owned(),
+                (Some(idle), None) => format!("idle {} · automatic emptying off", duration(idle)),
+                (Some(idle), Some(0)) => format!("idle {} · due now", duration(idle)),
+                (Some(idle), Some(left)) => {
+                    format!("idle {} · empties in {}", duration(idle), duration(left))
+                }
+            };
             let _ = writeln!(
                 text,
-                "  {} retained · {} growth reserved · {}",
+                "  {} retained · {} growth reserved · {activity} · {}",
                 bytes(holder.retained_bytes),
                 bytes(holder.reserved_growth_bytes),
                 holder.checkout.display()

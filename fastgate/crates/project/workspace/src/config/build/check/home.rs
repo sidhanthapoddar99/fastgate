@@ -56,6 +56,9 @@ fn reserve(node: &Node, faults: &mut Vec<Diagnostic>) {
 
 fn ram(node: &Node, faults: &mut Vec<Diagnostic>) {
     amounts(node, "ram", &[("budget", Unit::Memory)], faults);
+    if node.at(&["empty-after"]).and_then(Node::text) != Some("never") {
+        check_duration(node, "ram", "empty-after", faults);
+    }
 }
 
 fn vulnerabilities(node: &Node, faults: &mut Vec<Diagnostic>) {

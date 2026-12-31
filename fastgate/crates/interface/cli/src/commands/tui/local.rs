@@ -53,6 +53,11 @@ fn end_anyway(stop: &Interrupt) {
 const GRACE: Duration = Duration::from_secs(3);
 
 impl fastgate_tui::Actions for Local {
+    fn clear_ram(&self) -> Result<u64, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        crate::commands::cache::ram::clear(&located.path)
+    }
+
     /// Reads on a thread of its own and waits at most [`LOG_WAIT`], so a log on a stalled disk
     /// cannot freeze the view; a read that never ends leaves only that thread behind.
     fn log(&self, path: &Path, max: usize) -> Result<LogText, String> {

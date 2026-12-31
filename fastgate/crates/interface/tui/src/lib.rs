@@ -72,6 +72,10 @@ pub trait Source: Send + 'static {
 /// What the view may ask of the program. Everything but `stop_asked` and what takes the
 /// terminal runs on a thread of its own, so it may be slow.
 pub trait Actions: Send + Sync + 'static {
+    /// Save costly compiler work and release idle builds from RAM.
+    fn clear_ram(&self) -> Result<u64, String> {
+        Err("RAM builds are unavailable in this view".into())
+    }
     /// At most the last `max` bytes of a log, from wherever they begin.
     fn log(&self, path: &Path, max: usize) -> Result<LogText, String>;
     /// Saves the theme and gives back the file it is in.

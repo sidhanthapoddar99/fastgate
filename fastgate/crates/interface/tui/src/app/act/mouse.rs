@@ -25,6 +25,7 @@ use ratatui::layout::Position;
 /// What the mouse asks for, once its place on the screen is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asks {
+    ClearRam,
     Entry(Entry),
     /// A chip of the filter line, or a tab.
     Chip(Chip),
@@ -67,6 +68,10 @@ impl App {
             Some(Asks::Wheel { menu: false, by })
                 if self.turn_table(at, by) || self.read_at(at, 3 * by) || self.turn_box(at, by) =>
             {
+                Vec::new()
+            }
+            Some(Asks::ClearRam) => {
+                self.notice = Some(Notice::ClearRam);
                 Vec::new()
             }
             Some(Asks::Entry(Entry::Page(page))) => self.click_page(page),
@@ -195,9 +200,11 @@ impl App {
                 menu: on_menu,
                 by: -1,
             }),
-            MouseEventKind::Down(MouseButton::Left) if on_menu => {
-                menu::entry_at(frame.menu, at.y).map(Asks::Entry)
-            }
+            MouseEventKind::Down(MouseButton::Left) if on_menu => menu::entry_at(frame.menu, at.y)
+                .map(Asks::Entry)
+                .or_else(|| {
+                    menu::clear_at(self, frame.menu, frame.named(), at).then_some(Asks::ClearRam)
+                }),
             MouseEventKind::Down(MouseButton::Left) if frame.filter.contains(at) => {
                 filter::chip_at(self, frame.filter, at).map(Asks::Chip)
             }

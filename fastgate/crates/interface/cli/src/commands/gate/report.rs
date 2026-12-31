@@ -115,6 +115,11 @@ pub(super) struct Report {
 }
 
 impl Report {
+    pub(super) fn disk_jobs(&self) -> Option<u32> {
+        let details = self.rungs[Step::Test].details.as_ref()?;
+        crate::commands::run::gate_disk_jobs(details, self.exit())
+    }
+
     /// Whether the gate is green and its worker ran every target of `targets` itself.
     pub(super) fn ran_fresh(&self, targets: &[String]) -> bool {
         let tests = self.rungs[Step::Test].details.as_ref();

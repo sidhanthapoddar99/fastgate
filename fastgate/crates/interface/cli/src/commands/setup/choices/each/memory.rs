@@ -82,3 +82,30 @@ fn meter(used: u64, machine: &Machine) -> Option<Sketch> {
         rest_is: format!("{} GiB free", all.saturating_sub(busy + used)),
     }))
 }
+
+pub(in crate::commands::setup) fn empty_after() -> Def {
+    let option = |label: &str, value: &str, says: &str| offer(label, text(value), says, None);
+    Def {
+        spot: Spot::Home("ram.empty-after"),
+        title: "Release idle Rust builds from memory",
+        short: "Idle builds",
+        helps: "Choose how long a checkout keeps its files in RAM after its last Rust build. \
+                Before freeing memory, fastgate saves packages that took at least a minute \
+                to compile. A run waiting for memory can free idle builds sooner."
+            .to_owned(),
+        shows: "After the last Rust build in a checkout".to_owned(),
+        options: vec![
+            option("1 hour", "1h", "Free memory after a short break."),
+            option("4 hours", "4h", "Keep builds through a long break."),
+            option("12 hours", "12h", "Keep builds for the rest of the day."),
+            option(
+                "never",
+                "never",
+                "Turn off timed cleanup. Memory pressure still frees idle builds.",
+            ),
+        ],
+        recommended: 1,
+        names: plain,
+        own: no_sketch,
+    }
+}

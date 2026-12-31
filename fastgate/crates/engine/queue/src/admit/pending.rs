@@ -312,7 +312,12 @@ impl Queue {
                         a.release().map_err(|error| internal(&error.to_string()))?;
                         pending.file.touch()?;
                         allow_idle = !tried_ram_cache
-                            && crate::builds::idle_for_admission(&self.store, short, None);
+                            && crate::builds::idle_for_admission(
+                                &self.store,
+                                short,
+                                None,
+                                self.save_build,
+                            );
                         tried_ram_cache = true;
                         continue;
                     }
@@ -381,7 +386,7 @@ impl Queue {
         if short > 0 && !*tried_ram_cache && !(limit.is_some() && pending.tried_slice_cache) {
             pending.file.touch()?;
             *tried_ram_cache = true;
-            if crate::builds::idle_for_admission(&self.store, short, limit) {
+            if crate::builds::idle_for_admission(&self.store, short, limit, self.save_build) {
                 pending.tried_slice_cache |= limit.is_some();
                 return Ok(None);
             }

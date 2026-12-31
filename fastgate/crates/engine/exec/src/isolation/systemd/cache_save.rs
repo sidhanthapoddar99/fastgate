@@ -1,22 +1,27 @@
-//! A user manager can run a last copy before logout. No process stays
-//! behind between the successful start and the stop of the oneshot.
+//! The user manager wakes a saver at idle time or logout. No process
+//! needs to stay behind while the cache is warm.
 
 use super::bus::{self, MANAGER, Method, ROOT};
+use std::path::Path;
 use std::time::{Duration, Instant};
 use zbus::Variant;
 
 pub const NAME: &str = "fastgate-save-ram.service";
 pub const PROGRAM: &str = "fastgate-save-ram";
 
+fn deadline() -> Instant {
+    Instant::now() + Duration::from_millis(100)
+}
+
 pub fn armed() -> Result<bool, String> {
-    bus::holds(NAME, Instant::now() + Duration::from_millis(100))
+    bus::holds(NAME, deadline())
 }
 
 pub fn set(needed: bool) -> Result<(), String> {
     if armed()? == needed {
         return Ok(());
     }
-    let end = Instant::now() + Duration::from_millis(100);
+    let end = deadline();
     if !needed {
         let stop = Method {
             object: ROOT,
@@ -45,4 +50,43 @@ pub fn set(needed: bool) -> Result<(), String> {
         ("ExecStop", Variant::from(vec![(exe, vec![PROGRAM], false)])),
     ];
     bus::start_unit(NAME, properties, end).map_err(|e| e.to_string())
+}
+
+pub const IDLE_PROGRAM: &str = "fastgate-empty-ram";
+
+/// An earlier wake-up can schedule the next one while its service is
+/// still running. Give each pair its own name so the two cannot collide.
+pub fn schedule_idle(delay: Duration, home: &Path) -> Result<(), String> {
+    let own = fastgate_base::own_program::own().map_err(|e| e.to_string())?;
+    let exe = own.path.to_str().ok_or("no installed program path")?;
+    let home = home.to_str().ok_or("unrepresentable fastgate home")?;
+    let us = u64::try_from(delay.as_micros()).map_err(|_| "idle delay too long")?;
+    let name = format!("{IDLE_PROGRAM}-{}", fastgate_base::RunId::generate());
+    let timer = format!("{name}.timer");
+    let service = format!("{name}.service");
+    let schedule = vec![
+        ("TimersMonotonic", Variant::from(vec![("OnActiveSec", us)])),
+        ("AccuracyUSec", Variant::from(1_000_000u64)),
+        ("RemainAfterElapse", Variant::from(false)),
+        ("CollectMode", Variant::from("inactive-or-failed")),
+    ];
+    let saver = vec![
+        (
+            "Description",
+            Variant::from("Release idle fastgate RAM builds"),
+        ),
+        ("Type", Variant::from("oneshot")),
+        ("CollectMode", Variant::from("inactive-or-failed")),
+        (
+            "Environment",
+            Variant::from(vec![format!("FASTGATE_HOME={home}")]),
+        ),
+        (
+            "ExecStart",
+            Variant::from(vec![(exe, vec![IDLE_PROGRAM], false)]),
+        ),
+    ];
+    let mut units = bus::submission(&timer, schedule);
+    units.3.push((&service, saver));
+    bus::start(units, deadline()).map_err(|e| e.to_string())
 }

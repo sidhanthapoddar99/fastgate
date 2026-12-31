@@ -107,6 +107,8 @@ fn a_value_that_the_computer_cannot_use_is_a_fault_at_its_key() {
             "reserve: { starve-after: 5 parsecs }\n",
         ),
         ("ram.budget", "ram: { budget: 5 }\n"),
+        ("ram.empty-after", "ram: { empty-after: 0h }\n"),
+        ("ram.empty-after", "ram: { empty-after: later }\n"),
         ("retention.history-days", "retention: { history-days: 6 }\n"),
         ("retention.cache-days", "retention: { cache-days: 31 }\n"),
         ("retention.listed-runs", "retention: { listed-runs: 99 }\n"),
@@ -167,5 +169,22 @@ fn a_pass_counts_what_projects_take_from_the_machine_s_file_and_nothing_else() {
     ] {
         let loaded = with_home(own).loaded();
         assert_eq!(loaded.counted(&target), expected, "{own:?}");
+    }
+}
+
+#[test]
+fn an_idle_ram_checkout_expires_after_four_hours_unless_configured_otherwise() {
+    for (setting, seconds) in [
+        ("", Some(4 * 3600)),
+        (", empty-after: 1h30m", Some(5400)),
+        (", empty-after: never", None),
+    ] {
+        let project = with_home(&format!("ram: {{ budget: 4GiB{setting} }}\n"));
+        let loaded = load_global(project.home.path()).unwrap();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(
+            loaded.global.ram.empty_after().unwrap(),
+            seconds.map(std::time::Duration::from_secs)
+        );
     }
 }

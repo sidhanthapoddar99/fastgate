@@ -419,6 +419,11 @@ pub(super) fn notice(app: &App, buf: &mut Buffer, row: Rect) {
 fn said(app: &App, notice: &Notice, width: u16) -> Vec<Line<'static>> {
     let t = &app.theme;
     let (text, note) = match notice {
+        Notice::ClearRam => {
+            return vec![Line::from(
+                t.span(Role::Accent, "Clear idle Rust builds from RAM? [y/N]"),
+            )];
+        }
         Notice::Said(text) => return vec![Line::from(t.span(Role::Accent, text.clone()))],
         Notice::Hover(text) => return vec![Line::from(t.span(Role::Text, text.clone()))],
         Notice::Failed(text) => {

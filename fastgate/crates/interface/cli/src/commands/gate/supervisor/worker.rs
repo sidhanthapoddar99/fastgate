@@ -68,7 +68,11 @@ impl Coordinator<'_, '_> {
         let finished = launched.as_ref().ok().and_then(Option::as_ref);
         let place = (self.home, self.project, &self.inputs.loaded);
         let mut stop = finished.and_then(|finished| learns.stop(lease, finished, place));
-        let green = finished.and_then(|finished| MeasuredRun::judged(finished, 0));
+        let measured = finished.and_then(|run| {
+            let exit = crate::commands::gate::retirement::queued(&run.ended, run.left)?;
+            let sample = MeasuredRun::judged(run, exit.into())?;
+            Some((exit, run.kernel_memory_peak, sample))
+        });
         let capture = (capture, known.len() as u64);
         // The worker's verdicts settle from its report before its servers retire, so neither a slow
         // cleanup nor an interrupt during it changes them, and a failed cleanup adds to them.
@@ -114,8 +118,12 @@ impl Coordinator<'_, '_> {
             return Ok(Some(Retry::Memory(Box::new(stopped))));
         }
         let twice = learns.before.is_some();
-        if let Some(sample) = green.filter(|_| settled.is_ok() && cleanup.is_ok()) {
-            learns.green(lease, sample, report);
+        if let Some((exit, peak, sample)) = measured.filter(|_| settled.is_ok() && cleanup.is_ok())
+        {
+            run::record_disk(lease, report.disk_jobs(), peak, &sample);
+            if exit == 0 {
+                learns.green(lease, sample, report);
+            }
         }
         let settled = settled.map_err(|failure| stop.map_or(failure, |stop| stop.fault(twice)));
         match (settled, cleanup) {

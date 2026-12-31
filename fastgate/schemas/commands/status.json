@@ -923,6 +923,7 @@
         "load1": {
           "type": "number"
         },
+        "ram_build_bytes": { "type": "integer", "minimum": 1 },
         "memory_total": {
           "type": "integer",
           "minimum": 0
@@ -2450,6 +2451,7 @@
             "load1": {
               "type": "number"
             },
+            "ram_build_bytes": { "type": "integer", "minimum": 1 },
             "memory_total": {
               "type": "integer",
               "minimum": 0

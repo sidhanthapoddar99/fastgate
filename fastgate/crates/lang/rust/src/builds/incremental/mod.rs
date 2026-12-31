@@ -279,6 +279,9 @@ fn reserve(
     Some((notes, artifact))
 }
 
+/// The same publisher serves shutdown and idle reclamation.
+pub const SAVE: Option<fastgate_queue::builds::Stage> = Some(save::stage);
+
 /// Only the transient service invokes this alternate program name.
 pub fn save_on_exit() -> Option<std::process::ExitCode> {
     use std::process::ExitCode;

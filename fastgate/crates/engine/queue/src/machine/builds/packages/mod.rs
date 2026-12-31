@@ -5,7 +5,7 @@ mod claim;
 mod detach;
 pub mod policy;
 mod pressure;
-mod save;
+pub(super) mod save;
 #[cfg(test)]
 mod tests;
 

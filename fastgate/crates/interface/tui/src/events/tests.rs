@@ -457,7 +457,8 @@ fn r_without_another_program_in_place_says_why_and_hands_nothing_over() {
 fn every_work() -> Vec<Work> {
     let after = |work: &Work| {
         Some(match work {
-            Work::SaveTheme(_) => Work::ReadSetup,
+            Work::SaveTheme(_) => Work::ClearRam,
+            Work::ClearRam => Work::ReadSetup,
             Work::ReadSetup => Work::SaveSetup {
                 key: "theme".into(),
                 picked: 1,
@@ -520,5 +521,5 @@ fn each_save_holds_up_the_end_until_its_answer_and_nothing_else_does() {
         assert_eq!(app.saving, 0, "{name}");
         saves.extend(saving.then_some(name));
     }
-    assert_eq!(saves.len(), 5, "{saves:?}");
+    assert_eq!(saves.len(), 6, "{saves:?}");
 }

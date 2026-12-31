@@ -66,6 +66,11 @@ fn child() {
         "refused" => a_refused_then_an_expired_call(),
         "missing" => a_call_without_a_bus(),
         "held" => a_read_then_two_questions(),
+        "idle" => super::super::cache_save::schedule_idle(
+            Duration::from_secs(4 * 3600),
+            std::path::Path::new("/my home"),
+        )
+        .expect("timer submitted"),
         _ => panic!("unknown mode {mode}"),
     }
 }
@@ -345,4 +350,30 @@ fn a_kind_of_unit_names_its_interface() {
 fn a_unit_name_becomes_the_managers_own_label() {
     assert_eq!(unit_object("-.slice"), format!("{ROOT}/unit/_2d_2eslice"));
     assert_eq!(label("0a-b9.scope"), "_30a_2db9_2escope");
+}
+
+#[test]
+fn one_idle_timer_starts_the_saver_once_with_its_home() {
+    let bus = against(vec![Rule::any().answer(Answer::Empty)], "idle");
+    let calls = bus.calls_to("StartTransientUnit");
+    let [call] = calls.as_slice() else {
+        panic!("expected one request for timer and service, got {calls:?}");
+    };
+    let name = call
+        .first
+        .as_deref()
+        .unwrap()
+        .strip_suffix(".timer")
+        .unwrap();
+    for word in [
+        &format!("{name}.service"),
+        "TimersMonotonic",
+        r#""OnActiveSec", uint64 14400000000"#,
+        r#""RemainAfterElapse", <false>"#,
+        "ExecStart",
+        &format!("[{:?}]", super::super::cache_save::IDLE_PROGRAM),
+        "FASTGATE_HOME=/my home",
+    ] {
+        assert!(call.args.contains(word), "missing {word} in {}", call.args);
+    }
 }
