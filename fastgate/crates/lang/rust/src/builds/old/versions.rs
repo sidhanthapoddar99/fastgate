@@ -84,7 +84,7 @@ fn written(path: &Path) -> Option<u64> {
     let mut last = time(&fs::symlink_metadata(path).ok()?)?;
     for entry in fs::read_dir(path).ok()? {
         let entry = entry.ok()?;
-        if !entry.file_name().to_str()?.starts_with(SESSION) {
+        if !entry.file_name().to_str()?.starts_with(SESSION) || entry.file_type().ok()?.is_symlink() {
             return None;
         }
         last = last.max(time(&entry.metadata().ok()?)?);
@@ -104,11 +104,11 @@ pub(super) fn is_folder(path: &Path) -> bool {
 }
 
 #[cfg(unix)]
-fn device(meta: &Metadata) -> u64 {
+pub(super) fn device(meta: &Metadata) -> u64 {
     std::os::unix::fs::MetadataExt::dev(meta)
 }
 
 #[cfg(not(unix))]
-fn device(_: &Metadata) -> u64 {
+pub(super) fn device(_: &Metadata) -> u64 {
     0
 }

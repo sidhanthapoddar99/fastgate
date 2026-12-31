@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// Proves `dir` local before any operation that relies on boot IDs or file locks. On Linux the
 /// type of the folder's own mount decides; elsewhere the platform's own local flag does.
-pub(crate) fn prove_local(dir: &Path) -> fastgate_diag::Result<()> {
+pub fn prove_local(dir: &Path) -> fastgate_diag::Result<()> {
     local(dir).map_err(|cause| {
         Diagnostic::error(&code::NETWORK_FS, format!("{}: {cause}", dir.display())).boxed()
     })

@@ -51,6 +51,7 @@ pub(crate) struct Session {
     rustc_info_before: Option<RustcInfoSnap>,
     outputs: Outputs,
     usage: Option<messages::usage::Usage>,
+    checkout_units: BTreeSet<PathBuf>,
     first_party: FirstParty,
     before: Arc<Snapshot>,
     max_prior_invoked: Option<Timestamp>,

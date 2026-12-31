@@ -32,7 +32,7 @@ mod linux;
 #[cfg(not(target_os = "linux"))]
 mod other;
 
-pub(crate) use filesystem::prove_local;
+pub use filesystem::prove_local;
 #[cfg(not(feature = "test-queue"))]
 pub(crate) use home::account_home;
 #[cfg(target_os = "linux")]

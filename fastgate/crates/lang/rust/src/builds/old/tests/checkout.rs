@@ -1,0 +1,124 @@
+//! The size rule only retires duplicate compile units in the modern layout.
+
+use super::*;
+
+impl Fixture {
+    fn compile(&self, package: &str, id: u64, kind: &str, source: &str) -> PathBuf {
+        let hash = format!("{id:016x}");
+        let dir = format!("target/debug/build/{package}/{hash}");
+        let fp = format!("{dir}/fingerprint");
+        let stamp = self.write(&format!("{fp}/invoked.timestamp"), "");
+        aged(&stamp, id);
+        let stem = format!("{kind}-{package}");
+        self.write(&format!("{fp}/{stem}"), "123456789abcdef0");
+        self.write(&format!("{fp}/dep-{stem}"), "");
+        self.write(&format!("{fp}/{stem}.json"), r#"{"rustc":1,"target":3,"profile":4,"path":5}"#);
+        let dep = format!("{dir}/out/{package}-{hash}.d");
+        self.write(&dep, &format!("{}: {source}\n", self.path(&dep).display()));
+        self.write(&format!("{dir}/out/lib{package}-{hash}.rlib"), &"x".repeat(4096));
+        self.path(&dir)
+    }
+
+    fn own(&self, id: u64) -> PathBuf {
+        self.write("src/lib.rs", "pub fn f() {}");
+        self.compile("fixture", id, "lib", "src/lib.rs")
+    }
+}
+
+#[test]
+fn the_limit_keeps_each_newest_target_recent_units_and_outside_packages() {
+    let f = Fixture::new();
+    let newest = f.own(1);
+    let recent = f.own(2);
+    let old = f.own(3);
+    let test = f.compile("fixture", 4, "test-lib", "src/lib.rs");
+    let other = f.compile("dep", 5, "lib", "/registry/dep/src/lib.rs");
+    let prior = f.compile("dep", 6, "lib", "/registry/dep/src/lib.rs");
+    let same_name = f.compile("fixture", 7, "lib", "/registry/fixture/src/lib.rs");
+    let folder = f.folder();
+    fs::create_dir(crate::stale_guard::store_dir(&folder.build)).unwrap();
+    let key = recent.strip_prefix(&folder.build).unwrap().to_owned();
+    recent::remember(&folder.build, &[key].into());
+    let (preview, _) = folder.trim(1, 0, false, None);
+    assert_eq!(preview.old_versions, 1, "{preview:?}");
+    assert!(preview.old_bytes > 4096 && old.exists());
+    assert_eq!(folder.trim(0, 0, true, None).1.versions, 0);
+    assert_eq!(folder.trim(preview.bytes, 0, true, None).1.versions, 0);
+    assert_eq!(folder.trim(1, u64::MAX, true, None).0.bytes, 0);
+    let (_, gone) = folder.trim(1, 0, true, None);
+    assert_eq!((gone.versions, gone.bytes), (1, preview.old_bytes));
+    assert!(!old.exists());
+    for kept in [newest, recent, test, other, prior, same_name] {
+        assert!(kept.exists(), "{}", kept.display());
+    }
+}
+
+#[test]
+fn the_checkout_limit_respects_each_cargo_lock() {
+    let f = Fixture::new();
+    f.own(1);
+    let old = f.own(2);
+    f.write("target/debug/.cargo-artifact-lock", "");
+    for lock in locks(&f.path("target/debug")) {
+        let file = File::open(lock).unwrap();
+        file.lock_shared().unwrap();
+        let (_, cleaned) = f.folder().trim(1, 0, true, None);
+        assert!(cleaned.busy && old.exists());
+    }
+    assert_eq!(f.folder().trim(1, 0, true, None).1.versions, 1);
+}
+
+#[test]
+fn a_link_foreign_file_or_split_layout_is_never_a_candidate() {
+    let f = Fixture::new();
+    f.own(1);
+    let linked = f.own(2);
+    let mine = f.write("mine", "keep");
+    symlink(&mine, linked.join("out/link")).unwrap();
+    let odd = f.own(3);
+    fs::write(odd.join("fingerprint/notes"), "keep").unwrap();
+    let legacy = f.write("target/debug/build/fixture-1111111111111111/out/a", "keep");
+    let keep = f.write("target/debug/.fingerprint/fixture-1111111111111111/lib-fixture", "keep");
+    let real = f.own(4);
+    assert_eq!(f.folder().trim(1, 0, true, None).1.versions, 1);
+    assert!(!real.exists());
+    assert!([linked, odd, mine, legacy, keep].iter().all(|p| p.exists()));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_mount_on_another_disk_does_not_pass_the_checkout_disk_check() {
+    assert!(!super::super::checkout::same_disk(Path::new("/"), Path::new("/proc")));
+}
+
+#[test]
+fn a_trim_stops_with_room_below_the_limit_and_keeps_the_most_recent_duplicates() {
+    let f = Fixture::new();
+    let units = (1..=6).map(|id| f.own(id)).collect::<Vec<_>>();
+    let folder = f.folder();
+    let size = folder.trim(u64::MAX, 0, false, None).0.bytes;
+    let (_, gone) = folder.trim(size - 1, 0, true, None);
+    assert_eq!(gone.versions, 2);
+    assert!(units[..4].iter().all(|p| p.exists()));
+    assert!(units[4..].iter().all(|p| !p.exists()));
+}
+
+#[test]
+fn cargo_rebuilds_only_the_discarded_feature_set() {
+    let f = Fixture::new();
+    f.write("Cargo.toml", "[package]\nname='fixture'\nversion='0.1.0'\nedition='2024'\n[features]\ntwo=[]\n[workspace]\n");
+    f.write("src/lib.rs", "pub fn value() -> bool { cfg!(feature = \"two\") }");
+    let build = |extra: &[&str]| {
+        let output = incremental_build(&f).arg("-v").args(extra).output().unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        log
+    };
+    build(&[]);
+    build(&["--features", "two"]);
+    let (size, gone) = f.folder().trim(1, 0, true, None);
+    assert_eq!(gone.versions, 1, "{size:?} {gone:?}");
+    assert!(!build(&["--features", "two"]).contains("Compiling"));
+    assert_eq!(build(&[]).matches("Compiling fixture").count(), 1);
+    assert!(!build(&[]).contains("Compiling"));
+}

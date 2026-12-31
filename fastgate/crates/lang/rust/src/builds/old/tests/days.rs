@@ -7,6 +7,7 @@ impl Fixture {
     fn lane(&self) -> Folder {
         Folder {
             build: self.path("target"),
+            workspace: None,
             lane: Some(self.root.path().to_owned()),
         }
     }

@@ -1,3 +1,4 @@
+mod checkout;
 mod days;
 
 use super::*;
