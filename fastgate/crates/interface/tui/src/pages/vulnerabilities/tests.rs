@@ -100,6 +100,33 @@ fn the_committed_screens() {
 }
 
 #[test]
+fn a_step_whose_version_is_loose_reads_neither_as_safe_nor_as_a_finding() {
+    let mut doc = story();
+    let projects = &mut seen(&mut doc).projects;
+    let harbor = projects.iter_mut().find(|p| p.project == HARBOR);
+    let harbor = harbor.expect("harbor");
+    let mut loose = harbor.findings[0].clone();
+    harbor.steps.clear();
+    harbor.unknown.clear();
+    (loose.package, loose.version) = ("some/tool".into(), "v4".into());
+    loose.lockfile = ".github/workflows/ci.yml".into();
+    (loose.certain, loose.loose, loose.red, loose.fixed) = (false, true, false, None);
+    loose.named.stands_for = Some("every 4.x".into());
+    loose.named.place = Some("line 12".into());
+    harbor.findings = vec![loose];
+    (harbor.ci_files, harbor.ci_steps) = (4, 28);
+    projects.retain(|p| p.project == HARBOR);
+    let one = at(doc.clone(), Some("harbor"), "", WIDE);
+    for part in ["unknown", "every 4.x", "Only some of the versions", "line 12"] {
+        assert!(one.contains(part), "no `{part}` in: {one}");
+    }
+    let all = at(doc, None, "", WIDE);
+    for part in ["some/tool v4", "28 steps in 4 CI files"] {
+        assert!(all.contains(part), "no `{part}` in: {all}");
+    }
+}
+
+#[test]
 fn it_fits_at_every_size_in_every_theme() {
     let mut deep = story();
     let projects = &mut seen(&mut deep).projects;

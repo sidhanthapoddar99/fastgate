@@ -185,6 +185,65 @@ fn without_an_update_the_steps_say_what_to_remove_raise_or_wait_for() {
     assert!(!steps.contains("after the update"), "{steps}");
 }
 
+const WORKFLOW: &str = "\
+on: push
+jobs:
+  test:
+    container: alpine:3
+    steps:
+      - uses: taken/over@v45
+      - uses: taken/over@v46
+      - uses: own/safe@v1.0.0
+      - run: npm install -g some-tool
+";
+
+/// The list of CI steps, with a step that somebody took over until 46.0.1.
+fn put_ci(osv: &Osv) {
+    let ci = Language::GithubActions;
+    osv.put(ci, record("GHSA-step", ci, "Taken/over", "46.0.1", 1));
+}
+
+#[test]
+fn a_ci_step_is_a_finding_with_its_line_and_a_loose_tag_is_only_named() {
+    let (sample, osv, address) = project();
+    sample.write(".github/workflows/ci.yml", WORKFLOW);
+    put_ci(&osv);
+    assert_eq!(code(&refresh(&sample, &address, &[])), 0);
+    let out = sample.run(COMMAND);
+    let text = stdout(&out);
+    assert_eq!(code(&out), 0, "{text}");
+    let (steps, findings) = sections(&text);
+    let expected = [
+        "2 packages in 1 lockfile and 3 steps in 1 CI file: 2 findings: 2 high; \
+         not known for 1 loose version.",
+        "Not looked at: 1 image, 1 install in scripts.",
+        "Raise taken/over in .github/workflows/ci.yml: ends 1 finding, high",
+        "taken/over v45 (every 45.x) has to become v46.0.1 or later, line 6",
+    ];
+    includes(steps, &expected);
+    let listed = [
+        "high  taken/over v45 (every 45.x) → v46.0.1",
+        ".github/workflows/ci.yml, line 6",
+        "not known  taken/over v46 (every 46.x): only some of those are affected",
+        ".github/workflows/ci.yml, line 7",
+    ];
+    includes(findings, &listed);
+
+    let (doc, out) = sample.json(COMMAND);
+    assert_eq!(code(&out), 0);
+    conforms(&sample, COMMAND, &doc);
+    let said = &doc["vulnerabilities"];
+    assert_eq!(said["unknown"], json!([]));
+    assert_eq!(said["unread"]["images"], 1);
+    let of = |version: &str| {
+        let mut all = said["findings"].as_array().unwrap().iter();
+        all.find(|found| found["version"] == version).unwrap()
+    };
+    assert_eq!(of("v45")["certain"], true);
+    assert_eq!(of("v45")["lines"], json!([6]));
+    assert_eq!((&of("v46")["certain"], &of("v46")["given"]), (&json!(false), &json!("start")));
+}
+
 #[test]
 fn show_names_an_advisory_by_any_of_its_ids_or_says_what_was_looked_through() {
     let (sample, _osv, address) = project();

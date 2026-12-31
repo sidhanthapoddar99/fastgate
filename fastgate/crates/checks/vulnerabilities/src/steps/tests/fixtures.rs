@@ -1,6 +1,7 @@
 use crate::check::{Checked, Lockfile, Match, Outcome};
 use crate::list::Kind;
 use crate::lockfile;
+use crate::named::Named;
 use crate::report::{Accept, Policy, Report};
 use crate::severity::Severity;
 use crate::steps::Step;
@@ -17,14 +18,14 @@ pub(super) fn found(package: &str, version: &str, fixed: Option<&str>) -> Match 
         development: false,
         by: None,
         certain: true,
+        named: Named::default(),
     }
 }
 
 pub(super) fn file(path: &str, matches: Vec<Match>) -> Lockfile {
-    let name = path.rsplit('/').next().expect("a file name");
     Lockfile {
         path: path.to_owned(),
-        language: lockfile::kind(name).expect("a lockfile").0,
+        language: lockfile::kind(path).expect("a lockfile").0,
         key: None,
         outcome: Outcome::Read {
             packages: matches.len(),

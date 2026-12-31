@@ -6,8 +6,9 @@ use crate::cx::Cx;
 use fastgate_status::Part;
 
 pub(super) const ABOUT: &str = "See each checkout's last key check. It finds keys with a shape \
-                                of their own, not passwords. The package check compares exact \
-                                versions with public vulnerability lists on this machine.";
+                                of their own, not passwords. The package check compares the \
+                                versions of packages and of steps in CI files with public \
+                                vulnerability lists on this machine.";
 
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
@@ -30,8 +31,13 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "Checked",
-        "When a run, a gate or fastgate vulnerabilities read the project's lockfiles last. The \
+        "When a run, a gate or fastgate vulnerabilities read the project's files last. The \
          answer is by the lists as they are now, so a new finding shows without a run.",
+    ),
+    (
+        "Loose",
+        "The file gives only a part of a version, such as v4, or a branch, and some of the \
+         versions it can mean are affected. It stops no gate. Write the whole version to know.",
     ),
     (
         "unknown",

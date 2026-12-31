@@ -1,5 +1,5 @@
-//! `fastgate vulnerabilities`: which packages of the project have a known vulnerability, from the
-//! lists on this machine. Only `refresh` asks the network.
+//! `fastgate vulnerabilities`: which packages and CI steps of the project have a known
+//! vulnerability, from the lists on this machine. Only `refresh` asks the network.
 
 mod check;
 mod daily;
@@ -33,7 +33,8 @@ const VARS: &[EnvVar] = &{
 const EXIT_CODES: &[(u8, &str)] = &[
     (
         0,
-        "every lockfile was checked, and no finding is as bad as the project's `fail-on`",
+        "every lockfile and CI file was checked, and no finding is as bad as the project's \
+         `fail-on`; a loose version such as `@v4` may still be named as not known",
     ),
     (
         1,
@@ -59,7 +60,7 @@ pub(crate) const SPEC: Spec = Spec {
                 },
                 Example {
                     run: "fastgate vulnerabilities --all --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m",
-                    does: "Check the project's lockfiles; --all lists every record, with notices and accepted ones",
+                    does: "Check the project's lockfiles and CI files; --all lists every record, with notices and accepted ones",
                 },
             ],
             failing: &[Example {
@@ -127,12 +128,13 @@ pub(crate) const SPEC: Spec = Spec {
 fn command() -> Command {
     Command::new("vulnerabilities")
         .visible_alias("vulns")
-        .about("Check the project's lockfiles for packages with a known vulnerability")
+        .about("Check the project's lockfiles and CI steps for known vulnerabilities")
         .long_about(
             "Check the exact versions in the project's lockfiles, for Rust, npm, Bun, pnpm, yarn, \
-             Python, Go and .NET, against lists of known vulnerabilities on this machine. The lists \
-             are a copy of OSV's, which every project here shares, and no package name leaves the \
-             machine. This command never asks the network; `fastgate vulnerabilities refresh` does.",
+             Python, Go and .NET, and the steps that its GitHub workflows take from others, \
+             against lists of known vulnerabilities on this machine. The lists are a copy of \
+             OSV's, which every project here shares, and no name leaves the machine. This command \
+             never asks the network; `fastgate vulnerabilities refresh` does.",
         )
         .args_conflicts_with_subcommands(true)
         .arg(

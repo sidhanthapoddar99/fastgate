@@ -68,14 +68,32 @@ custom:
 
 ## Known vulnerabilities
 
-`fastgate vulnerabilities` needs no setting and no tool: it reads the lockfiles itself (`03_commands.md` § `fastgate vulnerabilities`). Its lists are OSV's, the same records `cargo audit`, `npm audit` and `pip-audit` show, so add none of those beside it. Keep a project's own scanner only for what fastgate does not look at:
+`fastgate vulnerabilities` needs no setting and no tool: it reads the lockfiles and the steps of GitHub's workflows itself (`03_commands.md` § `fastgate vulnerabilities`). Its lists are OSV's, the same records `cargo audit`, `npm audit` and `pip-audit` show, so add none of those beside it. Keep a project's own scanner only for what fastgate does not look at:
 
 - Go's standard library, because `go.mod` does not name the Go that builds. `govulncheck` sees it, and also says whether the code calls the function.
 - Packages from Git, a folder or a private registry, because no public list names them.
 - npm's history of malicious packages, which is off by default.
+- Container images, copied libraries, packages that a script installs by name, and the files of other CI systems. fastgate only counts these, in the line "Not looked at".
 - A manifest without a lockfile, and a lockfile fastgate cannot read, such as `bun.lockb` or `Pipfile.lock`. It calls these unknown, so the user can commit or convert the lockfile.
 
 It says that a version is affected, never that the project calls the vulnerable code. Read the advisory before you call a finding urgent.
+
+**An image** needs a scanner that knows each Linux system's packages. When the user wants one, add Grype as a check that runs only when asked, for the image that the project builds or starts:
+
+```yaml
+# .fastgate/boundaries/images.yaml
+paths: [Dockerfile]
+custom:
+  known-bad:
+    type: check
+    when: asked                 # fastgate run images.known-bad
+    run: [grype, "app:latest", --only-fixed, --fail-on, high]
+    reuse: false                # the list changes while the files stay the same
+```
+
+- Pin Grype with the project's other tools, such as `grype = "0.124.0"` in `.mise.toml`. Ask before you install it. It fetches its whole list and compares on the machine, so no package name leaves it.
+- Build or pull the image first, because Grype looks at a finished image and not at the `Dockerfile`.
+- `--only-fixed` leaves out what has no fix yet, which in most images is the longest part of the list. The usual repair is a newer base image.
 
 ## Leaked keys
 

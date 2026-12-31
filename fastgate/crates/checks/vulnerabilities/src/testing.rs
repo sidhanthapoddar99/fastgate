@@ -183,7 +183,7 @@ impl Osv {
             .nth(1)
             .unwrap_or("/")
             .trim_start_matches('/')
-            .to_owned();
+            .replace("%20", " ");
         self.with(|state| state.asked.push(path.clone()));
         self.calls.notify_all();
         drop(self.hold());

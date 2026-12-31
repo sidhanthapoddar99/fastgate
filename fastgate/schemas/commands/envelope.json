@@ -510,7 +510,7 @@
     },
     "packages": {
       "type": "object",
-      "description": "What the lists on this machine say of the project's packages, in short; `fastgate vulnerabilities --json` has every finding.",
+      "description": "What the lists on this machine say of the project's packages and CI steps, in short; `fastgate vulnerabilities --json` has every finding.",
       "additionalProperties": false,
       "required": ["verdict", "fail_on", "findings", "unknown", "line"],
       "properties": {
@@ -523,6 +523,8 @@
           "additionalProperties": {"type": "integer", "minimum": 1}
         },
         "unknown": {"type": "integer", "minimum": 0, "description": "How many things could not be checked."},
+        "loose": {"type": "array", "items": {"type": "string"}, "description": "Each name and version of which nobody knows, because its file gives no whole version, such as `v4`, and only some of those it can mean are affected. None of them changes an exit."},
+        "not_looked_at": {"type": ["string", "null"], "description": "What the project takes from outside in forms that no list was held against, such as `11 images, 2 copied libraries`. It changes no exit."},
         "line": {"type": ["string", "null"], "description": "The line a person reads, or null when there is nothing to say."}
       }
     },

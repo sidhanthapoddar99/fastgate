@@ -1,6 +1,7 @@
 use super::*;
 use crate::check::Lockfile;
 use crate::list::ListState;
+use crate::named::{Given, Named};
 
 const NOW: u64 = 100 * 24 * 60 * 60 * 1000;
 
@@ -16,6 +17,7 @@ fn found(id: &str, severity: Option<Severity>) -> Match {
         development: false,
         by: None,
         certain: true,
+        named: Named::default(),
     }
 }
 
@@ -39,6 +41,7 @@ fn checked(matches: Vec<Match>) -> Checked {
         lists: vec![(Language::Rust, state)],
         excluded: Vec::new(),
         of_others: 0,
+        unread: Unread::default(),
     }
 }
 
@@ -119,6 +122,39 @@ fn an_accepted_finding_stays_visible_and_counts_again_when_its_day_comes() {
         over.findings[0].accepted.is_some(),
         "it says that the day has come"
     );
+}
+
+#[test]
+fn a_loose_version_is_named_and_stops_no_gate_unless_all_it_can_mean_is_affected() {
+    let loose = |certain| {
+        let mut found = found("GHSA-1", Some(Severity::High));
+        found.version = "v4".to_owned();
+        found.certain = certain;
+        found.named.given = Given::Start;
+        judge(checked(vec![found]), &fail_on(Severity::High))
+    };
+    let some = loose(false);
+    assert_eq!(some.verdict, Verdict::Passed);
+    assert_eq!(some.unknown, []);
+    assert_eq!(some.counts(), []);
+    assert_eq!(some.loose(), [("web", "v4")]);
+    let every = loose(true);
+    assert_eq!(every.verdict, Verdict::Red);
+    assert_eq!(every.loose(), []);
+    // A whole version that cannot be compared still stops it.
+    let mut odd = found("GHSA-1", Some(Severity::High));
+    odd.certain = false;
+    let odd = judge(checked(vec![odd]), &fail_on(Severity::High));
+    assert_eq!(odd.verdict, Verdict::Unknown);
+}
+
+#[test]
+fn a_form_that_nothing_reads_is_said_and_stops_no_gate() {
+    let mut checked = checked(Vec::new());
+    checked.unread.images = 11;
+    let report = judge(checked, &fail_on(Severity::Low));
+    assert_eq!(report.verdict, Verdict::Passed);
+    assert_eq!(report.not_checked, ["11 images"]);
 }
 
 #[test]

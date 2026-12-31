@@ -4,7 +4,7 @@ use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, HARBOR, NOW, at, tree};
 use fastgate_status::{
     AcceptedFinding, AffectedPackage, CheckedKeys, FindingKind, KnownVulnerability, NotKnown,
     PackageAction, PackageVerdict, ProjectVulnerabilities, SecretChecks, Severity, Vulnerabilities,
-    VulnerabilityList, WhatToDo,
+    VersionNamed, VulnerabilityList, WhatToDo,
 };
 
 const API: &str = "services/api/uv.lock";
@@ -62,6 +62,8 @@ fn checked(project: &str, slot: &str, when: i64) -> ProjectVulnerabilities {
         unknown: Vec::new(),
         lockfiles: 1,
         packages: 0,
+        ci_files: 0,
+        ci_steps: 0,
         excluded: Vec::new(),
         not_checked: Vec::new(),
     }
@@ -87,6 +89,8 @@ fn found(
         development: false,
         by: Some(name.into()),
         certain: true,
+        loose: false,
+        named: VersionNamed::default(),
         language: "npm".into(),
         lockfile: WEB.into(),
         red: false,
@@ -102,6 +106,7 @@ fn step(act: PackageAction, findings: &[&KnownVulnerability], command: Option<&s
         version: f.version.clone(),
         to: f.fixed.clone(),
         by: f.by.clone(),
+        named: f.named.clone(),
     });
     WhatToDo {
         act,

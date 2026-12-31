@@ -1,20 +1,26 @@
-//! Checks a project: finds its lockfiles, matches every exact version against the lists, and keeps
-//! what it found by the lockfile's content.
+//! Checks a project: finds its lockfiles and CI files, matches every version in them against the
+//! lists, and keeps what it found by the file's content.
+
+mod matching;
+
+pub(crate) use matching::matches;
 
 use crate::language::Language;
-use crate::list::{Detail, Kind, ListState, Table, Versions};
-use crate::lockfile::{self, Found, Lock, Package, Summary};
+use crate::list::{Kind, ListState, Table};
+use crate::lockfile::{self, Format, Found, Lock, Summary};
+use crate::named::Named;
 use crate::severity::Severity;
-use crate::version::{Version, Within, later, same, within};
+use crate::unread::{self, Unread};
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_base::time::now_ms;
 use fastgate_store::Home;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// The longest lockfile read.
-const LONGEST: usize = 256 << 20;
+pub(crate) const LONGEST: usize = 256 << 20;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -35,8 +41,18 @@ pub struct Match {
     pub development: bool,
     /// The package the project names itself that brings this one in.
     pub by: Option<String>,
-    /// False when the version could not be compared, so nobody knows whether it is affected.
+    /// False when the version could not be compared, or can mean several of which only some are
+    /// affected, so nobody knows whether it is.
     pub certain: bool,
+    #[serde(flatten)]
+    pub named: Named,
+}
+
+impl Match {
+    /// Whether nobody knows only because the file names no whole version.
+    pub fn is_loose(&self) -> bool {
+        !self.certain && !self.named.given.is_whole()
+    }
 }
 
 /// What one lockfile showed.
@@ -87,6 +103,8 @@ pub struct Checked {
     pub of_others: usize,
     /// Lockfiles and manifests the project leaves out.
     pub excluded: Vec<String>,
+    /// What comes from outside in a form that nothing here reads.
+    pub unread: Unread,
 }
 
 /// Checks the project at `root`, whose files are `files`, by their paths from it. A lockfile or a
@@ -111,15 +129,19 @@ pub fn check(
         !excluded
     };
     // A lockfile that is left out still says where its manifest's packages are.
-    let (left, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|found| !keep(&found.path));
+    let (left, mut found): (Vec<_>, Vec<_>) =
+        found.into_iter().partition(|found| !keep(&found.path));
     manifests.retain(|manifest| keep(&manifest.path));
     if found.is_empty() && manifests.is_empty() {
         return Ok(Checked {
             excluded: left_out,
             of_others,
+            unread: Texts::default().unread(root, files, &excluded),
             ..Checked::default()
         });
     }
+    // One that answers for others comes before them.
+    found.sort_by_key(|found| found.format.answered_by().is_some());
     let mut table = Table::open(home)?;
     // One state of the lists for the whole answer, also while a refresh changes them.
     table.hold()?;
@@ -141,13 +163,15 @@ pub fn check(
         .map(|found| (found, Some(Vec::new())))
         .collect();
     let (mut fresh, mut used, now) = (Vec::new(), Vec::new(), now_ms());
+    let mut texts = Texts::default();
     for found in &found {
         let state = checked
             .lists
             .iter()
             .find(|(language, _)| *language == found.language);
         let generation = state.map_or(0, |(_, state)| state.generation);
-        let read = match read_one(&table, root, found, generation) {
+        let read = match texts.read(&table, root, found, generation) {
+            // It is gone from the disk.
             Ok(None) => continue,
             Ok(Some(read)) => read,
             Err(why) => {
@@ -197,6 +221,7 @@ pub fn check(
         })
         .collect();
     table.keep(&keep, now);
+    checked.unread = texts.unread(root, files, &excluded);
     for manifest in manifests {
         let covered =
             (covers.iter()).any(|(found, members)| manifest.covered_by(found, members.as_deref()));
@@ -220,38 +245,91 @@ struct Read {
     used_ms: Option<u64>,
 }
 
-/// `None` when the file is gone from the disk.
+/// The CI files read so far. One can answer for another, and each names more than its steps.
+#[derive(Default)]
+struct Texts(HashMap<String, (Format, Content)>);
+
+impl Texts {
+    /// `None` when the file is gone from the disk.
+    fn read(
+        &mut self,
+        table: &Table,
+        root: &Path,
+        found: &Found,
+        generation: u64,
+    ) -> Result<Option<Read>, String> {
+        let Some(content) = Content::of(root, &found.path)? else {
+            return Ok(None);
+        };
+        let wanted = found.format.answered_by();
+        let answer = (self.0.values()).find(|(format, _)| wanted == Some(*format));
+        let answer = answer.map(|(_, content)| content);
+        let read = read_one(table, found, generation, &content, answer);
+        if found.language.is_ci() {
+            self.0.insert(found.path.clone(), (found.format, content));
+        }
+        read.map(Some)
+    }
+
+    fn unread(&self, root: &Path, files: &[String], excluded: &dyn Fn(&str) -> bool) -> Unread {
+        let read = |path: &str| self.0.get(path).map(|(_, content)| content.bytes.as_slice());
+        unread::count(root, files, excluded, &read)
+    }
+}
+
+/// The bytes of a file and the name of its content.
+struct Content {
+    bytes: Vec<u8>,
+    name: String,
+}
+
+impl Content {
+    /// `None` when the file is gone from the disk.
+    fn of(root: &Path, path: &str) -> Result<Option<Self>, String> {
+        let bytes = match regular::read(&root.join(path), LONGEST) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Ok(None),
+            Err(Refused::NotRegular(_)) => return Err("it is not a regular file".to_owned()),
+            Err(Refused::TooLong) => return Err("it is too long".to_owned()),
+            Err(Refused::Failed(e)) => return Err(format!("it could not be read: {e}")),
+        };
+        let name = fastgate_base::hex::encode(Sha256::digest(&bytes));
+        Ok(Some(Self { bytes, name }))
+    }
+
+    fn text(&self) -> Result<&str, String> {
+        std::str::from_utf8(&self.bytes).map_err(|_| "it is not UTF-8".to_owned())
+    }
+}
+
+/// Reads one file. `answer` is the file that answers for some of what this one names.
 fn read_one(
     table: &Table,
-    root: &Path,
     found: &Found,
     generation: u64,
-) -> Result<Option<Read>, String> {
-    let bytes = match regular::read(&root.join(&found.path), LONGEST) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(None),
-        Err(Refused::NotRegular(_)) => return Err("it is not a regular file".to_owned()),
-        Err(Refused::TooLong) => return Err("it is too long".to_owned()),
-        Err(Refused::Failed(e)) => return Err(format!("it could not be read: {e}")),
-    };
-    let content = fastgate_base::hex::encode(Sha256::digest(&bytes));
-    let key = format!("{}-{}-{content}", found.format.id(), lockfile::READERS);
+    content: &Content,
+    answer: Option<&Content>,
+) -> Result<Read, String> {
+    let mut key = format!("{}-{}-{}", found.format.id(), lockfile::READERS, content.name);
+    if let Some(answer) = answer {
+        key = format!("{key}-{}", answer.name);
+    }
     let lock = match table.kept(&key, generation)? {
         Some(kept) if kept.matches.is_some() => {
-            return Ok(Some(Read {
+            return Ok(Read {
                 key,
                 summary: kept.summary,
                 lock: None,
                 matches: kept.matches,
                 used_ms: Some(kept.used_ms),
-            }));
+            });
         }
         Some(_) => table.packages(&key)?,
         // It may not be text at all.
-        None if found.format == lockfile::Format::Unread => found.format.read("")?,
+        None if found.format == Format::Unread => found.format.read("", None)?,
         None => {
-            let text = std::str::from_utf8(&bytes).map_err(|_| "it is not UTF-8")?;
-            let lock = found.format.read(text)?;
+            let answer = answer.and_then(|answer| answer.text().ok());
+            let lock = found.format.read(content.text()?, answer)?;
             lock.once(|name| found.language.name(name))
         }
     };
@@ -259,147 +337,12 @@ fn read_one(
         0 => None,
         _ => Some(self::matches(table, found.language, &lock)?),
     };
-    Ok(Some(Read {
+    Ok(Read {
         key,
         summary: lock.summary(),
         lock: Some(lock),
         matches,
         used_ms: None,
-    }))
-}
-
-/// Every finding about the packages of one lockfile.
-pub(crate) fn matches(
-    table: &Table,
-    language: Language,
-    lock: &Lock,
-) -> Result<Vec<Match>, String> {
-    let mut all = Vec::new();
-    for package in &lock.packages {
-        let name = language.name(&package.name);
-        let mut hits = Vec::new();
-        for (detail, versions) in table.about(language, &name)? {
-            if let Some(hit) = hit(language, package, detail, &versions) {
-                hits.push(hit);
-            }
-        }
-        for group in grouped(hits) {
-            all.push(one_finding(table, language, package, group)?);
-        }
-    }
-    Ok(all)
-}
-
-/// One advisory that is about a package's version, or may be.
-struct Hit {
-    detail: Detail,
-    fixed: Option<String>,
-    certain: bool,
-}
-
-fn hit(language: Language, package: &Package, detail: Detail, versions: &Versions) -> Option<Hit> {
-    let version = Version::read(language, &package.version);
-    let mut certain = true;
-    let single = versions.single.iter().any(|text| {
-        text == &package.version
-            || version
-                .as_ref()
-                .is_some_and(|version| same(language, version, text))
-    });
-    let mut affected = single;
-    let mut fixes = Vec::new();
-    for range in &versions.ranges {
-        let within = match &version {
-            Some(version) => within(language, version, range),
-            None => Within::Unknown,
-        };
-        match within {
-            Within::Yes(fixed) => {
-                affected = true;
-                fixes.extend(fixed);
-            }
-            Within::Unknown => certain = false,
-            Within::No => {}
-        }
-    }
-    if !affected && certain {
-        return None;
-    }
-    // A version that ends one range may still be in another.
-    let still = |fix: &String| {
-        let fix = Version::read(language, fix);
-        fix.is_none_or(|fix| {
-            let mut each = versions.ranges.iter().map(|r| within(language, &fix, r));
-            each.any(|within| within != Within::No)
-        })
-    };
-    let fixed = (fixes.into_iter())
-        .reduce(|a, b| later(language, a, b))
-        .filter(|fix| affected && !still(fix));
-    Some(Hit {
-        detail,
-        fixed,
-        certain: affected,
-    })
-}
-
-/// Puts the records that share an ID or another name together.
-fn grouped(hits: Vec<Hit>) -> Vec<Vec<Hit>> {
-    let mut groups: Vec<Vec<Hit>> = Vec::new();
-    for hit in hits {
-        let names = |detail: &Detail| -> Vec<String> {
-            let aliases = detail.aliases.iter().cloned();
-            std::iter::once(detail.id.clone()).chain(aliases).collect()
-        };
-        let own = names(&hit.detail);
-        let shares = |group: &Vec<Hit>| {
-            group
-                .iter()
-                .any(|other| names(&other.detail).iter().any(|name| own.contains(name)))
-        };
-        let (same, others): (Vec<_>, Vec<_>) = groups.into_iter().partition(shares);
-        groups = others;
-        groups.push(same.into_iter().flatten().chain([hit]).collect());
-    }
-    groups
-}
-
-fn one_finding(
-    table: &Table,
-    language: Language,
-    package: &Package,
-    group: Vec<Hit>,
-) -> Result<Match, String> {
-    let mut ids: Vec<String> = group.iter().map(|hit| hit.detail.id.clone()).collect();
-    ids.sort();
-    let mut aliases: Vec<String> = (group.iter())
-        .flat_map(|hit| hit.detail.aliases.iter().cloned())
-        .filter(|alias| !ids.contains(alias))
-        .collect();
-    aliases.sort();
-    aliases.dedup();
-    let mut severity = group.iter().filter_map(|hit| hit.detail.severity).max();
-    if severity.is_none() {
-        for alias in &aliases {
-            severity = severity.max(table.severity(language, alias)?);
-        }
-    }
-    let kind = group.iter().map(|hit| hit.detail.kind).max();
-    let title = group
-        .iter()
-        .map(|hit| &hit.detail.title)
-        .find(|title| !title.is_empty());
-    Ok(Match {
-        package: package.name.clone(),
-        version: package.version.clone(),
-        kind: kind.unwrap_or(Kind::Vulnerability),
-        severity,
-        title: title.cloned().unwrap_or_default(),
-        certain: group.iter().any(|hit| hit.certain),
-        development: package.development,
-        by: package.by.clone(),
-        fixed: (group.into_iter().filter_map(|hit| hit.fixed)).reduce(|a, b| later(language, a, b)),
-        ids: ids.into_iter().chain(aliases).collect(),
     })
 }
 

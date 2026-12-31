@@ -1,6 +1,6 @@
 //! What to do about the open findings, in the order the report gives them.
 
-use super::text::count;
+use super::text::{count, stands_for};
 use fastgate_vulnerabilities::{Act, Step};
 use std::fmt::Write as _;
 
@@ -93,14 +93,18 @@ fn details(out: &mut String, step: &Step) {
 fn versions(out: &mut String, step: &Step) {
     for item in &step.packages {
         let package = item.package.escape_debug();
-        let version = item.version.escape_debug();
-        let _ = write!(out, "     {package} {version}");
+        let version = stands_for(&item.version, item.named.stands_for(&item.version));
+        let _ = write!(out, "     {package} {}", version.escape_debug());
         let _ = match &item.to {
             Some(to) if step.act == Act::Raise => {
-                writeln!(out, " has to become {} or later", to.escape_debug())
+                write!(out, " has to become {} or later", to.escape_debug())
             }
-            Some(to) => writeln!(out, " → {}", to.escape_debug()),
-            None => writeln!(out, ", target version unknown"),
+            Some(to) => write!(out, " → {}", to.escape_debug()),
+            None => write!(out, ", target version unknown"),
         };
+        if let Some(lines) = item.named.place() {
+            let _ = write!(out, ", {lines}");
+        }
+        out.push('\n');
     }
 }

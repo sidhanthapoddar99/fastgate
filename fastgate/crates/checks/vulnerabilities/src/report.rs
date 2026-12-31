@@ -6,6 +6,7 @@ use crate::language::Language;
 use crate::list::{Every, Kind, ListState};
 use crate::severity::Severity;
 use crate::steps::{self, Step};
+use crate::unread::Unread;
 use serde::{Deserialize, Serialize};
 
 /// What a person runs when a list is missing or old.
@@ -55,7 +56,8 @@ impl Default for Policy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Verdict {
-    /// Everything was checked, and nothing in it is red. Findings may still be there.
+    /// Everything was checked, and nothing in it is red. Findings may still be there, and steps
+    /// of which nobody knows because their file names no whole version.
     Passed,
     /// A finding is as bad as the project allows or worse.
     Red,
@@ -150,11 +152,24 @@ pub struct Report {
     pub excluded: Vec<String>,
     /// What no check looked at, each in a few words.
     pub not_checked: Vec<String>,
+    /// How many things of each form that nothing here reads. `not_checked` says it in words.
+    pub unread: Unread,
 }
 
 impl Finding {
     /// A vulnerability or malware that the project does not accept now.
     pub fn open(&self) -> bool {
+        self.stands() && !self.found.is_loose()
+    }
+
+    /// The project's file names no whole version, and some of those it can mean are affected. It
+    /// is said and never stops a gate: only another way to write the file can settle it, so a gate
+    /// that stopped for it would stay stopped.
+    pub fn loose(&self) -> bool {
+        self.stands() && self.found.is_loose()
+    }
+
+    fn stands(&self) -> bool {
         self.found.kind != Kind::Notice && self.accepted.as_ref().is_none_or(|accept| accept.over)
     }
 }
@@ -224,6 +239,7 @@ impl Report {
             lists: checked.lists.into_iter().map(List::from).collect(),
             excluded: checked.excluded,
             not_checked,
+            unread: checked.unread,
         }
     }
 
@@ -244,6 +260,17 @@ impl Report {
     /// The findings that count: neither accepted nor only a notice.
     pub fn open(&self) -> impl Iterator<Item = &Finding> {
         self.findings.iter().filter(|finding| finding.open())
+    }
+
+    /// Each name and version of which nobody knows because the version is loose, once.
+    pub fn loose(&self) -> Vec<(&str, &str)> {
+        let loose = self.findings.iter().filter(|finding| finding.loose());
+        let mut names: Vec<_> = loose
+            .map(|finding| (&*finding.found.package, &*finding.found.version))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// How many open findings there are of each severity, the worst first. `None` is a finding
@@ -359,7 +386,7 @@ fn lists_unknown(checked: &Checked, policy: &Policy, now: u64) -> Vec<Unknown> {
 }
 
 fn not_checked(checked: &Checked) -> Vec<String> {
-    let mut not = Vec::new();
+    let mut not: Vec<String> = checked.unread.words().into_iter().collect();
     let elsewhere: usize = (checked.lockfiles.iter())
         .map(|lockfile| match lockfile.outcome {
             Outcome::Read { elsewhere, .. } => elsewhere,

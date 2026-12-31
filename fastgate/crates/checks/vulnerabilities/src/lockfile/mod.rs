@@ -1,6 +1,9 @@
-//! Reads the exact versions a project installs from its lockfiles, one reader per format.
+//! Reads the names and versions a project takes from outside: the exact ones from its lockfiles,
+//! and those that its CI files name. Each format has one reader, and nothing that comes after knows
+//! which one it was.
 
 mod cargo;
+mod ci;
 mod files;
 mod go;
 mod graph;
@@ -12,6 +15,7 @@ mod yaml;
 pub(crate) use files::{Files, Found, find};
 
 use crate::language::Language;
+use crate::named::Named;
 use js::{bun, npm, pnpm, yarn};
 use python::{poetry, requirements, uv};
 use serde::{Deserialize, Serialize};
@@ -21,8 +25,8 @@ use std::collections::hash_map::Entry;
 /// Raised when a reader gives another answer for the same lockfile, so no older answer is used.
 pub(crate) const READERS: u32 = 1;
 
-/// One exact package a lockfile installs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One package a lockfile installs, or one step a CI file takes from outside.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Package {
     #[serde(rename = "n")]
     pub(crate) name: String,
@@ -36,6 +40,17 @@ pub(crate) struct Package {
     /// when the lockfile does not say.
     #[serde(rename = "by", default, skip_serializing_if = "Option::is_none")]
     pub(crate) by: Option<String>,
+    #[serde(rename = "n", default, skip_serializing_if = "Named::is_plain")]
+    pub(crate) named: Named,
+}
+
+impl Package {
+    /// Whether `listed`, a version that a record names alone, is the very text the project wrote.
+    pub(crate) fn wrote(&self, listed: &str) -> bool {
+        let version = &self.version;
+        let version = version.strip_prefix('v').unwrap_or(version);
+        !self.named.by_comment && listed.strip_prefix('v').unwrap_or(listed) == version
+    }
 }
 
 /// What one lockfile installs.
@@ -68,21 +83,28 @@ impl Lock {
         }
     }
 
-    /// Each version of a package once, by the spelling `name` gives it. Production wins.
+    /// Each version of a package once, by the spelling `name` gives it, with every line that names
+    /// it. Production wins.
     pub(crate) fn once(mut self, name: impl Fn(&str) -> String) -> Self {
         let mut seen: HashMap<(String, String), usize> = HashMap::new();
         let mut kept: Vec<Package> = Vec::with_capacity(self.packages.len());
         for package in self.packages {
-            match seen.entry((name(&package.name), package.version.clone())) {
+            let key = (name(&package.name), package.version.clone());
+            match seen.entry(key) {
                 Entry::Vacant(new) => {
                     new.insert(kept.len());
                     kept.push(package);
                 }
                 Entry::Occupied(at) => {
                     let first = &mut kept[*at.get()];
+                    let mut named = std::mem::take(&mut first.named);
+                    named.lines.extend_from_slice(&package.named.lines);
+                    // A line that names the version itself says more than another's comment.
+                    named.by_comment &= package.named.by_comment;
                     if first.development && !package.development {
                         *first = package;
                     }
+                    first.named = named;
                 }
             }
         }
@@ -98,7 +120,7 @@ fn member(folder: &str) -> String {
     if folder == "." { "" } else { folder }.to_owned()
 }
 
-/// A format of lockfile. Each has one file name, but the two of npm and Python's requirements.
+/// A format of lockfile, or of a CI file that names steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Format {
@@ -112,6 +134,10 @@ pub(crate) enum Format {
     Requirements,
     Go,
     Nuget,
+    /// GitHub's lockfile for the steps of the workflows.
+    ActionsLock,
+    /// A workflow or an action of GitHub's, which names steps with `uses`.
+    Uses,
     /// A lockfile that installs packages and that this program cannot read.
     Unread,
 }
@@ -129,12 +155,23 @@ impl Format {
             Self::Requirements => "requirements",
             Self::Go => "go",
             Self::Nuget => "nuget",
+            Self::ActionsLock => "actions-lock",
+            Self::Uses => "uses",
             Self::Unread => "unread",
         }
     }
 
-    /// Reads a lockfile's text. The error says why it cannot be read, in a few words.
-    pub(crate) fn read(self, text: &str) -> Result<Lock, String> {
+    /// The format of the file that answers for what this one names, where the project has one.
+    pub(crate) const fn answered_by(self) -> Option<Self> {
+        match self {
+            Self::Uses => Some(Self::ActionsLock),
+            _ => None,
+        }
+    }
+
+    /// Reads a file's text. `answer` is the text of the file that [`Format::answered_by`] names,
+    /// and what it holds is left to it. The error says why it cannot be read, in a few words.
+    pub(crate) fn read(self, text: &str, answer: Option<&str>) -> Result<Lock, String> {
         match self {
             Self::Cargo => cargo::read(text),
             Self::Bun => bun::read(text),
@@ -146,13 +183,16 @@ impl Format {
             Self::Requirements => requirements::read(text),
             Self::Go => go::read(text),
             Self::Nuget => nuget::read(text),
+            Self::ActionsLock => ci::github::lock(text),
+            Self::Uses => ci::github::uses(text, answer),
             Self::Unread => Err("fastgate does not read this kind of lockfile".to_owned()),
         }
     }
 }
 
-/// The language and the format of the lockfile called `name`.
-pub(crate) fn kind(name: &str) -> Option<(Language, Format)> {
+/// The language and the format of the lockfile or CI file at `path`.
+pub(crate) fn kind(path: &str) -> Option<(Language, Format)> {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
     Some(match name {
         "Cargo.lock" => (Language::Rust, Format::Cargo),
         "bun.lock" => (Language::Npm, Format::Bun),
@@ -168,6 +208,6 @@ pub(crate) fn kind(name: &str) -> Option<(Language, Format)> {
         name if name.starts_with("requirements") && name.ends_with(".txt") => {
             (Language::Python, Format::Requirements)
         }
-        _ => return None,
+        _ => return ci::kind(folder, name),
     })
 }

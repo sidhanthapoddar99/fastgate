@@ -261,7 +261,7 @@ places still fails.
 
 ## `fastgate vulnerabilities`
 
-`fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It never asks the network, and no package name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).
+`fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It checks the steps that GitHub workflows and actions take from others too. It never asks the network, and no name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).
 
 ```sh
 fastgate vulnerabilities                    # what to do first, then the findings by package and what is unknown
@@ -278,6 +278,9 @@ fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one 
 - For `remove`, remove the harmful package and treat every key on the machine as exposed.
 - Every `fastgate run` and `fastgate gate` does the same check and ends with one line when there is something to say. It counts how many findings an update ends. `02_config.md` § Known vulnerabilities says how a project makes a gate red for it.
 - The lists refresh by themselves once a day, in a process of their own that starts after a run's answer, so nothing waits for it. CI never does this, so run `refresh` in a step there. Run it by hand on a new machine when you want an answer at once.
+- **Steps in CI files.** A step gets its version from GitHub's lockfile, `.github/workflows/actions.lock`, where that names it, and else from its `uses:` line: `owner/name@v4.1.2`, or `@<commit> # v4.1.2`, whose answer says "by its comment". To end a finding, write the version shown into the line shown. With an `actions.lock`, run `gh actions-lock` after that, because nobody edits that file by hand.
+- **A loose version**, such as `@v4` or `@main`, stands for many. When the list says the same for all of them, that is the answer, and the text says "every 4.x". When only some are affected, the step is "not known": the line names it and it never stops a gate, because only a whole version in the file can settle it. Propose `@<commit> # v4.1.2`.
+- **"Not looked at: 11 images, 2 copied libraries, 9 installs in scripts"** names what the project takes from outside in forms that no list was held against. It never stops a gate. Repeat it when you report on the project, and never write "no vulnerabilities" without it. `13_static-checks.md` § Known vulnerabilities says what looks at them.
 - "Not known" is not "safe". Each line names what settles it. Never report a project as free of vulnerabilities while a line is left there.
 - `13_static-checks.md` § Known vulnerabilities says what the check does not see.
 

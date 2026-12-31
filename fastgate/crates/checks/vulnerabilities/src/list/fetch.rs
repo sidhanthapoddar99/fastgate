@@ -88,7 +88,7 @@ impl Source {
         known: Option<&str>,
         part: Option<&str>,
     ) -> Result<Answer, String> {
-        let url = format!("{}/{file}", self.base);
+        let url = self.address(file);
         let shown = format!("{}/{file}", self.name());
         let mut curl = self.curl();
         curl.args(["--include", "--suppress-connect-headers"]);
@@ -106,13 +106,18 @@ impl Source {
         }
     }
 
+    /// The name of a list can hold a space.
+    fn address(&self, file: &str) -> String {
+        format!("{}/{}", self.base, file.replace(' ', "%20"))
+    }
+
     /// Several small files one after another over one connection, as one text without separators.
     /// A file that is not there leaves nothing in it.
     pub(crate) fn open_each(&self, files: impl Iterator<Item = String>) -> Result<Body, String> {
         let mut curl = self.curl();
         curl.args(["--fail", "--config", "-"]).stdin(Stdio::piped());
         let list: String = files
-            .map(|file| format!("url = \"{}/{file}\"\n", self.base))
+            .map(|file| format!("url = \"{}\"\n", self.address(&file)))
             .collect();
         let mut body = Body::start(&mut curl)?;
         if let Some(mut stdin) = body.child.stdin.take() {

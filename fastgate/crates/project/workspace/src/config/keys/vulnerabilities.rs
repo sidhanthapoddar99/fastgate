@@ -16,8 +16,8 @@ pub struct VulnerabilitiesSection {
     /// The least severity that makes a gate red. A gate then also stops at anything that could
     /// not be checked, such as a list this machine never read. Without it a finding only warns.
     pub fail_on: FailOn,
-    /// Lockfiles, and manifests without a lockfile, to leave out: globs relative to the project
-    /// root, such as `examples/**`. Each one left out is counted and shown.
+    /// Lockfiles, CI files, and manifests without a lockfile, to leave out: globs relative to the
+    /// project root, such as `examples/**`. Each one left out is counted and shown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<Sourced<String>>,
     /// Whether a finding that only development needs can make a gate red. It is shown either way.

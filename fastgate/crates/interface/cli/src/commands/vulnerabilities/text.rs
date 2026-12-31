@@ -40,22 +40,34 @@ pub(super) fn findings(report: &Report) -> String {
         })
         .collect();
     match all {
-        0 => "no known vulnerability".to_owned(),
+        0 => "no known vulnerability in them".to_owned(),
         all => format!("{}: {}", count(all, "finding"), each.join(", ")),
     }
 }
 
+/// `9 packages in 1 lockfile and 28 steps in 4 CI files`.
+fn looked(report: &Report) -> String {
+    let of = |ci: bool, thing: &str, place: &str| {
+        let files: Vec<_> = (report.lockfiles.iter())
+            .filter(|file| file.language.is_ci() == ci)
+            .collect();
+        let things: usize = files.iter().map(|file| file.packages).sum();
+        let words = format!("{} in {}", count(things, thing), count(files.len(), place));
+        (!files.is_empty()).then_some(words)
+    };
+    let both = [
+        of(false, "package", "lockfile"),
+        of(true, "step", "CI file"),
+    ];
+    let both: Vec<String> = both.into_iter().flatten().collect();
+    both.join(" and ")
+}
+
 fn checked(out: &mut String, report: &Report) {
-    let packages: usize = report
-        .lockfiles
-        .iter()
-        .map(|lockfile| lockfile.packages)
-        .sum();
-    let looked = format!(
-        "{} in {}",
-        count(packages, "package"),
-        count(report.lockfiles.len(), "lockfile")
-    );
+    let loose = match report.loose().len() {
+        0 => String::new(),
+        n => format!("; not known for {}", count(n, "loose version")),
+    };
     let unknown = match report.unknown.len() {
         0 => String::new(),
         n => format!("; {} could not be checked", count(n, "thing")),
@@ -64,8 +76,16 @@ fn checked(out: &mut String, report: &Report) {
     let _ = match report.lockfiles.is_empty() {
         true if report.unknown.is_empty() => writeln!(out, "No lockfile to check."),
         true => writeln!(out, "Nothing was checked{unknown}."),
-        false => writeln!(out, "Checked {looked}: {}{unknown}.", findings(report)),
+        false => writeln!(
+            out,
+            "Checked {}: {}{loose}{unknown}.",
+            looked(report),
+            findings(report)
+        ),
     };
+    if let Some(unread) = report.unread.words() {
+        let _ = writeln!(out, "Not looked at: {unread}.");
+    }
 }
 
 pub(super) fn report(report: &Report, all: bool, now: u64) -> String {
@@ -76,9 +96,14 @@ pub(super) fn report(report: &Report, all: bool, now: u64) -> String {
         out.push_str("\nFindings:\n");
     }
     listed(&mut out, report, all);
-    if !report.not_checked.is_empty() {
+    // The first lines say already which forms nothing reads.
+    let unread = report.unread.words();
+    let not_checked: Vec<_> = (report.not_checked.iter())
+        .filter(|not| Some(*not) != unread.as_ref())
+        .collect();
+    if !not_checked.is_empty() {
         out.push_str("\nNot checked:\n");
-        for not in &report.not_checked {
+        for not in not_checked {
             let _ = writeln!(out, "  {not}");
         }
     }
@@ -109,6 +134,17 @@ pub(super) fn line(report: &Report) -> Option<String> {
     let mut listed = report.open().next().is_some();
     if listed {
         said.push(summary(report));
+    }
+    let loose = report.loose();
+    if let Some((name, version)) = loose.first() {
+        let more = match loose.len() - 1 {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        said.push(format!(
+            "not known for {name} {version}{more}, because the file gives no whole version"
+        ));
+        listed = true;
     }
     let stops = report.fail_on.is_some();
     let mut unknown = (report.unknown.iter()).filter(|unknown| {
@@ -158,7 +194,20 @@ fn brief(finding: &Finding) -> String {
     let found = &finding.found;
     let id = found.ids.first().map(String::as_str).unwrap_or_default();
     let fix = fix(&[finding]);
-    format!("{} {} ({id}){fix}", found.package, found.version)
+    format!("{} {} ({id}){fix}", found.package, version(finding))
+}
+
+/// The version, with what it stands for where that is not one version: `v4 (every 4.x)`.
+fn version(finding: &Finding) -> String {
+    let found = &finding.found;
+    stands_for(&found.version, found.named.stands_for(&found.version))
+}
+
+pub(super) fn stands_for(version: &str, meaning: Option<String>) -> String {
+    match meaning {
+        Some(meaning) => format!("{version} ({meaning})"),
+        None => version.to_owned(),
+    }
 }
 
 /// The findings the project calls red, as the errors that fail it.
@@ -185,7 +234,7 @@ pub(super) fn unknown(
 /// The findings: by package, or every one on its own.
 fn listed(out: &mut String, report: &Report, all: bool) {
     let shown: Vec<&Finding> = (report.findings.iter())
-        .filter(|finding| all || finding.open())
+        .filter(|finding| all || finding.open() || finding.loose())
         .collect();
     let mut groups: Vec<Vec<&Finding>> = Vec::new();
     for finding in shown {
@@ -193,6 +242,7 @@ fn listed(out: &mut String, report: &Report, all: bool) {
             let first = group[0];
             !all && first.found.package == finding.found.package
                 && first.found.version == finding.found.version
+                && first.loose() == finding.loose()
                 && first.lockfile == finding.lockfile
         };
         match groups.iter_mut().find(same) {
@@ -206,7 +256,7 @@ fn listed(out: &mut String, report: &Report, all: bool) {
     let hidden = report
         .findings
         .iter()
-        .filter(|finding| !finding.open())
+        .filter(|finding| !finding.open() && !finding.loose())
         .count();
     if hidden > 0 && !all {
         let _ = writeln!(
@@ -222,6 +272,7 @@ fn one(out: &mut String, group: &[&Finding]) {
     let first = group[0];
     let found = &first.found;
     let label = match (found.kind, found.certain) {
+        _ if first.loose() => "not known",
         (Kind::Notice, _) => "notice",
         (Kind::Malware, _) => "malware",
         (Kind::Vulnerability, false) => "unknown",
@@ -232,7 +283,8 @@ fn one(out: &mut String, group: &[&Finding]) {
     let _ = writeln!(
         out,
         "\n{label}{red}  {} {}{fix}",
-        found.package, found.version
+        found.package,
+        version(first)
     );
     if !found.title.is_empty() {
         let _ = writeln!(out, "    {}", found.title);
@@ -249,6 +301,9 @@ fn one(out: &mut String, group: &[&Finding]) {
     let named = ids[..ids.len().min(MOST_IDS)].join(", ");
     let _ = writeln!(out, "    {named}{more}");
     let mut place = first.lockfile.clone();
+    if let Some(lines) = found.named.place() {
+        let _ = write!(place, ", {lines}");
+    }
     if let Some(by) = found.by.as_ref().filter(|by| **by != found.package) {
         let _ = write!(place, ", brought in by {by}");
     }
@@ -268,6 +323,9 @@ fn one(out: &mut String, group: &[&Finding]) {
 
 /// The version that ends every finding of the group, or that one has none.
 fn fix(group: &[&Finding]) -> String {
+    if group[0].loose() {
+        return ": only some of those are affected, so write the whole version".to_owned();
+    }
     let fixes: Option<Vec<&str>> = group.iter().map(|f| f.found.fixed.as_deref()).collect();
     match fixes {
         Some(fixes) => {
@@ -313,7 +371,7 @@ pub(super) fn refreshed(done: &[Refreshed], table: &Table, source: &str, now: u6
     let wanted = table.languages().unwrap_or_default();
     match done.is_empty() {
         true if wanted.is_empty() => {
-            "No project on this machine uses a language with a list.\n".to_owned()
+            "No project on this machine uses a list.\n".to_owned()
         }
         true => "Another refresh just read the lists.\n".to_owned(),
         false => format!("{out}Source: {source}\n"),

@@ -34,7 +34,9 @@ impl Version {
         match language {
             Language::Python => text.parse().ok().map(|v| Self::Python(Box::new(v))),
             Language::Dotnet => Dotted::read(&text.to_lowercase()).map(Self::Dotted),
-            Language::Rust | Language::Npm | Language::Go => Dotted::read(text).map(Self::Dotted),
+            Language::Rust | Language::Npm | Language::Go | Language::GithubActions => {
+                Dotted::read(text).map(Self::Dotted)
+            }
         }
     }
 
@@ -48,7 +50,7 @@ impl Version {
 }
 
 impl Dotted {
-    fn read(text: &str) -> Option<Self> {
+    pub(crate) fn read(text: &str) -> Option<Self> {
         let text = text.strip_prefix(['v', '=']).unwrap_or(text);
         let text = text.split_once('+').map_or(text, |(version, _)| version);
         let (numbers, pre) = match text.split_once('-') {
@@ -69,9 +71,36 @@ impl Dotted {
             pre: pre.unwrap_or_default(),
         })
     }
+
+    /// The first release whose numbers start with `start`.
+    pub(crate) fn first(start: &[u64]) -> Self {
+        let mut numbers = start.to_vec();
+        while numbers.last() == Some(&0) {
+            numbers.pop();
+        }
+        let pre = Vec::new();
+        Self { numbers, pre }
+    }
+
+    pub(crate) fn starts_with(&self, start: &[u64]) -> bool {
+        let numbers = self.numbers.iter().chain(std::iter::repeat(&0));
+        start.iter().zip(numbers).all(|(a, b)| a == b)
+    }
+
+    /// A version right after this one, with none that a list can name between them.
+    pub(crate) fn after(&self) -> Self {
+        let mut after = self.clone();
+        if after.pre.is_empty() {
+            after.numbers.resize(after.numbers.len().max(3), 0);
+            after.numbers.push(1);
+        } else {
+            after.pre.push(Word::Number(0));
+        }
+        after
+    }
 }
 
-fn number<N: std::str::FromStr>(text: &str) -> Option<N> {
+pub(crate) fn number<N: std::str::FromStr>(text: &str) -> Option<N> {
     let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     digits.then(|| text.parse().ok()).flatten()
 }

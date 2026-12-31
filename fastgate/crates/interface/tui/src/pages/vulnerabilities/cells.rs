@@ -58,7 +58,7 @@ pub(super) fn project(cx: &Cx<'_>, p: &Project, column: &str) -> Line<'static> {
         // With nothing found and something unknown, a dash would read as nothing there.
         WORST => match &p.worst {
             Some(worst) => Line::from(severity(cx, worst)),
-            None if p.unknown.is_empty() => Line::from(t.span(Role::Dim, "none")),
+            None if p.unknown.is_empty() && p.loose.is_empty() => Line::from(t.span(Role::Dim, "none")),
             None => Line::from(t.span(Role::Warn, fmt::UNKNOWN)),
         },
         OPEN => Line::raw(fmt::number(p.open.all() as u64)),

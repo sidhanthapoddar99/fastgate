@@ -2170,6 +2170,8 @@
         "fail_on": {"$ref": "#/$defs/severity"},
         "lockfiles": {"$ref": "#/$defs/count"},
         "packages": {"$ref": "#/$defs/count"},
+        "ci_files": {"$ref": "#/$defs/count"},
+        "ci_steps": {"$ref": "#/$defs/count"},
         "excluded": {"type": "array", "items": {"type": "string"}},
         "not_checked": {"type": "array", "items": {"type": "string"}},
         "unknown": {
@@ -2200,6 +2202,14 @@
               "development": {"type": "boolean"},
               "by": {"type": ["string", "null"]},
               "certain": {"type": "boolean"},
+              "loose": {"type": "boolean", "description": "Nobody knows only because the file names no whole version. It changes no exit."},
+              "named": {
+                "type": "object",
+                "properties": {
+                  "stands_for": {"type": ["string", "null"], "description": "What the version stands for where it is not one whole version, such as `every 4.x`."},
+                  "place": {"type": ["string", "null"], "description": "The lines, in a file that a person edits."}
+                }
+              },
               "language": {"type": "string"},
               "lockfile": {"type": "string"},
               "red": {"type": "boolean"},
