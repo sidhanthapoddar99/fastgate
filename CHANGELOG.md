@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On Linux and macOS, fastgate warns about large Cargo build folders and trims older copies of your crates above 40 GiB per folder. Set `retention.checkout-builds` in the home config to change the limit. Use `0` or `never` to turn it off.
+- macOS now cleans old incremental builds too. `fastgate cache prune --apply` cleans build folders there and says that it skipped saved results and traces.
+
 - **`fastgate vulnerabilities`, every run and every gate now check the steps that your GitHub workflows and actions take from others**, against the public list of known vulnerabilities. A finding names the file and the version to write. The version comes from the `uses:` line, and GitHub's `actions.lock` adds the steps that a step takes in itself. The list is 0.1 MB and comes with the others.
   - With `fail-on`, the first gate after the update exits 3 until that list is here. `fastgate vulnerabilities refresh` fetches it, so a CI that has this step needs no change.
   - A tag such as `@v4` stands for every 4.x. When all of them are affected, that is a finding. When only some are, or for a branch such as `@main`, fastgate names the step as "not known", and that never stops a gate.

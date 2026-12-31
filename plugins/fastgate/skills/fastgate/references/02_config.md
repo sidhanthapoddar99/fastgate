@@ -159,7 +159,7 @@ If fastgate warns about an old settings file beside `fastgate.yaml`, keep that f
 | `check-updates`, `show-insights` | look once a day for a newer fastgate; show hints after a run. Both `true` |
 | `reserve` | what stays free for other programs: `cpu`, `memory`, `memory-floor`, `disk-floor` (normal `5%`), `starve-after` (normal `10m`: who waited this long can't be overtaken), `idle-cores` (`keep`, or `lend` to a run that is alone), `priority` (`normal`, `low`). `06_queue-and-status.md` |
 | `ram` | `budget` limits Rust builds in memory (off by default). `empty-after` sets the idle time per checkout. Use a positive duration or `never`. Example `ram: { budget: 8GiB, empty-after: 4h }` uses the default delay. |
-| `retention` | `max-pass-bytes` (512 MiB for each project), `max-trace-bytes`, `history-days` (`90`), `cache-days` (`30`), `old-builds-after-days` (`2`; `0` never), `old-builds-keep` (`8`), `listed-runs` (`1000`). `04_reuse.md` § Cleaning up |
+| `retention` | `max-pass-bytes` (512 MiB for each project), `max-trace-bytes`, `history-days` (`90`), `cache-days` (`30`), `checkout-builds` (`40GiB` per folder, `0` or `never` disables the limit), `old-builds-after-days` (`2`; `0` never), `old-builds-keep` (`8`), `listed-runs` (`1000`). `04_reuse.md` § Cleaning up |
 | `log` | `enabled`, and `dir` below the home's `logs/` |
 | `vulnerabilities` | `enabled`, `refresh-days`, `npm-malware`, § Known vulnerabilities |
 | `resources` | `container-memory` sets the base hard limit and reserves that full amount. When unset, the queue starts at 3 GiB and learns the reservation from recent local service peaks |

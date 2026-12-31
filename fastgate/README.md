@@ -283,7 +283,31 @@ Two settings in the home's `fastgate.yaml` say how many days fastgate keeps what
 `fastgate projects` shows what the next cleanup would remove. The `max-pass-bytes` limit
 applies to files eligible for manual pruning. Graphs have their own retention.
 
-On Linux, a run, a gate or a lint also cleans Cargo's `incremental` folders, at
+### Rust build folders
+
+On local Linux and macOS disks, fastgate checks for growth after a Rust run or gate, at most
+once every 15 minutes per checkout. It measures the whole Cargo build folder on the first
+look each day or when package folders change. A large folder gets one warning a day.
+To change the limit for this machine, put this in `~/.fastgate/fastgate.yaml`.
+
+```yaml
+retention:
+  checkout-builds: 40GiB
+```
+
+Above that limit fastgate tries to get back to 80% of it. It removes older copies of your
+crates, even from plain Cargo. Copies from older compilers go first. It keeps the newest
+copy per package, target, kind and profile and the units fastgate saw in the last day.
+Cargo leaves no use time for a fresh unit. Switching features may mean compiling again.
+
+Dependencies, build scripts and older layouts with separate fingerprints stay. A busy
+folder waits for a later look. These rules can leave the folder above the limit.
+Run `fastgate cache prune` to preview or add `--apply` to clean now. On macOS this skips
+saved results and traces. For more space, `cargo clean --workspace` removes even the newest
+workspace builds. Use `0` or `never` to disable the size limit. The daily size warning
+still uses 40 GiB.
+
+A run, a gate or a lint also cleans Cargo's `incremental` folders, at
 most once a day for each build folder: the checkout's own, when it lies in the checkout, and
 the build lanes and lint folders of every project. It removes a crate's version when no build wrote it for two
 days, the profile was built in on two later days, and eight newer versions of that crate are there.
