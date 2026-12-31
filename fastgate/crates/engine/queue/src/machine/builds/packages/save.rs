@@ -210,11 +210,16 @@ impl Job {
         };
         let ram = self.bucket.join(disk::PAYLOAD).join(&self.key);
         let disk = &self.slot.source;
-        let _saving = FileLock::try_exclusive(std::fs::File::open(&ram)?)?;
-        if Identity::of(&disk.symlink_metadata()?) != self.slot.identity {
-            return Err(rustix::io::Errno::STALE.into());
-        }
-        if !self.discard {
+        let _saving = match std::fs::File::open(&ram) {
+            Ok(file) => FileLock::try_exclusive(file)?,
+            // A previous retirement unlinked the unit but did not
+            // finish replacing the catalogue record.
+            Err(e) if removal.is_some() && e.kind() == io::ErrorKind::NotFound => {
+                return self.retire(boot, owner, reader);
+            }
+            Err(e) => return Err(e),
+        };
+        if self.source_intact(removal.is_some())? && !self.discard {
             let publish = stage(&ram, disk, written)?;
             {
                 let _lock = lock(&self.bucket)?;
@@ -225,6 +230,20 @@ impl Job {
         self.retire(boot, owner, reader)
     }
 
+    fn source_intact(&self, retiring: bool) -> io::Result<bool> {
+        // Only the exclusive owner of a retiring tree can drop an
+        // orphan. Another save must still prove its disk destination.
+        let intact = match self.slot.source.symlink_metadata() {
+            Ok(meta) => Identity::of(&meta) == self.slot.identity,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
+        if !intact && !retiring {
+            return Err(rustix::io::Errno::STALE.into());
+        }
+        Ok(intact)
+    }
+
     fn retire(&self, boot: &str, owner: Option<&str>, reader: Option<FileLock>) -> io::Result<()> {
         let _lock = lock(&self.bucket)?;
         let mut entry = disk::entry(&self.bucket, boot)?;
@@ -232,23 +251,31 @@ impl Job {
         let _idle = (!self.slot.output && owner.is_none() && reader.is_none())
             .then(|| disk::pin(&self.bucket))
             .transpose()?;
+        let retiring = reader.is_some();
         let _pin = match reader {
             Some(held) => held,
             None => FileLock::try_exclusive(pin(&self.bucket, &self.key)?)?,
         };
-        let slot = entry
-            .packages
-            .as_mut()
-            .and_then(|p| p.slots.get_mut(&self.key))
+        let pool = entry.packages.as_mut().ok_or(rustix::io::Errno::STALE)?;
+        let slot = pool
+            .slots
+            .get_mut(&self.key)
             .ok_or(rustix::io::Errno::STALE)?;
-        if Identity::of(&slot.source.symlink_metadata()?) != slot.identity {
+        if !retiring && Identity::of(&slot.source.symlink_metadata()?) != slot.identity {
             return Err(rustix::io::Errno::STALE.into());
         }
-        self.remove()?;
+        if let Err(e) = self.remove()
+            && !(retiring && e.kind() == io::ErrorKind::NotFound)
+        {
+            return Err(e);
+        }
         entry.retained = entry.retained.saturating_sub(slot.bytes);
         entry.idle = entry.idle.map(|n| n.saturating_sub(slot.bytes));
         slot.bytes = 0;
-        slot.work_us = 0;
+        let work = std::mem::take(&mut slot.work_us);
+        if !self.slot.output && work != 0 && !self.discard {
+            pool.carry_work(&self.slot.package, work);
+        }
         disk::save(&self.bucket, &entry)
     }
 

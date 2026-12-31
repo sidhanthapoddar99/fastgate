@@ -56,10 +56,15 @@ pub const IDLE_PROGRAM: &str = "fastgate-empty-ram";
 
 /// An earlier wake-up can schedule the next one while its service is
 /// still running. Give each pair its own name so the two cannot collide.
-pub fn schedule_idle(delay: Duration, home: &Path) -> Result<(), String> {
+pub fn schedule_idle(
+    delay: Duration,
+    home: &Path,
+    mut environment: Vec<String>,
+) -> Result<(), String> {
     let own = fastgate_base::own_program::own().map_err(|e| e.to_string())?;
     let exe = own.path.to_str().ok_or("no installed program path")?;
     let home = home.to_str().ok_or("unrepresentable fastgate home")?;
+    environment.push(format!("FASTGATE_HOME={home}"));
     let us = u64::try_from(delay.as_micros()).map_err(|_| "idle delay too long")?;
     let name = format!("{IDLE_PROGRAM}-{}", fastgate_base::RunId::generate());
     let timer = format!("{name}.timer");
@@ -77,10 +82,7 @@ pub fn schedule_idle(delay: Duration, home: &Path) -> Result<(), String> {
         ),
         ("Type", Variant::from("oneshot")),
         ("CollectMode", Variant::from("inactive-or-failed")),
-        (
-            "Environment",
-            Variant::from(vec![format!("FASTGATE_HOME={home}")]),
-        ),
+        ("Environment", Variant::from(environment)),
         (
             "ExecStart",
             Variant::from(vec![(exe, vec![IDLE_PROGRAM], false)]),

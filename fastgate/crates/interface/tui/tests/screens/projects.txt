@@ -59,7 +59,7 @@
  │ ·     │ │ [ ]  trial-07             5  Wed          47 MB  temporary       │▐
  │ ·     │ │ [ ]  trial-08             6  Wed          48 MB  temporary       │
  ╰───────╯ │ [ ]  trial-09             7  Wed          49 MB  temporary, gone │
- find: trial   12 of 54 match
+ find: trial   12 of 55 match
  ↑↓ select  Enter open  c copy  Space choose  Esc clear find  ? explain  q quit
 === chosen, 80 x 20 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
@@ -266,7 +266,7 @@
  │                    │
  │ fastgate slot-3    │
  ╰────────────────────╯
- find: trial   12 of 57 match
+ find: trial   12 of 58 match
  ↑↓ select  Enter open  / find  c copy  Space choose  d recommended  D all of them  Esc clear find    ? explain  q quit
 === chosen, 120 x 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
@@ -287,7 +287,7 @@
  │ Improve          8 │ │ fastgate cache status         Shows passes and build folders. Disk shows project totals.    │
  │ Vulnerable    !2 · │ │ fastgate cache prune          Previews cache cleanup, including idle Rust lanes.            │
  │ AI slop guard    · │ │ fastgate cache prune --apply  Clears eligible files and idle Rust lanes. Later runs may re… │
- │ Code quality     · │ │ fastgate resources gc         Ends the services of test runs that are over.                 │▐
+ │ Code quality     · │ │ fastgate resources gc         Ends the services of test runs that are over.                 │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Settings           │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────── 10 of 17 ─╮▐
  │ In force         9 │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK             FOLDER, OR WHY IT STAYS    │▐
@@ -328,7 +328,7 @@
  │ Improve          8 │ │ fa│ trial-03-5a3f9c110003                                              6 runs     43 MB │   │
  │ Vulnerable    !2 · │ │ fa│ trial-04-5a3f9c110004                                              7 runs     44 MB │   │
  │ AI slop guard    · │ │ fa│ trial-05-5a3f9c110005                                              3 runs     45 MB │e… │
- │ Code quality     · │ │ fa│ trial-06-5a3f9c110006                                              4 runs     46 MB │   │▐
+ │ Code quality     · │ │ fa│ trial-06-5a3f9c110006                                              4 runs     46 MB │   │
  │                    │ ╰───│ trial-07-5a3f9c110007                                              5 runs     47 MB │───╯▐
  │ Settings           │ ╭ Pr│ trial-08-5a3f9c110008                                              6 runs     48 MB │7 ─╮▐
  │ In force         9 │ │   │ trial-09-5a3f9c110009                                              7 runs     49 MB │   │▐
@@ -369,7 +369,7 @@
  │ Improve          8 │ │ fa│ trial-03-5a3f9c110003                                              6 runs     43 MB │   │
  │ Vulnerable    !2 · │ │ fa│ trial-04-5a3f9c110004                                              7 runs     44 MB │   │
  │ AI slop guard    · │ │ fa│ trial-05-5a3f9c110005                                              3 runs     45 MB │e… │
- │ Code quality     · │ │ fa│ trial-06-5a3f9c110006                                              4 runs     46 MB │   │▐
+ │ Code quality     · │ │ fa│ trial-06-5a3f9c110006                                              4 runs     46 MB │   │
  │                    │ ╰───│ trial-07-5a3f9c110007                                              5 runs     47 MB │───╯▐
  │ Settings           │ ╭ Pr│ trial-08-5a3f9c110008                                              6 runs     48 MB │7 ─╮▐
  │ In force         9 │ │   │ trial-09-5a3f9c110009                                              7 runs     49 MB │   │▐
@@ -577,7 +577,7 @@
  │                    │
  │ fastgate slot-3    │
  ╰────────────────────╯
- find: trial   12 of 57 match
+ find: trial   12 of 58 match
  ↑↓ select  Enter open  / find  c copy  Space choose  d recommended  D all of them  Esc clear find                                            ? explain  q quit
 === chosen, 160 x 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
@@ -597,7 +597,7 @@
  │ Analytics        · │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended  3 >harbor  global                         │
  │ Improve          8 │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
  │ Vulnerable    !2 · │ │ listed-runs                                              2500              1000           2500  global                              │
- │ AI slop guard    · │ │ log.dir                                                  ·                 ✓ recommended  unset                                     │▐
+ │ AI slop guard    · │ │ log.dir                                                  ·                 ✓ recommended  unset                                     │
  │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │                    │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Settings           │ │ Build folders                 213 GB in 9 checkouts                                                                                 │▐
@@ -619,7 +619,7 @@
  │ 18.8/23.1/32       │ │ [x]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop                                             │▐
  │                    │ │ [x]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop                                             │▐
  │ Memory         65% │ │ [x]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop                                             │▐
- │ ━━━━━━━━━━━╸────── │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │
+ │ ━━━━━━━━━━━╸────── │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │▐
  │ 18.6/41.3/64.0 GiB │ │      17 projects    3,595              62.9 GB  11 chosen                                                                           │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Writes    212 MB/s │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────────────────────────────────────────────╮
@@ -646,7 +646,7 @@
  │ Analytics        · │ │ Cle│ folders stay.                                                                                                            │     │
  │ Improve          8 │ │ Cle│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │     │
  │ Vulnerable    !2 · │ │ lis│ trial-01-5a3f9c110001                                                                                   4 runs     41 MB │     │
- │ AI slop guard    · │ │ log│ trial-03-5a3f9c110003                                                                                   6 runs     43 MB │     │▐
+ │ AI slop guard    · │ │ log│ trial-03-5a3f9c110003                                                                                   6 runs     43 MB │     │
  │ Code quality     · │ ╰────│ trial-04-5a3f9c110004                                                                                   7 runs     44 MB │─────╯▐
  │                    │ ╭ Sto│ trial-05-5a3f9c110005                                                                                   3 runs     45 MB │─────╮▐
  │ Settings           │ │ Bui│ trial-06-5a3f9c110006                                                                                   4 runs     46 MB │     │▐
@@ -668,7 +668,7 @@
  │ 18.8/23.1/32       │ │ [x]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop                                             │▐
  │                    │ │ [x]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop                                             │▐
  │ Memory         65% │ │ [x]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop                                             │▐
- │ ━━━━━━━━━━━╸────── │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │
+ │ ━━━━━━━━━━━╸────── │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │▐
  │ 18.6/41.3/64.0 GiB │ │      17 projects    3,595              62.9 GB  11 chosen                                                                           │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Writes    212 MB/s │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────────────────────────────────────────────╮
@@ -695,7 +695,7 @@
  │ Analytics        · │ │ Cle│ folders stay.                                                                                                            │     │
  │ Improve          8 │ │ Cle│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │     │
  │ Vulnerable    !2 · │ │ lis│ trial-01-5a3f9c110001                                                                                   4 runs     41 MB │     │
- │ AI slop guard    · │ │ log│ trial-03-5a3f9c110003                                                                                   6 runs     43 MB │     │▐
+ │ AI slop guard    · │ │ log│ trial-03-5a3f9c110003                                                                                   6 runs     43 MB │     │
  │ Code quality     · │ ╰────│ trial-04-5a3f9c110004                                                                                   7 runs     44 MB │─────╯▐
  │                    │ ╭ Sto│ trial-05-5a3f9c110005                                                                                   3 runs     45 MB │─────╮▐
  │ Settings           │ │ Bui│ trial-06-5a3f9c110006                                                                                   4 runs     46 MB │     │▐
@@ -717,7 +717,7 @@
  │ 18.8/23.1/32       │ │ [x]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop                                             │▐
  │                    │ │ [x]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop                                             │▐
  │ Memory         65% │ │ [x]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop                                             │▐
- │ ━━━━━━━━━━━╸────── │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │
+ │ ━━━━━━━━━━━╸────── │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │▐
  │ 18.6/41.3/64.0 GiB │ │      17 projects    3,595              62.9 GB  11 chosen                                                                           │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Writes    212 MB/s │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────────────────────────────────────────────╮
@@ -745,7 +745,7 @@
  │ Improve          8 │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
  │ Vulnerable    !2 · │ │ listed-runs                                              2500              1000           2500  global                              │
  │ AI slop guard    · │ │ log.dir                                                  ·                 ✓ recommended  unset                                     │
- │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Settings           │ │ Build folders                 213 GB in 9 checkouts                                                                                 │▐
  │ In force         9 │ │ Room left                     429 GB free on fastgate's disk                                                                        │▐

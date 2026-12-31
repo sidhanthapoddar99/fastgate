@@ -20,6 +20,7 @@ reserve:                            # what stays free for other programs
 
 ram:
   budget: 8GiB                      # builds in memory may take this much
+  empty-after: 4h                   # release idle Rust builds after this long, or never
 
 retention:                          # how long the store keeps things
   max-pass-bytes: 536870912         # stored passes, for each project

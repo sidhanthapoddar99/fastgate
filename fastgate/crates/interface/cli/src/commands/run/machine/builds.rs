@@ -155,8 +155,15 @@ pub(super) fn place(
     let disabled = offer.as_ref().is_ok_and(|(b, _)| b.bytes() == 0);
     let reader = offer.is_ok() && !disabled;
     let claim = offer.and_then(|(budget, after)| {
-        claim(lease, budget, loaded, targets, capacity, held)
-            .map(|cache| cache.with_expiry(home, after))
+        claim(
+            lease,
+            budget,
+            (home, after),
+            loaded,
+            targets,
+            capacity,
+            held,
+        )
     });
     let result = placed(lease, lane, claim, reader);
     if disabled {
@@ -221,6 +228,7 @@ fn offer(
 fn claim(
     lease: &Lease,
     budget: Budget,
+    (home, after): (&Path, Option<std::time::Duration>),
     loaded: &Loaded,
     targets: &[String],
     capacity: Capacity,
@@ -236,7 +244,9 @@ fn claim(
         .store()
         .build_peak(&lease.record().ticket.who.project, capacity.jobs);
     let grant = capacity.memory.min(lease.runner_memory());
-    let cache = lease.ram_builds(budget, surplus(grant, peak)?)?;
+    let cache = lease
+        .ram_builds(budget, surplus(grant, peak)?)
+        .map(|cache| cache.with_expiry(home, after))?;
     seeds.start(cache)
 }
 

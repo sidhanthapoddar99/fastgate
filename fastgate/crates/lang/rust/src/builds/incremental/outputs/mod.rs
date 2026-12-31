@@ -124,8 +124,16 @@ pub(super) fn save(ram: &Path, package: &Path, written: &AtomicU64) -> io::Resul
     let unit = index(ram, package)?;
     let lane = package.ancestors().nth(4).ok_or(rustix::io::Errno::INVAL)?;
     let (held, identity) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
-    if fs::read_link(&unit)? != ram || !directory(ram, true) {
-        return Err(rustix::io::Errno::STALE.into());
+    // A previous publication may have exchanged the link before it
+    // could retire the RAM copy. Never overwrite a later Cargo build.
+    match unit.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => return Ok(Box::new(|| Ok(()))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Box::new(|| Ok(()))),
+        Err(e) => return Err(e),
+        Ok(_) if fs::read_link(&unit)? != ram || !directory(ram, true) => {
+            return Err(rustix::io::Errno::STALE.into());
+        }
+        Ok(_) => {}
     }
     drop(held);
     let publish = materialize(&unit, ram, Mode::Spill, written)?;
@@ -179,4 +187,26 @@ pub(crate) fn owned(unit: &Path, ram: &Path) -> bool {
 /// Finish the retry at the same path but with no writes through a RAM link.
 pub(super) fn retry(out: &Path) -> io::Result<()> {
     restore(parent(out)?, true)
+}
+
+#[test]
+fn retry_after_publication_does_not_spill_the_same_unit_twice() {
+    let lane = tempfile::tempdir().unwrap();
+    let memory = tempfile::tempdir_in("/dev/shm").unwrap();
+    let ram = memory.path().join("unit-0123456789abcdef");
+    let package = lane.path().join("target/debug/build/app");
+    let disk = index(&ram, &package).unwrap();
+    fs::create_dir_all(&package).unwrap();
+    fs::create_dir(&ram).unwrap();
+    fs::set_permissions(&ram, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(ram.join("file"), b"contents").unwrap();
+    symlink(&ram, &disk).unwrap();
+    let written = AtomicU64::new(0);
+    save(&ram, &package, &written).unwrap()().unwrap();
+    // The previous saver ended after exchanging the link but before
+    // retiring the in-memory copy. Cargo may have rebuilt since then.
+    fs::write(disk.join("file"), b"newer").unwrap();
+    save(&ram, &package, &written).unwrap()().unwrap();
+    assert_eq!(fs::read(disk.join("file")).unwrap(), b"newer");
+    assert_eq!(written.into_inner(), 8);
 }
