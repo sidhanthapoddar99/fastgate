@@ -30,6 +30,12 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 
 ## Threads and memory
 
+If a stopped run leaves copies behind, use `fastgate queue why <run>` to see the service charge. Check the removal failure and use `fastgate resources gc` to retry after resolving it. A cancel cannot remove a copy.
+
+With services, the queue sizes the runner from the remaining memory and the widest recent measured run of the same selection. A width that already fit can run again on that much memory. Without measurements it uses the planned bytes per thread.
+
+When a wait shows `4.0 GiB for the run and 9.0 GiB for its services`, the runner can spend only the first part. A shared service already paid for can make the extra memory needed smaller. On a memory stop, compare the limit with the grant and the named services. Use `--memory` on `fastgate queue exec` only.
+
 On Linux the queue measures load on the CPUs the caller can use. For example, a build restricted to CPUs 0–3 leaves all four CPUs of a test run restricted to 4–7 available. A partial overlap counts the estimated share of the grant on the common CPUs. Memory, project limits and locks still apply across both runs. `fastgate queue` shows the whole computer. The number of threads a single run can use also depends on its CPU quota.
 
 When fastgate knows which checks can start together, it asks for their threads first. For example, a parallel check with `after: [app.unit]` can ask for more threads once `app.unit` ends. The queue may have given those threads to another run meanwhile. A run keeps the memory its live programs might still use, even after some of its threads go back.
@@ -99,15 +105,22 @@ Recommend this when someone often edits and tests Rust code and wants fewer SSD 
 # ~/.fastgate/fastgate.yaml
 ram:
   budget: 8GiB
+  empty-after: 4h
 ```
 
 Set `ram.budget` to `0GiB` to turn it off. All worktrees share the budget. Each keeps its own compiler files.
 
 ### What stays in RAM
 
-- The first build of a worktree stays on disk. The first run at a new compiler job count also stays on disk to measure memory. The queue leaves room for the highest recent build peak at that job count plus 25%.
+- The first build without a measurement stays on disk. Rust test builds in `run`, `gate` and `merge` share measurements. The queue takes the nearest measured job count at or above the requested count, or the highest measured count if all are lower. It leaves room for the highest recent peak at that count plus 25%.
 - Later builds can keep incremental compiler files in RAM, both in a checkout’s own `target` and in a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. Outside dependencies stay on disk.
 - Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
+
+### When idle builds leave
+
+Each checkout has its own clock. Run `fastgate config explain ram.empty-after` to see the setting and where it comes from. `ram.empty-after` defaults to `4h`. Set it to a positive duration such as `45m`, or `never` to disable timed cleanup. The systemd user manager runs a one-time timer. Without a user manager the next fastgate command clears overdue builds. A run waiting for memory can reclaim idle checkouts immediately even with `never`.
+
+Check `fastgate doctor --json` under `ram_builds.checkouts`. An active checkout has no `idle_ms`. A null `empty_in_ms` means no countdown. The live view's **Machine** panel shows the total held in GiB when any builds are in RAM. **Clear cache** asks once. The command `fastgate cache clear-ram` acts immediately. Both skip active checkouts and compiler readers, and apply the same save rule as shutdown. The amount freed can be smaller than the total shown.
 
 ### When space runs short
 

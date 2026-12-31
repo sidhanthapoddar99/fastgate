@@ -321,7 +321,7 @@ impl Setup<'_> {
             self.crowded.set(taken && released.is_ok());
             return Err(why.then(released.unwrap_or_else(Some)));
         }
-        self.proved(&recorded, key)
+        self.proved(&recorded, key, &values)
     }
 
     /// Starts the service. What it was made of must stay `key` meanwhile.
@@ -340,7 +340,12 @@ impl Setup<'_> {
     }
 
     /// Records that the service answers, and what it was made of.
-    fn proved(&self, recorded: &Entry, key: String) -> Result<Entry, ResourceFault> {
+    fn proved(
+        &self,
+        recorded: &Entry,
+        key: String,
+        values: &Values,
+    ) -> Result<Entry, ResourceFault> {
         let mut ready = recorded.clone();
         ready.kept.as_mut().ok_or("missing generation")?.proof = Some(key);
         ready
@@ -348,8 +353,9 @@ impl Setup<'_> {
             .as_mut()
             .ok_or("missing release plan")?
             .cleanup_scope = None;
+        let names = values.names(self.service);
         self.guard
-            .change(Some(&recorded.encode()?), Some(&ready.encode()?))?;
+            .prepared(&recorded.encode()?, &ready.encode()?, &names)?;
         Ok(ready)
     }
 

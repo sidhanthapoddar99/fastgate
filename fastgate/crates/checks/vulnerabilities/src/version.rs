@@ -9,6 +9,8 @@ use std::cmp::Ordering;
 pub(crate) enum Version {
     Dotted(Dotted),
     Python(Box<pep440_rs::Version>),
+    /// Every version that starts with these numbers. Without a number that is any version.
+    Each(Vec<u64>),
 }
 
 /// Numbers with dots, then a pre-release: SemVer's order, which NuGet and Go share, for any count
@@ -34,8 +36,28 @@ impl Version {
         match language {
             Language::Python => text.parse().ok().map(|v| Self::Python(Box::new(v))),
             Language::Dotnet => Dotted::read(&text.to_lowercase()).map(Self::Dotted),
-            Language::Rust | Language::Npm | Language::Go => Dotted::read(text).map(Self::Dotted),
+            Language::Rust | Language::Npm | Language::Go | Language::GithubActions => {
+                Dotted::read(text).map(Self::Dotted)
+            }
         }
+    }
+
+    /// What a project's file means. A CI file names a tag: one of three numbers stays, a shorter
+    /// one follows the newest version that starts like it, and any other text is a branch or a
+    /// commit.
+    pub(crate) fn meant(language: Language, text: &str) -> Option<Self> {
+        if !language.is_ci() {
+            return Self::read(language, text);
+        }
+        let short = text.strip_prefix('v').unwrap_or(text);
+        let release = short.split(['-', '+']).next().unwrap_or(short);
+        if release.split('.').count() >= 3
+            && let Some(whole) = Self::read(language, text)
+        {
+            return Some(whole);
+        }
+        let start: Option<Vec<u64>> = short.split('.').map(number).collect();
+        Some(Self::Each(start.unwrap_or_default()))
     }
 
     fn compare(&self, other: &Self) -> Option<Ordering> {
@@ -55,19 +77,46 @@ impl Dotted {
             Some((numbers, pre)) => (numbers, Some(pre)),
             None => (text, None),
         };
-        let mut numbers = (numbers.split('.').map(number)).collect::<Option<Vec<u64>>>()?;
-        while numbers.last() == Some(&0) {
-            numbers.pop();
-        }
+        let numbers = (numbers.split('.').map(number)).collect::<Option<Vec<u64>>>()?;
         let word = |word: &str| match number(word) {
             Some(number) => Word::Number(number),
             None => Word::Text(word.to_owned()),
         };
         let pre = pre.map(|pre| pre.split('.').map(word).collect());
         Some(Self {
-            numbers,
             pre: pre.unwrap_or_default(),
+            ..Self::released(numbers)
         })
+    }
+
+    fn released(mut numbers: Vec<u64>) -> Self {
+        while numbers.last() == Some(&0) {
+            numbers.pop();
+        }
+        let pre = Vec::new();
+        Self { numbers, pre }
+    }
+
+    fn starts_with(&self, start: &[u64]) -> bool {
+        let numbers = self.numbers.iter().chain(std::iter::repeat(&0));
+        start.iter().zip(numbers).all(|(a, b)| a == b)
+    }
+
+    /// A version right after this one, with no release between them.
+    fn after(&self) -> Self {
+        let mut numbers = self.numbers.clone();
+        numbers.resize(numbers.len().max(3), 0);
+        numbers.push(1);
+        Self::released(numbers)
+    }
+}
+
+/// What a loose version stands for: `every 4.x` or `any version`. `None` for a whole one.
+pub(crate) fn stands_for(language: Language, text: &str) -> Option<String> {
+    match Version::meant(language, text)? {
+        Version::Each(start) if start.is_empty() => Some("any version".to_owned()),
+        Version::Each(_) => Some(format!("every {}.x", text.trim_start_matches('v'))),
+        _ => None,
     }
 }
 
@@ -121,9 +170,30 @@ pub(crate) enum Within {
     Unknown,
 }
 
+/// Whether `version` is in `range`. For a loose one that is known only where it is the same for
+/// each version it can mean. The answer changes only at a bound of the range, so the first
+/// version, each bound and the version right after it stand for all.
+pub(crate) fn within(language: Language, version: &Version, range: &Range) -> Within {
+    let Version::Each(start) = version else {
+        return walk(language, version, range);
+    };
+    let bounds = range.iter().filter_map(|(_, text)| Dotted::read(text));
+    let bounds = bounds.filter(|bound| bound.starts_with(start));
+    let mut each = bounds
+        .flat_map(|bound| [bound.after(), bound])
+        .map(|version| walk(language, &Version::Dotted(version), range));
+    let first = Dotted::released(start.clone());
+    let first = walk(language, &Version::Dotted(first), range);
+    let same = |one: Within| matches!(one, Within::Yes(_)) == matches!(first, Within::Yes(_));
+    match each.all(same) {
+        true => first,
+        false => Within::Unknown,
+    }
+}
+
 /// Walks the events up to `version` in the order of versions: the last one says whether it is
 /// affected.
-pub(crate) fn within(language: Language, version: &Version, range: &Range) -> Within {
+fn walk(language: Language, version: &Version, range: &Range) -> Within {
     let mut events = Vec::with_capacity(range.len());
     for (edge, text) in range {
         // `0` stands for "before every version", also before `0.0.0-alpha`.
@@ -172,10 +242,18 @@ pub(crate) fn within(language: Language, version: &Version, range: &Range) -> Wi
     }
 }
 
-/// Whether two texts name the same version.
+/// Whether two texts name the same version. The tag `v1` moves, so it is not the version `1.0.0`.
 pub(crate) fn same(language: Language, version: &Version, text: &str) -> bool {
-    Version::read(language, text)
+    Version::meant(language, text)
         .is_some_and(|other| version.compare(&other) == Some(Ordering::Equal))
+}
+
+/// Whether a loose `version` can be the one that `text` names.
+pub(crate) fn can_be(version: &Version, text: &str) -> bool {
+    let Version::Each(start) = version else {
+        return false;
+    };
+    Dotted::read(text).is_none_or(|one| one.starts_with(start))
 }
 
 /// Whether the fix keeps the release numbers through the first nonzero one. A different major
@@ -315,6 +393,68 @@ mod tests {
             (Introduced, "1.0.0"),
         ]);
         assert_eq!(at("1.2.0", &next), Within::Yes(None), "the next range");
+    }
+
+    const CI: Language = Language::GithubActions;
+
+    #[test]
+    fn a_tag_of_three_numbers_is_whole_and_any_other_stands_for_more() {
+        for whole in ["v4.1.2", "4.1.2-rc.1", "2026.04.1"] {
+            assert_eq!(stands_for(CI, whole), None, "{whole}");
+        }
+        assert_eq!(stands_for(CI, "v4").as_deref(), Some("every 4.x"));
+        assert_eq!(stands_for(CI, "4.0").as_deref(), Some("every 4.0.x"));
+        for any in [
+            "main",
+            "v4-beta",
+            "release/v1",
+            "2026-04-01",
+            "commit 012345678901",
+        ] {
+            assert_eq!(stands_for(CI, any).as_deref(), Some("any version"), "{any}");
+        }
+        assert_eq!(stands_for(Npm, "4"), None);
+        let tag = |text| Version::meant(CI, text).expect("reads");
+        assert!(same(CI, &tag("v1.2.0"), "1.2.0"));
+        assert!(!same(CI, &tag("v1.0.0"), "1") && !same(CI, &tag("v1"), "1"));
+        assert!(can_be(&tag("v1"), "1.2.0") && can_be(&tag("main"), "1.2.0"));
+        assert!(!can_be(&tag("v2"), "1.2.0") && !can_be(&tag("v1.2.0"), "1.2.0"));
+    }
+
+    #[test]
+    fn a_loose_version_has_an_answer_only_where_it_is_the_same_for_all_it_can_mean() {
+        use Edge::{Fixed, Introduced, Last};
+        let fix = |version: &str| Within::Yes(Some(version.to_owned()));
+        let part = range(&[(Introduced, "4.0.0"), (Fixed, "4.1.3")]);
+        let old = range(&[(Introduced, "0"), (Fixed, "46.0.1")]);
+        // A tag of one number can be the fix itself.
+        let short = range(&[(Introduced, "0"), (Fixed, "6")]);
+        let last = range(&[(Introduced, "0"), (Last, "3.2.0")]);
+        let (all, bad) = (range(&[(Introduced, "0")]), range(&[(Introduced, "one")]));
+        let expected = [
+            ("v4.0", &part, fix("4.1.3")),
+            ("v4", &part, Within::Unknown),
+            ("v4.1", &part, Within::Unknown),
+            ("main", &part, Within::Unknown),
+            ("v4.2", &part, Within::No),
+            ("v8", &part, Within::No),
+            ("v3", &part, Within::No),
+            ("v45", &old, fix("46.0.1")),
+            ("v46", &old, Within::Unknown),
+            ("v46.0", &old, Within::Unknown),
+            ("v46.0.1", &old, Within::No),
+            ("v6", &short, Within::No),
+            ("v5", &short, fix("6")),
+            ("v3", &last, Within::Unknown),
+            ("v3.2", &last, Within::Unknown),
+            ("v2", &last, Within::Yes(None)),
+            ("main", &all, Within::Yes(None)),
+            ("v1", &bad, Within::Unknown),
+        ];
+        for (tag, range, answer) in expected {
+            let version = Version::meant(CI, tag).expect("reads");
+            assert_eq!(within(CI, &version, range), answer, "{tag} in {range:?}");
+        }
     }
 
     #[test]

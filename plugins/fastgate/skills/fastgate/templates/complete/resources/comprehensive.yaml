@@ -75,7 +75,7 @@ services:
 # A script sets a variable by adding NAME=value to the file $FASTGATE_ENV.
 # "{name}" is a value of `args`, `request` or `env`. Keep the quotes. {{ and }} are braces.
 # {project}, the full path of this checkout, and the values of `request` never count.
-# $FASTGATE_MEMORY is what fastgate keeps free for the service, in bytes.
+# $FASTGATE_MEMORY is the service's hard memory limit in bytes.
 # Groups that want the same service share it, also from several worktrees: the same `reads`,
 # scripts, `args` and settings. One with `writes` or `background` is not shared.
 # A script that a command names counts by itself. What the script opens goes in `reads`.

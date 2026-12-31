@@ -68,14 +68,35 @@ custom:
 
 ## Known vulnerabilities
 
-`fastgate vulnerabilities` needs no setting and no tool: it reads the lockfiles itself (`03_commands.md` § `fastgate vulnerabilities`). Its lists are OSV's, the same records `cargo audit`, `npm audit` and `pip-audit` show, so add none of those beside it. Keep a project's own scanner only for what fastgate does not look at:
+`fastgate vulnerabilities` needs no setting and no tool: it reads the lockfiles and the steps of GitHub's workflows itself (`03_commands.md` § `fastgate vulnerabilities`). Its lists are OSV's, the same records `cargo audit`, `npm audit` and `pip-audit` show, so add none of those beside it. Keep a project's own scanner only for what fastgate does not look at:
 
 - Go's standard library, because `go.mod` does not name the Go that builds. `govulncheck` sees it, and also says whether the code calls the function.
 - Packages from Git, a folder or a private registry, because no public list names them.
 - npm's history of malicious packages, which is off by default.
+- Container images in Dockerfiles, Compose and CI files, copied libraries, submodules and the files of other CI systems. fastgate only counts these, under "Not checked".
+- Images in Kubernetes, Helm and dev container files, and packages that a script or a `Dockerfile` installs by name, such as `npm install -g` or `apt-get install`. fastgate doesn't count these either, so look for them yourself when somebody asks what the project takes from outside.
 - A manifest without a lockfile, and a lockfile fastgate cannot read, such as `bun.lockb` or `Pipfile.lock`. It calls these unknown, so the user can commit or convert the lockfile.
 
 It says that a version is affected, never that the project calls the vulnerable code. Read the advisory before you call a finding urgent.
+
+**An image** needs a scanner that knows each Linux system's packages. When the user wants one, add Grype as a check that runs only when asked, for the image that the project builds or starts:
+
+```yaml
+# .fastgate/boundaries/images.yaml
+paths: [Dockerfile]
+custom:
+  known-bad:
+    type: check
+    when: asked                 # fastgate run images.known-bad
+    run: [grype, "app:latest", --only-fixed, --fail-on, high]
+    reuse: false                # the list changes while the files stay the same
+```
+
+- Pin Grype with the project's other tools, such as `grype = "0.124.0"` in `.mise.toml`. Ask before you install it. It fetches its whole list and compares on the machine, so no package name leaves it.
+- Build or pull the image first, because Grype looks at a finished image and not at the `Dockerfile`.
+- `--only-fixed` leaves out what has no fix yet, which in most images is the longest part of the list. The usual repair is a newer base image.
+- Green says little about a system that is out of support, such as Alpine 3.14, because its list gets no new entries. Grype only adds a note with "EOL distro" to its output, which a green run doesn't show. So run the same `grype` command once by hand and read its last line.
+- Grype's list takes about 4 GB in `~/.cache/grype`. Say so before the first run.
 
 ## Leaked keys
 
@@ -108,6 +129,8 @@ A check that reads what Git does not track, such as an ignored `.env`, asks a da
 | Rust | rustfmt, Clippy | they come by themselves |
 | TypeScript | Oxlint, oxfmt, tsc | they come by themselves; `bun check` can stand in for tsc |
 | Go | gofmt, golangci-lint (with `go vet` and gocyclo) | a `custom` each: `run: [sh, -c, 'test -z "$(gofmt -l .)"']` with `type: format`, because `gofmt -l` exits 0 even when it lists files, and `run: [golangci-lint, run, ./...]` with `type: lint` |
+
+Turn on the rule for errors that nobody hears, because a swallowed error is a common fault in code that agents write: `errcheck` and `nilerr` in golangci-lint, `S110` in Ruff, `clippy::let_underscore_must_use` in Clippy, and `@typescript-eslint/no-floating-promises` in ESLint, which needs type information. They see only the plain form. The change review finds the rest (`16_review.md` § The change review).
 
 Keep each app's lint config in the app, because an app lifted out of the repository must still lint: `[tool.ruff]` in `pyproject.toml`, `.oxlintrc.json` beside `package.json`, `clippy.toml` beside `Cargo.toml`, `.golangci.yml` beside `go.mod`. Keep repository-wide tools, such as `knip.json`, at the root. A linter run without its config reports only its defaults, and Ruff's defaults hold no complexity rule.
 

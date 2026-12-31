@@ -1,7 +1,32 @@
 //! A retained service owns no CPU and exactly its own memory. Admit a
 //! separate helper before recovery starts an independent capture.
-use super::{Lease, Registration, Result, unknown};
+use super::{
+    LaunchRecord, Lease, Liveness, Presence, Registration, Result, Store, liveness, unknown,
+};
 use fastgate_schedule::{Ask, Class, Request};
+
+impl Store {
+    /// Keep the durable grant for receipt verification. Only a matching, ended registration
+    /// with no remaining processes can return its runner share to the current plan.
+    pub(crate) fn service_remainder(
+        &self,
+        lease: &fastgate_schedule::model::Lease,
+        record: &LaunchRecord,
+    ) -> Option<u64> {
+        let bytes = record.external_memory?.get();
+        (record.registered == Some(lease.ticket.seq)
+            && !record.external_services.is_empty()
+            && (record.stage == crate::store::Stage::Ended
+                || (record.stage == crate::store::Stage::Running
+                    && (matches!(record.on_this_boot(), Ok(false))
+                        || liveness(&self.lease_path(lease.run())) == Liveness::Dead)))
+            && lease.ticket.parent.is_none()
+            && bytes >= lease.ticket.ask.external_minimum()
+            && bytes < lease.grant.memory
+            && self.launch_presence(record) == Presence::Absent)
+            .then_some(bytes)
+    }
+}
 
 impl crate::Queue {
     pub fn admit_service_cleanup(
@@ -15,8 +40,22 @@ impl crate::Queue {
         let service = self
             .store
             .read_lease(&self.store.lease_path(&owner.run))?
-            .filter(|l| l.kept_service() && l.ticket.registration() == *owner)
+            .filter(|l| l.ticket.registration() == *owner)
             .ok_or_else(|| unknown(&owner.run, "prepared service registration changed"))?;
+        if !service.kept_service() {
+            let record = self.store.service_launch(owner)?;
+            if record.external_services.is_empty()
+                || record.external_memory.is_none()
+                || self.store.launch_presence(&record) != super::Presence::Absent
+            {
+                return Err(unknown(&owner.run, "cleanup requires an abandoned service"));
+            }
+            // A collector now owns the lease lock. Persist the verified end before
+            // asking for helper room, so the lock cannot revive the runner charge.
+            if record.stage == crate::store::Stage::Running {
+                self.store.update_services(owner, false, |_| Ok(()))?;
+            }
+        }
         let who = service.ticket.who;
         let request = Request {
             run: fastgate_base::RunId::generate(),

@@ -33,6 +33,7 @@ pub(crate) struct QueueReader {
 pub(crate) struct Look {
     pub queue: Part<QueueView>,
     pub share: Part<Share>,
+    pub ram_build_bytes: Option<u64>,
     pub busy_threads: Result<f64, String>,
 }
 
@@ -64,19 +65,29 @@ impl QueueReader {
                         why: "no queue yet: no run has used it on this machine".into(),
                     },
                     share: Part::Read(share(&[], 0, clock(at_ms, 0))),
+                    ram_build_bytes: None,
                     busy_threads: window.machine().map_err(|d| d.cause.clone()),
                 };
             }
             Err(why) => Err(why),
         };
         match snapshot {
-            Ok(snap) => seen(&snap, usual, at_ms),
+            Ok(snap) => {
+                let mut look = seen(&snap, usual, at_ms);
+                look.ram_build_bytes = self
+                    .queue
+                    .as_ref()
+                    .and_then(|q| fastgate_queue::builds::retained_bytes(&q.store).ok())
+                    .filter(|bytes| *bytes != 0);
+                look
+            }
             Err(why) => {
                 // A queue that was replaced is opened again at the next tick.
                 self.queue = None;
                 Look {
                     queue: Part::Unknown { why: why.clone() },
                     share: Part::Unknown { why },
+                    ram_build_bytes: None,
                     busy_threads: window.machine().map_err(|d| d.cause.clone()),
                 }
             }
@@ -119,6 +130,7 @@ pub(crate) fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, a
     let clock = clock(at_ms, snap.running.len() + snap.waiting.len() + apart.len());
     Look {
         share: Part::Read(share(&rows, count(unreadable), clock)),
+        ram_build_bytes: None,
         busy_threads: Ok(snap.machine.busy_threads),
         queue: Part::Read(view(snap, rows, clock)),
     }
@@ -239,6 +251,7 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
         threads_min: w.threads_min,
         threads_max: w.threads_max,
         memory: w.memory,
+        service_bytes: w.service_bytes,
         waited_ms: w.waited_ms,
         place: w.place,
         kind: w.reason.as_ref().and_then(crate::wait::kind),

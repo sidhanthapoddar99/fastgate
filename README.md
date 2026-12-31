@@ -213,7 +213,14 @@ The cache is off by default. You turn it on in `~/.fastgate/fastgate.yaml`:
 ```yaml
 ram:
   budget: 8GiB
+  empty-after: 4h
 ```
+
+The first Rust test build runs on disk to measure its memory use. `fastgate run`, `gate` and `merge` share that measurement across compiler job counts.
+
+By default a checkout gives its RAM back four hours after its last build. Set `empty-after: never` to keep it warm longer. A run waiting for memory can still reclaim idle builds. On Linux the systemd user manager wakes fastgate to clear them. Without it the next fastgate command does the work.
+
+`fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear cache** under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy builds alone. As at shutdown, fastgate saves changed compiler files for packages with at least a minute of compiler work since the last disk copy.
 
 - **How much you save depends on what fits.** The three private crates fit into the cache completely. With only 3 GiB, the cache was full and they wrote 4.0 GB, 71% less. When one checkout of fastgate alone needed about twice what the cache holds, 15 small edits wrote 7.0 GB instead of 14.7 GB.
 - **The first edit after you return to an older worktree can take longer** when its files had to leave the cache. In our test it took 20 s instead of 9 s, and the edit after it was as fast as usual.
@@ -286,9 +293,9 @@ An agent does not work alone in one checkout anymore. Several share one machine,
 
 ## Known vulnerabilities, checked on your machine
 
-Every run and every gate compares the exact versions in your lockfiles with the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET. There is nothing to set up, and it adds no visible time to an unchanged run. When a run finds something or cannot check it, you get a one-line summary, and `fastgate vulnerabilities` shows what to do first, with an update command when available, then lists each package and its advisories. A finding only warns, until the project writes `vulnerabilities: { fail-on: high }` in `.fastgate/fastgate.yaml`. What could not be checked is called unknown, never safe.
+Every run and every gate compares the exact versions in your lockfiles with the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET, and the steps that your GitHub workflows take from others. There is nothing to set up, and it adds no visible time to an unchanged run. When a run finds something or cannot check it, you get a one-line summary, and `fastgate vulnerabilities` shows what to do first, with an update command when available, then lists each package and its advisories. A finding only warns, until the project writes `vulnerabilities: { fail-on: high }` in `.fastgate/fastgate.yaml`. What could not be checked is called unknown, never safe, and `fastgate vulnerabilities` counts what it did not look at, such as container images and copied libraries.
 
-**What it downloads.** No package name, project name or path leaves your machine. fastgate copies whole lists from [OSV](https://osv.dev) (`osv-vulnerabilities.storage.googleapis.com`), only for the languages your projects use: 3 to 39 MB for each language the first time. After that it fetches what changed, at most once a day, in a process of its own after a run's answer, and never in CI. Under `vulnerabilities` in `~/.fastgate/fastgate.yaml`, `refresh-days: 0` turns the download off, and `enabled: false` the whole check. Not checked: Go's standard library, packages from Git or a private registry, and npm's long history of malicious packages, which `npm-malware: true` adds.
+**What it downloads.** No package name, project name or path leaves your machine. fastgate copies whole lists from [OSV](https://osv.dev) (`osv-vulnerabilities.storage.googleapis.com`), only for the languages your projects use: 3 to 39 MB for each language the first time, and 0.1 MB for the steps of GitHub's workflows. After that it fetches what changed, at most once a day, in a process of its own after a run's answer, and never in CI. Under `vulnerabilities` in `~/.fastgate/fastgate.yaml`, `refresh-days: 0` turns the download off, and `enabled: false` the whole check. Not checked: Go's standard library, packages from Git or a private registry, and npm's long history of malicious packages, which `npm-malware: true` adds.
 
 Before you push, `fastgate secrets` uses Betterleaks 2 to check your change and commit messages for leaked keys on your machine, and [the gate can require it](plugins/fastgate/skills/fastgate/references/02_config.md#leaked-keys). By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
 

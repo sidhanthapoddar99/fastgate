@@ -12,6 +12,8 @@ mod reclaim;
 mod tree;
 
 pub use budget::{Budget, Holding, Inventory};
+pub use packages::Stage;
+pub use reclaim::{alarm, clear_idle};
 
 /// Why this platform offers no RAM build cache; `None` where it may offer one.
 pub const NOT_OFFERED: Option<&str> = None;
@@ -562,6 +564,30 @@ fn scan_caches(
 
 const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
+/// Sum the last recorded sizes. A live view never walks compiler files,
+/// takes the catalogue lock or counts a reservation as occupied RAM.
+pub fn retained_bytes(store: &Store) -> io::Result<u64> {
+    let root = disk::path(store);
+    if !disk::exists(&root)? {
+        return Ok(0);
+    }
+    let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
+    let mut bytes = 0;
+    for item in root.read_dir()? {
+        let path = match item {
+            Ok(item) => item.path(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if !journal::pending(&path)
+            && let Ok(entry) = disk::entry(&path, boot)
+        {
+            bytes = sum(bytes, entry.idle.unwrap_or(entry.retained))?;
+        }
+    }
+    Ok(bytes)
+}
+
 pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     let root = store.map_or_else(|| fastgate_base::fs::memory::mount().into(), disk::path);
     let parent = if root.is_dir() {
@@ -603,6 +629,8 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
             checkout: entry.checkout,
             retained_bytes,
             reserved_growth_bytes,
+            idle_ms: matches!(held, State::Idle(_)).then(|| now_ms().saturating_sub(entry.used_at)),
+            empty_in_ms: None,
         });
         if let Some(sample) = entry.measured
             && now_ms()

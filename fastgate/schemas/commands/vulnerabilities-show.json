@@ -31,7 +31,8 @@
                   "npm",
                   "python",
                   "go",
-                  "dotnet"
+                  "dotnet",
+                  "github-actions"
                 ]
               },
               "aliases": {

@@ -64,6 +64,9 @@ pub(super) fn run(
         work,
         queue: &queue,
     };
+    if let Turn::Reselected(grant) = &turn {
+        funding::inherit(work.loaded, &grant.lease);
+    }
     let (mut request, role, history) = starter.size(graph, &mut warnings)?;
     if let Turn::Repeat(raise) = turn {
         raise.apply(&queue, &mut request)?;
@@ -166,6 +169,7 @@ impl Starter<'_> {
             work.filter,
             &mut request,
             queue,
+            history.as_ref(),
         )?;
         let fitted = queue
             .fit_default_memory(&mut request)
@@ -319,6 +323,7 @@ impl Starter<'_> {
         let plan = WorkerPlan::Run {
             targets: work.selection.to_vec(),
             coordinator: None,
+            peaks_only: !ctx.live.is_some_and(|live| live.observes()),
             retryable: grant.lease.unsplit.is_some(),
             borrows: false,
             lane: grant.lane.as_ref().map(|lane| {
@@ -429,6 +434,11 @@ impl Starter<'_> {
             self.work.picked.targets.iter().zip(peaks),
             next_ask,
         )?;
+        if matches!(finished.0.ended, fastgate_queue::Ended::Retired(_)) {
+            settled.outcome = settled
+                .outcome
+                .field("admission", crate::runview::output::admission(&grant.lease));
+        }
         if self.may_confirm
             && clean
             && !grant.interrupt.requested()

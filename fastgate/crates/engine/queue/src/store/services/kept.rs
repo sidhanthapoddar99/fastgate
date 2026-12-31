@@ -11,6 +11,7 @@ pub struct KeptService<'a> {
     owner: Registration,
     _file: LeaseFile,
     initial: Option<String>,
+    fixed: Option<bool>,
 }
 
 impl KeptService<'_> {
@@ -25,7 +26,22 @@ impl KeptService<'_> {
     }
 
     pub fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<()> {
+        self.change_with_containers(old, new, None)
+    }
+
+    pub fn change_with_containers(
+        &self,
+        old: Option<&str>,
+        new: Option<&str>,
+        containers: Option<&[String]>,
+    ) -> Result<()> {
         self.store.update_services(&self.owner, false, |record| {
+            record.service_fixed = self.fixed;
+            if let Some(ids) = containers {
+                record.containers = Some(ids.to_vec());
+            } else if new.is_none() {
+                record.containers = None;
+            }
             let keys = &mut record.external_services;
             if keys.len() != usize::from(old.is_some())
                 || old.is_some_and(|key| !keys.remove(key))
@@ -36,6 +52,17 @@ impl KeptService<'_> {
             }
             Ok(())
         })
+    }
+}
+
+fn same_service(lease: &model::Lease, ticket: &model::Ticket, key: &str, cost: u64) -> bool {
+    let older = lease.ticket.ask.services.get(key);
+    let next = ticket.ask.services.get(key);
+    match (older, next) {
+        (Some(a), Some(b)) => a.name == b.name && a.limit == b.limit,
+        (None, Some(b)) => lease.grant.memory == b.limit,
+        (Some(a), None) => a.limit == cost,
+        (None, None) => lease.grant.memory == cost,
     }
 }
 
@@ -68,7 +95,7 @@ impl Lease {
                     .read_lease(&path)?
                     .ok_or_else(|| unknown(&id, "kept service disappeared"))?;
                 if !lease.kept_service()
-                    || lease.grant.memory != cost
+                    || !same_service(&lease, ticket, key, cost)
                     || lease.ticket.who.project != ticket.who.project
                 {
                     return Err(unknown(&id, "kept service registration changed"));
@@ -90,6 +117,13 @@ impl Lease {
         ticket.run = id;
         ticket.who.target = "prepared resource".into();
         ticket.ask = model::Ask::none();
+        let key = ticket.run.to_string();
+        // Readers without live metering must see the full allowance on disk.
+        let service = self.record().ticket.ask.services.get(&key);
+        let cost = service.map_or(cost, |s| s.limit);
+        if let Some(service) = service {
+            ticket.ask.services.insert(key, service.clone());
+        }
         ticket
             .ask
             .shared_memory
@@ -120,6 +154,7 @@ impl Lease {
             owner,
             _file: file,
             initial: None,
+            fixed: None,
         })
     }
     // The previous holder can release the file after the liveness check.
@@ -144,6 +179,13 @@ impl Lease {
             return Err(unknown(&owner.run, "expected one kept service receipt"));
         }
         Ok(Some(KeptService {
+            fixed: self
+                .record()
+                .ticket
+                .ask
+                .services
+                .get(owner.run.as_str())
+                .map(|s| s.fixed),
             store,
             owner,
             _file: LeaseFile::from_lock(path, file),

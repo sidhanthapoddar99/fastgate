@@ -6,7 +6,9 @@ use crate::language::Language;
 use crate::list::{Every, Kind, ListState};
 use crate::severity::Severity;
 use crate::steps::{self, Step};
+use crate::version;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// What a person runs when a list is missing or old.
 pub const REFRESH: &str = "fastgate vulnerabilities refresh";
@@ -155,7 +157,35 @@ pub struct Report {
 impl Finding {
     /// A vulnerability or malware that the project does not accept now.
     pub fn open(&self) -> bool {
+        self.stands() && !self.is_unsure()
+    }
+
+    fn stands(&self) -> bool {
         self.found.kind != Kind::Notice && self.accepted.as_ref().is_none_or(|accept| accept.over)
+    }
+
+    /// One the project does not accept, whose file gives no whole version, such as `v4`, and only
+    /// some of those it can mean are affected. Only an edit of the file could settle it, so it
+    /// counts for no gate.
+    pub fn is_loose(&self) -> bool {
+        self.stands() && self.is_unsure()
+    }
+
+    fn is_unsure(&self) -> bool {
+        !self.found.certain && self.stands_for().is_some()
+    }
+
+    fn stands_for(&self) -> Option<String> {
+        version::stands_for(self.language, &self.found.version)
+    }
+
+    /// The version with what it stands for: `v4 (every 4.x)`.
+    pub fn version(&self) -> String {
+        let version = &self.found.version;
+        match self.stands_for() {
+            Some(all) => format!("{version} ({all})"),
+            None => version.clone(),
+        }
     }
 }
 
@@ -163,7 +193,7 @@ impl Report {
     /// Judges `checked` at the time `now`.
     pub fn new(checked: Checked, policy: &Policy, now: u64) -> Self {
         let mut unknown = lists_unknown(&checked, policy, now);
-        let not_checked = not_checked(&checked);
+        let mut not_checked = not_checked(&checked);
         let (mut findings, mut lockfiles) = (Vec::new(), Vec::new());
         for lockfile in checked.lockfiles {
             let (path, language) = (lockfile.path, lockfile.language);
@@ -207,6 +237,11 @@ impl Report {
         );
         findings.sort_by_key(order);
         let steps = steps::of(&findings);
+        let loose = loose(&findings);
+        if !loose.is_empty() {
+            let named = Vec::from_iter(loose).join(", ");
+            not_checked.push(format!("{named}: only some of these versions are affected"));
+        }
         let verdict = if findings.iter().any(|finding| finding.red) {
             Verdict::Red
         } else if unknown.is_empty() {
@@ -246,6 +281,11 @@ impl Report {
         self.findings.iter().filter(|finding| finding.open())
     }
 
+    /// Each package or step with a loose version that is affected only in part.
+    pub fn loose(&self) -> BTreeSet<String> {
+        loose(&self.findings)
+    }
+
     /// How many open findings there are of each severity, the worst first. `None` is a finding
     /// nobody gave a severity.
     pub fn counts(&self) -> Vec<(Option<Severity>, usize)> {
@@ -268,6 +308,13 @@ impl Report {
             .filter(|(_, count)| *count > 0)
             .collect()
     }
+}
+
+fn loose(findings: &[Finding]) -> BTreeSet<String> {
+    let loose = findings.iter().filter(|one| one.is_loose());
+    loose
+        .map(|one| format!("{} {}", one.found.package, one.version()))
+        .collect()
 }
 
 /// The worst first, then by name.
@@ -359,7 +406,7 @@ fn lists_unknown(checked: &Checked, policy: &Policy, now: u64) -> Vec<Unknown> {
 }
 
 fn not_checked(checked: &Checked) -> Vec<String> {
-    let mut not = Vec::new();
+    let mut not = checked.unread.clone();
     let elsewhere: usize = (checked.lockfiles.iter())
         .map(|lockfile| match lockfile.outcome {
             Outcome::Read { elsewhere, .. } => elsewhere,

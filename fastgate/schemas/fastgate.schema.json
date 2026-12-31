@@ -317,7 +317,7 @@
               "boolean"
             ]
           },
-          "description": "Lockfiles, and manifests without a lockfile, to leave out: globs relative to the project\nroot, such as `examples/**`. Each one left out is counted and shown."
+          "description": "Lockfiles, CI files, and manifests without a lockfile, to leave out: globs relative to the\nproject root, such as `examples/**`. Each one left out is counted and shown."
         },
         "development": {
           "type": "boolean",

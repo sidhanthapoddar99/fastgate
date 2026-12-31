@@ -26,6 +26,10 @@ pub struct Holding {
     pub checkout: std::path::PathBuf,
     pub retained_bytes: u64,
     pub reserved_growth_bytes: u64,
+    /// Active checkouts do not have an idle clock.
+    pub idle_ms: Option<u64>,
+    /// Filled from the current machine policy by the caller.
+    pub empty_in_ms: Option<u64>,
 }
 
 /// Read-only inventory for doctor and its budget proposal.

@@ -18,7 +18,9 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod builds;
 mod need;
+pub(crate) mod service;
 mod width;
 
 pub use width::TooWide;
@@ -68,6 +70,8 @@ struct Peaks {
     too_wide: Option<TooWide>,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service: Option<service::Usage>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -225,16 +229,6 @@ impl Store {
         service_peaks_path(&self.dir("peaks"), project, service)
     }
 
-    /// What a service of `project` should get from earlier kills for memory, when any was recorded.
-    pub fn service_memory(
-        &self,
-        project: &str,
-        service: &str,
-        machine_memory: u64,
-    ) -> fastgate_diag::Result<Option<u64>> {
-        service_memory_at(&self.service_peaks_file(project, service), machine_memory)
-    }
-
     /// Records that `service` of `project` was killed for memory with `had` bytes, and returns what
     /// its next start gets: twice the largest kill recorded, at most a quarter of `machine_memory`.
     pub fn record_service_kill(
@@ -248,6 +242,7 @@ impl Store {
         let mut best = had;
         update_peaks(&path, |peaks| {
             best = peaks.stopped_at.unwrap_or(0).max(had);
+            peaks.service.get_or_insert_default().killed(had);
             peaks.stopped_at = Some(best);
             peaks.was_stopped = true;
         })?;
@@ -277,29 +272,6 @@ fn service_peaks_path(peaks: &Path, project: &str, service: &str) -> PathBuf {
     project_folder(peaks, project).join(format!("service.{}.json", safe(service)))
 }
 
-fn service_memory_at(path: &Path, machine_memory: u64) -> fastgate_diag::Result<Option<u64>> {
-    let Some(peaks) = read(path)? else {
-        return Ok(None);
-    };
-    Ok(peaks
-        .stopped_at
-        .map(|stopped| next_service_memory(stopped, machine_memory)))
-}
-
-/// What a service of `project` should get from earlier kills recorded under the queue folder `kept`.
-pub fn service_memory_in(
-    kept: &Path,
-    project: &str,
-    service: &str,
-    machine_memory: u64,
-) -> fastgate_diag::Result<Option<u64>> {
-    let peaks = crate::store::kept_folder(kept, "peaks");
-    service_memory_at(
-        &service_peaks_path(&peaks, project, service),
-        machine_memory,
-    )
-}
-
 fn push_sample(peaks: &mut Peaks, sample: Sample) {
     peaks.runs.push(sample);
     let excess = peaks.runs.len().saturating_sub(KEEP);
@@ -307,15 +279,33 @@ fn push_sample(peaks: &mut Peaks, sample: Sample) {
 }
 
 fn update_peaks(path: &Path, change: impl FnOnce(&mut Peaks)) -> fastgate_diag::Result<()> {
+    update_if(
+        path,
+        |peaks| {
+            change(peaks);
+            true
+        },
+        |_| (),
+    )
+}
+
+/// Take the revision of a new or unchanged reading before releasing the writer lock.
+fn update_if<T>(
+    path: &Path,
+    change: impl FnOnce(&mut Peaks) -> bool,
+    saved: impl FnOnce(&Peaks) -> T,
+) -> fastgate_diag::Result<T> {
     make_dir(path.parent().unwrap_or(path))?;
     let _lock = lock(&path.with_extension("lock"))?;
     let mut peaks = read(path)?.unwrap_or_default();
-    change(&mut peaks);
-    peaks.format = FORMAT;
-    let tmp = temp_beside(path);
-    let text = encode(path, &mut peaks)?;
-    std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
-    std::fs::rename(&tmp, path).map_err(|e| io(&tmp, "written", &e))
+    if change(&mut peaks) {
+        peaks.format = FORMAT;
+        let tmp = temp_beside(path);
+        let text = encode(path, &mut peaks)?;
+        std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, path).map_err(|e| io(&tmp, "written", &e))?;
+    }
+    Ok(saved(&peaks))
 }
 
 /// Keep the newest sample and the file's own fields. If they cannot fit, keep the previous file.
@@ -656,44 +646,22 @@ mod tests {
         let store = Store::at(dir.path()).expect("store");
         let machine = 2u64 << 30;
         let mib = 1u64 << 20;
-        assert_eq!(
-            store.service_memory("p", "database.pg", machine).unwrap(),
-            None
-        );
-        // Same kill reported twice is idempotent (e.g. multiple drops on one dead server).
-        assert_eq!(
+        let budget = || {
             store
-                .record_service_kill("p", "database.pg", 128 * mib, machine)
-                .unwrap(),
-            256 * mib
-        );
-        assert_eq!(
+                .service_budget("p", "database.pg", || Some(machine))
+                .unwrap()
+        };
+        let killed = |at: u64| {
             store
-                .record_service_kill("p", "database.pg", 128 * mib, machine)
-                .unwrap(),
-            256 * mib
-        );
-        assert_eq!(
-            store.service_memory("p", "database.pg", machine).unwrap(),
-            Some(256 * mib)
-        );
-        // Second kill at 256 MiB doubles to 512 MiB (the quarter-machine cap of 2 GiB).
-        assert_eq!(
-            store
-                .record_service_kill("p", "database.pg", 256 * mib, machine)
-                .unwrap(),
-            512 * mib
-        );
-        // Third kill at 512 MiB stays capped at 512 MiB.
-        assert_eq!(
-            store
-                .record_service_kill("p", "database.pg", 512 * mib, machine)
-                .unwrap(),
-            512 * mib
-        );
-        assert_eq!(
-            service_memory_in(dir.path(), "p", "database.pg", machine).unwrap(),
-            Some(512 * mib)
-        );
+                .record_service_kill("p", "database.pg", at * mib, machine)
+                .unwrap()
+        };
+        assert_eq!(budget(), (None, None));
+        assert_eq!(killed(128), 256 * mib);
+        assert_eq!(killed(128), 256 * mib, "duplicate report of the same kill");
+        assert_eq!(budget(), (Some(256 * mib), None));
+        assert_eq!(killed(256), 512 * mib);
+        assert_eq!(killed(512), 512 * mib, "one quarter of the machine");
+        assert_eq!(budget(), (Some(512 * mib), None));
     }
 }

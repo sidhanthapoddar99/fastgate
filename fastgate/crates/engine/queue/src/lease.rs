@@ -147,7 +147,17 @@ impl Lease {
     /// its record cannot tell.
     pub fn widths(&self) -> Option<Widths> {
         let record = self.store.registered_launch(&self.registration()).ok()?;
-        (!record.widths.is_empty()).then_some(record.widths)
+        let mut widths = record.widths;
+        let services = self.external_memory();
+        if services > 0 {
+            for width in &mut widths.entries {
+                if width.memory_bytes > services {
+                    width.runner_memory_bytes = Some(width.memory_bytes - services);
+                    width.service_memory_bytes = Some(services);
+                }
+            }
+        }
+        (!widths.is_empty()).then_some(widths)
     }
 
     /// Whether the run had more threads than its grant at some time, or its record cannot tell.

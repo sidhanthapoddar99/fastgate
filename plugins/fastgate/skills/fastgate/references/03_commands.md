@@ -162,6 +162,7 @@ When a recipe made a check run again, `fastgate why api.unit` shows the modified
 | `fastgate last` | the latest `run` or `gate` in this worktree, its failures and its log path |
 | `fastgate last --failed` | the latest failed one |
 | `fastgate status` | each check's last result in this worktree |
+| `fastgate cache clear-ram` | free idle Rust build files across checkouts immediately. Use `fastgate doctor` first to see what is held. `fastgate cache clear-ram --json` reports `freed_bytes`. Running builds, compiler readers, test services and saved passes are left alone. |
 | `fastgate why <check>` | why a check was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run, by its run ID (below the table). For example, `fastgate why api.lint --changed HEAD` names the changed file that selects the lint. For a lint, format or type check it also gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all checks that share it: `web.lint ran: …` |
 | `fastgate analyze run <ID>` | everything about one kept run: where its time went, behind which runs it waited, what set its end, its failures and since when, and what came next (`19_analyze.md`) |
 | `fastgate analyze` | the kept runs added up: core time, time to the verdict, threads used, the checks and runs that took the most, and at most five findings, the most hours first (`19_analyze.md`) |
@@ -217,6 +218,8 @@ A person can do the same in the live view, so point them there when they want to
 
 `fastgate drift --base main` looks at the branch's diff for two signs that an agent drifted: a change that weakens a test, such as a new skip or a looser numeric bound (FG1017), and five or more fix or revert commits in a day that keep growing one folder (FG1018). It exits 1 when it finds either, 0 when it finds none and 3 when Git cannot be read. A Rust iterator call such as `items.skip(1)` is allowed. Adding `#[ignore]` still counts. Bare `fastgate drift` compares with `HEAD`, so it sees only uncommitted edits.
 
+It checks the whole project from any folder in it, so a finding can lie outside the folder you are in. Earlier versions looked only at the current folder and below it. A script that runs `drift` in a subfolder can now exit 1 for a finding elsewhere in the project.
+
 Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
 
 ## `fastgate inspect`
@@ -261,7 +264,7 @@ places still fails.
 
 ## `fastgate vulnerabilities`
 
-`fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It never asks the network, and no package name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).
+`fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It checks the steps that GitHub workflows and actions take from others too. It never asks the network, and no name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).
 
 ```sh
 fastgate vulnerabilities                    # what to do first, then the findings by package and what is unknown
@@ -278,6 +281,9 @@ fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one 
 - For `remove`, remove the harmful package and treat every key on the machine as exposed.
 - Every `fastgate run` and `fastgate gate` does the same check and ends with one line when there is something to say. It counts how many findings an update ends. `02_config.md` § Known vulnerabilities says how a project makes a gate red for it.
 - The lists refresh by themselves once a day, in a process of their own that starts after a run's answer, so nothing waits for it. CI never does this, so run `refresh` in a step there. Run it by hand on a new machine when you want an answer at once.
+- **Steps in CI files.** A step gets its version from its `uses:` line: `owner/name@v4.1.2`, or the version that the comment begins with in `@<commit> # v4.1.2`, which nobody checks against the commit. GitHub's lockfile, `.github/workflows/actions.lock`, adds the steps that a step takes in itself. To end a finding, write the version shown into that line, spelled like the action's own tags. With an `actions.lock`, run `gh actions-lock` after that, because nobody edits that file by hand.
+- **A loose version**, such as `@v4` or `@main`, stands for many. When the list says the same for all of them, that is the answer, and the text says "every 4.x". When only some are affected, the step is "not known": the line names it and it never stops a gate, because only a whole version in the file can settle it. Propose `@<commit> # v4.1.2`.
+- **"Not checked"** also counts what the project takes from outside in forms that no list was held against, such as "11 images" and "2 copied libraries". It never stops a gate. Repeat it when you report on the project, and never write "no vulnerabilities" without it. `13_static-checks.md` § Known vulnerabilities says what looks at them.
 - "Not known" is not "safe". Each line names what settles it. Never report a project as free of vulnerabilities while a line is left there.
 - `13_static-checks.md` § Known vulnerabilities says what the check does not see.
 

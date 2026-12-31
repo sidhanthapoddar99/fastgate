@@ -314,3 +314,95 @@ fn a_measured_edit_waits_only_for_a_profitable_nearby_release() {
 }
 
 mod parts;
+
+fn with_service() -> Ticket {
+    let mut t = paced("db-tests", (1, 24), 0);
+    t.ask.service_bytes = 9 * GIB;
+    t.ask.memory += t.ask.service_bytes;
+    let g = t.ask.grow.as_mut().unwrap();
+    g.base = t.ask.service_bytes;
+    g.measured = GIB;
+    t
+}
+
+fn ending(threads: u32, bytes: u64) -> Live {
+    let mut t = ticket("ending", "q", Class::Suite, (threads, threads), 1, 0);
+    t.ask.memory = bytes;
+    t.expected_ms = Some(12_000);
+    let mut active = live(t, threads);
+    active.age_ms = 10_000;
+    active
+}
+
+#[test]
+fn a_suite_waits_for_memory_even_when_the_ending_run_has_no_busy_threads() {
+    let mut m = machine();
+    m.cpu_window_ms = Some(1_000);
+    let mut idle = ending(1, 89 * GIB);
+    idle.cpu_threads = Some(0.0);
+    let plan = run(&m, &[idle], vec![with_service()]);
+    assert!(matches!(
+        reason(&plan, "db-tests"),
+        Reason::Threads { free: 4, .. }
+    ));
+}
+
+#[test]
+fn a_suite_starts_when_released_threads_would_still_lack_runner_memory() {
+    let mut long = ending(1, 89 * GIB - GIB / 2);
+    long.lease.ticket.run = RunId::new("long").unwrap();
+    long.lease.ticket.expected_ms = None;
+    let plan = run(
+        &machine(),
+        &[long, ending(16, GIB / 2)],
+        vec![with_service()],
+    );
+    assert_eq!(grants(&plan), [(4, 13)]);
+}
+
+#[test]
+fn an_unrelated_finish_cannot_expand_a_capped_runner() {
+    let m = machine();
+    let mut project = with_service();
+    project.cap.memory = Some(13 * GIB);
+    let mut checkout = with_service();
+    checkout.checkout_cap.memory = Some(13 * GIB);
+    let mut peer = ending(1, 20 * GIB);
+    peer.lease.ticket.who.project = checkout.who.project.clone();
+    peer.lease.ticket.who.worktree = "another".into();
+    // Credit a release below all three limits, then change just the checkout.
+    let mut shared = with_service();
+    shared.cap.memory = Some(33 * GIB);
+    shared.checkout_cap.memory = Some(33 * GIB);
+    let waiter = memory::under(shared, 33, 0);
+    let mut same = peer.clone();
+    same.lease.ticket.who.worktree = waiter.ticket.who.worktree.clone();
+    same.lease.ticket.bounds = waiter.ticket.bounds.clone();
+    let shared_plan = plan(&budget(&m), &m, &[same], &[waiter], 1_000);
+    assert!(matches!(
+        reason(&shared_plan, "db-tests"),
+        Reason::Threads { free: 4, .. }
+    ));
+    let project_plan = run(&m, &[ending(1, 20 * GIB)], vec![project]);
+    let local_plan = run(&m, &[peer], vec![checkout]);
+    let group = memory::under(with_service(), 13, 0);
+    let group_plan = plan(&budget(&m), &m, &[ending(1, 20 * GIB)], &[group], 1_000);
+    assert_eq!(
+        [project_plan, local_plan, group_plan].map(|p| grants(&p)),
+        [vec![(4, 13)], vec![(4, 13)], vec![(4, 13)]],
+    );
+}
+
+#[test]
+fn an_earlier_offer_cannot_expand_another_projects_cap() {
+    let mut first = ticket("first", "q", Class::Suite, (1, 1), 20, 0);
+    first.expected_ms = Some(2_000);
+    let mut next = with_service();
+    next.seq = 1;
+    next.registered_tick = 1;
+    next.cap.memory = Some(13 * GIB);
+    assert_eq!(
+        grants(&run(&machine(), &[], vec![first, next])),
+        [(1, 20), (4, 13)]
+    );
+}

@@ -273,7 +273,7 @@ pub fn recover_resource(
     if let Some(stop) = &entry.stop
         && matches!(stop.phase, Phase::Ready { .. })
     {
-        capture.cap_recovery(stop.recovery_memory(entry.kept.is_some()))?;
+        capture.cap_recovery(stop.recovery_memory())?;
     }
     close(
         home,

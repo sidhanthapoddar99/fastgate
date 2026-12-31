@@ -38,10 +38,12 @@ pub(super) fn with_grant<T>(
     ) -> Result<T, ResourceFault>,
 ) -> Result<T, ResourceFault> {
     let capture = Session::new().map_err(|_| "cannot supervise stop")?;
-    let Some(stop) = entry.stop.as_ref().filter(|s| {
-        entry.kept.is_some() && matches!(s.phase, Phase::Ready { .. }) && !(automatic && s.retried)
-    }) else {
-        // The abandoned copy's original runner grant is still held.
+    let Some(stop) = entry
+        .stop
+        .as_ref()
+        .filter(|s| matches!(s.phase, Phase::Ready { .. }) && !(automatic && s.retried))
+    else {
+        // No release command starts for this receipt.
         return run(&capture, None);
     };
     let scope = capture.recovery_scope()?;
@@ -53,7 +55,7 @@ pub(super) fn with_grant<T>(
     let lease = queue
         .admit_service_cleanup(
             retired.registration,
-            stop.recovery_memory(true),
+            stop.recovery_memory(),
             handle.clone(),
             &fastgate_store::Area::Resources.path(root.as_ref()),
             capture.recovery_parent()?,

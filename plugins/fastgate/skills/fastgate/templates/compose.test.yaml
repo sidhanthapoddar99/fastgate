@@ -5,7 +5,7 @@ services:
     command: [redis-server, --save, "", --appendonly, "no"]
     ports: ["127.0.0.1:${CACHE_PORT}:6379"]
     tmpfs: [/data]                  # the data lies in memory, so no volume is left behind
-    mem_limit: ${FASTGATE_MEMORY:-256m}    # what fastgate keeps free for this service
+    mem_limit: ${FASTGATE_MEMORY:-256m}    # the service's hard memory limit
     memswap_limit: ${FASTGATE_MEMORY:-256m}
     healthcheck:                    # `up --wait` waits for this
       test: [CMD, redis-cli, ping]

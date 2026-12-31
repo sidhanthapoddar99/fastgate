@@ -208,7 +208,11 @@ impl From<found::Seen> for ProjectVulnerabilities {
                 found::Verdict::Unknown => PackageVerdict::Unknown,
             },
             fail_on: fail_on.map(Severity::from),
-            findings: findings.into_iter().map(KnownVulnerability::from).collect(),
+            // `not_checked` names the loose versions, which are no findings.
+            findings: (findings.into_iter())
+                .filter(|finding| !finding.is_loose())
+                .map(KnownVulnerability::from)
+                .collect(),
             steps: steps.into_iter().map(WhatToDo::from).collect(),
             unknown: unknown.into_iter().map(NotKnown::from).collect(),
             lockfiles: lockfiles.len() as u64,
@@ -272,6 +276,7 @@ impl From<found::Affected> for AffectedPackage {
 
 impl From<found::Finding> for KnownVulnerability {
     fn from(finding: found::Finding) -> Self {
+        let version = finding.version();
         let found::Finding {
             found,
             language,
@@ -281,7 +286,7 @@ impl From<found::Finding> for KnownVulnerability {
         } = finding;
         Self {
             package: found.package,
-            version: found.version,
+            version,
             kind: match found.kind {
                 found::Kind::Notice => FindingKind::Notice,
                 found::Kind::Vulnerability => FindingKind::Vulnerability,

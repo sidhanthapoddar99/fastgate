@@ -12,6 +12,10 @@ use std::io;
 /// Why this platform offers no RAM build cache, for every report that would describe one.
 pub const NOT_OFFERED: Option<&str> = Some("RAM build placement is unavailable on this platform");
 
+pub fn retained_bytes(_: &Store) -> io::Result<u64> {
+    Ok(0)
+}
+
 /// No RAM build cache is offered here, so there is nothing to take stock of.
 pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     let _ = store;
@@ -31,12 +35,46 @@ pub fn memory_room(
     Ok(0)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum Stage {}
+
+pub fn clear_idle(_: &Store, _: u64, stage: Stage) -> io::Result<u64> {
+    match stage {}
+}
+
+pub mod alarm {
+    use super::{Stage, Store};
+    use std::path::Path;
+
+    pub fn is_program(_: &std::ffi::OsStr) -> bool {
+        false
+    }
+    pub fn due(_: &Path, _: bool) -> bool {
+        false
+    }
+    pub fn expire(
+        _: &Store,
+        _: &Path,
+        _: Option<std::time::Duration>,
+        stage: Stage,
+        _: bool,
+    ) -> std::io::Result<u64> {
+        match stage {}
+    }
+}
+
 /// No RAM build cache exists on this platform, so admission can free none.
 pub(crate) fn idle_bytes(_store: &Store) -> u64 {
     0
 }
 
-pub(crate) fn idle_for_admission(_: &Store, _: u64, _: Option<&std::path::Path>) -> bool {
+pub(crate) fn idle_for_admission(
+    _: &Store,
+    _: u64,
+    _: Option<&std::path::Path>,
+    _: Option<Stage>,
+    _: &mut std::sync::Weak<()>,
+) -> bool {
     false
 }
 
@@ -44,6 +82,10 @@ pub(crate) fn idle_for_admission(_: &Store, _: u64, _: Option<&std::path::Path>)
 pub enum Cache {}
 
 impl Cache {
+    pub fn with_expiry(self, _: &std::path::Path, _: Option<std::time::Duration>) -> Self {
+        match self {}
+    }
+
     pub fn saved_bytes(&self) -> u64 {
         match *self {}
     }

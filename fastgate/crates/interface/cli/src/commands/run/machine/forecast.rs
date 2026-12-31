@@ -114,19 +114,14 @@ impl Judged {
     /// `None` for a run that says less: one that was stopped, could not run, or failed to build.
     /// A run with failed tests counts only when the report shows a result for every case.
     pub(super) fn read(doc: &serde_json::Value, exit: u8) -> Option<Self> {
-        let targets = doc["targets"].as_array()?;
-        let whole = match exit {
-            0 => true,
-            1 => nothing_left(&doc["stopped"]) && targets.iter().all(every_case_ran),
-            _ => false,
-        };
+        let targets = judged_targets(doc, exit)?;
         let reused = targets
             .iter()
             .filter(|target| !ran_whole(target))
             .filter_map(|target| Some(target["name"].as_str()?.to_owned()))
             .collect();
         let cached = targets.iter().any(cached_by_go);
-        whole.then_some(Self {
+        Some(Self {
             exit,
             disk_jobs: disk_jobs(targets),
             reused,
@@ -140,6 +135,19 @@ impl Judged {
     fn fresh(&self, picked: &[String]) -> bool {
         !picked.iter().any(|name| self.reused.contains(name))
     }
+}
+
+fn judged_targets(doc: &serde_json::Value, exit: u8) -> Option<&[serde_json::Value]> {
+    let targets = doc["targets"].as_array()?;
+    match exit {
+        0 => Some(targets),
+        1 if nothing_left(&doc["stopped"]) && targets.iter().all(every_case_ran) => Some(targets),
+        _ => None,
+    }
+}
+
+pub(in crate::commands) fn gate_disk_jobs(doc: &serde_json::Value, exit: u8) -> Option<u32> {
+    disk_jobs(judged_targets(doc, exit)?)
 }
 
 /// A queue thread count can differ from the jobs Cargo actually got. Keep only
@@ -167,15 +175,20 @@ fn disk_jobs(targets: &[serde_json::Value]) -> Option<u32> {
     width
 }
 
-/// A project-wide series per compiler width, including filtered builds. These
-/// samples must never change the queue's requests for its regular workloads.
-pub(super) fn builds_on_disk(lease: &fastgate_queue::Lease, jobs: u32) -> Option<WorkloadHistory> {
-    let project = &lease.record().ticket.who.project;
-    let name = format!("cargo-disk-v1-{jobs}");
-    lease
-        .store()
-        .workload_history(project, &name, fastgate_schedule::model::Class::Suite)
-        .ok()
+/// Record the unadjusted peak before a thread loan is subtracted. The
+/// compiler width comes from the completed targets, not the queue grant.
+pub(in crate::commands) fn record_disk(
+    lease: &fastgate_queue::Lease,
+    jobs: Option<u32>,
+    kernel_peak: Option<u64>,
+    sample: &MeasuredRun,
+) {
+    if let (Some(jobs), Some(_)) = (jobs, kernel_peak) {
+        let project = &lease.record().ticket.who.project;
+        let _ = lease
+            .store()
+            .record_build_peak(project, jobs, sample.clone());
+    }
 }
 
 /// Whether the target reused no pass, and none of its parts did. Its own row names a pass only when
@@ -226,12 +239,12 @@ pub(super) fn record(
     if let Some(judged) = judged
         && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
     {
-        if let Some(jobs) = judged.disk_jobs
-            && finished.kernel_memory_peak.is_some()
-            && let Some(disk) = builds_on_disk(lease, jobs)
-        {
-            let _ = disk.record_pass(sample.clone());
-        }
+        record_disk(
+            lease,
+            judged.disk_jobs,
+            finished.kernel_memory_peak,
+            &sample,
+        );
         let Some(history) = history else { return };
         let sample = sample.without_loan(lease).started_on(lease.threads());
         let _ = if judged.fresh(picked) {

@@ -114,9 +114,16 @@ pub(super) fn dispatch(
             })
             .map_err(capture_fault)?
         };
+        let peaks_only = matches!(
+            ctx.run_worker,
+            Some(WorkerPlan::Run {
+                peaks_only: true,
+                ..
+            })
+        );
         let forward = Mutex::new(
             ctx.event_address
-                .and_then(|address| Client::open(address, work.run_id, None)),
+                .and_then(|address| Client::coordinator(address, work.run_id, peaks_only)),
         );
         Driver {
             ctx,

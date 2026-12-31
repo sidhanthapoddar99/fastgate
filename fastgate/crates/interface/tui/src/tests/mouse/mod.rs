@@ -53,6 +53,45 @@ fn row(s: &mut Stage, n: usize) -> ((u16, u16), usize) {
 }
 
 #[test]
+fn clear_cache_asks_once_and_only_when_the_machine_holds_builds() {
+    let mut doc = story();
+    assert!(
+        !Stage::new(doc.clone())
+            .screen(120, 40)
+            .contains("Clear cache")
+    );
+    let fastgate_status::Part::Read(machine) = &mut doc.machine else {
+        panic!("missing machine")
+    };
+    machine.ram_build_bytes = Some(2 << 30);
+    let mut s = Stage::new(doc);
+    let button = entry(&mut s, "Clear cache");
+    assert!(
+        s.screen(120, 40)
+            .lines()
+            .any(|line| line.contains("Clear cache") && line.contains("2.0GiB"))
+    );
+    s.mouse(CLICK, button);
+    s.mouse(MouseEventKind::Up(MouseButton::Left), button);
+    s.mouse(MouseEventKind::Moved, button);
+    assert!(
+        s.screen(120, 40)
+            .contains("Clear idle Rust builds from RAM?")
+    );
+    s.press("n");
+    let clears = |s: &Stage| {
+        s.did
+            .iter()
+            .filter(|effect| matches!(effect, crate::app::Effect::Work(crate::app::Work::ClearRam)))
+            .count()
+    };
+    assert_eq!(clears(&s), 0);
+    s.mouse(CLICK, button);
+    s.press("y");
+    assert_eq!(clears(&s), 1);
+}
+
+#[test]
 fn a_click_on_a_menu_entry_opens_its_page_with_the_menu_holding_the_keys() {
     let mut s = Stage::new(story());
     let errors = entry(&mut s, "Errors");

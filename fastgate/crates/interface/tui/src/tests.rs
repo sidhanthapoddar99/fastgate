@@ -42,6 +42,7 @@ fn listed(stage: &mut Stage) -> Vec<String> {
 fn said(app: &App) -> &str {
     match &app.notice {
         Some(Notice::Said(text) | Notice::Failed(text) | Notice::Hover(text)) => text,
+        Some(Notice::ClearRam) => "Clear idle Rust builds from RAM? [y/N]",
         Some(Notice::Sent { text, .. }) => text,
         None => "",
     }

@@ -163,6 +163,7 @@ pub const GRACE: Duration = Duration::from_secs(3);
 /// What a command that runs to its end is to its run.
 #[derive(Clone, Copy)]
 pub enum Role {
+    QueueExec,
     Command,
     /// A native gate's worker: its scope holds a high watermark below its verified hard memory
     /// limit, so the lease needs a scope of its own.
@@ -250,7 +251,7 @@ impl Lease {
             ..LaunchBinding::default()
         };
         match role {
-            Role::Command | Role::Coordinator => {}
+            Role::QueueExec | Role::Command | Role::Coordinator => {}
             Role::Gate if self.has_owned_scope() => binding.memory_high = MemoryHigh::Gate,
             Role::Gate => {
                 use fastgate_exec::{capabilities::Kind, isolation::Backend};
@@ -263,14 +264,78 @@ impl Lease {
             Role::WriteCapped(bytes) => binding.write_cap = Some(bytes),
         }
         let create = slice_creator(binding.memory_high);
-        match self.launch_configured(argv, wait, setup, create, binding)? {
-            Launch::Cancelled => Ok(None),
-            Launch::Started(mut started) => {
+        let mut result = match self.launch_configured(argv, wait, setup, create, binding) {
+            Err(fault) => Err(fault),
+            Ok(Launch::Cancelled) => Ok(None),
+            Ok(Launch::Started(mut started)) => {
                 let observe = begun(&mut started);
-                let coordinated = matches!(role, Role::Coordinator);
-                started.wait_with(interrupt, observe, coordinated).map(Some)
+                self.wait_observed(
+                    *started,
+                    interrupt,
+                    observe,
+                    matches!(role, Role::Coordinator),
+                )
+                .map(Some)
             }
+        };
+        self.explain_memory(&mut result, matches!(role, Role::QueueExec));
+        result
+    }
+
+    fn wait_observed(
+        &self,
+        started: Started,
+        interrupt: &Interrupt,
+        mut observe: impl FnMut(&Path),
+        coordinated: bool,
+    ) -> fastgate_diag::Result<Finished> {
+        let ticket = &self.record().ticket;
+        if !started.owns || ticket.ask.services.is_empty() {
+            return started.wait_with(interrupt, observe, coordinated);
         }
+        let mut peaks = crate::store::meter::Peaks::new(ticket);
+        let result = started.wait_with(
+            interrupt,
+            |dir| {
+                observe(dir);
+                peaks.sample(self.store());
+            },
+            coordinated,
+        );
+        peaks.settle(self.store(), ticket);
+        result
+    }
+
+    fn explain_memory(&self, result: &mut fastgate_diag::Result<Option<Finished>>, exec: bool) {
+        let memory = |why: &str| why.contains("OOM") || why.contains("memory");
+        let why = match result {
+            Ok(Some(finished)) => match &mut finished.ended {
+                Ended::Retired(why) if !why.starts_with(write_cap::EXCEEDED) => why,
+                Ended::NotRun(why) if memory(why) => why,
+                _ => return,
+            },
+            Err(fault) if fault.code.id == code::COMMAND_NOT_RUN.id && memory(&fault.cause) => {
+                &mut fault.cause
+            }
+            _ => return,
+        };
+        let mut names: Vec<_> = self
+            .record()
+            .ticket
+            .ask
+            .services
+            .values()
+            .map(|s| s.name.as_str())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        describe_memory(
+            why,
+            self.most_memory(),
+            self.external_memory(),
+            &names,
+            exec,
+        );
     }
 
     fn launch_configured(
@@ -840,3 +905,22 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
 mod pinned;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod tests;
+
+fn describe_memory(why: &mut String, runner: u64, services: u64, names: &[&str], exec: bool) {
+    use fastgate_base::format::bytes;
+    let total = runner.saturating_add(services);
+    why.push_str(&format!(
+        ". Run limit {}, grant {}",
+        bytes(runner),
+        bytes(total)
+    ));
+    if services > 0 {
+        why.push_str(&format!(", including {} for services", bytes(services)));
+        if !names.is_empty() {
+            why.push_str(&format!(" ({})", names.join(", ")));
+        }
+    }
+    if exec {
+        why.push_str(". Set the limit with `fastgate queue exec --memory`");
+    }
+}

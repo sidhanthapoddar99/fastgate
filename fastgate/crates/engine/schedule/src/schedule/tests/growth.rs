@@ -483,3 +483,34 @@ fn a_live_run_leaves_a_waiting_run_the_room_to_start() {
     assert_eq!(beside(Some(waiter((1, 32), 20))), (4, 8));
     assert_eq!(beside(Some(waiter((20, 20), 4))), (4, 8));
 }
+
+#[test]
+fn service_memory_cannot_fund_runner_threads() {
+    let services = 9 * GIB;
+    let offer = |measured, room| {
+        let mut t = growing("checks", (1, 24), 0);
+        t.ask.memory += services;
+        t.ask.service_bytes = services;
+        let growth = t.ask.grow.as_mut().unwrap();
+        growth.base = services;
+        growth.most = room + services;
+        growth.measured = measured;
+        grants(&run(&machine(), &[], vec![t]))
+    };
+    let room = 44 * GIB / 10;
+    assert_eq!(offer(GIB, room), [(4, 13)]);
+    assert_eq!(offer(0, room), [(2, 13)]);
+    assert_eq!(offer(GIB / 8, room), [(24, 13)]);
+    assert_eq!(offer(GIB, 24 * GIB), [(24, 33)]);
+}
+
+#[test]
+fn service_memory_cannot_pay_for_live_growth() {
+    let mut t = growing("a", (1, 24), 0);
+    t.ask.service_bytes = 9 * GIB;
+    let g = t.ask.grow.as_mut().unwrap();
+    g.measured = 3 * GIB;
+    g.base = t.ask.service_bytes;
+    let own = live(t, 1);
+    assert_eq!(own.lease.width_limit(6 * GIB), 2);
+}

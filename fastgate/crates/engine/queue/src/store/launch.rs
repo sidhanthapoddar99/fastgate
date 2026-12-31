@@ -119,6 +119,18 @@ pub struct LaunchRecord {
     /// Part of the original charge reserved for services outside the run's cgroup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) external_memory: Option<std::num::NonZeroU64>,
+    /// Local containers of a prepared generation. Only their memory counters are read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) containers: Option<Vec<String>>,
+    /// A borrower can pin or unpin an existing generation at the same hard limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) service_fixed: Option<bool>,
+    /// Last settled charge for this generation, valid only for the same history file revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) service_reading: Option<crate::history::service::Reading>,
+    /// Prepared services pinned at least once by this worker, even after the copy is returned.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(crate) used_services: std::collections::BTreeSet<String>,
     /// Independently owned services still charged to this exact registration.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub(crate) external_services: std::collections::BTreeSet<String>,
@@ -158,6 +170,10 @@ impl LaunchRecord {
             widths: Widths::default(),
             borrowed: false,
             external_memory: None,
+            containers: None,
+            service_fixed: None,
+            service_reading: None,
+            used_services: Default::default(),
             external_services: Default::default(),
         }
     }
@@ -197,6 +213,10 @@ impl LaunchRecord {
             widths: _,
             borrowed: _,
             external_memory: _,
+            containers: _,
+            service_fixed: _,
+            service_reading: _,
+            used_services: _,
             external_services: _,
         } = parent;
         Self {
@@ -223,6 +243,10 @@ impl LaunchRecord {
             widths: Widths::default(),
             borrowed: false,
             external_memory: None,
+            containers: None,
+            service_fixed: None,
+            service_reading: None,
+            used_services: Default::default(),
             external_services: Default::default(),
         }
     }

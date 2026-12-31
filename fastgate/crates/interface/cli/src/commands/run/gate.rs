@@ -50,7 +50,14 @@ pub(in crate::commands) fn gate_request(
         Some(raise) => raise.apply(queue, &mut request)?,
         None => warnings.extend(narrower.flatten()),
     }
-    funding::require_room(loaded, &picked.targets, None, &mut request, queue)?;
+    funding::require_room(
+        loaded,
+        &picked.targets,
+        None,
+        &mut request,
+        queue,
+        history.as_ref(),
+    )?;
     if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }

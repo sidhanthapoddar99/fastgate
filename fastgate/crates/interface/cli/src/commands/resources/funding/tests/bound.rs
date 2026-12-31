@@ -46,8 +46,14 @@ fn a_service_that_only_refreshes_never_pays_for_a_container() {
     let dir = tempfile::tempdir().unwrap();
     let services = [("db", "refresh: { run: ['true'] }, reads: []")];
     let checks: [(&str, &[&str]); 1] = [("use_db", &["db"])];
-    let mut loaded = project(dir.path(), "2GiB", &services, (COMMAND, &checks));
-    loaded.service_memory.insert("store.db".into(), 4 << 30);
+    let loaded = project(dir.path(), "2GiB", &services, (COMMAND, &checks));
+    lock(&loaded.service_memory).insert(
+        "store.db".into(),
+        ServiceMemory {
+            limit: Some(4 << 30),
+            ..Default::default()
+        },
+    );
     assert_eq!(loaded.resource_memory("store.db"), 1 << 20);
 }
 

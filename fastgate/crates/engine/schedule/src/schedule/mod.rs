@@ -102,7 +102,11 @@ impl Live {
         }
     }
 
-    /// Whether the cgroup at `dir` holds its slice.
+    /// Whether its grant counts against this cgroup through the ticket or the slice.
+    fn charged_under(&self, dir: &Path) -> bool {
+        self.lease.ticket.bounds.iter().any(|d| d == dir) || self.is_inside(dir)
+    }
+
     fn is_inside(&self, dir: &Path) -> bool {
         self.slice.as_ref().is_some_and(|s| s.starts_with(dir))
     }
@@ -471,8 +475,18 @@ pub fn plan_with_child_rooms(
                 .collect(),
         };
         let verdict = walk.decide(w, &pass);
-        if matches!(verdict, Verdict::Granted { .. }) {
+        if let Verdict::Granted {
+            threads, memory, ..
+        } = verdict
+        {
             above_floor = above_floor.min(walk.room.above_floor());
+            if w.ticket.parent.is_none()
+                && threads > 0
+                && let Some(ms) = share::usual(&w.ticket, threads)
+            {
+                let bytes = memory.saturating_sub(w.ticket.ask.external_minimum());
+                walk.planned.push((&waiters[i], threads, bytes, ms));
+            }
         }
         // One that may start before the runs behind it brings its reserve along, as a granted one.
         if (matches!(verdict, Verdict::Granted { .. }) || std::mem::take(&mut walk.starts_first))

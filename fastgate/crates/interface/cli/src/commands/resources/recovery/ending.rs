@@ -42,6 +42,7 @@ fn retired(lease: &Lease) -> Result<BTreeSet<fastgate_base::RunId>, Failure> {
         ..Default::default()
     };
     report.inspect(root(home.root())?, &retired, keys, true, &|| Ok(()))?;
+    report.report_stuck();
     let clean = std::mem::take(&mut report.clean);
     report.checked()?;
     none_left(&lease.services_to_retire()?)?;

@@ -96,6 +96,7 @@ pub(super) fn defs(machine: &Machine) -> Vec<Def> {
     }
     if let Some(gib) = machine.ram_gib {
         defs.push(each::ram(gib, machine));
+        defs.push(each::empty_after());
     }
     defs
 }

@@ -44,6 +44,7 @@ pub(crate) mod staged;
 pub(crate) use open::{open_lock, read_small};
 mod reclaim;
 mod services;
+pub(crate) use services::meter;
 pub use services::{Circles, KeptService};
 
 pub use board::Board;
@@ -95,6 +96,8 @@ pub(crate) fn kept_folder(kept: &Path, name: &str) -> PathBuf {
     kept.join(KEPT_GENERATION).join(name)
 }
 
+type ServiceReadings = std::collections::BTreeMap<PathBuf, crate::history::service::Reading>;
+
 /// The machine queue: its live state in one place for the user, and what its runs leave in a home.
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -113,6 +116,8 @@ pub struct Store {
     account: bool,
     /// The home whose runs this process admits, when its path is text.
     home: Option<String>,
+    /// Service history revisions already read by this queue and its clones.
+    pub(crate) service_readings: std::sync::Arc<std::sync::Mutex<ServiceReadings>>,
 }
 
 impl Store {
@@ -174,6 +179,7 @@ impl Store {
             kept: kept.join(KEPT_GENERATION),
             account: false,
             home: None,
+            service_readings: Default::default(),
         }))
     }
 
@@ -199,6 +205,7 @@ impl Store {
             kept_pin: None,
             account,
             home: None,
+            service_readings: Default::default(),
         })
     }
 
@@ -232,6 +239,7 @@ impl Store {
             kept,
             account: false,
             home: None,
+            service_readings: Default::default(),
         })
     }
 

@@ -123,6 +123,15 @@ pub(crate) fn main() -> std::process::ExitCode {
         .take(1)
         .chain(crate::commands::gate::replay_args())
         .collect();
+    if args.len() == 1 && fastgate_queue::builds::alarm::is_program(&args[0]) {
+        return match crate::commands::cache::ram::expire(true) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(why) => {
+                eprintln!("fastgate: could not release idle RAM builds: {why}");
+                std::process::ExitCode::from(3)
+            }
+        };
+    }
     // The queue's launcher replaces itself with a run's command, so it prints nothing of its own and
     // runs before the parser, which would read the command's own arguments as fastgate's.
     if args.get(1).is_some_and(|a| a == fastgate_queue::LAUNCHER) {
@@ -285,6 +294,14 @@ fn invoke(
                 let path = m.subcommand().map(|(name, sub)| leaf_path(name, sub));
                 let command = path.unwrap_or_default().join(" ");
                 return emit::result(json, &command, Err(failure));
+            }
+            if run_worker.is_none()
+                && m.subcommand_matches("cache")
+                    .and_then(ArgMatches::subcommand_name)
+                    != Some("clear-ram")
+            {
+                // Manual cleanup includes overdue builds in its own byte count.
+                let _ = crate::commands::cache::ram::expire(false);
             }
             let cells = (stream, after_answer);
             dispatch(&root, &m, json, run_worker, address, cells)

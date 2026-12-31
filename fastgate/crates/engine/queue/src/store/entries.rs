@@ -258,6 +258,16 @@ impl Store {
     /// Reads every lease, and neither the tickets nor the cancels, for a decision about running
     /// work only.
     pub(crate) fn scan_leases(&self) -> fastgate_diag::Result<Scan> {
+        self.read_leases(true)
+    }
+
+    /// Handle lookups need liveness and registration checks, without sampling
+    /// every running process and container under the admission lock.
+    pub(super) fn service_owners(&self) -> fastgate_diag::Result<Scan> {
+        self.read_leases(false)
+    }
+
+    fn read_leases(&self, measure: bool) -> fastgate_diag::Result<Scan> {
         self.check_pinned()?;
         let now = now_ms();
         let mut scan = Scan::default();
@@ -280,9 +290,16 @@ impl Store {
                     }
                     if record.registered == Some(lease.ticket.seq) {
                         match record.apply_width(&mut lease) {
+                            Ok(()) if !measure => {}
                             Ok(()) => {
+                                super::meter::account(self, &mut lease, &record);
                                 remaining_threads = record.remaining_threads;
                                 promised = record.promised_memory;
+                                if let Some(bytes) = self.service_remainder(&lease, &record) {
+                                    lease.grant.memory = bytes;
+                                    promised = None;
+                                    remaining_threads = Some(1);
+                                }
                                 grown_ms = (record.expanded_threads.is_some() || record.gave_way)
                                     .then(|| self.width_age_ms(lease.run(), &record));
                                 narrowed_at_ms = record.widths.narrowed_at();
@@ -313,7 +330,9 @@ impl Store {
             let builds = lease.ticket.builds.take();
             lease.ticket.builds = builds.filter(|builds| !builds.has_ended());
             // A claim follows the slice of the run it is part of, whose use that run counts.
-            let own = slice.as_deref().filter(|_| !lease.ticket.ask.claims_only());
+            let own = slice
+                .as_deref()
+                .filter(|_| measure && !lease.ticket.ask.claims_only());
             let used = own.and_then(crate::machine::usage);
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),

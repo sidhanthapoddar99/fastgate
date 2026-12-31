@@ -36,11 +36,15 @@ fn behind_text(r: &Reason) -> String {
 
 /// Why a run waits, in one line.
 pub fn reason_text(r: &Reason) -> String {
+    waiting_text(r, 0)
+}
+
+pub fn waiting_text(r: &Reason, services: u64) -> String {
     match r {
         Reason::Memory { .. }
         | Reason::Floor { .. }
         | Reason::Cgroup { .. }
-        | Reason::ShareMemory { .. } => memory_text(r),
+        | Reason::ShareMemory { .. } => memory_text(r, services),
         Reason::DiskFloor {
             path,
             available,
@@ -136,7 +140,7 @@ pub fn reason_text(r: &Reason) -> String {
 }
 
 /// What a run that waits for memory waits for.
-fn memory_text(r: &Reason) -> String {
+fn memory_text(r: &Reason, services: u64) -> String {
     match r {
         Reason::Memory { need, free } => format!(
             "it needs {} and {} of fastgate's budget is free",
@@ -151,11 +155,15 @@ fn memory_text(r: &Reason) -> String {
             reserve,
             ..
         } => format!(
-            "waiting for memory: need {}, available {}, reserve {} (job {}, still promised to others {}, effective floor {})",
+            "waiting for memory: need {}, available {}, reserve {} ({}, still promised to others {}, effective floor {})",
             bytes(floor.saturating_add(*need).saturating_add(*charged)),
             bytes(*machine_available),
             bytes(*reserve),
-            bytes(*need),
+            if services > 0 {
+                format!("{} extra for this run", bytes(*need))
+            } else {
+                format!("job {}", bytes(*need))
+            },
             bytes(*charged),
             bytes(*floor),
         ),

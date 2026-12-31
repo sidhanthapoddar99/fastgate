@@ -10,6 +10,8 @@ const REFUSED: &str = "incremental files in RAM require Linux";
 pub(super) const WRAPPER: &str = "fastgate-incremental-rustc";
 pub(super) const READER: &str = "fastgate-reader-rustc";
 
+pub const SAVE: Option<fastgate_queue::builds::Stage> = None;
+
 pub enum Seeds {}
 
 pub fn available(_: &Path, _: &[&Run], _: Option<&Lane>) -> Result<Seeds, String> {

@@ -125,7 +125,7 @@ fn queued(queue: &QueueSnapshot, failure: Option<String>) -> Board {
                 warn(format!(
                     "needs {} cores and {}",
                     wait.threads,
-                    fastgate_base::format::bytes(wait.memory)
+                    wait.memory_text()
                 )),
                 warn(start),
                 Fact::dim(single_line(&wait.why)),

@@ -7,6 +7,10 @@ use std::path::Path;
 use std::time::Duration;
 use sysinfo::System;
 
+pub fn worker_slice(_: u32, _: u64) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// The queue uses bytes where there is no Linux memory controller.
 pub(crate) fn runner_minimum_bytes() -> u64 {
     1
@@ -205,6 +209,11 @@ pub(crate) fn close_lease(
 
 // Kqueue needs a watch on the entries themselves as well as the folder.
 pub(crate) const ENTRY_WATCH: notify::RecursiveMode = notify::RecursiveMode::Recursive;
+
+/// There are no local Linux container counters on this platform.
+pub fn service_containers(_: &[&str]) -> Vec<String> {
+    Vec::new()
+}
 
 #[cfg(test)]
 mod tests {

@@ -1,11 +1,12 @@
-//! Checks a project: finds its lockfiles, matches every exact version against the lists, and keeps
-//! what it found by the lockfile's content.
+//! Checks a project: finds its lockfiles and CI files, matches every version against the lists, and
+//! keeps what it found by the file's content.
 
 use crate::language::Language;
 use crate::list::{Detail, Kind, ListState, Table, Versions};
 use crate::lockfile::{self, Found, Lock, Package, Summary};
 use crate::severity::Severity;
-use crate::version::{Version, Within, later, same, within};
+use crate::unread::Forms;
+use crate::version::{Version, Within, can_be, later, same, within};
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_base::time::now_ms;
 use fastgate_store::Home;
@@ -14,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// The longest lockfile read.
-const LONGEST: usize = 256 << 20;
+pub(crate) const LONGEST: usize = 256 << 20;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -35,7 +36,8 @@ pub struct Match {
     pub development: bool,
     /// The package the project names itself that brings this one in.
     pub by: Option<String>,
-    /// False when the version could not be compared, so nobody knows whether it is affected.
+    /// False when nobody knows whether it is affected: the version cannot be compared, or it is a
+    /// loose one that stands for many and only some of those are.
     pub certain: bool,
 }
 
@@ -87,6 +89,8 @@ pub struct Checked {
     pub of_others: usize,
     /// Lockfiles and manifests the project leaves out.
     pub excluded: Vec<String>,
+    /// Each form that no list is held against, with how many there are: `11 images`.
+    pub unread: Vec<String>,
 }
 
 /// Checks the project at `root`, whose files are `files`, by their paths from it. A lockfile or a
@@ -102,6 +106,7 @@ pub fn check(
         mut manifests,
         of_others,
     } = lockfile::find(files);
+    let mut forms = Forms::of(root, files, &excluded);
     let mut left_out = Vec::new();
     let mut keep = |path: &String| {
         let excluded = excluded(path);
@@ -117,6 +122,7 @@ pub fn check(
         return Ok(Checked {
             excluded: left_out,
             of_others,
+            unread: forms.named(),
             ..Checked::default()
         });
     }
@@ -147,7 +153,7 @@ pub fn check(
             .iter()
             .find(|(language, _)| *language == found.language);
         let generation = state.map_or(0, |(_, state)| state.generation);
-        let read = match read_one(&table, root, found, generation) {
+        let read = match read_one(&table, root, found, generation, &mut forms) {
             Ok(None) => continue,
             Ok(Some(read)) => read,
             Err(why) => {
@@ -177,6 +183,7 @@ pub fn check(
             None => fresh.push((read, found.language, generation)),
         }
     }
+    checked.unread = forms.named();
     table.release()?;
     if !new.is_empty() {
         table.meets(&new);
@@ -226,6 +233,7 @@ fn read_one(
     root: &Path,
     found: &Found,
     generation: u64,
+    forms: &mut Forms,
 ) -> Result<Option<Read>, String> {
     let bytes = match regular::read(&root.join(&found.path), LONGEST) {
         Ok(Some(bytes)) => bytes,
@@ -234,6 +242,9 @@ fn read_one(
         Err(Refused::TooLong) => return Err("it is too long".to_owned()),
         Err(Refused::Failed(e)) => return Err(format!("it could not be read: {e}")),
     };
+    if found.language.is_ci() {
+        forms.images_of(&String::from_utf8_lossy(&bytes));
+    }
     let content = fastgate_base::hex::encode(Sha256::digest(&bytes));
     let key = format!("{}-{}-{content}", found.format.id(), lockfile::READERS);
     let lock = match table.kept(&key, generation)? {
@@ -276,12 +287,12 @@ pub(crate) fn matches(
 ) -> Result<Vec<Match>, String> {
     let mut all = Vec::new();
     for package in &lock.packages {
-        let name = language.name(&package.name);
         let mut hits = Vec::new();
-        for (detail, versions) in table.about(language, &name)? {
-            if let Some(hit) = hit(language, package, detail, &versions) {
-                hits.push(hit);
-            }
+        for name in language.names(&package.name) {
+            let about = table.about(language, &name)?.into_iter();
+            hits.extend(
+                about.filter_map(|(detail, versions)| hit(language, package, detail, &versions)),
+            );
         }
         for group in grouped(hits) {
             all.push(one_finding(table, language, package, group)?);
@@ -298,15 +309,14 @@ struct Hit {
 }
 
 fn hit(language: Language, package: &Package, detail: Detail, versions: &Versions) -> Option<Hit> {
-    let version = Version::read(language, &package.version);
-    let mut certain = true;
-    let single = versions.single.iter().any(|text| {
-        text == &package.version
-            || version
-                .as_ref()
-                .is_some_and(|version| same(language, version, text))
-    });
-    let mut affected = single;
+    let version = Version::meant(language, &package.version);
+    let is = |text: &String| match &version {
+        Some(version) => same(language, version, text),
+        None => text == &package.version,
+    };
+    let may_be = |text: &String| (version.as_ref()).is_some_and(|version| can_be(version, text));
+    let mut affected = versions.single.iter().any(is);
+    let mut certain = affected || !versions.single.iter().any(may_be);
     let mut fixes = Vec::new();
     for range in &versions.ranges {
         let within = match &version {
@@ -372,6 +382,8 @@ fn one_finding(
 ) -> Result<Match, String> {
     let mut ids: Vec<String> = group.iter().map(|hit| hit.detail.id.clone()).collect();
     ids.sort();
+    // A step in a folder and its repository can have one record.
+    ids.dedup();
     let mut aliases: Vec<String> = (group.iter())
         .flat_map(|hit| hit.detail.aliases.iter().cloned())
         .filter(|alias| !ids.contains(alias))

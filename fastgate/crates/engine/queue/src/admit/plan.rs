@@ -451,7 +451,13 @@ mod tests {
         };
         let initial = planned();
         let short = super::super::cache_shortfall(initial.verdict(&ticket.run).expect("verdict"));
-        assert!(crate::builds::idle_for_admission(&store, short, None));
+        assert!(crate::builds::idle_for_admission(
+            &store,
+            short,
+            None,
+            None,
+            &mut Default::default()
+        ));
         let plan = planned();
         assert!(matches!(
             plan.verdict(&ticket.run),

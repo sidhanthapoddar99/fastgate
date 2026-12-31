@@ -1,7 +1,10 @@
-//! Reads the exact versions a project installs from its lockfiles, one reader per format.
+//! Reads the names and versions a project takes from outside: the exact ones from its lockfiles,
+//! and those that its CI files name. Each format has one reader, and nothing that comes after knows
+//! which one it was.
 
 mod cargo;
 mod files;
+mod github;
 mod go;
 mod graph;
 mod js;
@@ -21,7 +24,7 @@ use std::collections::hash_map::Entry;
 /// Raised when a reader gives another answer for the same lockfile, so no older answer is used.
 pub(crate) const READERS: u32 = 1;
 
-/// One exact package a lockfile installs.
+/// One exact package a lockfile installs, or one step a CI file takes from outside.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Package {
     #[serde(rename = "n")]
@@ -112,6 +115,10 @@ pub(crate) enum Format {
     Requirements,
     Go,
     Nuget,
+    /// GitHub's lockfile for the steps of the workflows.
+    ActionsLock,
+    /// A workflow or an action of GitHub's, which names steps with `uses`.
+    Uses,
     /// A lockfile that installs packages and that this program cannot read.
     Unread,
 }
@@ -129,6 +136,8 @@ impl Format {
             Self::Requirements => "requirements",
             Self::Go => "go",
             Self::Nuget => "nuget",
+            Self::ActionsLock => "actions-lock",
+            Self::Uses => "uses",
             Self::Unread => "unread",
         }
     }
@@ -146,13 +155,18 @@ impl Format {
             Self::Requirements => requirements::read(text),
             Self::Go => go::read(text),
             Self::Nuget => nuget::read(text),
+            Self::ActionsLock => github::lock(text),
+            Self::Uses => github::uses(text),
             Self::Unread => Err("fastgate does not read this kind of lockfile".to_owned()),
         }
     }
 }
 
-/// The language and the format of the lockfile called `name`.
-pub(crate) fn kind(name: &str) -> Option<(Language, Format)> {
+/// The language and the format of the lockfile or CI file at `path`.
+pub(crate) fn kind(path: &str) -> Option<(Language, Format)> {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    // GitHub starts only the workflows of this one folder. An action can lie in any.
+    let workflows = folder == ".github/workflows";
     Some(match name {
         "Cargo.lock" => (Language::Rust, Format::Cargo),
         "bun.lock" => (Language::Npm, Format::Bun),
@@ -167,6 +181,11 @@ pub(crate) fn kind(name: &str) -> Option<(Language, Format)> {
         "Pipfile.lock" | "pdm.lock" => (Language::Python, Format::Unread),
         name if name.starts_with("requirements") && name.ends_with(".txt") => {
             (Language::Python, Format::Requirements)
+        }
+        "actions.lock" if workflows => (Language::GithubActions, Format::ActionsLock),
+        "action.yml" | "action.yaml" => (Language::GithubActions, Format::Uses),
+        name if workflows && (name.ends_with(".yml") || name.ends_with(".yaml")) => {
+            (Language::GithubActions, Format::Uses)
         }
         _ => return None,
     })

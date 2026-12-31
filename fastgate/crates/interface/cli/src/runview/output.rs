@@ -53,14 +53,30 @@ impl<'a> Shown<'a> {
 /// admission snapshot distinct from today's live protection and the leaf width.
 pub(crate) fn admission(lease: &fastgate_queue::Lease) -> Value {
     let grant = lease.record().grant;
-    json!({
+    let mut admission = json!({
         "run_id": lease.run(),
         "threads": grant.threads,
         "memory_bytes": grant.memory,
         "reserve_threads": grant.reserve.map(|r| r.threads),
         "reserve_memory_bytes": grant.reserve.map(|r| r.memory),
         "memory_floor_bytes": grant.reserve.map(|r| r.floor),
-    })
+    });
+    let external = lease.external_memory();
+    if external > 0 {
+        admission["runner_memory_bytes"] = grant.memory.saturating_sub(external).into();
+        admission["service_memory_bytes"] = external.into();
+        admission["services"] = json!(
+            lease
+                .record()
+                .ticket
+                .ask
+                .services
+                .values()
+                .map(|s| s.name.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+    }
+    admission
 }
 
 /// Configured admission settings. An absent memory amount uses the machine-dependent default.

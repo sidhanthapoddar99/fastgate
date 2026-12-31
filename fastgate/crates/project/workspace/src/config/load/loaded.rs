@@ -86,12 +86,35 @@ pub struct Loaded {
     pub(super) setting_sources: OnceLock<BTreeMap<String, BTreeMap<String, Place>>>,
     /// `config.model` validated and compiled, once: every glob built and every name checked.
     pub compiled: crate::select::Compiled,
-    /// Remembered higher memory for services that were killed for memory, keyed by shown name.
-    pub service_memory: BTreeMap<String, u64>,
+    /// One budget per service across the rungs and workers of a run.
+    pub service_memory: std::sync::Arc<
+        std::sync::Mutex<BTreeMap<String, crate::config::keys::resource::ServiceMemory>>,
+    >,
     pub warnings: Vec<Diagnostic>,
 }
 
 impl Loaded {
+    /// Reuse the verified home layer. An alternate settings folder cannot
+    /// opt the machine into RAM builds on behalf of its owner.
+    pub fn ram_settings(
+        &self,
+        home: &Path,
+    ) -> Result<crate::config::global::RamSection, Vec<Diagnostic>> {
+        if self.machine_folder.as_ref().is_none_or(|f| f.path != home) {
+            return super::load_global(home).map(|loaded| loaded.global.ram);
+        }
+        let node = self
+            .layers
+            .iter()
+            .find(|l| l.kind == LayerKind::Global)
+            .and_then(|l| l.tree.at(&["ram"]));
+        let Some(node) = node else {
+            return Ok(Default::default());
+        };
+        let sink = crate::config::de::Sink::default();
+        crate::config::de::read(node, "ram", &sink).ok_or_else(|| sink.into_diagnostics())
+    }
+
     /// Explicit target directories, including targets outside the selection.
     /// A declaration neither proves a writer nor excludes another suite's reads.
     pub fn declared_target_dirs(&self) -> &[(String, PathBuf)] {

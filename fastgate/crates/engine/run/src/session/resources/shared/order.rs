@@ -45,7 +45,7 @@ impl Claim {
         }
         let one = loaded.one_name(name);
         let kept = spec.release.is_some();
-        let bytes = loaded.resource_memory(name);
+        let bytes = loaded.resource_charge(name);
         if kept {
             self.warm.insert(one.to_owned(), bytes);
         }
@@ -87,6 +87,10 @@ fn clients(jobs: &Requests) -> BTreeMap<String, usize> {
 }
 
 impl Order {
+    pub fn kept(&self) -> &Sizes {
+        &self.warm
+    }
+
     pub fn plan(mut pending: Requests, fixed: bool) -> Result<Self, String> {
         // Reserve the kept services up front. Their copies occupy places,
         // but use only memory already paid for by the service or runner.

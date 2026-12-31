@@ -5,6 +5,7 @@ mod files;
 
 use super::{directory, lane};
 use crate::builds::old::days::unit_key;
+use fastgate_base::fs::flock::FileLock;
 use fastgate_base::fs::{memory, size};
 use fastgate_queue::builds::packages::{self, Publish};
 use files::{Mode, PACKED};
@@ -118,20 +119,40 @@ fn index(ram: &Path, package: &Path) -> io::Result<PathBuf> {
     Ok(package.join(hash))
 }
 
+/// Lets go for every copy of the lock. A process that another thread starts meanwhile has one until
+/// its exec, and the saving would find its own lane held.
+fn hold(lane: &Path) -> io::Result<(FileLock, (u64, u64))> {
+    let (lock, id) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
+    Ok((FileLock::from_locked(lock), id))
+}
+
 /// Runs only after the queue has pinned the idle owner. The lane lock
 /// excludes another checkout, even if that checkout has disabled RAM.
 pub(super) fn save(ram: &Path, package: &Path, written: &AtomicU64) -> io::Result<Publish> {
     let unit = index(ram, package)?;
     let lane = package.ancestors().nth(4).ok_or(rustix::io::Errno::INVAL)?;
-    let (held, identity) = lane::locked(lane).ok_or(io::ErrorKind::WouldBlock)?;
-    if fs::read_link(&unit)? != ram || !directory(ram, true) {
+    let (held, identity) = hold(lane)?;
+    // A previous publication may have exchanged the link before it
+    // could retire the RAM copy. Never overwrite a later Cargo build.
+    let target = match unit.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => return Ok(Box::new(|| Ok(()))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Box::new(|| Ok(()))),
+        Err(e) => return Err(e),
+        Ok(_) => fs::read_link(&unit)?,
+    };
+    if target.file_name() != ram.file_name() || !directory(&target, true) {
         return Err(rustix::io::Errno::STALE.into());
+    }
+    // Promotion copies the entire published unit before switching its
+    // link. A different checkout now owns that copy and any later edits.
+    if target != ram {
+        return Ok(Box::new(|| Ok(())));
     }
     drop(held);
     let publish = materialize(&unit, ram, Mode::Spill, written)?;
     let lane = lane.to_owned();
     Ok(Box::new(move || {
-        let (_lane, now) = lane::locked(&lane).ok_or(io::ErrorKind::WouldBlock)?;
+        let (_held, now) = hold(&lane)?;
         if identity != now {
             return Err(rustix::io::Errno::STALE.into());
         }
@@ -179,4 +200,66 @@ pub(crate) fn owned(unit: &Path, ram: &Path) -> bool {
 /// Finish the retry at the same path but with no writes through a RAM link.
 pub(super) fn retry(out: &Path) -> io::Result<()> {
     restore(parent(out)?, true)
+}
+
+#[test]
+fn a_saving_lets_go_of_its_lane_while_another_process_starts() {
+    use std::os::fd::AsFd as _;
+    let lane = tempfile::tempdir().unwrap();
+    let (held, _) = hold(lane.path()).unwrap();
+    // A fork in another thread duplicates the descriptor until the child calls exec.
+    let _child = held.as_fd().try_clone_to_owned().unwrap();
+    drop(held);
+    hold(lane.path()).unwrap();
+}
+
+#[test]
+fn retry_after_publication_does_not_spill_the_same_unit_twice() {
+    let lane = tempfile::tempdir().unwrap();
+    let memory = tempfile::tempdir_in("/dev/shm").unwrap();
+    let ram = memory.path().join("unit-0123456789abcdef");
+    let package = lane.path().join("target/debug/build/app");
+    let disk = index(&ram, &package).unwrap();
+    fs::create_dir_all(&package).unwrap();
+    fs::create_dir(&ram).unwrap();
+    fs::set_permissions(&ram, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(ram.join("file"), b"contents").unwrap();
+    symlink(&ram, &disk).unwrap();
+    let written = AtomicU64::new(0);
+    save(&ram, &package, &written).unwrap()().unwrap();
+    // The previous saver ended after exchanging the link but before
+    // retiring the in-memory copy. Cargo may have rebuilt since then.
+    fs::write(disk.join("file"), b"newer").unwrap();
+    save(&ram, &package, &written).unwrap()().unwrap();
+    assert_eq!(fs::read(disk.join("file")).unwrap(), b"newer");
+    assert_eq!(written.into_inner(), 8);
+}
+
+#[test]
+fn retry_after_another_checkout_promotes_the_lane_keeps_both_generations_work() {
+    let lane = tempfile::tempdir().unwrap();
+    let memory = tempfile::tempdir_in("/dev/shm").unwrap();
+    let unit = "unit-0123456789abcdef";
+    let old = memory.path().join("first").join(unit);
+    let new = memory.path().join("second").join(unit);
+    let package = lane.path().join("target/debug/build/app");
+    let disk = index(&old, &package).unwrap();
+    fs::create_dir_all(&package).unwrap();
+    fs::create_dir_all(&old).unwrap();
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(parent(&new).unwrap()).unwrap();
+    fs::write(old.join("inherited"), b"old only").unwrap();
+    fs::write(old.join("changed"), b"first").unwrap();
+    symlink(&old, &disk).unwrap();
+    let written = AtomicU64::new(0);
+    save(&old, &package, &written).unwrap()().unwrap();
+    // Simulate losing the saver after publication but before retirement.
+    promote(&disk, &new).unwrap();
+    fs::write(new.join("changed"), b"second").unwrap();
+    save(&old, &package, &written).unwrap()().unwrap();
+    fs::remove_dir_all(&old).unwrap();
+    assert_eq!(fs::read_link(&disk).unwrap(), new);
+    assert_eq!(fs::read(disk.join("inherited")).unwrap(), b"old only");
+    assert_eq!(fs::read(disk.join("changed")).unwrap(), b"second");
+    assert_eq!(written.into_inner(), 13);
 }

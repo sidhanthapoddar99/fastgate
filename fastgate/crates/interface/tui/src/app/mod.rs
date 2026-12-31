@@ -202,6 +202,7 @@ impl App {
         let mut effects = Vec::new();
         match msg {
             Msg::Key(key) => effects = self.key(key),
+            Msg::Mouse(_) if matches!(self.notice, Some(Notice::ClearRam)) => {}
             Msg::Mouse(event) if message::is_move_event(event) => self.hover(event),
             Msg::Mouse(event) => {
                 self.notice = None;
@@ -220,6 +221,16 @@ impl App {
             Msg::Saved(answer) => {
                 self.saving = self.saving.saturating_sub(1);
                 return self.take(*answer);
+            }
+            Msg::RamCleared(result) => {
+                self.notice = Some(match result {
+                    Ok(n) => Notice::Said(format!(
+                        "Freed {} of RAM from idle Rust builds.",
+                        fastgate_base::format::bytes(n)
+                    )),
+                    Err(why) => Notice::Failed(format!("Could not clear idle builds: {why}")),
+                });
+                effects.push(Effect::Ask(Ask::Refresh));
             }
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
             Msg::Marked { status, saved } => effects = self.marked(&status, saved),
@@ -280,7 +291,16 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        self.notice = None;
+        if matches!(self.notice.take(), Some(Notice::ClearRam)) {
+            if matches!(
+                key.code,
+                ratatui::crossterm::event::KeyCode::Char('y' | 'Y')
+            ) {
+                self.notice = Some(Notice::Said("Clearing idle builds…".into()));
+                return vec![Effect::Work(Work::ClearRam)];
+            }
+            return Vec::new();
+        }
         self.mouse_at = None;
         self.wait_no_longer();
         keys::act(self.place(), key).map_or_else(Vec::new, |act| self.act(act))

@@ -63,6 +63,15 @@ impl Driver<'_, '_> {
             Ok(ObservedExit::Exited(Some(exit))) => self
                 .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
                 .map(|mut packet| {
+                    if let Some(peak) = packet
+                        .worker
+                        .document
+                        .pointer("/targets/0/peak_bytes")
+                        .and_then(|v| v.as_u64())
+                        && let Some(client) = lock(&self.forward).as_mut()
+                    {
+                        client.leaf(job, None, Some(peak));
+                    }
                     let row = packet.worker.document.pointer_mut("/targets/0");
                     crate::runview::waited::add(row, waited);
                     Settled::Judged(Box::new(packet))
@@ -147,6 +156,11 @@ impl Driver<'_, '_> {
                 verified_exec = true;
                 if birth.is_none() {
                     birth = fastgate_link::birth_of(pid);
+                    if let Some(tick) = birth
+                        && let Some(client) = lock(&self.forward).as_mut()
+                    {
+                        client.leaf(job, Some((pid, tick)), None);
+                    }
                     self.probe(id, birth, pid, watch.send);
                 }
                 if let Some(tick) = birth {

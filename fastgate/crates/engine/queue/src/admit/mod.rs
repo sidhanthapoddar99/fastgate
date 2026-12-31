@@ -121,6 +121,8 @@ pub struct Queue {
     pub disk_paths: Vec<PathBuf>,
     parent: Option<child::Parent>,
     application: Application,
+    /// Publish valuable compiler files before reclaiming an idle checkout.
+    pub save_build: Option<crate::builds::Stage>,
     /// Optional service owner. Called outside the admission lock, only
     /// when a blocked request could benefit from returning a grant.
     pub reclaim_services: Option<(fastgate_store::Home, Reclaim)>,
@@ -166,6 +168,7 @@ impl Queue {
             disk_paths: Vec::new(),
             parent: None,
             application: Application::Explicit,
+            save_build: None,
             reclaim_services: None,
         }
     }

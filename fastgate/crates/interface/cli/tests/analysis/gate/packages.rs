@@ -47,6 +47,60 @@ fn read_list(sample: &Sample) {
     assert_eq!(code(&read), 0, "{}", stdout(&read));
 }
 
+const WORKFLOW: &str = ".github/workflows/ci.yml";
+
+fn workflow(step: &str) -> String {
+    format!("jobs:\n  a:\n    steps:\n      - uses: {step}\n")
+}
+
+#[test]
+fn the_same_refresh_brings_the_list_of_ci_steps_and_only_a_known_bad_step_ends_a_gate() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    sample.write("Cargo.lock", LOCK);
+    sample.write(WORKFLOW, &workflow("taken/over@v46"));
+    with(&sample, "");
+    let osv = Osv::new();
+    let ci = Language::GithubActions;
+    osv.put(ci, record("GHSA-step", ci, "taken/over", "46.0.1", 1));
+    osv.put(
+        Language::Rust,
+        record("GHSA-1", Language::Rust, "other", "1.0.0", 1),
+    );
+    let address = osv.serve();
+    let source = [
+        ("FASTGATE_ADVISORIES", &*address),
+        ("no_proxy", "127.0.0.1"),
+    ];
+
+    // No list was ever read here, so nobody knows, and the line names the one way out.
+    let unknown = gate(&sample, &["--all"], 3);
+    assert!(line(&unknown).contains("fastgate vulnerabilities refresh"));
+    let read = sample.run_env(&["vulnerabilities", "refresh"], &source);
+    assert_eq!(code(&read), 0, "{}", stdout(&read));
+    let asked = osv.asked();
+    let both = ["GitHub Actions/all.zip", "crates.io/all.zip"];
+    assert!(
+        both.iter().all(|list| asked.iter().any(|a| a == list)),
+        "{asked:?}"
+    );
+
+    // Some 46.x are bad: it is said, and the gate passes.
+    let loose = gate(&sample, &["--all"], 0);
+    conforms(&sample, &["gate"], &loose);
+    let said = "not known for taken/over v46 (every 46.x)";
+    assert!(line(&loose).contains(said), "{loose:#}");
+
+    // Every 45.x is.
+    sample.write(WORKFLOW, &workflow("taken/over@v45"));
+    commit(sample.dir.path(), "an older step");
+    let red = gate(&sample, &["--all"], 1);
+    let said = "taken/over v45 (every 45.x) (GHSA-step) → 46.0.1";
+    assert!(line(&red).contains(said), "{red:#}");
+}
+
 #[test]
 fn a_red_finding_ends_a_green_gate_whose_checks_are_all_reused() {
     if guard_off() {

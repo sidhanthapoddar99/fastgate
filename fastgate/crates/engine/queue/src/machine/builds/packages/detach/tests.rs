@@ -213,3 +213,210 @@ fn detaching_never_substitutes_for_physical_room() {
     assert!(pair.reserve("tight").is_err());
     assert!(pair.old.join("target/workspace/lib/object").is_file());
 }
+
+#[test]
+fn memory_admission_reclaims_a_package_tree_only_after_its_reader_leaves() {
+    let pair = Pair::new();
+    let store = &pair.current.store;
+    let notes = pair.old.join("target/workspace/lib");
+    let reader = packages::reader(&notes, pair.root.path()).unwrap();
+    let mut running = std::sync::Weak::new();
+    assert!(!crate::builds::idle_for_admission(
+        store,
+        UNIT,
+        None,
+        None,
+        &mut running
+    ));
+    assert!(notes.is_dir());
+    packages::tests::finish_compiler(reader);
+    assert_eq!(crate::builds::idle_bytes(store), OLD);
+    // A larger shortage must not keep every idle checkout in memory
+    // while the queue also waits for a running checkout to finish.
+    assert!(crate::builds::idle_for_admission(
+        store,
+        OLD + UNIT,
+        None,
+        None,
+        &mut running
+    ));
+    assert!(!pair.old.exists());
+    assert!(pair.current.directory().is_dir());
+}
+
+#[test]
+fn a_due_checkout_saves_only_valuable_packages_and_retries_failed_copies() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let pair = Pair::new();
+    let store = &pair.current.store;
+    let mut entry = disk::entry(&pair.old, &pair.current.boot).unwrap();
+    let pool = entry.packages.as_mut().unwrap();
+    pool.slots.values_mut().next().unwrap().work_us = policy::SAVE_AFTER_US;
+    entry.used_at = 100;
+    disk::save(&pair.old, &entry).unwrap();
+    let fail = |_: &Path, _: &Path, _: &AtomicU64| Err(io::Error::other("disk full"));
+    let sweep = |at, stage: packages::Stage| crate::builds::clear_idle(store, at, stage);
+    assert_eq!(sweep(99, fail).unwrap(), 0);
+    assert!(sweep(100, fail).is_err());
+    assert!(pair.old.join("target/workspace/lib/object").is_file());
+    let save = |_: &Path, disk: &Path, count: &AtomicU64| -> io::Result<packages::Publish> {
+        count.fetch_add(OLD, Ordering::Relaxed);
+        let saved = disk.join("saved");
+        Ok(Box::new(move || fs::write(saved, b"saved")))
+    };
+    assert_eq!(sweep(100, save).unwrap(), OLD);
+    assert!(pair.root.path().join("saved").is_file());
+    assert!(!pair.old.exists());
+    assert!(pair.current.directory().is_dir());
+}
+
+fn no_copy(_: &Path, _: &Path, _: &std::sync::atomic::AtomicU64) -> io::Result<packages::Publish> {
+    panic!("must not publish into an unrelated disk tree")
+}
+
+#[test]
+fn cleaned_or_replaced_sources_release_the_old_checkout() {
+    for replace in [false, true] {
+        let pair = Pair::new();
+        let mut entry = disk::entry(&pair.old, &pair.current.boot).unwrap();
+        let slot = entry
+            .packages
+            .as_mut()
+            .unwrap()
+            .slots
+            .values_mut()
+            .next()
+            .unwrap();
+        let source = pair.root.path().join("old/target");
+        fs::create_dir(&source).unwrap();
+        slot.source = source.clone();
+        slot.identity = packages::Identity::of(&source.metadata().unwrap());
+        slot.work_us = policy::SAVE_AFTER_US;
+        disk::save(&pair.old, &entry).unwrap();
+        fs::rename(&source, source.with_extension("previous")).unwrap();
+        if replace {
+            fs::create_dir(&source).unwrap();
+            fs::write(source.join("new"), b"unrelated").unwrap();
+        }
+        assert_eq!(
+            crate::builds::clear_idle(&pair.current.store, u64::MAX, no_copy).unwrap(),
+            OLD
+        );
+        assert!(!pair.old.exists());
+        if replace {
+            assert_eq!(fs::read(source.join("new")).unwrap(), b"unrelated");
+        }
+    }
+}
+
+#[test]
+fn admission_publishes_outside_the_read_cutoff() {
+    let pair = Pair::with_threshold(Some("0"));
+    let stage = |_: &Path,
+                 disk: &Path,
+                 _: &std::sync::atomic::AtomicU64|
+     -> io::Result<packages::Publish> {
+        if fastgate_base::bounded_io::call_cutoff().is_some() {
+            return Err(io::Error::other("save inherited a read deadline"));
+        }
+        let marker = disk.join("published");
+        Ok(Box::new(move || fs::write(marker, b"done")))
+    };
+    assert!(crate::builds::idle_for_admission(
+        &pair.current.store,
+        UNIT,
+        None,
+        Some(stage),
+        &mut Default::default()
+    ));
+    assert!(pair.root.path().join("published").exists());
+    assert!(!pair.old.exists());
+}
+
+#[test]
+fn interrupted_retirement_may_have_already_removed_the_ram_unit() {
+    let pair = Pair::with_threshold(Some("0"));
+    fs::remove_dir_all(pair.old.join("target/workspace/lib")).unwrap();
+    crate::builds::clear_idle(&pair.current.store, u64::MAX, no_copy).unwrap();
+    assert!(!pair.old.exists());
+}
+
+#[test]
+fn clearing_waits_for_the_compilers_catalogue_transaction() {
+    let pair = Pair::new();
+    let store = &pair.current.store;
+    let (started, ready) = mpsc::channel();
+    let (sent, answer) = mpsc::channel();
+    let held = packages::lock(&pair.old).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            started.send(()).unwrap();
+            sent.send(crate::builds::clear_idle(store, u64::MAX, no_copy))
+                .unwrap();
+        });
+        ready.recv_timeout(HUNG).unwrap();
+        let early = answer.recv_timeout(std::time::Duration::from_millis(50));
+        drop(held);
+        assert!(
+            matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
+            "{early:?}"
+        );
+        assert_eq!(answer.recv_timeout(HUNG).unwrap().unwrap(), OLD);
+    });
+    assert!(!pair.old.exists());
+    assert!(pair.current.directory().is_dir());
+}
+
+mod admission;
+
+fn siblings() -> Pair {
+    let pair = Pair::new();
+    let mut entry = disk::entry(&pair.old, &pair.current.boot).unwrap();
+    let pool = entry.packages.as_mut().unwrap();
+    let key = Path::new("workspace/test");
+    fs::create_dir(pair.old.join("target").join(key)).unwrap();
+    pool.claim(key, pair.root.path(), OLD, 0, Kind::Notes("app".into()))
+        .unwrap();
+    let slot = pool.slots.get_mut(key).unwrap();
+    slot.bytes = OLD;
+    slot.work_us = 40_000_000;
+    pool.slots
+        .get_mut(Path::new("workspace/lib"))
+        .unwrap()
+        .work_us = 30_000_000;
+    entry.retained = OLD * 2;
+    entry.idle = Some(OLD * 2);
+    disk::save(&pair.old, &entry).unwrap();
+    pair
+}
+
+#[test]
+fn retry_keeps_the_combined_value_of_a_partially_saved_package() {
+    let pair = siblings();
+    let stage = |ram: &Path,
+                 disk: &Path,
+                 _: &std::sync::atomic::AtomicU64|
+     -> io::Result<packages::Publish> {
+        let dest = disk.join(ram.file_name().unwrap());
+        if dest.ends_with("lib") && !disk.join("retry").exists() {
+            return Err(io::Error::other("disk full"));
+        }
+        Ok(Box::new(move || fs::create_dir(dest)))
+    };
+    let clear = || crate::builds::clear_idle(&pair.current.store, u64::MAX, stage);
+    assert!(clear().is_err());
+    assert!(pair.root.path().join("test").exists());
+    fs::create_dir(pair.root.path().join("retry")).unwrap();
+    clear().unwrap();
+    assert!(pair.root.path().join("lib").exists());
+    assert!(!pair.old.exists());
+}
+
+#[test]
+fn a_quarantined_neighbour_does_not_hide_retained_bytes() {
+    let pair = Pair::new();
+    let bytes = || crate::builds::retained_bytes(&pair.current.store).unwrap();
+    assert_eq!(bytes(), OLD);
+    fs::create_dir(parent(&pair.old).unwrap().join("quarantined")).unwrap();
+    assert_eq!(bytes(), OLD);
+}

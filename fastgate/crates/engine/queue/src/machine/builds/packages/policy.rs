@@ -94,6 +94,19 @@ impl Pool {
         ages
     }
 
+    /// Save decisions use total package work. Carry it on one remaining
+    /// dirty unit so a partial save cannot lower the value of its siblings
+    /// on retry. A clean unit must never become dirty just for this.
+    pub(super) fn carry_work(&mut self, package: &str, work: u64) {
+        if let Some(unit) = self
+            .slots
+            .values_mut()
+            .find(|s| !s.output && s.bytes != 0 && s.work_us != 0 && s.package == package)
+        {
+            unit.work_us = unit.work_us.saturating_add(work);
+        }
+    }
+
     /// Leave room for each measured note generation as well as its old
     /// copy. An in-flight reservation already covers the new generation.
     pub(super) fn headroom(&self) -> u64 {

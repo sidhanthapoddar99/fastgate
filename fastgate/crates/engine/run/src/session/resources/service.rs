@@ -87,6 +87,15 @@ impl Values {
         dir.replace(VALUES, &bytes)
     }
 
+    pub(super) fn names(&self, service: &ServiceDef) -> Vec<&str> {
+        service
+            .request
+            .iter()
+            .filter(|(_, v)| v.value == Requested::Name)
+            .filter_map(|(name, _)| self.asked.get(name).map(String::as_str))
+            .collect()
+    }
+
     /// The ports that the service asked for.
     pub(super) fn ports<'a>(&'a self, service: &'a ServiceDef) -> impl Iterator<Item = &'a str> {
         let ports = service.request.iter();

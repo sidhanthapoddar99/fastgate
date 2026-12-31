@@ -6,7 +6,10 @@ use fastgate_queue::machine;
 
 /// The machine now, with `busy` from the CPU window. A value that cannot be read is `None`, with
 /// a note saying why; only a machine whose memory cannot be read is unknown as a whole.
-pub(crate) fn read(busy: Result<f64, String>) -> Result<Machine, String> {
+pub(crate) fn read(
+    busy: Result<f64, String>,
+    ram_build_bytes: Option<u64>,
+) -> Result<Machine, String> {
     let probe = machine::probe().map_err(|d| d.cause.clone())?;
     let mut notes = Vec::new();
     let busy_threads = busy
@@ -26,6 +29,7 @@ pub(crate) fn read(busy: Result<f64, String>) -> Result<Machine, String> {
         threads: probe.threads,
         busy_threads,
         load1: probe.load1,
+        ram_build_bytes,
         memory_total: probe.memory_total,
         memory_available: probe.memory_available,
         swap_total,

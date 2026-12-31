@@ -38,6 +38,15 @@ fn a_new_size_starts_a_new_service_and_ends_no_pass() {
     let run = || {
         let (report, exit) = project.ask(&["run"]);
         assert_eq!(exit, 0, "{report:#}");
+        if !report["admission"].is_null() {
+            let a = &report["admission"];
+            let services = a["service_memory_bytes"].as_u64().expect("service bytes");
+            assert!(services > 0);
+            assert_eq!(
+                a["runner_memory_bytes"].as_u64().unwrap() + services,
+                a["memory_bytes"]
+            );
+        }
         project.noted()
     };
     size(96);

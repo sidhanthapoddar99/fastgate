@@ -217,3 +217,34 @@ fn a_starved_run_waits_for_the_memory_of_a_server_once() {
         }
     }
 }
+
+#[test]
+fn a_growing_service_counts_once_at_the_larger_size_in_either_order() {
+    use crate::model::Service;
+    let one = |id: &str, size: u64| {
+        let mut t = client(id, "x");
+        t.ask.services.insert(
+            "x".into(),
+            Service {
+                fixed: false,
+                name: "db".into(),
+                limit: 30 * GIB,
+            },
+        );
+        t.ask.shared_memory.insert("x".into(), size * GIB);
+        t.ask.memory = (20 + size) * GIB;
+        t
+    };
+    for (a, b) in [(10, 25), (25, 10)] {
+        let mut held = [live(one("a", a), 1), live(one("b", b), 1)];
+        for l in &mut held {
+            l.memory_now = None;
+        }
+        let next = |n| ticket("c", "p", Class::Edit, (1, 1), n, 0);
+        assert!(granted(&run(&machine(), &held, vec![next(38)])).is_empty());
+        assert_eq!(
+            granted(&run(&machine(), &held, vec![next(37)])),
+            [("c".into(), 1)]
+        );
+    }
+}

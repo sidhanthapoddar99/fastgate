@@ -197,14 +197,19 @@ pub(crate) fn start_unit(
     properties: Properties<'_>,
     end: Instant,
 ) -> Result<(), CallError> {
+    start(submission(name, properties), end)
+}
+
+/// Submit a transient unit and its optional companions in one manager call.
+pub(super) fn start(units: Submission<'_>, end: Instant) -> Result<(), CallError> {
     let method = Method {
         object: ROOT,
         interface: MANAGER,
         name: "StartTransientUnit",
     };
     #[cfg(test)]
-    ASKED.with_borrow_mut(|asked| asked.push((name.to_owned(), end)));
-    call(method, &submission(name, properties), end).map(drop)
+    ASKED.with_borrow_mut(|asked| asked.push((units.0.to_owned(), end)));
+    call(method, &units, end).map(drop)
 }
 
 /// Asks to change the properties of live `units`, for as long as each lives. The requests go out

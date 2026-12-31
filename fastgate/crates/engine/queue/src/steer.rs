@@ -207,6 +207,13 @@ impl Queue {
                 ),
             )));
         }
+        if let Some(lease) = &lease
+            && let Ok(Some(record)) = self.store.launch_record(run)
+            && self.store.service_remainder(lease, &record).is_some()
+        {
+            return Err(Diagnostic::error(&code::SIGNAL_FAILED,
+                format!("run {run} ended with services still registered. Retry cleanup with fastgate resources gc")).next("fastgate resources gc").boxed());
+        }
         let target = self.target(run, state);
         let registration = lease.as_ref().map(|lease| lease.ticket.registration());
         if !matches!(target, Some(Target::Ended)) {

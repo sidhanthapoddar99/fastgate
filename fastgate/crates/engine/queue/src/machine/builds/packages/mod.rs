@@ -5,7 +5,7 @@ mod claim;
 mod detach;
 pub mod policy;
 mod pressure;
-mod save;
+pub(super) mod save;
 #[cfg(test)]
 mod tests;
 
@@ -124,8 +124,7 @@ fn parent(path: &Path) -> io::Result<&Path> {
 }
 
 pub(super) fn lock(bucket: &Path) -> io::Result<FileLock> {
-    let dir = tree::catalog_dir(parent(bucket)?)?;
-    FileLock::exclusive(dir.into())
+    disk::exclusive_catalogue(parent(bucket)?)
 }
 
 fn valid(key: &Path) -> bool {

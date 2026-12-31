@@ -60,7 +60,8 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
             "retention.cache-days",
             "retention.old-builds-after-days",
             "retention.old-builds-keep",
-            "ram.budget"
+            "ram.budget",
+            "ram.empty-after",
         ]
     );
     let recommended = |key: &str| {
@@ -99,6 +100,7 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
     for (key, default) in [
         ("reserve.idle-cores", "keep"),
         ("reserve.priority", "normal"),
+        ("ram.empty-after", "4h"),
     ] {
         assert_eq!(recommended(key), Some(Setting::Text(default.into())));
     }
@@ -175,7 +177,7 @@ fn a_system_without_the_feature_is_not_offered_it() {
     assert!(
         !keys
             .iter()
-            .any(|k| *k == "ram.budget" || k.starts_with("retention.old-builds"))
+            .any(|k| k.starts_with("ram.") || k.starts_with("retention.old-builds"))
     );
     assert_eq!(
         ram_gib(7 << 30),

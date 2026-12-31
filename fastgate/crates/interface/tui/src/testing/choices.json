@@ -400,5 +400,11 @@
 {"label":"14 GiB","says":"Set by hand, in whole GiB, up to half the memory disk's free room.","warns":false,"row":{"name":"manual","entry":false},"sketch":{"meter":{"filled":14,"taken":20,"whole":64,"filled_is":"14 GiB for Rust builds","taken_is":"20 GiB in use now","rest_is":"30 GiB free"}}},
 {"label":"15 GiB","says":"Set by hand, in whole GiB, up to half the memory disk's free room.","warns":false,"row":{"name":"manual","entry":false},"sketch":{"meter":{"filled":15,"taken":20,"whole":64,"filled_is":"15 GiB for Rust builds","taken_is":"20 GiB in use now","rest_is":"29 GiB free"}}},
 {"label":"16 GiB","says":"Set by hand, in whole GiB, up to half the memory disk's free room.","warns":false,"row":{"name":"manual","entry":false},"sketch":{"meter":{"filled":16,"taken":20,"whole":64,"filled_is":"16 GiB for Rust builds","taken_is":"20 GiB in use now","rest_is":"28 GiB free"}}}
+]},
+{"key":"ram.empty-after","title":"Release idle Rust builds from memory","short":"Idle builds","helps":"Choose how long a checkout keeps its files in RAM after its last Rust build. Before freeing memory, fastgate saves packages that took at least a minute to compile. A run waiting for memory can free idle builds sooner.","shows":"After the last Rust build in a checkout","recommended":1,"picked":1,"theme":false,"options":[
+{"label":"1 hour","says":"Free memory after a short break.","warns":false},
+{"label":"4 hours","says":"Keep builds through a long break.","warns":false},
+{"label":"12 hours","says":"Keep builds for the rest of the day.","warns":false},
+{"label":"never","says":"Turn off timed cleanup. Memory pressure still frees idle builds.","warns":false}
 ]}
 ]

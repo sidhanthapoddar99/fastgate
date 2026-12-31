@@ -120,6 +120,8 @@ pub struct Waiting {
     pub threads_min: u32,
     pub threads_max: u32,
     pub memory: u64,
+    #[serde(default, skip_serializing_if = "crate::wait::is_zero")]
+    pub service_bytes: u64,
     pub waited_ms: u64,
     /// From 1 among the runs not held; 0 for a held run or one that starts at its next check.
     pub place: usize,

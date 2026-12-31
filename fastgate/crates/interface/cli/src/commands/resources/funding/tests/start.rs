@@ -57,7 +57,15 @@ impl Fixture {
         self.queue.size_first(&mut request).unwrap();
         let history = self.queue.size_from_history(&mut request, "work").unwrap();
         let names = ["api.t".to_owned()];
-        require_room(&self.loaded, &names, None, &mut request, &self.queue).unwrap();
+        require_room(
+            &self.loaded,
+            &names,
+            None,
+            &mut request,
+            &self.queue,
+            Some(&history),
+        )
+        .unwrap();
         (request, history)
     }
 

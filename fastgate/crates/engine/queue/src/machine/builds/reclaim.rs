@@ -1,10 +1,14 @@
 //! Reclaim unpinned RAM while admission still owns the decision to grant a waiting run.
 
-use super::{Entry, State, Store, disk, state};
+use super::{Entry, Stage, State, Store, disk, packages, state};
 use crate::machine::cgroup;
-use fastgate_base::{bounded_io, kernel_files};
+use fastgate_base::{bounded_io, io_pool::IoPool, kernel_files};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::Instant;
+
+pub mod alarm;
 
 struct Idle {
     path: PathBuf,
@@ -28,7 +32,6 @@ pub(crate) fn idle_bytes(store: &Store) -> u64 {
             super::check_deadline()?;
             let path = item?.path();
             if let Ok(entry) = disk::entry(&path, boot)
-                && entry.packages.is_none()
                 && let Ok(_pin) = disk::pin(&path)
                 && super::writer_retired(&store, &entry)
             {
@@ -40,55 +43,116 @@ pub(crate) fn idle_bytes(store: &Store) -> u64 {
     .unwrap_or(0)
 }
 
-pub(crate) fn idle_for_admission(store: &Store, needed: u64, limit: Option<&Path>) -> bool {
+pub(crate) fn idle_for_admission(
+    store: &Store,
+    needed: u64,
+    limit: Option<&Path>,
+    stage: Option<Stage>,
+    running: &mut Weak<()>,
+) -> bool {
+    // After a timeout this waiter's previous publication can still be
+    // finishing. Let admission remeasure before choosing another tree.
+    if running.strong_count() != 0 {
+        return false;
+    }
+    let active = Arc::new(());
+    *running = Arc::downgrade(&active);
     let store = store.clone();
     let limit = limit.map(Path::to_owned);
-    bounded_io::cache_before(super::cache_cutoff(), move || {
-        reclaim(&store, needed, limit.as_deref())
-    })
-    .unwrap_or(false)
+    // A compiler save can outlast a small-file read. Bound the wait
+    // without interrupting a publication or tying up the cache readers.
+    static SAVERS: IoPool = IoPool::new("fastgate-ram-reclaim");
+    let end = Instant::now() + bounded_io::remaining(super::SETTLE);
+    SAVERS
+        .run_unless(end, &fastgate_base::stop::asked, move || {
+            let _active = active;
+            reclaim(&store, needed, limit.as_deref(), stage, end)
+        })
+        .unwrap_or(false)
 }
 
-fn reclaim(store: &Store, needed: u64, limit: Option<&Path>) -> io::Result<bool> {
-    let root = disk::path(store);
-    if !disk::exists(&root).unwrap_or(false) {
-        return Ok(false);
+fn reclaim(
+    store: &Store,
+    needed: u64,
+    limit: Option<&Path>,
+    stage: Option<Stage>,
+    end: Instant,
+) -> io::Result<bool> {
+    let mut next = u64::MAX;
+    let idle = candidates(store, u64::MAX, limit, &mut next)?;
+    // Even a partial release helps while the queue waits for a
+    // live run to finish. Admission always remeasures before granting.
+    let reclaimed = evict(idle, needed, limit, stage, end)?;
+    if reclaimed {
+        let _ = alarm::after_clear(store, None);
     }
-    let _catalogue = disk::lock_catalogue(&root)?;
-    let Ok(boot) = crate::store::boot_id() else {
-        return Ok(false);
-    };
-    let Ok(buckets) = root.read_dir() else {
-        return Ok(false);
-    };
-    let mut idle: Vec<Idle> = buckets
-        .flatten()
-        .filter_map(|item| candidate(store, &item.path(), boot, limit))
-        .collect();
-    if idle
-        .iter()
-        .map(|cache| cache.bytes)
-        .fold(0, u64::saturating_add)
-        < needed
-    {
-        return Ok(false);
+    Ok(reclaimed)
+}
+
+/// Release idle checkouts used at or before the cutoff. The whole checkout
+/// stays in place if a compiler is still using any of its packages.
+pub fn clear_idle(store: &Store, cutoff: u64, stage: Stage) -> io::Result<u64> {
+    let mut next = u64::MAX;
+    let freed = clear_before(store, cutoff, stage, &mut next)?;
+    alarm::after_clear(store, None)?;
+    Ok(freed)
+}
+
+fn clear_before(store: &Store, cutoff: u64, stage: Stage, next: &mut u64) -> io::Result<u64> {
+    let mut freed = 0u64;
+    let mut failure = None;
+    for cache in candidates(store, cutoff, None, next)? {
+        match cache.remove(Some(stage), None) {
+            Ok(()) => freed = freed.saturating_add(cache.bytes),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                *next = (*next).min(cache.entry.used_at)
+            }
+            Err(e) => failure = Some(e),
+        }
+    }
+    failure.map_or(Ok(freed), Err)
+}
+
+fn candidates(
+    store: &Store,
+    cutoff: u64,
+    limit: Option<&Path>,
+    next: &mut u64,
+) -> io::Result<Vec<Idle>> {
+    let root = disk::path(store);
+    if !disk::exists(&root)? {
+        return Ok(Vec::new());
+    }
+    let _catalogue = disk::exclusive_catalogue(&root)?;
+    let boot = crate::store::boot_id().map_err(|e| io::Error::other(e.cause))?;
+    let mut idle = Vec::new();
+    for item in root.read_dir()? {
+        super::check_deadline()?;
+        if let Some(cache) = candidate(store, &item?.path(), boot, limit, cutoff, next) {
+            idle.push(cache);
+        }
     }
     idle.sort_by(|a, b| (a.entry.used_at, &a.path).cmp(&(b.entry.used_at, &b.path)));
-    evict(idle, needed, limit)
+    Ok(idle)
 }
 
-fn evict(idle: Vec<Idle>, needed: u64, limit: Option<&Path>) -> io::Result<bool> {
+fn evict(
+    idle: Vec<Idle>,
+    needed: u64,
+    limit: Option<&Path>,
+    stage: Option<Stage>,
+    end: Instant,
+) -> io::Result<bool> {
     let mut before = limit.and_then(|dir| charged(dir, needed));
     if limit.is_some() && before.is_none_or(|(_, shmem)| shmem < needed) {
         return Ok(false);
     }
     let mut recovered = 0u64;
     for cache in idle {
-        super::check_deadline()?;
-        let Ok(pin) = disk::pin(&cache.path) else {
-            continue;
-        };
-        if disk::evict(&cache.path, &cache.entry, pin).is_err() {
+        if Instant::now() >= end || fastgate_base::stop::asked() {
+            break;
+        }
+        if cache.remove(stage, Some(end)).is_err() {
             continue;
         }
         let mut freed = cache.bytes;
@@ -126,9 +190,17 @@ fn charged(dir: &Path, needed: u64) -> Option<(u64, u64)> {
     Some((current, of("shmem")?))
 }
 
-fn candidate(store: &Store, path: &Path, boot: &str, limit: Option<&Path>) -> Option<Idle> {
+fn candidate(
+    store: &Store,
+    path: &Path,
+    boot: &str,
+    limit: Option<&Path>,
+    cutoff: u64,
+    next: &mut u64,
+) -> Option<Idle> {
     let mut entry = disk::entry(path, boot).ok()?;
-    if entry.packages.is_some() {
+    if entry.used_at > cutoff {
+        *next = (*next).min(entry.used_at);
         return None;
     }
     if let (Some(dir), Some(writer)) = (limit, &entry.slice)
@@ -136,12 +208,56 @@ fn candidate(store: &Store, path: &Path, boot: &str, limit: Option<&Path>) -> Op
     {
         return None;
     }
-    let State::Idle(bytes @ 1..) = state(store, path, &mut entry, true).ok()? else {
+    let State::Idle(bytes) = state(store, path, &mut entry, true).ok()? else {
+        *next = (*next).min(entry.used_at);
         return None;
     };
+    if bytes == 0 && entry.packages.is_none() {
+        return None;
+    }
     Some(Idle {
         path: path.to_path_buf(),
         entry,
         bytes,
     })
+}
+
+impl Idle {
+    fn remove(&self, stage: Option<Stage>, end: Option<Instant>) -> io::Result<()> {
+        let path = &self.path;
+        let catalogue = packages::lock(path)?;
+        let pin = disk::pin(path)?;
+        let mut entry = disk::entry(path, &self.entry.boot)?;
+        if entry.used_at != self.entry.used_at
+            || entry.payload != self.entry.payload
+            || entry.owner != self.entry.owner
+        {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        if packages::reap(path, &mut entry)? {
+            disk::save(path, &entry)?;
+        }
+        let mut removal = disk::prepare(path, &entry, pin)?;
+        let mut catalogue = catalogue;
+        if let Some(pool) = &entry.packages {
+            if !pool.readers_gone(path) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            if !pool.discardable() {
+                drop(catalogue);
+                packages::save::before_removal(path, entry, stage, &removal, end)?;
+                catalogue = packages::lock(path)?;
+                let current = disk::entry(path, &self.entry.boot)?;
+                if !current
+                    .packages
+                    .is_some_and(|p| p.discardable() && p.readers_gone(path))
+                {
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+            }
+        }
+        removal.detach()?;
+        drop(catalogue);
+        removal.finish_detached()
+    }
 }

@@ -1,6 +1,5 @@
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgMatches, Command};
-use fastgate_diag::{Diagnostic, codes::cli::CURRENT_DIR};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "drift",
@@ -50,8 +49,8 @@ fn command() -> Command {
 }
 
 fn run(_: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
-    let root =
-        std::env::current_dir().map_err(|why| Diagnostic::error(&CURRENT_DIR, why.to_string()))?;
+    let (options, _) = super::load_args::process_options()?;
+    let (root, _) = fastgate_workspace::config::find(&options.find)?;
     let base = args.get_one::<String>("base").expect("base has a default");
     let findings = fastgate_slop::drift::inspect(&root, base)?;
     let outcome = if findings.is_empty() {
