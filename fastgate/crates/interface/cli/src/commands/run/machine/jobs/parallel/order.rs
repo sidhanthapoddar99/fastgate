@@ -3,7 +3,7 @@
 //! for it alone.
 
 use super::{Batch, Driver};
-use fastgate_analytics::timings::{self, Dispatch};
+use fastgate_analytics::timings::Dispatch;
 use fastgate_base::RunId;
 use fastgate_run::session::graph::{Graph, State};
 use fastgate_run::width::Held;
@@ -15,24 +15,29 @@ use std::time::Duration;
 impl Driver<'_, '_> {
     /// A target's full elapsed time includes the build and all of its cases.
     /// Look up a parent once even when several parts are waiting for it.
-    pub(super) fn times(&self, graph: &Graph<RunId>) -> BTreeMap<String, Dispatch> {
-        let waiting = graph
-            .nodes()
-            .filter(|id| graph.state(id) == Some(State::Ready));
-        // Each one, and whether it has parts, which then start apart.
-        let named = waiting.map(|id| (id.names().0, id.names().1.is_some()));
-        let targets: BTreeMap<_, _> = named.collect();
+    pub(super) fn times(&self, batch: &mut Batch) {
+        let targets = ready_targets(&batch.graph);
         // A job alone has nobody to stand before. Its tests still say how much it can use.
         let runs = &self.work.loaded.config.runs;
         let counts = |(name, parts): (&&str, &bool)| *parts || runs[*name].kind.bounded_by_cases();
         if targets.len() < 2 && !targets.iter().any(counts) {
-            return BTreeMap::new();
+            return;
         }
-        let Ok(Some(reader)) = timings::open_reader(self.home) else {
-            return BTreeMap::new();
-        };
-        timings::dispatch_stats(&reader, self.work.project.as_str(), targets).unwrap_or_default()
+        batch.counts = self.work.counts(self.home, targets);
     }
+}
+
+/// Each ready target once, and whether its parts start apart.
+fn ready_targets(graph: &Graph<RunId>) -> BTreeMap<&str, bool> {
+    let waiting = graph
+        .nodes()
+        .filter(|id| graph.state(id) == Some(State::Ready));
+    waiting
+        .map(|id| {
+            let (name, part) = id.names();
+            (name, part.is_some())
+        })
+        .collect()
 }
 
 /// How long the job takes on one thread. The work of a parent is no part's own.
@@ -60,10 +65,10 @@ fn wall(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<Duration> {
     }
 }
 
-/// The most tests that a full run of the job had. The count of a parent is no part's own.
-pub(super) fn cases(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<NonZeroU32> {
+/// Prefer what the filter leaves to a full run's count. A part never takes its parent's count.
+pub(super) fn cases(batch: &Batch, id: &JobId) -> Option<NonZeroU32> {
     let JobId::Target(name) = id else { return None };
-    times.get(name)?.cases
+    batch.counts.cases(name)
 }
 
 /// Whether the job ends before any thread in use comes free, when it takes `times` as long as it
@@ -84,7 +89,7 @@ pub(super) fn ends_first(
     if beside.is_none() && active == Duration::MAX {
         return true;
     }
-    let wall = |job: &JobId| wall(&batch.times, job);
+    let wall = |job: &JobId| wall(&batch.counts.times, job);
     wall(id).is_some_and(|time| {
         let lead = beside.map_or(Some(Duration::MAX), wall);
         fits(time.saturating_mul(times), lead.as_ref(), active)
@@ -119,7 +124,7 @@ pub(super) fn held(batch: &Batch, by_test: impl Fn(&JobId) -> bool) -> Vec<Held>
     let tests = batch.graph.nodes().filter(|id| by_test(id) && left(id));
     let tests = tests.map(|id| {
         let ran = batch.spans.get(id).map(|span| span.start.elapsed());
-        let left = tests_left(&batch.times, id, ran.unwrap_or_default());
+        let left = tests_left(&batch.counts.times, id, ran.unwrap_or_default());
         Held {
             left,
             by_test: true,
@@ -130,7 +135,11 @@ pub(super) fn held(batch: &Batch, by_test: impl Fn(&JobId) -> bool) -> Vec<Held>
         let threads = batch.suites.slots(run.as_str());
         let left = match threads {
             0 => Some(Duration::ZERO),
-            _ => rest(&batch.times, id, (threads, batch.spans[id].start.elapsed())),
+            _ => rest(
+                &batch.counts.times,
+                id,
+                (threads, batch.spans[id].start.elapsed()),
+            ),
         };
         Held {
             left,
@@ -147,7 +156,7 @@ pub(super) fn held(batch: &Batch, by_test: impl Fn(&JobId) -> bool) -> Vec<Held>
 /// How long a running job still takes when it takes its usual time, and `None` when nobody knows
 /// that.
 fn left(batch: &Batch, id: &JobId) -> Option<Duration> {
-    Some(wall(&batch.times, id)?.saturating_sub(batch.spans[id].start.elapsed()))
+    Some(wall(&batch.counts.times, id)?.saturating_sub(batch.spans[id].start.elapsed()))
 }
 
 /// The work that a job still has which `ran` for so long on so many threads. One that takes longer

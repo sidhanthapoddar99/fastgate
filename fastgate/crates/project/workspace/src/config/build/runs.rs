@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 pub(crate) use suite::suite_owns_flag;
-pub use suite::{PytestWorkers, Suite, SuiteTool};
+pub use suite::{PytestShare, PytestWorkers, Suite, SuiteTool};
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]

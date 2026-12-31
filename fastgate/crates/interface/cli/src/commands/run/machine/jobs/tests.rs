@@ -38,6 +38,27 @@ fn jobs(one: &str, two: &str) -> Result<usize, String> {
 }
 
 #[test]
+fn a_lone_suite_without_a_timing_store_keeps_its_request() {
+    let root = tempfile::tempdir().unwrap();
+    let boundary = "language: python\npaths: ['**']\n\
+                    test: { unit: { split: false, flags: ['--numprocesses=auto'] } }\n";
+    std::fs::write(root.path().join("test_one.py"), "def test_one(): pass\n").unwrap();
+    test_project::write(root.path(), &[("boundaries/py.yaml", boundary)]);
+    let options = LoadOptions::files_only(Find::Upward(root.path().into()));
+    let loaded = load(&options).unwrap();
+    let picked = crate::runview::named(&loaded, &["py.unit".into()]).unwrap();
+    let project = ProjectId::explicit("fixture").unwrap();
+    let (run, checkout) = (RunId::generate(), Checkout::new(&loaded.root));
+    let work = work(&loaded, &project, &picked, &run, &checkout);
+    let dir = tempfile::tempdir().unwrap();
+    let home = fastgate_store::Home::fixture(dir.path());
+    let mut ask = fastgate_schedule::Ask::resources(8, 0);
+    let before = (ask.threads_min, ask.threads_max);
+    super::super::serial_width(&home, &work, &mut ask);
+    assert_eq!((ask.threads_min, ask.threads_max), before);
+}
+
+#[test]
 fn checks_run_side_by_side_whatever_recipes_they_need() {
     assert_eq!(jobs("", ""), Ok(2), "no recipe at all");
     assert_eq!(jobs("a", "b, a"), Ok(2), "different recipes");

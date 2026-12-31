@@ -5,6 +5,20 @@ use serde_json::json;
 use std::time::Duration;
 
 #[test]
+fn an_empty_phase_record_says_nothing_unless_the_check_took_no_time() {
+    use crate::numbers::phase;
+    let mut check = target("api", 0, 80);
+    check.phases.as_mut().unwrap().build = None;
+    assert_eq!(phase(&check, |p| p.build), Some(Duration::ZERO));
+    assert_eq!(phase(&check, |p| p.test), Some(secs(60)));
+    check.phases.as_mut().unwrap().test = None;
+    assert_eq!(phase(&check, |p| p.build), None);
+    assert_eq!(phase(&check, |p| p.test), None);
+    check.wall = Duration::ZERO;
+    assert_eq!(phase(&check, |p| p.test), Some(Duration::ZERO));
+}
+
+#[test]
 fn a_sum_says_how_many_of_its_parts_are_unknown_and_none_is_no_zero() {
     let some = Time::of([Some(secs(1)), None, Some(secs(2))]);
     assert_eq!(some.total(), Some(secs(3)));

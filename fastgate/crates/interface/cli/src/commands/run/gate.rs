@@ -23,7 +23,7 @@ use std::time::SystemTime;
 
 /// The queue request of a gate, and the history of the gates before it, for what this one teaches.
 pub(in crate::commands) fn gate_request(
-    queue: &Queue,
+    (queue, home): (&Queue, &Home),
     loaded: &Loaded,
     project: &ProjectId,
     picked: &Picked,
@@ -41,7 +41,7 @@ pub(in crate::commands) fn gate_request(
     } = admission;
     request.target = TARGET.into();
     request.checkout_cap = cap;
-    size_suite(queue, &work, &mut request, test_only)?;
+    size_suite(queue, home, &work, &mut request, test_only)?;
     let width = width(loaded, picked, test_only);
     let taught = machine::forecast::gate(queue, &work, width, &mut request)?;
     let (history, narrower) = taught.unzip();
@@ -75,6 +75,7 @@ pub(in crate::commands) fn width(loaded: &Loaded, picked: &Picked, test_only: bo
 
 fn size_suite(
     queue: &Queue,
+    home: &Home,
     work: &machine::Work<'_>,
     request: &mut Request,
     test_only: bool,
@@ -82,13 +83,14 @@ fn size_suite(
     if work.picked.targets.is_empty() {
         return Ok(());
     }
-    machine::serial_width(work, &mut request.ask);
     let leaves = || machine::selected_leaves(&work.loaded.config, &work.picked.targets);
     let count = leaves().count();
     // The enclosing grant must also accommodate the native checkers of a full gate.
     // Each explicit test child still asks for its own configured width.
     if !test_only || count > 1 {
         request.ask.threads_max = u32::MAX;
+    } else if count == 1 {
+        machine::serial_width(home, work, &mut request.ask);
     }
     let (threads, memory) = queue.stable_capacity(request)?;
     if request.checkout_cap.memory.is_some() && leaves().any(|(_, kind)| machine::is_rust(kind)) {
@@ -415,8 +417,10 @@ mod tests {
     ) -> (Request, Vec<fastgate_diag::Diagnostic>) {
         let picked = crate::runview::named(loaded, &[]).unwrap();
         let mut warnings = Vec::new();
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::fixture(dir.path());
         let (request, _) = gate_request(
-            queue,
+            (queue, &home),
             loaded,
             &ProjectId::explicit("fixture").unwrap(),
             &picked,

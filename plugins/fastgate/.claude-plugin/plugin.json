@@ -1,6 +1,6 @@
 {
   "name": "fastgate",
-  "version": "0.3.220",
+  "version": "0.3.222",
   "description": "Set up, run and read fastgate, which runs only the tests, lint and type checks a change needs, and shares one machine fairly between coding agents.",
   "author": {
     "name": "Sidhantha Poddar",

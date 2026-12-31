@@ -12,6 +12,7 @@ mod turns;
 
 use super::super::builds;
 use super::super::idle::{During, Looks};
+use super::pieces::Counts;
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
     TargetJob, WorkerPlan, capture_fault, code, fault, output_fault, reports,
@@ -158,8 +159,7 @@ struct Batch {
     ooms: Option<u64>,
     /// What the run warns about its RAM build folder.
     warnings: Vec<Diagnostic>,
-    /// Median full-run duration by selected target.
-    times: BTreeMap<String, fastgate_analytics::timings::Dispatch>,
+    counts: Counts,
 }
 
 /// The leaves that start now, each with its run and its threads.
@@ -277,17 +277,17 @@ impl Driver<'_, '_> {
             allowance: None,
             ooms: super::super::cap_ooms(self.lease),
             warnings: Vec::new(),
-            times: BTreeMap::new(),
+            counts: Counts::default(),
         };
         let due = self.begin_recipes(&mut batch, &dir)?;
         self.settle_reused(&mut batch, &dir)?;
         batch.services = self.services(&batch.graph)?;
         self.command_flags(&batch);
-        batch.times = self.times(&batch.graph);
-        if !batch.times.is_empty() {
+        self.times(&mut batch);
+        if !batch.counts.times.is_empty() {
             batch
                 .graph
-                .longest_first(|id| batch.times.get(id.names().0).map(|hint| hint.wall));
+                .longest_first(|id| batch.counts.times.get(id.names().0).map(|hint| hint.wall));
         }
         batch.places = batch.graph.nodes().cloned().zip(1..).collect();
         batch.turns = self.turns(&batch.graph);
@@ -732,9 +732,9 @@ impl Driver<'_, '_> {
         let kind = &self.work.loaded.config.runs[id.run_name()].kind;
         Ready {
             kind,
-            work: order::work(&batch.times, id),
+            work: order::work(&batch.counts.times, id),
             at_least: order::takes_more(id, kind),
-            cases: order::cases(&batch.times, id),
+            cases: order::cases(batch, id),
         }
     }
 

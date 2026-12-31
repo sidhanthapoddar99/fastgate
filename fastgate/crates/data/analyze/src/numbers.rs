@@ -289,7 +289,9 @@ pub(crate) fn phase(
     phase: impl Fn(&Phases) -> Option<Duration>,
 ) -> Option<Duration> {
     match &target.phases {
-        Ok(phases) => Some(phase(phases).unwrap_or_default()),
-        Err(_) => target.wall.is_zero().then_some(Duration::ZERO),
+        Ok(phases) if phases.build.is_some() || phases.test.is_some() => {
+            Some(phase(phases).unwrap_or_default())
+        }
+        _ => target.wall.is_zero().then_some(Duration::ZERO),
     }
 }

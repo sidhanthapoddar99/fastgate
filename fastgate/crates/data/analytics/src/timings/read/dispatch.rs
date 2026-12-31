@@ -50,7 +50,7 @@ pub struct Dispatch {
     pub tests: Option<Duration>,
     /// The times of the tests of each of its parts added up. A part that is one command is one test.
     pub parts: BTreeMap<String, Duration>,
-    /// The most tests that one of these runs had. `None` when none of them kept a count.
+    /// The largest full-run count, if at least one run passed. A crash can hide later tests.
     pub cases: Option<NonZeroU32>,
 }
 
@@ -62,7 +62,44 @@ pub fn dispatch_stats<'a>(
     project: &str,
     targets: impl IntoIterator<Item = (&'a str, bool)>,
 ) -> fastgate_diag::Result<BTreeMap<String, Dispatch>> {
-    let version = reader.schema().written;
+    dispatch_with(reader, project, targets, |_, _| {})
+}
+
+/// One target in the dispatch snapshot. Its case list is only needed for some filters.
+pub struct Sample<'a> {
+    reader: &'a Reader,
+    project: &'a str,
+    target: &'a str,
+    total: Option<(String, Duration)>,
+}
+
+impl Sample<'_> {
+    /// Case IDs of the newest complete pass with this filter or no filter.
+    pub fn newest_cases(&mut self, filter: &str) -> fastgate_diag::Result<Vec<String>> {
+        if self.reader.schema().written < CASE_SETS_SCHEMA.max(COMPLETION_SCHEMA) {
+            return Ok(Vec::new());
+        }
+        let sql = "SELECT r.id FROM target_run t JOIN run r ON r.id = t.run_id
+                   WHERE r.project = ?1 AND t.target = ?2 AND (r.filter IS NULL OR r.filter = ?3)
+                   AND t.status = 'passed' AND t.completion = 'complete'
+                   ORDER BY r.started_ms DESC, r.id DESC LIMIT 1";
+        let conn = self.reader.connection();
+        let mut stmt = conn.prepare_cached(sql).map_err(read_error)?;
+        let run: Option<String> = stmt
+            .query_row([self.project, self.target, filter], |row| row.get(0))
+            .optional()
+            .map_err(read_error)?;
+        let mut ids = Vec::new();
+        if let Some(run) = run {
+            let key = (run.as_str(), self.target);
+            let (sum, _) = added_up(self.reader, key, false, Some(&mut ids))?;
+            self.total = Some((run, sum));
+        }
+        Ok(ids)
+    }
+}
+
+fn dispatch_query(version: u32) -> String {
     let complete = if version >= COMPLETION_SCHEMA {
         "AND t.completion = 'complete'"
     } else {
@@ -86,25 +123,45 @@ pub fn dispatch_stats<'a>(
     } else {
         ("NULL", "")
     };
-    let sql = format!(
-        "SELECT t.wall_ns, {cost}, {cases}, r.id FROM target_run t
+    format!(
+        "SELECT t.wall_ns, {cost}, {cases}, r.id, t.status = 'passed' FROM target_run t
         JOIN run r ON r.id = t.run_id {join} {counted}
         WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
         AND t.wall_ns > 0 AND r.filter IS NULL {complete}
         ORDER BY r.started_ms DESC, r.id DESC"
-    );
+    )
+}
+
+/// Like [`dispatch_stats`], with a chance to read each target's names in the same snapshot,
+/// even for targets that have only had filtered runs.
+pub fn dispatch_with<'a>(
+    reader: &Reader,
+    project: &str,
+    targets: impl IntoIterator<Item = (&'a str, bool)>,
+    mut inspect: impl FnMut(&str, &mut Sample<'_>),
+) -> fastgate_diag::Result<BTreeMap<String, Dispatch>> {
+    let sql = dispatch_query(reader.schema().written);
     reader.in_one_snapshot(|reader| {
         let mut stmt = reader.connection().prepare(&sql).map_err(read_error)?;
         let mut hints = BTreeMap::new();
         for (target, has_parts) in targets {
+            let mut sample = Sample {
+                reader,
+                project,
+                target,
+                total: None,
+            };
+            inspect(target, &mut sample);
             let rows = stmt.query([project, target]).map_err(read_error)?;
             let Some((mut hint, counted)) = summarize(rows).map_err(read_error)? else {
                 continue;
             };
             if let Some(run) = counted {
                 // A damaged record costs its target this one number, and no other target its hint.
-                let read = added_up(reader, (&run, target), has_parts);
-                let (tests, parts) = read.unwrap_or_default();
+                let (tests, parts) = match sample.total {
+                    Some((id, sum)) if !has_parts && id == run => (sum, BTreeMap::new()),
+                    _ => added_up(reader, (&run, target), has_parts, None).unwrap_or_default(),
+                };
                 hint.work = hint.work.max(tests);
                 hint.tests = (!tests.is_zero()).then_some(tests);
                 hint.parts = parts;
@@ -119,6 +176,7 @@ pub fn dispatch_stats<'a>(
 fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<(Dispatch, Option<String>)>> {
     let (mut times, mut works) = (Vec::new(), Vec::new());
     let (mut cases, mut counted) = (None, None);
+    let mut passed = false;
     while let Some(row) = rows.next()? {
         let wall = nanos(row.get(0)?);
         let cpu = row.get::<_, Option<i64>>(1)?.map(nanos);
@@ -129,6 +187,8 @@ fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<(Dispatch,
             counted = Some(row.get(3)?);
         }
         cases = cases.max(NonZeroU32::new(had));
+        // A pass that kept no count cannot vouch for the count of a failed run.
+        passed |= had > 0 && row.get::<_, bool>(4)?;
     }
     if times.is_empty() {
         return Ok(None);
@@ -140,7 +200,7 @@ fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<(Dispatch,
         work: percentile(&works, 50),
         tests: None,
         parts: BTreeMap::new(),
-        cases,
+        cases: cases.filter(|_| passed),
     };
     Ok(Some((hint, counted)))
 }

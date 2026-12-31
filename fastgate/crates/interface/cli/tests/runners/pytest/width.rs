@@ -4,6 +4,81 @@ use super::super::{rust_group, rust_pool};
 use super::{Suite, boundary, environment};
 use crate::common::{FIXED_QUEUE, RUN_MEMORY, git, target, write};
 
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn loadfile_starts_one_worker_and_imports_only_the_chosen_test_file() {
+    let mark = "from pathlib import Path\nPath(__file__).with_suffix('.loaded').touch()\n";
+    let chosen = format!(
+        "{mark}def test_one(request, local, plugin):\n    \
+         assert request.config.workerinput['workercount'] == 1\n"
+    );
+    let fixture = |name| format!("import pytest\n@pytest.fixture\ndef {name}(): return True\n");
+    let skipped = format!("{mark}def test_skipped(): assert False\n");
+    let suite = Suite::with(
+        "split: false, flags: ['--numprocesses=auto', '--dist=loadfile']",
+        &[
+            ("conftest.py", "pytest_plugins = ['support']\n"),
+            ("support.py", &fixture("plugin")),
+            ("here/conftest.py", &fixture("local")),
+            ("beside/conftest.py", mark),
+            ("here/test_one.py", &chosen),
+            ("here/test_two.py", &skipped),
+            ("beside/test_three.py", &skipped),
+        ],
+    );
+    let run = |text| suite.run(&["--no-cache", "--filter", text]);
+    run("here/test_one.py").is(0, 1).cases(1, &[]);
+    let root = suite.0.dir.path();
+    let loaded = |file: &str| root.join(file).with_extension("loaded").exists();
+    assert!(loaded("here/test_one.py"));
+    assert!(loaded("beside/conftest.py"));
+    assert!(!loaded("here/test_two.py"));
+    assert!(!loaded("beside/test_three.py"));
+    let miss = run("no_such_test");
+    assert_eq!(miss.exit, 2, "{:#}\n{}", miss.doc, miss.log);
+    miss.says("FG6030");
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn the_default_distribution_can_give_three_workers_tests_from_one_file() {
+    let selected = "from pathlib import Path\n\n\
+                    def test_one(request):\n    \
+                    Path('workers').write_text(str(request.config.workerinput['workercount']))\n\
+                    def test_two(): pass\ndef test_three(): pass\n";
+    let suite = Suite::with(
+        "split: false, flags: ['--numprocesses=auto']",
+        &[
+            ("test_selected.py", selected),
+            ("test_other.py", "def test_other(): pass\n"),
+        ],
+    );
+    suite.0.machine("cpu=4");
+    let workers = || std::fs::read_to_string(suite.0.dir.path().join("workers")).unwrap();
+    suite.run(&[]).is(0, 1).cases(4, &[]);
+    assert_eq!(workers(), "4");
+    suite
+        .run(&["--filter", "test_selected.py"])
+        .is(0, 1)
+        .cases(3, &[]);
+    assert_eq!(workers(), "3");
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_lone_suite_with_two_known_tests_gets_two_threads_from_the_queue() {
+    let tests = "def test_one(): pass\ndef test_two(): pass\n";
+    let suite = Suite::with(
+        "split: false, flags: ['--numprocesses=auto']",
+        &[("test_pair.py", tests)],
+    );
+    suite.0.machine("cpu=8");
+    suite.run(&["--no-cache"]).is(0, 1).cases(2, &[]);
+    let second = suite.run(&["--no-cache"]);
+    second.is(0, 1).cases(2, &[]);
+    assert_eq!(second.doc["width"], 2, "{:#}", second.doc);
+}
+
 /// The tests of three Rust groups get threads while a pytest runs that started before them. pytest
 /// ends only when each of them has run, so it would wait for ever if it held all four threads. Without
 /// workers it holds one, and then all four tests run at once.

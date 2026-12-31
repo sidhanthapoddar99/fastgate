@@ -787,12 +787,33 @@ pub(super) fn width(loaded: &Loaded, targets: &[String]) -> u32 {
     })
 }
 
-/// A serial run of targets that never use more than one thread needs no more.
-pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
+/// A lone suite starts without a coordinator, so ask only for threads its tests can use.
+pub(super) fn serial_width(home: &Home, work: &Work<'_>, ask: &mut Ask) {
     let targets = &work.picked.targets;
     let mut leaves = selected_leaves(&work.loaded.config, targets);
     if !targets.is_empty() && leaves.all(|(_, kind)| kind.one_thread()) {
-        ask.threads_max = ask.threads_min.max(1);
+        ask.threads_max = ask.threads_max.min(ask.threads_min.max(1));
+    }
+    let [name] = targets.as_slice() else { return };
+    let kind = &work.loaded.config.runs[name].kind;
+    if matches!(kind, RunKind::Parts(_)) || !kind.bounded_by_cases() {
+        return;
+    }
+    let target = std::collections::BTreeMap::from([(name.as_str(), false)]);
+    let counts = work.counts(home, target);
+    let Some(cases) = counts.cases(name) else {
+        return;
+    };
+    let mut useful = fastgate_run::width::useful_width(kind, Some(cases));
+    // A new test file may need a second process even if the last full run had just one test.
+    if work.filter.is_none() {
+        useful = useful.max(2);
+    }
+    ask.threads_max = ask.threads_max.min(useful.max(ask.threads_min).max(1));
+    if let Some(growth) = &mut ask.grow
+        && let Some(first) = &mut growth.first_threads
+    {
+        *first = (*first).min(ask.threads_max);
     }
 }
 

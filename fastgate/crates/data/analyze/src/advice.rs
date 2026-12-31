@@ -109,7 +109,7 @@ pub fn advice(findings: &[&Finding], suggested: &[Suggested<'_>]) -> Vec<Advice>
         |at: &usize| track::parts(suggested[*at].key).is_some_and(|p| p.kind == track::GATE);
     places.sort_by_key(|at| (of_gate(at), suggested[*at].rank()));
     for at in places {
-        add(&mut all, at, &suggested[at]);
+        add(&mut all, findings, at, &suggested[at]);
     }
     for one in &mut all {
         one.settle(suggested);
@@ -136,7 +136,7 @@ fn found((at, finding): (usize, &&Finding)) -> Advice {
 }
 
 /// Puts the suggestion with those of the same target and cause, or beside them all.
-fn add(all: &mut Vec<Advice>, at: usize, one: &Suggested<'_>) {
+fn add(all: &mut Vec<Advice>, findings: &[&Finding], at: usize, one: &Suggested<'_>) {
     let parts = track::parts(one.key);
     let cause = parts.as_ref().and_then(cause);
     let same = |advice: &&mut Advice| {
@@ -152,6 +152,12 @@ fn add(all: &mut Vec<Advice>, at: usize, one: &Suggested<'_>) {
         Some(_) => advice.others.push(at),
     };
     if let Some(advice) = all.iter_mut().find(same) {
+        if parts.is_some_and(|p| p.code == "FG6918")
+            && advice.finding.is_some_and(|i| findings[i].mostly_filtered)
+        {
+            advice.others.push(at);
+            return;
+        }
         return list(advice);
     }
     let mut advice = Advice {

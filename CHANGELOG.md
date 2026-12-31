@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With `--filter`, a pytest check that starts its own workers (pytest-xdist) now starts at most one per selected file or test, and each worker loads only the chosen files. A run with a single test check asks the queue for no more threads than that check had tests in its last full runs. `fastgate analyze` no longer shows 0ms to build and 0ms to test when both times are unknown. `fastgate improve` no longer suggests splitting a check when filtered runs account for most of the time it kept the run waiting.
 - **`fastgate vulnerabilities`, every run and every gate now check the steps that your GitHub workflows and actions take from others**, against the public list of known vulnerabilities. A finding names the file and the version to write. The version comes from the `uses:` line, and GitHub's `actions.lock` adds the steps that a step takes in itself. The list is 0.1 MB and comes with the others.
   - With `fail-on`, the first gate after the update exits 3 until that list is here. `fastgate vulnerabilities refresh` fetches it, so a CI that has this step needs no change.
   - A tag such as `@v4` stands for every 4.x. When all of them are affected, that is a finding. When only some are, or for a branch such as `@main`, fastgate names the step as "not known", and that never stops a gate.

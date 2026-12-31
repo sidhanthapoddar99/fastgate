@@ -52,6 +52,33 @@ fn a_finding_and_what_answers_it_are_one_entry_with_the_largest_gain() {
 }
 
 #[test]
+fn a_split_only_answers_the_end_when_unfiltered_runs_take_at_least_half_its_time() {
+    let mut runs = [run("a", 0), run("b", 1), run("c", 2)];
+    runs[0].filter = Some("cart".into());
+    runs[1].targets[0] = target("api", 15, 35);
+    let ways = [wins(SPLIT, Ok(240_000)), wins(SLOWEST, Ok(3_000))];
+    let end = |runs: &[Command]| {
+        let set = findings(&runs.iter().collect::<Vec<_>>(), &[], usize::MAX);
+        set.first
+            .into_iter()
+            .find(|f| f.rule == Rule::SetsTheEnd)
+            .unwrap()
+    };
+    runs[2].targets[0] = target("api", 15, 35);
+    let api = end(&runs);
+    let evidence = "named files or tests accounted for 1m20s of the 2m00s";
+    assert!(api.evidence.contains(evidence), "{}", api.evidence);
+    assert!(api.why.contains("only help runs without a filter"));
+    let all = told(&[api], &ways);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].ways, [1]);
+    assert_eq!(all[0].others, [0]);
+    assert_eq!(all[0].wins, Some(Ok(120_000)));
+    runs[2].targets[0] = target("api", 15, 75);
+    assert_eq!(told(&[end(&runs)], &ways)[0].ways, [0, 1]);
+}
+
+#[test]
 fn without_a_finding_the_entry_says_its_best_way() {
     let two = [wins(SPLIT, Ok(5_000)), wins(SLOWEST, Ok(7_000))];
     let all = told(&[], &two);

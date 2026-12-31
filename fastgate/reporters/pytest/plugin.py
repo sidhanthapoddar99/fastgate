@@ -56,6 +56,14 @@ class Selection:
         number = next(i for i, other in enumerate(nodes, 1) if node is other)
         return file, name if number == 1 else "%s#%d" % (name, number)
 
+    def leaves_out(self, file):
+        """Whether no case of `file` can be chosen, which only a choice of whole files says."""
+        return bool(self.whole_files) and not self.holds and file not in self.whole_files
+
+    def skips(self, path):
+        """Whether pytest need not load `path`. pytest 7 makes a package from its `__init__.py`."""
+        return not (path.name in ("conftest.py", "__init__.py") or path.is_dir()) and self.leaves_out(self.path(path))
+
     def takes(self, key):
         if key[0] in self.whole_files:
             return True
@@ -125,7 +133,7 @@ class Plugin(Selection):
         self.send("plugin", path=self.path(path), digest=digest)
 
     def owns(self, file):
-        if self.whole_files and not self.holds and file not in self.whole_files:
+        if self.leaves_out(file):
             return False
         # The group without a list takes all that no other group got, so no file is lost.
         return file not in self.others if self.mine is None else file in self.mine
@@ -445,18 +453,25 @@ previous = None
 
 
 def pytest_configure(config):
+    selection = config.workerinput.get("fastgate_filter")
+    config._fastgate_selection = Selection(*selection) if selection is not None else None
     if previous is None:
         os.environ.pop("PYTEST_PLUGINS", None)
     else:
         os.environ["PYTEST_PLUGINS"] = previous
 
 
+def pytest_ignore_collect(collection_path, config):
+    # Each worker collects for itself, so one that loads every file pays for all of them again.
+    chosen = config._fastgate_selection
+    return True if chosen is not None and chosen.skips(collection_path) else None
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
     # xdist schedules from the identical list that each worker returns after collection.
-    selection = config.workerinput.get("fastgate_filter")
-    if selection is not None:
-        chosen = Selection(*selection)
+    chosen = config._fastgate_selection
+    if chosen is not None:
         items[:] = [item for item in items if chosen.takes(chosen.key(item))]
         config.workeroutput["fastgate_filtered"] = True
 
