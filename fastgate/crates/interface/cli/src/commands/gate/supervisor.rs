@@ -180,6 +180,7 @@ fn work(
         .queue
         .enclosing_for_run(true)?
         .ok_or_else(|| fault("the gate worker has no verified lease"))?;
+    funding::inherit(&inputs.loaded, &lease);
     report.lease = Some(lease.run().to_string());
     let cap = limits::read(args);
     let binding = inputs.binding(tests.as_ref().ok())?;
@@ -426,6 +427,9 @@ impl Coordinator<'_, '_> {
                 }
                 Err(sampled) => drawn = sampled,
             }
+        }
+        if let Some(lease) = &held {
+            funding::inherit(loaded, lease);
         }
         // The queue is asked for what the stored passes left.
         let (project, admission) = (self.project, self.admission);

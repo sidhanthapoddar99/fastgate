@@ -113,15 +113,15 @@ fn a_kept_service_is_charged_once_even_on_a_tight_host() {
 }
 
 #[test]
-fn a_gate_renews_a_kept_reservation_when_the_remembered_size_is_lost() {
+fn a_gate_keeps_its_reservation_when_the_remembered_size_is_lost() {
     use crate::commands::resources::Grant;
     use fastgate_run::session::ResourceGrant;
 
-    let test = "warm::a_gate_renews_a_kept_reservation_when_the_remembered_size_is_lost";
+    let test = "warm::a_gate_keeps_its_reservation_when_the_remembered_size_is_lost";
     if !in_its_own_home(test) {
         return;
     }
-    let (dir, mut first, mut queue) = fixture(KEPT);
+    let (dir, first, mut queue) = fixture(KEPT);
     queue.scopes = true;
     assert!(queue.enclosing_for_run(false).unwrap().is_none());
     let home = fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
@@ -131,7 +131,13 @@ fn a_gate_renews_a_kept_reservation_when_the_remembered_size_is_lost() {
         .store
         .record_service_kill("p", db, 1 << 30, 64 << 30)
         .unwrap();
-    first.service_memory.insert(db.into(), raised);
+    lock(&first.service_memory).insert(
+        db.into(),
+        ServiceMemory {
+            limit: Some(raised),
+            ..Default::default()
+        },
+    );
     let request = request(&first, &queue, "resized", &["api.a", "api.b"]);
     assert_eq!(request.ask.shared_memory.len(), 1);
     assert_eq!(request.ask.shared_memory.values().next(), Some(&(2 << 30)));
@@ -150,7 +156,12 @@ fn a_gate_renews_a_kept_reservation_when_the_remembered_size_is_lost() {
         Err(why) if why == "unfunded prepared service"
     ));
     drop(grant);
-    assert!(!covered(&later), "the worker cannot use this reservation");
+    inherit(&later, &lease);
+    assert!(
+        covered(&later),
+        "the admission still holds even with no local history"
+    );
+    assert_eq!(later.resource_memory(db), raised);
     lease.release().unwrap();
 }
 
@@ -256,15 +267,27 @@ fn a_smaller_reservation_keeps_the_live_generation_and_its_hard_limit() {
     {
         return;
     }
-    let (dir, mut explicit, queue) = fixture(KEPT);
+    let (dir, explicit, queue) = fixture(KEPT);
     let db = "store.db";
-    explicit.service_reservations.insert(db.into(), 400 << 20);
+    lock(&explicit.service_memory).insert(
+        db.into(),
+        ServiceMemory {
+            reservation: Some(400 << 20),
+            ..Default::default()
+        },
+    );
     let ask = |loaded: &Loaded, checks: &[&str]| request(loaded, &queue, "one", checks).ask;
     assert_eq!(ask(&explicit, &["api.a"]).memory, 2 << 30);
     std::fs::write(dir.path().join("home/fastgate.yaml"), "{}").unwrap();
-    let mut loaded = read(dir.path());
+    let loaded = read(dir.path());
     let cold = ask(&loaded, &["api.a"]);
-    loaded.service_reservations.insert(db.into(), 400 << 20);
+    lock(&loaded.service_memory).insert(
+        db.into(),
+        ServiceMemory {
+            reservation: Some(400 << 20),
+            ..Default::default()
+        },
+    );
     let warm = ask(&loaded, &["api.a"]);
     assert_eq!(ask(&loaded, &["api.b"]).memory, warm.memory);
     assert_eq!(ask(&loaded, &["api.b", "api.a"]).memory, warm.memory);
@@ -275,4 +298,74 @@ fn a_smaller_reservation_keeps_the_live_generation_and_its_hard_limit() {
         cold.shared_memory.keys().next(),
         warm.shared_memory.keys().next()
     );
+}
+
+fn peak_writer(kept: &Path) -> impl Fn(u64) {
+    let folder = fastgate_queue::history::of_project(kept, "p");
+    let file = std::fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .map(|f| f.path())
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    move |peak| {
+        let data =
+            serde_json::json!({"format":1, "runs":[], "service":{"uses":10, "days":{"1":peak}}});
+        let tmp = file.with_extension("new");
+        std::fs::write(&tmp, data.to_string()).unwrap();
+        std::fs::rename(tmp, &file).unwrap();
+    }
+}
+
+fn with_raised_history(gate: bool) {
+    let (dir, _, mut queue) = fixture(KEPT);
+    queue.scopes = true;
+    assert!(queue.enclosing_for_run(false).unwrap().is_none());
+    std::fs::write(dir.path().join("home/fastgate.yaml"), "{}").unwrap();
+    let loaded = read(dir.path());
+    let db = "store.db";
+    let mib = 1u64 << 20;
+    let targets = ["api.a".to_owned()];
+    let kept = dir.path().join("queue");
+    let other = Store::at(&kept).unwrap();
+    other.record_service_kill("p", db, mib, 64 << 30).unwrap();
+    let write = peak_writer(&kept);
+    write(200 * mib);
+    load_service_memory(&loaded, &targets, None, &queue.store, "p");
+    let mut ask = request(&loaded, &queue, "one", &["api.a"]);
+    if gate {
+        ask.target = crate::commands::gate::TARGET.into();
+    }
+    let mut lease = queue.admit(ask, Wait::No, &mut |_| {}).unwrap();
+    reserve(&loaded, &targets, None, &mut lease).unwrap();
+    write(400 * mib);
+    let next = read(dir.path());
+    load_service_memory(&next, &targets, None, &queue.store, "p");
+    assert_eq!(next.resource_charge(db), 500 * mib);
+    let worker = read(dir.path());
+    inherit(&worker, &lease);
+    if gate {
+        let home = fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
+        let project = fastgate_store::ProjectId::explicit("p").unwrap();
+        assert!(covers_targets(&worker, &home, &project, &targets, &lease).unwrap());
+    } else {
+        load_service_memory(&worker, &targets, None, lease.store(), "p");
+    }
+    assert_eq!(worker.resource_charge(db), 256 * mib);
+    RunServices::new(&worker, [job("api.a")].into_iter(), 256 * mib, false, None).unwrap();
+    lease.release().unwrap();
+}
+
+#[test]
+fn a_run_worker_keeps_its_admitted_charge_when_another_run_raises_it() {
+    if in_its_own_home("warm::a_run_worker_keeps_its_admitted_charge_when_another_run_raises_it") {
+        with_raised_history(false);
+    }
+}
+
+#[test]
+fn a_gate_worker_keeps_its_admitted_charge_when_another_run_raises_it() {
+    if in_its_own_home("warm::a_gate_worker_keeps_its_admitted_charge_when_another_run_raises_it") {
+        with_raised_history(true);
+    }
 }

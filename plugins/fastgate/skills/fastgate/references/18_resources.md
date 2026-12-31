@@ -159,7 +159,7 @@ The queue starts with 3 GiB for each service. On Linux, give a local Docker cont
 
 The first ten measured runs reserve the full hard limit. Each run or gate that uses the service contributes one peak, even when filtered, partly reused, failed or stopped. All worktrees of the project share the daily high for that service. The queue keeps the last seven UTC days with use. Days off leave the history unchanged.
 
-From the next run, the queue reserves the highest of those daily peaks plus a quarter, rounded up to MiB, with a 256 MiB minimum and the hard limit as the maximum. For example, after ten runs peaking at 240 MiB the queue reserves 300 MiB. If a filtered run reaches 800 MiB, the next reservation rises to 1000 MiB. That peak drops out after seven later days with use. The service can still grow to its hard limit, and the queue counts any extra use before admitting more work. A service killed for memory starts learning again with its new limit.
+From the next run, the queue reserves the highest of those daily peaks plus a quarter, rounded up to MiB, with a 256 MiB minimum and the hard limit as the maximum. For example, after ten runs peaking at 240 MiB the queue reserves 300 MiB. If a filtered run reaches 800 MiB, the next reservation rises to 1000 MiB. That peak drops out after seven later days with use. The service can still grow to its hard limit, and the queue counts any extra use before admitting more work. A memory kill counts the limit it hit toward that day’s peak and restarts the ten-run count.
 
 An explicit `resources.container-memory` in the home file keeps the full reservation. A remote engine, a service without a generated name or a container without a readable local memory limit cannot teach fastgate a smaller reservation.
 

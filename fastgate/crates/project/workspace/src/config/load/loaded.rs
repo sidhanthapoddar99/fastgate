@@ -86,10 +86,10 @@ pub struct Loaded {
     pub(super) setting_sources: OnceLock<BTreeMap<String, BTreeMap<String, Place>>>,
     /// `config.model` validated and compiled, once: every glob built and every name checked.
     pub compiled: crate::select::Compiled,
-    /// Remembered higher memory for services that were killed for memory, keyed by shown name.
-    pub service_memory: BTreeMap<String, u64>,
-    /// Reservation from recent peaks, keyed by the same service name.
-    pub service_reservations: BTreeMap<String, u64>,
+    /// One budget per service across the rungs and workers of a run.
+    pub service_memory: std::sync::Arc<
+        std::sync::Mutex<BTreeMap<String, crate::config::keys::resource::ServiceMemory>>,
+    >,
     pub warnings: Vec<Diagnostic>,
 }
 

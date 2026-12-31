@@ -195,6 +195,13 @@ impl crate::config::keys::project::ProjectFile {
     }
 }
 
+/// One service's memory amounts from its lease or, before admission, its history.
+#[derive(Debug, Default)]
+pub struct ServiceMemory {
+    pub limit: Option<u64>,
+    pub reservation: Option<u64>,
+}
+
 impl crate::config::Loaded {
     /// How many cases of `run` may run at once. Each takes one of the places that a service is
     /// configured for.
@@ -227,36 +234,37 @@ impl crate::config::Loaded {
             .any(|name| self.project.resource[name].value.share == Share::Run)
     }
 
-    /// A service with only `refresh` uses no container. With `run`, the charge is the
-    /// larger of the machine's setting and the size learned after a memory kill.
-    pub fn resource_memory(&self, name: &str) -> u64 {
+    fn resource_budget(&self, name: &str) -> (u64, u64) {
         const NOTHING_STARTED: u64 = 1 << 20;
         const STARTED: u64 = 3 << 30;
         let spec = &self.project.resource[name].value;
         if spec.prepare.is_empty() {
-            return NOTHING_STARTED;
+            return (NOTHING_STARTED, NOTHING_STARTED);
         }
-        let base = self.container_memory().unwrap_or(STARTED);
-        let remembered = self
-            .service_memory
-            .get(&spec.service.name)
-            .copied()
-            .unwrap_or(0);
-        base.max(remembered)
+        let setting = self.container_memory();
+        let sizes = fastgate_base::sync::lock(&self.service_memory);
+        let known = sizes.get(&spec.service.name);
+        let remembered = known.and_then(|s| s.limit).unwrap_or_default();
+        let limit = setting.unwrap_or(STARTED).max(remembered);
+        let charge = if spec.release.is_none() || setting.is_some() {
+            limit
+        } else {
+            known
+                .and_then(|s| s.reservation)
+                .unwrap_or(limit)
+                .min(limit)
+        };
+        (limit, charge)
     }
 
-    /// The queue may share unused capacity without lowering the hard limit the service sees.
+    /// What the service itself may use, including any increase after a memory kill.
+    pub fn resource_memory(&self, name: &str) -> u64 {
+        self.resource_budget(name).0
+    }
+
+    /// What the queue reserves for this run.
     pub fn resource_charge(&self, name: &str) -> u64 {
-        let limit = self.resource_memory(name);
-        let spec = &self.project.resource[name].value;
-        if spec.release.is_none() || self.container_memory().is_some() || spec.prepare.is_empty() {
-            return limit;
-        }
-        self.service_reservations
-            .get(&spec.service.name)
-            .copied()
-            .unwrap_or(limit)
-            .min(limit)
+        self.resource_budget(name).1
     }
 
     /// The machine's explicit setting. Without it the service determines its own default.

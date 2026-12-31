@@ -135,8 +135,7 @@ fn load_found(
         config,
         setting_sources: OnceLock::new(),
         compiled,
-        service_memory: BTreeMap::new(),
-        service_reservations: BTreeMap::new(),
+        service_memory: Default::default(),
         warnings: found.warnings,
     })
 }

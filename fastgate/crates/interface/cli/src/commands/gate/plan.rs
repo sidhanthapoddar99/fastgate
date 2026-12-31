@@ -156,9 +156,6 @@ impl Inputs {
             ));
         }
         loaded.service_memory = self.loaded.service_memory.clone();
-        loaded
-            .service_reservations
-            .clone_from(&self.loaded.service_reservations);
         Ok(loaded)
     }
 

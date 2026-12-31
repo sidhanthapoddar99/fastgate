@@ -19,9 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod need;
-mod service;
+pub(crate) mod service;
 mod width;
-pub use service::service_budget_in;
 
 pub use width::TooWide;
 
@@ -173,7 +172,7 @@ impl WorkloadHistory {
 
     pub fn record_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
         update_peaks(&self.path, |peaks| {
-            push_sample(peaks, measured.0, KEEP);
+            push_sample(peaks, measured.0);
         })
     }
 
@@ -242,8 +241,7 @@ impl Store {
         let mut best = had;
         update_peaks(&path, |peaks| {
             best = peaks.stopped_at.unwrap_or(0).max(had);
-            // Low samples from before the kill no longer predict its next start.
-            peaks.service = None;
+            peaks.service.get_or_insert_default().killed(had);
             peaks.stopped_at = Some(best);
             peaks.was_stopped = true;
         })?;
@@ -273,31 +271,40 @@ fn service_peaks_path(peaks: &Path, project: &str, service: &str) -> PathBuf {
     project_folder(peaks, project).join(format!("service.{}.json", safe(service)))
 }
 
-fn push_sample(peaks: &mut Peaks, sample: Sample, keep: usize) {
+fn push_sample(peaks: &mut Peaks, sample: Sample) {
     peaks.runs.push(sample);
-    let excess = peaks.runs.len().saturating_sub(keep);
+    let excess = peaks.runs.len().saturating_sub(KEEP);
     peaks.runs.drain(..excess);
 }
 
 fn update_peaks(path: &Path, change: impl FnOnce(&mut Peaks)) -> fastgate_diag::Result<()> {
-    update_if(path, |peaks| {
-        change(peaks);
-        true
-    })
+    update_if(
+        path,
+        |peaks| {
+            change(peaks);
+            true
+        },
+        |_| (),
+    )
 }
 
-fn update_if(path: &Path, change: impl FnOnce(&mut Peaks) -> bool) -> fastgate_diag::Result<()> {
+/// Take the revision of a new or unchanged reading before releasing the writer lock.
+fn update_if<T>(
+    path: &Path,
+    change: impl FnOnce(&mut Peaks) -> bool,
+    saved: impl FnOnce(&Peaks) -> T,
+) -> fastgate_diag::Result<T> {
     make_dir(path.parent().unwrap_or(path))?;
     let _lock = lock(&path.with_extension("lock"))?;
     let mut peaks = read(path)?.unwrap_or_default();
-    if !change(&mut peaks) {
-        return Ok(());
+    if change(&mut peaks) {
+        peaks.format = FORMAT;
+        let tmp = temp_beside(path);
+        let text = encode(path, &mut peaks)?;
+        std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, path).map_err(|e| io(&tmp, "written", &e))?;
     }
-    peaks.format = FORMAT;
-    let tmp = temp_beside(path);
-    let text = encode(path, &mut peaks)?;
-    std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
-    std::fs::rename(&tmp, path).map_err(|e| io(&tmp, "written", &e))
+    Ok(saved(&peaks))
 }
 
 /// Keep the newest sample and the file's own fields. If they cannot fit, keep the previous file.
@@ -638,8 +645,11 @@ mod tests {
         let store = Store::at(dir.path()).expect("store");
         let machine = 2u64 << 30;
         let mib = 1u64 << 20;
-        let budget =
-            || service_budget_in(dir.path(), "p", "database.pg", || Some(machine)).unwrap();
+        let budget = || {
+            store
+                .service_budget("p", "database.pg", || Some(machine))
+                .unwrap()
+        };
         let killed = |at: u64| {
             store
                 .record_service_kill("p", "database.pg", at * mib, machine)
