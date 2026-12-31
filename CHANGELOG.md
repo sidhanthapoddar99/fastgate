@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **`fastgate gate` and `fastgate merge` now work on macOS.** Gates run under the same policed hard memory budget as `fastgate run`, with no soft memory limit. A gate stopped at its budget retries once with more memory (`FG8038`), reusing rungs that already passed.
-- On macOS, a run's launcher now keeps a ledger of every tracked process in its session, so after a `kill -9` even processes that started their own session (`setsid`) before the kill are ended before service cleanup runs.
+- On macOS, a run's launcher now keeps a ledger of live processes that left its session, so after a `kill -9` tracked `setsid` processes are ended before service cleanup runs. Only a program that detaches completely, such as a double-forking daemon, is not seen.
 - On macOS, a run or gate that reserves memory for a kept service now polices its own memory budget to the runner's share instead of the full grant.
 
 ## 0.10.10
