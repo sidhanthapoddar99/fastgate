@@ -76,6 +76,18 @@ fn the_darwin_backend_declares_a_policed_budget_from_its_own_footprint() {
     measured("own-footprint-bytes", own);
 }
 
+/// A listing with no process in it succeeds, whatever an earlier call left in `errno`.
+#[test]
+fn a_group_and_a_parent_without_processes_are_empty_after_another_call_failed() {
+    let mut child = Command::new("/usr/bin/true").spawn().expect("started");
+    let gone = child.id();
+    child.wait().expect("reaped");
+    for list in [Libproc::group, Libproc::children] {
+        std::fs::metadata("/no/such/file").expect_err("a failed call");
+        assert_eq!(list(&Libproc, gone), Ok(Vec::new()));
+    }
+}
+
 /// Darwin cannot read the BSD record of the zombie leader its supervisor holds; the census still
 /// counts it as ended, so the group retires.
 #[test]

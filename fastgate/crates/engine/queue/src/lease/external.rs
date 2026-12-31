@@ -43,6 +43,10 @@ impl Lease {
         if !self.has_owned_scope() {
             return Err(refused("external memory requires an owned root run slice"));
         }
+        self.split_off(bytes)
+    }
+
+    fn split_off(&mut self, bytes: NonZeroU64) -> Result<()> {
         if self.external_memory() != 0 || !self.before_launch()? {
             return Err(refused(
                 "external memory can be reserved only once before launch",
@@ -55,7 +59,8 @@ impl Lease {
 
     /// Reserve the memory of the copies this run starts beside its tests. macOS gives a run no
     /// slice to split, so there the queue holds the same full charge, every other refusal stays,
-    /// and the copies share the run's memory with its tests.
+    /// and the copies share the run's memory with its tests. A service that stays on after the run
+    /// is no process of the run there either, so its part is always split off.
     pub fn reserve_copies(&mut self, bytes: u64) -> Result<()> {
         if COPIES_SHARE_GRANT
             && let Some(bytes) = NonZeroU64::new(bytes)
@@ -64,7 +69,9 @@ impl Lease {
             if !self.before_launch()? {
                 return Err(refused("copies can be reserved only before launch"));
             }
-            return split(self.record(), bytes).map(drop);
+            split(self.record(), bytes)?;
+            let stays_on = NonZeroU64::new(self.record().ticket.ask.external_minimum());
+            return stays_on.map_or(Ok(()), |bytes| self.split_off(bytes));
         }
         self.reserve_external_memory(bytes)
     }
@@ -83,7 +90,8 @@ impl LaunchRecord {
             minimum(lease, 0)?;
             return Ok(total);
         };
-        if self.registered != Some(lease.ticket.seq) || self.slice_dir.is_none() {
+        let split = self.slice_dir.is_some() || COPIES_SHARE_GRANT;
+        if self.registered != Some(lease.ticket.seq) || !split {
             return Err(refused("external memory has no matching launch slice"));
         }
         split_total(lease, total, bytes)

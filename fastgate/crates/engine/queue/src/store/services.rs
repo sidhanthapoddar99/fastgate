@@ -8,9 +8,12 @@ mod recovery;
 pub use kept::{Circles, KeptService};
 #[cfg(all(test, target_os = "linux"))]
 mod kept_tests;
+use fastgate_base::RunId;
 use fastgate_diag::Result;
 use fastgate_schedule::model::Registration;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 fn succeeds(actual: &Registration, prior: &Registration) -> bool {
     actual.run == prior.run && actual.ledger_root == prior.ledger_root && actual.seq > prior.seq
@@ -179,25 +182,9 @@ impl Store {
         relevant: impl Fn(&fastgate_schedule::model::Lease) -> bool,
     ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
         let lock = self.admission()?;
-        let scan = self.service_owners()?;
         let mut abandoned = Vec::new();
         let mut retiring = Vec::new();
-        for path in scan.unattended.into_iter().chain(scan.retiring) {
-            let Some(lease) = self.read_lease(&path)? else {
-                continue;
-            };
-            if !relevant(&lease) {
-                continue;
-            }
-            let registration = lease.ticket.registration();
-            let launch = self.service_launch(&registration)?;
-            if !launch
-                .external_services
-                .iter()
-                .any(|key| key.starts_with(prefix))
-            {
-                continue;
-            }
+        for (_, registration, launch) in self.unattended_services(prefix, relevant)? {
             match self.launch_presence(&launch) {
                 Presence::Absent => abandoned.push((registration, launch.external_services)),
                 Presence::Retiring => retiring.push((registration, launch)),
@@ -212,6 +199,53 @@ impl Store {
             }
         }
         Ok(abandoned)
+    }
+
+    /// The launches that nobody attends any more and that hold a handle that begins with `prefix`,
+    /// each with its lease's file.
+    fn unattended_services(
+        &self,
+        prefix: &str,
+        relevant: impl Fn(&fastgate_schedule::model::Lease) -> bool,
+    ) -> Result<Vec<(PathBuf, Registration, LaunchRecord)>> {
+        let scan = self.service_owners()?;
+        let mut found = Vec::new();
+        for path in scan.unattended.into_iter().chain(scan.retiring) {
+            let Some(lease) = self.read_lease(&path)? else {
+                continue;
+            };
+            if !relevant(&lease) {
+                continue;
+            }
+            let registration = lease.ticket.registration();
+            let launch = self.service_launch(&registration)?;
+            let mut keys = launch.external_services.iter();
+            if keys.any(|key| key.starts_with(prefix)) {
+                found.push((path, registration, launch));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Ends what killed runs with a handle that begins with `prefix` left running, by the same
+    /// proof and stop as a run that waits for their room, and gives it `within` to go. Returns the
+    /// runs that still have a process, so that their services cannot end yet.
+    pub fn end_leftovers(&self, prefix: &str, within: Duration) -> Result<Vec<RunId>> {
+        let until = Instant::now() + within;
+        loop {
+            let lock = self.admission()?;
+            let mut left = self.unattended_services(prefix, |_| true)?;
+            left.retain(|(_, _, launch)| self.launch_presence(launch) == Presence::Present);
+            let paths: Vec<_> = left.iter().map(|(path, ..)| path.clone()).collect();
+            // A claim that cannot be written leaves the run as it is, and it is returned.
+            let _ = self.claim_orphans(&lock, &paths);
+            drop(lock);
+            if left.is_empty() || Instant::now() >= until {
+                return Ok(left.into_iter().map(|(_, run, _)| run.run).collect());
+            }
+            fastgate_base::bounded_io::within(Some(until), || self.sweep_orphans());
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 
     /// The abandoned services without a handle that begins with `prefix`, each with who asked for

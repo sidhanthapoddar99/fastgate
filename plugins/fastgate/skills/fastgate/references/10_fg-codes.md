@@ -43,6 +43,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6024 | 3 | a program could not start | Install the tool that the cause names. When it lies in a folder whose path holds `.env`, fastgate never opens it: rename that folder, such as a virtual environment to `.venv` |
 | FG6024 | 3 | it can't start in its `root`, because the folder does not exist | Let a recipe make the folder, or correct `root` |
 | FG6024 | 3 | a service did not start, or did not become ready | `18_resources.md` § When a service fails |
+| FG6024 | 3 | on macOS: a service with `background: true` has a `refresh` with a `cleanup` | Start it with `run` and `cleanup` instead, or take `refresh` out (`18_resources.md` § On a Mac) |
 | FG6025 | 3 | a recipe failed, or nobody can say what it did | Read its log for the error or the time limit. When the cause names a changed path: name it in `writes` of the block that makes it, or stop the other program that writes it (`21_recipes.md` § Traps) |
 | FG6027 | 3 | a command left a process running | Make it wait for everything that it starts. A server belongs into a resource. The log names the program |
 | FG6030 | 2 | a `--filter` or `--case` fits no test | Read the names in `fastgate last`, or in the log |

@@ -21,6 +21,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 struct Retired<'a> {
     store: &'a Store,
@@ -141,11 +142,31 @@ impl Report {
     ) -> Result<(), Failure> {
         check()?;
         let records = if gc {
-            store.abandoned_services_matching(&Entry::home_prefix(root))?
+            let ours = Entry::home_prefix(root);
+            if fastgate_exec::isolation::host::LEFTOVERS_RUN_ON {
+                self.end_leftovers(store, &ours)?;
+            }
+            store.abandoned_services_matching(&ours)?
         } else {
             store.registered_services()?
         };
         self.process(store, root, records, gc, check)?;
+        Ok(())
+    }
+
+    /// Ends the processes of killed runs, because a service ends only once nothing uses it. A run
+    /// that is about to start does not wait long for them, and leaves the rest to a later command.
+    fn end_leftovers(&mut self, store: &Store, ours: &str) -> Result<(), Failure> {
+        let within = Duration::from_secs(if self.automatic { 2 } else { 10 });
+        let left = store.end_leftovers(ours, within)?;
+        if !self.automatic {
+            self.errors.extend(left.into_iter().map(|run| {
+                fault(format!(
+                    "the run {run} was killed, and a process of it still runs, so its services \
+                     stay on. Wait until it ends, or end it. Then run `fastgate resources gc`"
+                ))
+            }));
+        }
         Ok(())
     }
 

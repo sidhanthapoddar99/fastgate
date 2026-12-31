@@ -410,6 +410,82 @@ fn claimed_lease(dir: &Path, state: Orphan) -> (Store, RunId, LaunchRecord) {
     (store, run, record)
 }
 
+/// The launcher was killed, and a command that it started runs on in its group.
+#[test]
+fn what_a_killed_run_with_a_service_left_running_is_ended_and_only_then_its_service_is_free() {
+    use std::os::unix::process::CommandExt;
+    let dir = tempfile::tempdir().expect("scratch");
+    let said = dir.path().join("pid");
+    let script = "sleep 60 & echo $! > \"$1.new\"; mv \"$1.new\" \"$1\"; exec sleep 60";
+    let mut launcher = std::process::Command::new("sh");
+    launcher.args(["-c", script, "sh"]).arg(&said);
+    let mut launcher = launcher.process_group(0).spawn().expect("a launcher");
+    let who = Identity::of(launcher.id())
+        .expect("read")
+        .expect("it lives");
+    assert!(poll::wait(PATIENCE, || said.exists()));
+    let pid = std::fs::read_to_string(&said).expect("its ID");
+    let pid = pid.trim().parse().expect("a number");
+
+    let store = Store::at(&dir.path().join("queue")).expect("store");
+    let guard = store.admission().expect("the lock");
+    let mut ticket = fastgate_schedule::model::Ticket::fixture("killed", 1, 1 << 30);
+    ticket.seq = store.next_seq(&guard).expect("a number");
+    let lease = fastgate_schedule::model::Lease::fixture(ticket, 1);
+    drop(store.write_lease(&guard, &lease).expect("a lease"));
+    drop(guard);
+    let Birth::LinuxTicks { ticks, .. } = who.birth else {
+        panic!("a Linux birth")
+    };
+    let mut record = LaunchRecord::admitted();
+    record.stage = crate::store::Stage::Running;
+    record.boot_id = Some(crate::store::boot_id().expect("boot ID").to_owned());
+    record.registered = Some(lease.ticket.seq);
+    record.supervisor = Some((who.pid, ticks));
+    record.group = Some((who.pid, ticks));
+    record.ack = Some("killed+fixture.ack".into());
+    record.external_services.insert("home/mail".into());
+    let path = store.launch_path(lease.run());
+    std::fs::write(path, serde_json::to_vec(&record).expect("JSON")).expect("its launch record");
+
+    let soon = Duration::from_millis(100);
+    let free = || store.abandoned_services_matching("home/").unwrap().len();
+    let left = store.end_leftovers("home/", soon).expect("a look");
+    assert_eq!(left, [lease.run().clone()], "its launcher lives");
+    assert!(runs(pid) && free() == 0);
+    launcher.kill().expect("killed");
+    launcher.wait().expect("reaped");
+    assert_eq!(store.end_leftovers("other/", soon).expect("a look"), []);
+    assert!(runs(pid) && free() == 0, "not a run of that home");
+    let left = store.end_leftovers("home/", soon).expect("a look");
+    assert_eq!(
+        left,
+        [lease.run().clone()],
+        "nothing ties the process to it"
+    );
+    assert!(runs(pid) && free() == 0);
+    let mine = Identity::of(pid).expect("read").expect("it lives");
+    let Birth::LinuxTicks { ticks: born, .. } = mine.birth else {
+        panic!("a Linux birth")
+    };
+    let named = serde_json::json!({
+        "boot_id": record.boot_id,
+        "launcher": { "pid": who.pid, "ticks": ticks },
+        "members": [{ "pid": pid, "ticks": born }],
+    });
+    let ledger = store.ledger_of(&record).expect("its ledger");
+    std::fs::create_dir_all(ledger.parent().expect("a folder")).expect("its folder");
+    std::fs::write(ledger, named.to_string()).expect("its ledger");
+    // Another test can have made this process the one that inherits orphans and must reap them.
+    let reaps = std::thread::spawn(move || {
+        let pid = rustix::process::Pid::from_raw(pid.cast_signed()).expect("its ID");
+        let _ = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty());
+    });
+    assert_eq!(store.end_leftovers("home/", PATIENCE).expect("a look"), []);
+    reaps.join().expect("reaped");
+    assert!(!runs(pid) && free() == 1);
+}
+
 /// The sweep step runs outside the admission lock, so it checks the lease again before it acts:
 /// only a `claimed` claim is swept, and only while the lease's lock is free and its record still
 /// names the run the claim was made for. Its result never overwrites a claim a later look moved.

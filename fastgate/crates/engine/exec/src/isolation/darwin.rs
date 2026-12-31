@@ -22,6 +22,9 @@ pub(crate) mod producer;
 pub mod source;
 pub mod stop;
 pub mod tracker;
+// What a macOS capture leaves for a later process; Linux builds it only to test its rules.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod trail;
 pub mod watch;
 
 #[cfg(target_os = "macos")]

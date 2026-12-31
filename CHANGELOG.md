@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Services now work on macOS**, such as a test database in Docker. A config that works on Linux works there unchanged: the service stays on between runs, each test gets its own copy with `refresh: each-test`, and `cleanup` ends it. Before, only a program with `background: true` worked.
+  - After a crash or `kill -9`, the next command that needs a service, or `fastgate resources gc`, ends what that run left running and then runs the open `cleanup`. It never does so while a command of the killed run can still use the service.
+  - Still refused on macOS: a `background: true` program that has a `refresh` with a `cleanup`, and `fastgate gate` as soon as it has a check to run (FG8011). Use `fastgate lint`, `typecheck` and `run` there.
+- On macOS, stopping a run could fail with "process group …: No such process" when that group had ended already. This is fixed.
 - **`fastgate vulnerabilities`, every run and every gate now check the steps that your GitHub workflows and actions take from others**, against the public list of known vulnerabilities. A finding names the file and the version to write. The version comes from the `uses:` line, and GitHub's `actions.lock` adds the steps that a step takes in itself. The list is 0.1 MB and comes with the others.
   - With `fail-on`, the first gate after the update exits 3 until that list is here. `fastgate vulnerabilities refresh` fetches it, so a CI that has this step needs no change.
   - A tag such as `@v4` stands for every 4.x. When all of them are affected, that is a finding. When only some are, or for a branch such as `@main`, fastgate names the step as "not known", and that never stops a gate.
