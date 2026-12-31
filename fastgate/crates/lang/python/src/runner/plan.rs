@@ -29,7 +29,7 @@ pub(super) fn filtered(root: &Path, filter: &Filter) -> Job {
         }
         Filter::Files(selection) => {
             return Job {
-                whole_files: selection.files(),
+                places: selection.places(),
                 holds: Some(selection.names()),
                 ..Job::default()
             };

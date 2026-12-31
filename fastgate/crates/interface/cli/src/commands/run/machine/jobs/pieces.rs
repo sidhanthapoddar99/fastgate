@@ -48,11 +48,7 @@ impl Work<'_> {
         let config = &self.loaded.config;
         let text = LazyCell::new(|| kept_filter(config, filter).shown(str::to_owned));
         let mut note = |name: &str, sample: Option<&mut timings::Sample<'_>>| {
-            let names = || {
-                sample
-                    .and_then(|s| s.newest_cases(&text).ok())
-                    .unwrap_or_default()
-            };
+            let names = || sample.and_then(|s| s.newest_cases(&text).ok()).flatten();
             if let Some(count) = pieces(&self.loaded.root, &config.runs[name], filter, names) {
                 counts.pieces.insert(name.to_owned(), count);
             }

@@ -49,7 +49,10 @@ fn a_folder_filter_starts_only_its_files_and_a_partial_name_suggests_them() {
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(doc["cases"]["passed"], 1, "{doc:#}");
     let args = project.told("args");
-    assert!(args.lines().any(|arg| arg.ends_with(file)), "{args}");
+    assert!(
+        args.lines().any(|arg| arg.ends_with("web/src/player/pack")),
+        "{args}"
+    );
     assert!(!args.contains("packet") && !args.contains("testNamePattern"));
 
     let (doc, exit) = project.run(&["--filter", "playe"]);

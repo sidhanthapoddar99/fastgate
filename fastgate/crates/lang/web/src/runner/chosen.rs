@@ -31,7 +31,7 @@ impl Chosen {
                 });
             }
             Some(Filter::Files(selection)) => {
-                let files = selection.only().unwrap_or_default();
+                let files = selection.only_operands().unwrap_or_default();
                 return Some(Self {
                     files: files.iter().map(|file| root.join(file)).collect(),
                     pattern: None,

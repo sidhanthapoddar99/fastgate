@@ -42,14 +42,18 @@ pub struct Suite {
 }
 
 impl Suite {
-    /// Project-relative test files under the group's operands. Use the same filename rules as
-    /// group discovery, including explicit files and the tool's own include settings.
+    /// Project-relative entries under the group's operands that `wanted` selects: each entry,
+    /// the byte length of the walk base it came from, and whether it is a known test file of this
+    /// suite. One walk gives both the known files (which tell a path filter from a name) and all
+    /// visited entries (which name the places for tools that take exact operands, never shorter
+    /// than the base so a filter above the group's paths stays inside them).
+    /// Known limit: a second matching folder that lies below a symlink is not visited.
     pub fn test_files(
         &self,
         root: &std::path::Path,
         cwd: &std::path::Path,
         wanted: impl Fn(&str) -> bool,
-    ) -> Vec<String> {
+    ) -> Vec<(String, usize, bool)> {
         use crate::config::form::facts::{Base, Facts};
         let facts = Facts::new(root);
         let mut files = Vec::new();
@@ -66,13 +70,15 @@ impl Suite {
                 };
                 path
             };
+            let base_len = path.trim_end_matches('/').len();
             let base = Base {
                 path,
                 depth: usize::MAX,
             };
             facts.each_file(&base, &mut |file| {
-                if wanted(file) && (file == base.path || facts.takes(self.tool.runner(), file)) {
-                    files.push(file.to_owned());
+                if wanted(file) {
+                    let known = file == base.path || facts.takes(self.tool.runner(), file);
+                    files.push((file.to_owned(), base_len, known));
                 }
             });
         };

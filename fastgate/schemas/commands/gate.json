@@ -85,6 +85,17 @@
           "required": ["targets", "line"],
           "additionalProperties": false
         },
+        "cores": {
+          "description": "The command can use only this many of the computer's online cores.",
+          "type": "object",
+          "required": ["threads", "of", "by"],
+          "additionalProperties": false,
+          "properties": {
+            "threads": { "type": "integer", "minimum": 1 },
+            "of": { "type": "integer", "minimum": 2 },
+            "by": { "enum": ["affinity", "cpu-set", "quota"] }
+          }
+        },
         "only_when_asked": {
           "description": "The checks with `when: asked` that the change reaches, or all of them with `--all`. The gate left them out, because they run only by name. Absent when there are none.",
           "type": "object",

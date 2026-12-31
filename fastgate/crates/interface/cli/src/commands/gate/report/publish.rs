@@ -126,6 +126,9 @@ impl Report {
             costs.describe(&mut document);
         }
         document["started_by"] = json!(Starter::of_this_process());
+        if let Some(limit) = fastgate_queue::machine::limit() {
+            document["cores"] = json!(limit);
+        }
         if let Some(root) = &self.root {
             document["checkout"] = json!(Place::of(root));
         }

@@ -236,3 +236,130 @@ fn pytest_before_the_first_test_file() {
     assert_eq!(miss.exit, 2, "{}", miss.doc);
     miss.says("FG6030");
 }
+
+const FAIL_HIDDEN: &str = "def test_hidden():\n    assert False\n";
+const COLLECT_HOOK: &str = r#"import pytest
+
+class Item(pytest.Item):
+    def runtest(self):
+        raise AssertionError("hidden")
+
+class File(pytest.File):
+    def collect(self):
+        yield Item.from_parent(self, name="case")
+
+def pytest_collect_file(file_path, parent):
+    if file_path.suffix == ".case":
+        return File.from_parent(parent, path=file_path)
+"#;
+
+fn check_folder_case(
+    name: &str,
+    files: &[(&str, &str)],
+    flags: &[&str],
+    link: Option<(&str, &str)>,
+) {
+    let base = [
+        ("tests/api/test_a.py", "def test_a():\n    pass\n"),
+        (
+            "tests/other/test_o.py",
+            "raise AssertionError('outside place must stay unloaded')\n",
+        ),
+    ];
+    let all: Vec<_> = base.iter().chain(files).copied().collect();
+    for xdist in [false, true] {
+        let mut all_flags: Vec<_> = flags.iter().map(|f| format!("'{f}'")).collect();
+        if xdist {
+            all_flags.push("'--numprocesses=2'".into());
+        }
+        let split = if xdist { "split: false, " } else { "" };
+        let keys = format!(
+            "{split}files: ['tests/**'], flags: [{}]",
+            all_flags.join(", ")
+        );
+        let suite = Suite::with(&keys, &all);
+        #[cfg(unix)]
+        if let Some((from, to)) = link {
+            std::os::unix::fs::symlink(to, suite.0.dir.path().join(from)).expect("symlink");
+            crate::common::git(suite.0.dir.path(), &["add", "."]);
+            crate::common::git(suite.0.dir.path(), &["commit", "-qm", "link"]);
+        }
+        let ran = suite.run(&["--filter", "tests/api", "--no-cache"]);
+        assert_eq!(ran.exit, 1, "{name} (xdist={xdist}): {:#}", ran.doc);
+        assert_eq!(ran.doc["cases"]["passed"], 1, "{name} (xdist={xdist})");
+        assert_eq!(ran.doc["cases"]["failed"], 1, "{name} (xdist={xdist})");
+    }
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_folder_filter_runs_every_test_pytest_finds_in_that_folder() {
+    check_folder_case(
+        "usual name",
+        &[("tests/api/test_b.py", FAIL_HIDDEN)],
+        &[],
+        None,
+    );
+    check_folder_case(
+        "-o python_files",
+        &[("tests/api/check_b.py", FAIL_HIDDEN)],
+        &["-o", "python_files=test_*.py check_*.py"],
+        None,
+    );
+    check_folder_case(
+        "--doctest-modules in flags",
+        &[("tests/api/shapes.py", "\"\"\"\n>>> 1 + 1\n3\n\"\"\"\n")],
+        &["--doctest-modules"],
+        None,
+    );
+    check_folder_case(
+        "conftest hook",
+        &[
+            ("tests/api/b.case", "x\n"),
+            ("tests/conftest.py", COLLECT_HOOK),
+        ],
+        &[],
+        None,
+    );
+    #[cfg(unix)]
+    {
+        check_folder_case(
+            "linked folder",
+            &[("elsewhere/test_b.py", FAIL_HIDDEN)],
+            &[],
+            Some(("tests/api/linked", "../../elsewhere")),
+        );
+        check_folder_case(
+            "linked file",
+            &[("elsewhere/b.txt", FAIL_HIDDEN)],
+            &[],
+            Some(("tests/api/test_b.py", "../../elsewhere/b.txt")),
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_folder_filter_ignores_a_parameter_holding_that_path_and_handles_overlapping_folders() {
+    let param = "import pytest\n@pytest.mark.parametrize('p', ['/tests/api/ b'])\n\
+                 def test_x(p): assert False\n";
+    let suite = Suite::new(&[
+        ("tests/api/test_a.py", "def test_a(): pass\n"),
+        ("tests/api/sub/test_s.py", "def test_s(): pass\n"),
+        ("tests/other/test_o.py", param),
+    ]);
+    suite
+        .run(&["--filter", "tests/api", "--no-cache"])
+        .is(0, 1)
+        .cases(2, &[]);
+    suite
+        .run(&[
+            "--filter",
+            "tests/api",
+            "--filter",
+            "tests/api/sub",
+            "--no-cache",
+        ])
+        .is(0, 1)
+        .cases(2, &[]);
+}

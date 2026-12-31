@@ -31,8 +31,8 @@ class Case:
 class Selection:
     """One rule for pytest's own collection and for each xdist worker's collection."""
 
-    def __init__(self, root, holds, files):
-        self.root, self.holds, self.whole_files = root, holds, set(files)
+    def __init__(self, root, holds, places):
+        self.root, self.holds, self.places = root, holds, tuple(places)
         self.numbers = {}
 
     def path(self, path):
@@ -56,28 +56,42 @@ class Selection:
         number = next(i for i, other in enumerate(nodes, 1) if node is other)
         return file, name if number == 1 else "%s#%d" % (name, number)
 
+    def in_places(self, file):
+        return any(in_place(file, place) for place in self.places)
+
     def leaves_out(self, file):
-        """Whether no case of `file` can be chosen, which only a choice of whole files says."""
-        return bool(self.whole_files) and not self.holds and file not in self.whole_files
+        """Whether no case of `file` can be chosen, which only a choice of places says."""
+        return bool(self.places) and not self.holds and not self.in_places(file)
 
     def skips(self, path):
         """Whether pytest need not load `path`. pytest 7 makes a package from its `__init__.py`."""
         return not (path.name in ("conftest.py", "__init__.py") or path.is_dir()) and self.leaves_out(self.path(path))
 
     def takes(self, key):
-        if key[0] in self.whole_files:
+        if self.in_places(key[0]):
             return True
         name = ("%s %s" % key).partition(" ")[2]
         return any(text in name for text in self.holds)
 
 
+def in_place(file, text):
+    """Whether `file` lies at the place `text` names: from the root for `./x`, or whole components."""
+    path = (text[2:] if text.startswith("./") else text).rstrip("/")
+    if not path or not ("/" in text or "." in text):
+        return False
+    if text.startswith("./"):
+        return file == path or file.startswith(path + "/")
+    return ("/%s/" % path) in ("/%s/" % file)
+
+
 class Plugin(Selection):
     def __init__(self, events, job, worker_bootstrap):
-        super().__init__(real(job["root"]) + os.sep, job.get("holds"), job.get("whole_files") or ())
+        places = job.get("places") or ()
+        super().__init__(real(job["root"]) + os.sep, job.get("holds"), places)
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
         self.fd, self.pid, self.lines = os.open(events, flags, 0o600), pid(), 0
         self.worker_bootstrap = worker_bootstrap
-        self.filter_args = (self.root, self.holds, job.get("whole_files") or [])
+        self.filter_args = (self.root, self.holds, list(places))
         self.prefix = real(sys.prefix) + os.sep
         self.mine = None if job.get("mine") is None else set(job["mine"])
         self.others = set(job.get("others") or ())

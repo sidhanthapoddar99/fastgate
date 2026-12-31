@@ -6,8 +6,8 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 mod files;
-pub use files::FileSelection;
 pub(crate) use files::SuiteFiles;
+pub use files::{FileSelection, in_place};
 
 /// Which cases of a target a run keeps.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -56,7 +56,7 @@ impl Filter {
                 let name = self.reads(grain, id);
                 texts.iter().any(|text| name.contains(text.as_str()))
             }
-            Self::Files(files) => files.matches(id),
+            Self::Files(files) => files.matches(grain, id),
             Self::Case(case) => case == id,
         }
     }
@@ -144,7 +144,7 @@ impl Filter {
         }
         let taken = |text: &str| {
             cases.clone().into_iter().any(|id| match self {
-                Self::Files(files) => files.takes(text, id),
+                Self::Files(files) => files.takes(Grain::Case, text, id),
                 _ => name(id).contains(text),
             })
         };

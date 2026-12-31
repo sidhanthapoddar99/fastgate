@@ -6,6 +6,7 @@ use fastgate_workspace::config::{PytestShare, Run, SuiteTool};
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 use std::path::Path;
+use std::time::SystemTime;
 
 /// Read the last case names only when each worker collects the suite for itself.
 /// A missing estimate leaves the usual width in force, even on a filter miss.
@@ -13,7 +14,7 @@ pub fn pieces(
     root: &Path,
     run: &Run,
     filter: &Filter,
-    names: impl FnOnce() -> Vec<String>,
+    names: impl FnOnce() -> Option<(SystemTime, Vec<String>)>,
 ) -> Option<NonZeroU32> {
     if !run.kind.bounded_by_cases() {
         return None;
@@ -44,40 +45,53 @@ pub fn pieces(
         // A name can occur in any file. Loading all of them still takes all the workers.
         return None;
     }
-    recorded(root, filter, files, names())
+    let (started, names) = names()?;
+    recorded(root, filter, files, started, names)
 }
 
-fn recorded(root: &Path, filter: &Filter, files: bool, names: Vec<String>) -> Option<NonZeroU32> {
-    let chosen = names
+fn recorded(
+    root: &Path,
+    filter: &Filter,
+    files: bool,
+    started: SystemTime,
+    names: Vec<String>,
+) -> Option<NonZeroU32> {
+    let chosen: Vec<_> = names
         .into_iter()
         .map(CaseId)
-        .filter(|id| filter.matches(id));
+        .filter(|id| filter.matches(id))
+        .collect();
+    // Every filter text must have a recorded match; an unseen one may hold many tests.
+    if chosen.is_empty() || !filter.unmatched(&chosen, CaseId::name).is_empty() {
+        return None;
+    }
     let mut missing = match filter {
         Filter::Files(selection) => selection.files().into_iter().collect::<BTreeSet<_>>(),
-        _ if !files => return count(chosen.count()),
         _ => BTreeSet::new(),
     };
     let mut groups = BTreeSet::new();
-    let mut tests = 0;
-    for id in chosen {
-        tests += 1;
-        if !files && missing.is_empty() {
-            continue;
-        }
+    for id in &chosen {
         let file = match id.0.matches(' ').count() {
             1 => id.group()?,
             _ => id.in_files(root).last()?.0,
         };
         missing.remove(file);
-        if files {
-            groups.insert(file.to_owned());
+        // A file edited since that pass may now hold many more tests.
+        if groups.insert(file.to_owned()) && !older_than(&root.join(file), started) {
+            return None;
         }
     }
     // An unseen file could keep every worker busy.
     if !missing.is_empty() {
         return None;
     }
-    count(if files { groups.len() } else { tests })
+    count(if files { groups.len() } else { chosen.len() })
+}
+
+fn older_than(path: &Path, started: SystemTime) -> bool {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|modified| modified < started)
 }
 
 fn count(n: usize) -> Option<NonZeroU32> {
@@ -88,6 +102,7 @@ fn count(n: usize) -> Option<NonZeroU32> {
 mod tests {
     use super::*;
     use fastgate_workspace::config::{Find, LoadOptions, RunKind, load, test_project};
+    use std::time::Duration;
 
     fn suite(root: &Path, flags: &str) -> Run {
         let text =
@@ -99,6 +114,10 @@ mod tests {
 
     fn holds(text: &str) -> Filter {
         Filter::Holds(vec![text.to_owned()])
+    }
+
+    fn future() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(60)
     }
 
     #[test]
@@ -129,9 +148,12 @@ mod tests {
         let files = suite(root, "'-nauto', '--dist=loadfile'");
         let each = suite(root, "'-nauto', '--dist=each'");
         let names = || {
-            ["test_one.py a", "test_one.py ab", "test_two.py c"]
-                .map(str::to_owned)
-                .to_vec()
+            Some((
+                future(),
+                ["test_one.py a", "test_one.py ab", "test_two.py c"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ))
         };
         let width = |run: &Run, text| pieces(root, run, &holds(text), names);
         assert_eq!(width(&tests, file), NonZeroU32::new(2));
@@ -141,11 +163,44 @@ mod tests {
         let cold = |run: &Run| pieces(root, run, &holds(file), || panic!("no history needed"));
         assert_eq!(cold(&files), NonZeroU32::new(1));
         assert_eq!(cold(&each), None);
-        assert_eq!(pieces(root, &tests, &holds(file), Vec::new), None);
+        assert_eq!(pieces(root, &tests, &holds(file), || None), None);
         let case = Filter::Case(CaseId("test_one.py a".into()));
         assert_eq!(pieces(root, &tests, &case, || panic!()), NonZeroU32::new(1));
         std::fs::write(root.join("test_new.py"), "").unwrap();
         let both = Filter::Holds(vec![file.into(), "test_new.py".into()]);
         assert_eq!(pieces(root, &tests, &both, names), None);
+    }
+
+    #[test]
+    fn edited_files_and_unmatched_filter_texts_never_cap_recorded_threads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("tests/api")).unwrap();
+        std::fs::write(root.join("tests/api/test_a.py"), "").unwrap();
+        std::fs::write(root.join("tests/api/check_b.py"), "").unwrap();
+        let tests = suite(root, "'-nauto'");
+        let ids = || {
+            [
+                "tests/api/test_a.py test_one",
+                "tests/api/check_b.py test_two",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        };
+        // Both files are older than the pass, and the unknown file in the folder counts too.
+        let folder = holds("tests/api");
+        assert_eq!(
+            pieces(root, &tests, &folder, || Some((future(), ids()))),
+            NonZeroU32::new(2)
+        );
+        // A file edited since the pass drops the cap.
+        let past = SystemTime::now() - Duration::from_secs(60);
+        assert_eq!(pieces(root, &tests, &folder, || Some((past, ids()))), None);
+        // A second filter text with no recorded match drops the cap.
+        let pair = Filter::Holds(vec!["test_one".into(), "test_new_suite".into()]);
+        assert_eq!(
+            pieces(root, &tests, &pair, || Some((future(), ids()))),
+            None
+        );
     }
 }
