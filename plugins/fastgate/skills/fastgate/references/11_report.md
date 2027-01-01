@@ -10,8 +10,29 @@ Report a problem in fastgate, not in the project it checks:
 - A check kept a pass after a relevant input changed. Check the committed boundary, filters and `reads` first to distinguish a missing declaration from a reuse defect.
 - A refusal looks wrong: fastgate refused a config, a run or a flag that its own help says is allowed.
 - An error does not say what to do: `fastgate explain <code>` and the error's `next:` line leave you without a fix.
+- A run lost time through fastgate: it waited for memory or threads while no other run was there, it got few threads although cores and memory were free, or it became much slower after an update and the project did not change. First read `fastgate queue why` while it waits, or `fastgate analyze run <id>` afterwards, and put their numbers into `--what`.
+- fastgate stopped or failed a run that had nothing wrong, and the same command passes unchanged.
+- The user or you have a suggestion that would make fastgate better.
 
 Don't report a failing test, a tool's own error, or a code that `fastgate explain` already fixes, because those are the project's to fix. Before you report, run the same command again. A problem that does not come back may still be worth a report, but say so in `--what`.
+
+## Ask the user once, with a question of one word
+
+Most users never report a fault, because nobody asks them. So ask, when you meet one of the cases above and the user did not ask for a report:
+
+1. Finish the user's task first, or the part that can be finished.
+2. Write the draft (step 1). It sends nothing.
+3. Ask one question that yes or no answers, with your question tool if you have one. Say in one line what went wrong, and in one line what the report holds:
+
+   ```text
+   fastgate waited 47 s for memory although nothing else ran. That looks like a fault in fastgate.
+   Shall I report it on fastgate's public GitHub? The report holds the version, the system and this
+   run's numbers, and no code, test output, paths or project names. (yes / no)
+   Draft: ~/.fastgate/reports/1798831133-waits-for-memory.md
+   ```
+4. **Yes:** send it (step 2), then show the issue's URL. **No, or no answer:** send nothing and go on.
+
+Ask about the same problem once. Don't ask again in this session, and not in a later one when `reports/` in fastgate's home already holds a draft of it, unless a newer fastgate shows it again. Two problems at once make one question. Never ask in CI or where nobody can answer: name the draft's path in your reply.
 
 ## Step 1: draft
 
@@ -34,11 +55,7 @@ fastgate report send <file> --yes
 
 Then show the user, in one message, the issue's URL, its title, the `--what` text you wrote and every redaction rule `draft` printed with its count. A redaction rule can miss a name it does not know, such as a client's or a colleague's name in `--what`, so this lets the user catch a slip at once and close the issue.
 
-When you found the problem yourself and the user did not ask for a report, ask first:
-
-1. Show the user the whole file, or its path and its redaction line, and ask whether to send it.
-2. If they want a change, edit the file and show it again. `send` sends the file as it is.
-3. After their yes, send it with the same command.
+When you found the problem yourself, a yes to the question above is the yes. Send the file with the same command, and show the same things afterwards. If the user wants to read or change the file first, show it, edit it and ask again. `send` sends the file as it is.
 
 What `send` does, either way:
 
