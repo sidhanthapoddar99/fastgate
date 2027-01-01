@@ -452,14 +452,17 @@ impl Ticket {
 /// Why the run started at this width. The live grant can change both its
 /// threads and its memory, so the original numbers stay here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Start {
     Memory {
         threads: u32,
+        #[serde(rename = "runner_memory_bytes")]
         runner: u64,
+        #[serde(rename = "bytes_per_thread")]
         each: u64,
     },
     Threads {
+        #[serde(rename = "threads")]
         available: u32,
         asked: u32,
     },

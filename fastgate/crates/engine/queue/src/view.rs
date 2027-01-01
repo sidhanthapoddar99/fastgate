@@ -74,9 +74,11 @@ pub struct Running {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fastgate: Option<String>,
     pub threads: u32,
-    /// The most it asked for. It is not in the queue's JSON.
-    #[serde(skip)]
+    /// The most it asked for. The machine budget can limit it further.
     pub threads_max: u32,
+    /// The original numbers behind the explanation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<fastgate_schedule::model::Start>,
     /// What set the initial width, before this run or its neighbours changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_reason: Option<String>,
@@ -135,6 +137,7 @@ impl Running {
             fastgate: ticket.who.fastgate.clone(),
             threads: live.charged_threads(),
             threads_max: ticket.ask.threads_max,
+            start: live.lease.grant.start,
             start_reason: live
                 .lease
                 .grant

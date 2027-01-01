@@ -152,6 +152,12 @@
           "type": "integer",
           "minimum": 0
         },
+        "threads_max": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The most threads the run asked for, before the machine budget."
+        },
+        "start": { "$ref": "envelope.json#/$defs/thread_start" },
         "start_reason": {
           "type": "string",
           "description": "The initial thread grant and what set it, before any change in width. Absent for older grants."

@@ -140,6 +140,18 @@ fn start_reason_survives_a_change_in_the_queue() {
             .iter()
             .find(|r| r["run"] == "run")
             .unwrap();
+        assert_eq!(row["threads_max"], tools);
+        assert_eq!(row["start"]["threads"], 3);
+        let kind = match (tools, busy) {
+            (3, _) => "tools",
+            (_, 5) => "threads",
+            _ => {
+                assert_eq!(row["start"]["runner_memory_bytes"], 6 * GIB);
+                assert_eq!(row["start"]["bytes_per_thread"], 2 * GIB);
+                "memory"
+            }
+        };
+        assert_eq!(row["start"]["kind"], kind);
         let reason = row["start_reason"].as_str().unwrap_or_default();
         assert!(reason.contains(expected), "{expected} in {row}");
     }

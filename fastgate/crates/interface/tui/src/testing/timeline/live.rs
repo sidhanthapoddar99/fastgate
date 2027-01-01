@@ -133,6 +133,7 @@ fn started(
         filter: None,
         threads,
         threads_max: Some(w.threads_max),
+        start: None,
         start_reason: None,
         memory: w.memory,
         memory_now: Some((held * ramp * GIB) as u64),

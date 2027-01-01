@@ -75,6 +75,9 @@ pub struct Running {
     /// The most it asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads_max: Option<u32>,
+    /// The starting width and the numbers behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<fastgate_schedule::model::Start>,
     /// The original grant, absent when the run did not say why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_reason: Option<String>,

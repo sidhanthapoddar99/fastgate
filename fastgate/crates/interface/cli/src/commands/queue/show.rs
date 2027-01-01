@@ -379,6 +379,7 @@ mod tests {
             fastgate: None,
             threads: 4,
             threads_max: 4,
+            start: None,
             start_reason: None,
             memory: 3 << 29,
             memory_now: None,
