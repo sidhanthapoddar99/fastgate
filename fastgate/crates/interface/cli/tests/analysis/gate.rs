@@ -145,7 +145,8 @@ fn lint_failure_stops_before_typecheck() {
     assert!(!sample.dir.path().join(".git/tsc.checks").exists());
 }
 
-/// Lint, the types and one test are red. The other test ends well after that one.
+/// Lint, the types and both tests are red. One thread runs one test after the other, so the second
+/// starts only when the first one's failure stops nothing.
 #[test]
 fn no_fail_fast_runs_every_check_of_every_step_after_a_failure() {
     if guard_off() {
@@ -162,14 +163,17 @@ fn no_fail_fast_runs_every_check_of_every_step_after_a_failure() {
     }
     sample.write(
         ".fastgate/boundaries/later.yaml",
-        "paths: [verdict.txt]\ncustom:\n  ends: { type: test, run: [sleep, '2'], reads: [] }\n",
+        "paths: [verdict.txt]\ncustom:\n  also: { type: test, run: ['false'], reads: [] }\n",
     );
-    let doc = gate(&sample, &["--all", "--no-fail-fast"], 1);
+    let doc = gate(
+        &sample,
+        &["--all", "--no-fail-fast", "--max-threads", "1"],
+        1,
+    );
     assert_eq!(statuses(&doc), ["failed", "failed", "failed", "passed"]);
     let tests = doc["rungs"][2]["details"]["targets"].as_array().unwrap();
-    let state = |name: &str| &tests.iter().find(|test| test["name"] == name).unwrap()["status"];
-    assert_eq!(state("app.tests"), "failed", "{doc:#}");
-    assert_eq!(state("later.ends"), "passed", "{doc:#}");
+    let states: Vec<_> = tests.iter().map(|test| &test["status"]).collect();
+    assert_eq!(states, ["failed", "failed"], "{doc:#}");
 }
 
 #[test]
