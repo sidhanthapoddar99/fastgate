@@ -43,6 +43,10 @@ const LAST_LOOK: &str = "last-look.json";
 /// The lock of who looks. A file of its own, because each write puts a new file at [`LAST_LOOK`].
 const LOCK: &str = "lock";
 
+/// How long what the recorded runs of a project say counts for its next runs. A look takes some 50 ms
+/// with a long history, and a warning that came or was repaired is known this much later at most.
+const FINDINGS_MS: u64 = 60 * 60 * 1_000;
+
 /// The last look.
 #[derive(Default, Serialize, Deserialize)]
 struct Day {
@@ -73,7 +77,7 @@ impl Day {
 
     fn asks_for_findings(&self, project: &ProjectId) -> bool {
         let last = self.findings.get(project.as_str());
-        last.is_none_or(|last| now_ms().abs_diff(*last) >= DAY_MS)
+        last.is_none_or(|last| now_ms().abs_diff(*last) >= FINDINGS_MS)
     }
 }
 
@@ -194,8 +198,8 @@ impl AfterAnswer {
         }
     }
 
-    /// Looks at the project's recorded runs once a day, so that a run can repeat what is a warning there
-    /// and reads no history for it.
+    /// Looks at the project's recorded runs once an hour, so that a run can repeat what is a warning
+    /// there and reads no history for it.
     fn look_for_findings(&self) {
         if !Day::read(&self.home).asks_for_findings(&self.project) {
             return;

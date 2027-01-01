@@ -213,6 +213,7 @@ A warning never makes a run red. So tell the user about each open one in your re
 - **Show it again:** `fastgate improve set 3f0c9a1e not-started`, or the same with the code.
 - **See what is ignored:** `fastgate improve --all` lists each with who, when and why. `--json` always has them.
 - **It comes back by itself** when it costs twice as much as on the day it was ignored: `ignored at 2.0 GiB, now 4.3 GiB`. Tell the user the new number. To keep it ignored, set it again.
+- **After a repair** a warning that a check gave goes when that check runs again. One that is worked out from the recorded runs, such as FG6924 or FG6930, goes within an hour of work, when those runs no longer show it. `fastgate improve` looks at once.
 - **Some can't be ignored,** because they say that a result or a pass may be wrong, such as FG2058 and FG6037. `set` refuses them and says why. An error can't be ignored either.
 
 The ignored entries stand in `.fastgate/ignored.yaml`, with the reason, the name that Git knows, the day and the cost. Commit the file with the change, so it holds for everybody. It is no input of any check: a new line in it starts no test and no build. What is about this computer only, such as its RAM budget (FG6928, FG6929), is kept in fastgate's home and holds for no one else.

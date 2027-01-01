@@ -1,7 +1,7 @@
 //! The same advice from an isolated project history in text and JSON.
 
 use super::{bundled, check, insights::tracked_sample, validator};
-use crate::common::code;
+use crate::common::{code, looks::an_hour_later};
 
 fn cache_history(project: &str, n: i64) -> fastgate_analytics::commands::Command {
     use fastgate_analytics::commands::WhyRan;
@@ -279,13 +279,12 @@ fn improve_pairs_outcomes_in_text_and_retains_both_write_rows() {
     assert_eq!(text.matches(more).count(), 1);
 }
 
-/// A run reads no history for a warning. The look after the first answer of a day does, and every
-/// later run repeats what it found.
+/// A run reads no history for a warning. The look after an answer does, once an hour, and every later
+/// run repeats what it found.
 #[test]
-fn the_look_of_the_day_finds_the_warning_that_the_next_run_shows() {
+fn the_look_of_the_hour_finds_the_warning_that_the_next_run_shows() {
     let (sample, project) = tracked_sample();
     let runs: Vec<_> = (1..=5).map(|n| cache_history(&project, n)).collect();
-    sample.keep(&runs);
     let shown = || {
         let (doc, out) = sample.json(&["run"]);
         assert_eq!(code(&out), 0, "{doc}");
@@ -293,6 +292,12 @@ fn the_look_of_the_day_finds_the_warning_that_the_next_run_shows() {
         let all = doc["warnings"].as_array().expect("the open warnings");
         all.iter().any(|one| one["code"] == "FG6924")
     };
-    assert!(!shown(), "nobody looked yet");
-    assert!(shown(), "the look after the first answer found it");
+    assert!(!shown(), "nothing is recorded yet");
+    sample.keep(&runs);
+    for _ in 0..2 {
+        assert!(!shown(), "the last look was just now");
+    }
+    an_hour_later(&sample.home.path().join("fastgate"));
+    assert!(!shown(), "the look comes after the answer");
+    assert!(shown(), "the look after the last answer found it");
 }
