@@ -21,6 +21,12 @@ exit: Some(0)
   "exit_code": 0,
   "diagnostics": [],
   "next": [],
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
+  },
   "mode": "all",
   "base_ref": null,
   "base": null,
@@ -187,7 +193,8 @@ exit: Some(0)
         "reserve": {
           "cpu": "25%",
           "memory": null,
-          "memory_floor": "1.5GiB"
+          "memory_floor": "1.5GiB",
+          "source": "CPU from default, memory from default"
         },
         "admission": {
           "run_id": "<gate-run>",
@@ -354,6 +361,12 @@ exit: Some(0)
   "exit_code": 0,
   "diagnostics": [],
   "next": [],
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
+  },
   "mode": "all",
   "base_ref": null,
   "base": null,
@@ -520,7 +533,8 @@ exit: Some(0)
         "reserve": {
           "cpu": "25%",
           "memory": null,
-          "memory_floor": "1.5GiB"
+          "memory_floor": "1.5GiB",
+          "source": "CPU from default, memory from default"
         },
         "admission": null,
         "width": 0,
@@ -685,6 +699,12 @@ exit: Some(1)
   "exit_code": 1,
   "diagnostics": [],
   "next": [],
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
+  },
   "mode": "all",
   "base_ref": null,
   "base": null,
@@ -858,7 +878,8 @@ exit: Some(1)
         "reserve": {
           "cpu": "25%",
           "memory": null,
-          "memory_floor": "1.5GiB"
+          "memory_floor": "1.5GiB",
+          "source": "CPU from default, memory from default"
         },
         "admission": {
           "run_id": "<gate-run>",

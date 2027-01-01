@@ -9,6 +9,7 @@ Create /etc/systemd/system/user@<uid>.service.d/60-fastgate-io-accounting.conf w
 Delegate=cpu io memory pids
 
 Run sudo systemctl daemon-reload. It works after your next login: restart the computer, or log out of every session and in again.
+Reserve  CPU from default, memory from default
 RAM build cache: disk
   0 B occupied
 provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation
@@ -53,6 +54,12 @@ exit: Some(0)
       "takes_effect": "It works after your next login: restart the computer, or log out of every session and in again."
     },
     "applied": false
+  },
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
   "ram_builds": {
     "shutdown_unit": null,

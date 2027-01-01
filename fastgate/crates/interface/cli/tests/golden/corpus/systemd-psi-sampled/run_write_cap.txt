@@ -24,7 +24,8 @@ exit: Some(0)
   "reserve": {
     "cpu": "25%",
     "memory": null,
-    "memory_floor": "1.5GiB"
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
   "admission": {
     "run_id": "<run>",
