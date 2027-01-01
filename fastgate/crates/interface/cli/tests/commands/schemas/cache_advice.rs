@@ -161,12 +161,12 @@ fn improve_reports_five_cache_findings_with_details_in_json() {
         let args: Vec<_> = words.iter().skip(1).map(|s| s.as_str().unwrap()).collect();
         assert_eq!(code(&sample.run(&args)), 0, "{args:?}");
     }
+    check_warnings(&text, &doc);
     check_compact_output(&text, &doc);
 }
 
-fn check_compact_output(text: &str, doc: &serde_json::Value) {
-    assert!(text.contains("1.1 GiB  FG6923  shop.unit: green runs wrote 381.5 MiB (median)"));
-    // Those that are warnings stand on top, as each run shows them.
+/// Those that are warnings stand on top, as each run shows them.
+fn check_warnings(text: &str, doc: &serde_json::Value) {
     assert!(text.starts_with("warning FG6924  "), "{text}");
     for (at, code, warning) in [
         (
@@ -185,6 +185,10 @@ fn check_compact_output(text: &str, doc: &serde_json::Value) {
     }
     assert!(text.contains("It watches Git's `logs/HEAD`."), "{text}");
     assert_eq!(doc["warnings"][0]["cost"]["bytes"], 10_000_000_000_u64);
+}
+
+fn check_compact_output(text: &str, doc: &serde_json::Value) {
+    assert!(text.contains("1.1 GiB  FG6923  shop.unit: green runs wrote 381.5 MiB (median)"));
     assert!(text.contains("48s  FG6925  PATH changed: 1 check missed its pass 2 times"));
     assert!(text.contains("At most 48s of check time across shop.unit."));
     assert!(!text.contains("would save") && !text.contains("counter includes"));
