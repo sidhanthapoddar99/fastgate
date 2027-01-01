@@ -137,15 +137,29 @@ impl Def {
             .iter()
             .position(|o| o.row.is_some())
             .unwrap_or(self.options.len());
+        let mut sketch = (self.own)(now, machine);
+        if let Some(Sketch::Meter(m)) = &mut sketch
+            && m.marks.is_none()
+            && let Some(Sketch::Meter(normal)) = &self.options[self.recommended].sketch
+        {
+            m.marks.clone_from(&normal.marks);
+        }
+        let warning = match (&self.spot, &sketch) {
+            (Spot::Home("ram.budget"), _) => each::advice(now, machine),
+            (_, Some(Sketch::Meter(m))) if m.marks.as_ref().is_some_and(|(n, _)| m.filled > *n) => {
+                Some("Other programs may slow down.".to_owned())
+            }
+            _ => None,
+        };
         self.options.insert(
             at,
             Offer {
                 label: format!("{} (set now)", (self.names)(now, machine)),
                 value: Some(now.clone()),
-                says: "What your settings hold now.".to_owned(),
-                sketch: (self.own)(now, machine),
+                warns: warning.is_some(),
+                says: warning.unwrap_or_else(|| "What your settings hold now.".to_owned()),
+                sketch,
                 row: None,
-                warns: false,
             },
         );
         at

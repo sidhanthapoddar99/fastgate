@@ -69,8 +69,27 @@ pub(in crate::commands::setup) fn ram(machine: &Machine) -> Def {
         options: [off].into_iter().chain(suggested).chain(manual).chain(full).collect(),
         recommended: 0,
         names: plain,
-        own: no_sketch,
+        own: |value,machine|meter(configured(value,machine)?.div_ceil(1<<30),machine),
     }
+}
+
+fn configured(value: &fastgate_workspace::config::edit::Setting, machine: &Machine) -> Option<u64> {
+    use fastgate_base::amount::{Unit, parse};
+    let amount = parse(&super::super::label(value), Unit::Memory).ok()?;
+    Some(amount.of(machine.memory_bytes?))
+}
+
+pub(in crate::commands::setup::choices) fn advice(
+    value: &fastgate_workspace::config::edit::Setting,
+    machine: &Machine,
+) -> Option<String> {
+    let bytes = configured(value, machine)?;
+    if let Some((total, mount)) = machine.disk
+        && let Some(why) = crate::commands::doctor::disk_advice(bytes, total, mount)
+    {
+        return Some(why);
+    }
+    warning(bytes >> 30, machine)
 }
 
 /// What speaks against so many GiB, when something does. The size can be picked all the same.

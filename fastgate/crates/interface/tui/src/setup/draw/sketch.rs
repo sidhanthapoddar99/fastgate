@@ -160,24 +160,22 @@ fn meter(meter: &Meter, theme: &Theme, width: usize, airy: bool) -> Vec<Line<'st
         key.push(Span::styled(meter.rest_is.clone(), theme.style(Role::Dim)));
     }
     if let Some((limit, unit)) = &meter.marks {
-        let stop = cell(*limit);
-        let mut bar = vec![Span::raw(MARGIN.repeat(2))];
-        for i in 1..=cells {
-            if i == stop.max(1) || i == cells {
-                bar.push(Span::styled("│", theme.style(Role::Text)));
-            } else if i <= filled {
-                bar.push(Span::styled(sign_of(theme, "▆", "█"), full));
+        let bars = marked_bar(theme, cells, filled, cell(*limit));
+        let amount = |n| {
+            if unit == "%" {
+                format!("{n}%")
             } else {
-                bar.push(Span::styled(sign_of(theme, "▆", "░"), rest));
+                format!("{n} {unit}")
             }
-        }
+        };
         let words = format!(
-            "{}Recommended up to {limit} {unit}    Maximum {} {unit}",
+            "{}Recommended up to {}    Maximum {}",
             MARGIN.repeat(2),
-            meter.whole
+            amount(*limit),
+            amount(meter.whole)
         );
         return vec![
-            Line::from(bar),
+            bars,
             Line::styled(words, theme.style(Role::Text)),
             Line::from(key),
         ];
@@ -198,6 +196,22 @@ fn meter(meter: &Meter, theme: &Theme, width: usize, airy: bool) -> Vec<Line<'st
         true => vec![drawn("█"), drawn("▆"), Line::default(), Line::from(key)],
         false => vec![drawn("▆"), Line::from(key)],
     }
+}
+
+fn marked_bar(theme: &Theme, cells: u64, filled: u64, stop: u64) -> Line<'static> {
+    let full = theme.style(Role::Measure);
+    let rest = theme.rail();
+    let mut bar = vec![Span::raw(MARGIN.repeat(2))];
+    for i in 1..=cells {
+        if i == stop.max(1) || i == cells {
+            bar.push(Span::styled("│", theme.style(Role::Text)));
+        } else if i <= filled {
+            bar.push(Span::styled(sign_of(theme, "▆", "█"), full));
+        } else {
+            bar.push(Span::styled(sign_of(theme, "▆", "░"), rest));
+        }
+    }
+    Line::from(bar)
 }
 
 /// Where the picked option stands in its row: the first option, a knob on a track, the last.

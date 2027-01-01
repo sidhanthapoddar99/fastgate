@@ -110,7 +110,7 @@ fn every_screen_is_as_committed() {
                 at_row(
                     story(),
                     "choice:ram.budget",
-                    "enter down down pgup",
+                    "enter down down pgup right",
                     (80, 24),
                 )
                 .screen(80, 24),

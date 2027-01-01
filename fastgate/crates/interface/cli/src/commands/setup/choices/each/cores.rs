@@ -185,8 +185,20 @@ pub(in crate::commands::setup) fn memory_share(machine: &Machine) -> Def {
         shows: "Memory available to tests".into(),
         options: [balanced, all].into_iter().chain(manual).collect(),
         recommended: usize::from(machine.ci),
-        names: crate::commands::setup::choices::plain,
-        own: super::no_sketch,
+        names: |value, _| format!("{} kept free", label(value)),
+        own: |value, machine| {
+            let total = machine.memory_bytes?;
+            let kept = parse(&written(value)?, Unit::Memory).ok()?.of(total);
+            let used = (total.saturating_sub(kept) * 100).checked_div(total)?;
+            Some(memory_meter(
+                used,
+                if machine.ci {
+                    100
+                } else {
+                    recommended_percent(machine)?
+                },
+            ))
+        },
     }
 }
 

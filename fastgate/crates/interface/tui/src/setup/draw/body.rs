@@ -1,6 +1,6 @@
 //! The part of each page between the row of steps and the keys.
 
-use super::super::form::{Choice, Form, Page, Section, Welcome};
+use super::super::form::{Choice, Form, Page, Section, Sketch, Welcome};
 use super::{MARGIN, marked, sketch, wrap};
 use crate::logo::Terminal;
 use crate::theme::{Role, Theme};
@@ -71,7 +71,18 @@ fn fitted(
         page(&choice, true).0.len()
     };
     let airy = rows(choice).iter().all(|row| tall(row.shown) <= room);
-    page(choice, airy)
+    let (mut lines, mut tags) = page(choice, airy);
+    if lines.len() > room && marked_choice(choice) {
+        let first = tags.iter().position(Option::is_some).unwrap_or(0);
+        let skip = (lines.len() - room).min(first);
+        lines.drain(..skip);
+        tags.drain(..skip);
+    }
+    (lines, tags)
+}
+
+fn marked_choice(choice: &Choice) -> bool {
+    matches!(&choice.options[choice.picked].sketch,Some(Sketch::Meter(m)) if m.marks.is_some())
 }
 
 /// The `room` rows that show the options whole, from the top where they fit.
@@ -223,7 +234,8 @@ fn options(choice: &Choice, theme: &Theme, width: usize) -> Vec<(Line<'static>, 
         .unwrap_or(0);
     // `  › ● ` before the label, two spaces after it and after the tag.
     let lead = MARGIN.len() + 4 + label_width + 2 + TAG.len() + 2;
-    let beside = width.saturating_sub(lead + 1) >= 24;
+    let marked_bar = marked_choice(choice);
+    let beside = width.saturating_sub(lead + 1) >= if marked_bar { 18 } else { 24 };
     let (column, indent) = if beside {
         (width.saturating_sub(lead + 1), lead)
     } else {
@@ -284,7 +296,7 @@ fn meaning(choice: &Choice, row: &Shown) -> String {
     let option = &choice.options[row.shown];
     if option.warns
         && !row.picked
-        && matches!(option.sketch,Some(super::super::form::Sketch::Meter(ref m)) if m.marks.is_some())
+        && matches!(option.sketch,Some(Sketch::Meter(ref m)) if m.marks.is_some())
     {
         return if row.shared {
             format!("‹ {} ›", option.label)
