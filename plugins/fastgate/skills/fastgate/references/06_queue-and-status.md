@@ -112,10 +112,35 @@ ram:
 
 Set `ram.budget` to `0GiB` to turn it off. All worktrees share the budget. Each keeps its own compiler files.
 
+### Which builds can use it
+
+Every build folder inside the checkout, also one that the project names itself:
+
+```yaml
+# .fastgate/languages/rust.yaml
+target-dir: target/tests
+```
+
+A `build-type` of the project's own can use it too, and so can builds with values such as `CARGO_PROFILE_TEST_DEBUG`. Only incremental builds have files for RAM. A `release` build is not incremental unless `Cargo.toml` says `incremental = true` for it.
+
+Other builds stay on disk. `build_placement_reason` in `fastgate run --json` says why:
+
+| The reason | Do this |
+|---|---|
+| the build folder is outside the checkout | name a folder inside the checkout |
+| a link leads the build folder out of the checkout | put a real folder in its place, or name another one |
+| a variable of the shell names the build folder | unset `CARGO_TARGET_DIR` and `CARGO_BUILD_TARGET_DIR`, or write `target-dir`, which wins over both |
+| Cargo's settings have a `build-dir` or a platform to build for | take out `build-dir` and `target` in `.cargo/config.toml`, `CARGO_BUILD_BUILD_DIR` and `CARGO_BUILD_TARGET` |
+| Cargo's settings name a compiler or a wrapper for it | take out `rustc`, `rustc-wrapper` or `rustc-workspace-wrapper`, or a variable such as `RUSTC_WRAPPER`. Cargo takes only one wrapper, and RAM needs it |
+| the configured wrapper controls its own Cargo environment | that is `wrap`. Write `wrap: []` on the groups that can do without it |
+| the first build keeps its incremental files on disk for recovery | run again after the next edit. When it stays so, something deletes the build folder, or incremental builds are off |
+
+The checks of a run and a plain `cargo` call can share the folder, as they share `target`. Finished programs stay there on disk, and nothing needs repair when the RAM is gone.
+
 ### What stays in RAM
 
 - The first build without a measurement stays on disk. Rust test builds in `run`, `gate` and `merge` share measurements. The queue takes the nearest measured job count at or above the requested count, or the highest measured count if all are lower. It leaves room for the highest recent peak at that count plus 25%.
-- Later builds can keep incremental compiler files in RAM, both in a checkout’s own `target` and in a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. Outside dependencies stay on disk.
+- Later builds can keep incremental compiler files in RAM, both for a checkout’s own build folder and for a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. Outside dependencies stay on disk.
 - Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
 
 ### When idle builds leave
@@ -138,7 +163,7 @@ While RAM holds unsaved work, `fastgate doctor` names the temporary systemd user
 
 ### Check a run
 
-In `fastgate run --json`, a target with `build_placement` set to `ram` can still have individual compilers writing to disk: `ram_builds.units` counts every crate build that asked for RAM notes and `ram_builds.units_in_ram` counts how many stayed there. When only some stayed in RAM, `build_placement` stays `ram` and `build_placement_reason` gives the counts and the most frequent fallback reasons; when none stayed in RAM and `output_admitted_bytes` is 0, `build_placement` falls back to `disk` (or `lane`) with the same reason. Read `build_placement_reason` for the lane or the reason the build stayed on disk. A custom command, compiler wrapper or target folder can prevent RAM use. Check `ram_builds.notes` for individual fallbacks and reservation overruns. The run’s `ram_builds.save_bytes` counts bytes the background saver copied to disk. It skips compiler files when the disk copy is as new or newer.
+In `fastgate run --json`, a target with `build_placement` set to `ram` can still have individual compilers writing to disk: `ram_builds.units` counts every crate build that asked for RAM notes and `ram_builds.units_in_ram` counts how many stayed there. When only some stayed in RAM, `build_placement` stays `ram` and `build_placement_reason` gives the counts and the most frequent fallback reasons; when none stayed in RAM and `output_admitted_bytes` is 0, `build_placement` falls back to `disk` (or `lane`) with the same reason. Read `build_placement_reason` for the lane or the reason the build stayed on disk. § Which builds can use it says what to do about each reason. Check `ram_builds.notes` for individual fallbacks and reservation overruns. The run’s `ram_builds.save_bytes` counts bytes the background saver copied to disk. It skips compiler files when the disk copy is as new or newer.
 
 A target's `ram_write_bytes` is what its own compilers wrote to RAM, which `write_bytes` does not hold. It is null when nobody measured it, and absent for a build on disk. To see what the RAM build cache keeps off the SSD over days, read `commands.written` of `fastgate status --machine --disk --json`, or open the page Disk of the live view.
 

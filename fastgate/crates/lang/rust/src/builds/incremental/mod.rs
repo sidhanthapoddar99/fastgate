@@ -3,15 +3,16 @@
 //! the checkout, and a plain Cargo invocation still sees the last disk sessions.
 
 mod compiler;
-#[cfg(test)]
-mod nested;
+mod namespace;
 pub(crate) mod outputs;
 mod save;
 mod seed;
 mod spill;
+#[cfg(test)]
+mod tests;
 pub(crate) mod unit;
 
-use super::{Config, Entry, cargo_config, free_choice, lane, namespace, namespace_key, rust_build};
+use super::{Choice, Config, Entry, cargo_config, in_checkout, lane, profile_folder, rust_build};
 use fastgate_base::fs::{atomic, memory};
 use fastgate_base::ram_builds;
 use fastgate_queue::builds::Cache;
@@ -40,7 +41,7 @@ pub fn available(root: &Path, runs: &[&Run], lane: Option<&Lane>) -> Result<Seed
     let mut last = "this run has no private Cargo build".to_owned();
     let mut seeds = BTreeSet::new();
     for run in runs {
-        match free_choice(root, run).and_then(|choice| source(choice, run, lane)) {
+        match in_checkout(root, run).and_then(|choice| source(choice, run, lane)) {
             Ok(pair) => {
                 seeds.insert(pair);
             }
@@ -48,8 +49,8 @@ pub fn available(root: &Path, runs: &[&Run], lane: Option<&Lane>) -> Result<Seed
         }
     }
     // All builds of a lane are of one workspace.
-    let (workspace, folder) = seeds.first().ok_or(last)?;
-    let own = lane.map(|lane| lane::seeds::Seeds::of(lane, workspace, folder));
+    let (workspace, _) = seeds.first().ok_or(last)?;
+    let own = lane.map(|lane| lane::seeds::Seeds::of(lane, workspace));
     let own = own.transpose()?;
     Ok(Seeds {
         sources: seeds,
@@ -73,7 +74,7 @@ impl Seeds {
         if let Some(own) = self.own {
             let record = serde_json::to_vec(&own)?;
             for (workspace, src) in self.sources {
-                let dir = root.join(namespace_key(&workspace, &src));
+                let dir = root.join(namespace::name(&workspace, &src));
                 atomic::write_unflushed(&dir.with_extension("own"), &record)
                     .map_err(|e| io::Error::other(e.cause))?;
             }
@@ -88,25 +89,26 @@ fn own(dir: &Path) -> Option<lane::seeds::Seeds> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// The workspace of the run's target and the folder of its incremental files on the disk.
 fn source(
-    (config, workspace): (Config, PathBuf),
+    (config, workspace, folder): Choice,
     run: &Run,
     lane: Option<&Lane>,
 ) -> Result<(PathBuf, PathBuf), String> {
-    if rust_build(run).is_some_and(|build| build.profile.is_some()) || custom(&config, run) {
+    if custom(&config, run) {
         return Err(ram_builds::OWN_COMPILER.into());
     }
-    let build = lane.map_or_else(
-        || workspace.join("target"),
-        |lane| lane::build_dir(&lane.dir),
-    );
-    let src = build.join("debug/incremental");
+    let build = lane.map_or(folder, |lane| lane::build_dir(&lane.dir));
+    let profile = rust_build(run).map_or("debug", profile_folder);
+    let src = build.join(profile).join("incremental");
     if !directory(&src, false) || !fs::read_dir(&src).is_ok_and(|mut d| d.next().is_some()) {
         return Err(ram_builds::FIRST_BUILD.into());
     }
     Ok((workspace, src))
 }
 
+/// Whether Cargo starts another program than the toolchain's compiler. It takes only one wrapper, the
+/// project's or the cache's, and how another compiler names its sessions is not known.
 fn custom(config: &Config, run: &Run) -> bool {
     ["rustc", "rustc-wrapper", "rustc-workspace-wrapper"]
         .iter()
@@ -121,14 +123,14 @@ fn custom(config: &Config, run: &Run) -> bool {
 }
 
 pub(super) fn prepare(
-    choice: (Config, PathBuf),
+    choice: Choice,
     run: &Run,
     cache: &Path,
     lane: Option<&Lane>,
     entry: Entry,
 ) -> Result<PathBuf, String> {
     let (workspace, src) = source(choice, run, lane)?;
-    let dir = namespace(cache, &workspace, &src, entry)?;
+    let dir = namespace::make(cache, &workspace, &src, entry)?;
     if !directory(&dir, true) {
         return Err("the private incremental folder is unavailable".into());
     }
@@ -206,36 +208,19 @@ fn redirect(
     words: &[OsString],
     reader: bool,
 ) -> Option<compiler::Session> {
-    let index = words
-        .windows(2)
-        .position(|p| p[0] == "-C" && p[1].as_encoded_bytes().starts_with(b"incremental="))?
-        + 1;
-    let src = Path::new(words[index].to_str()?.strip_prefix("incremental=")?);
-    // In a lane Cargo starts the checkout's own workspace wrapper, whose path sets its units apart.
+    let (index, named) = disk_notes(words)?;
+    let output = Path::new(argument(words, "--out-dir")?);
+    // A project can name its folder by a path that goes through a link.
+    let src = &*named.canonicalize().ok()?;
     let own = own(dir);
-    let workspace = match &own {
-        Some(own) => {
-            let wrapper = lane::wrapper_path(src.ancestors().nth(3)?, &own.id);
-            (src.ends_with("build/debug/incremental") && compiler == wrapper)
-                .then_some(&*own.workspace)?
-        }
-        None if src.ends_with("target/debug/incremental") => src.ancestors().nth(3)?,
-        None => return None,
-    };
-    if !manifest.starts_with(workspace)
-        || !Path::new(argument(words, "--out-dir")?).starts_with(src.parent()?)
-        || dir.file_name()?.to_str()? != namespace_key(workspace, src)
+    if !output.starts_with(named.parent()?)
+        || !serves(dir, src, (manifest, compiler), own.as_ref())
         || !directory(dir, true)
         || !directory(src, false)
     {
         return None;
     }
-    let output = Path::new(argument(words, "--out-dir")?);
-    let name = argument(words, "--crate-name")?.to_str()?;
-    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        return None;
-    }
-    let (key, program) = unit::key(dir, name, words)?;
+    let (key, program) = unit::key(dir, crate_name(words)?, words)?;
     let ram = dir.join(&key);
     let (notes, artifact) = if reader {
         (None, None)
@@ -252,6 +237,44 @@ fn redirect(
         notes,
         output: artifact,
     })
+}
+
+/// The folder on the disk that these words of a compiler name for its incremental files, and the
+/// place of the word.
+fn disk_notes(words: &[OsString]) -> Option<(usize, &Path)> {
+    let index = words
+        .windows(2)
+        .position(|p| p[0] == "-C" && p[1].as_encoded_bytes().starts_with(b"incremental="))?
+        + 1;
+    let folder = words[index].to_str()?.strip_prefix("incremental=")?;
+    Some((index, Path::new(folder)))
+}
+
+/// The crate that these words of a compiler name, when it can name a folder.
+fn crate_name(words: &[OsString]) -> Option<&str> {
+    let name = argument(words, "--crate-name")?.to_str()?;
+    let whole = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    whole.then_some(name)
+}
+
+/// Whether `dir` was prepared for the compiler's disk files `src` and for the workspace that holds
+/// the package at `manifest`.
+fn serves(
+    dir: &Path,
+    src: &Path,
+    (manifest, compiler): (&Path, &Path),
+    own: Option<&lane::seeds::Seeds>,
+) -> bool {
+    let Some(own) = own else {
+        let mut folders = manifest.ancestors();
+        return folders.any(|workspace| namespace::is(dir, workspace, src));
+    };
+    // In a lane Cargo starts the checkout's own workspace wrapper, whose path sets its units apart.
+    let mut above = src.ancestors();
+    let lane = above.nth(3);
+    lane.is_some_and(|lane| lane::wrapper_path(lane, &own.id) == compiler)
+        && manifest.starts_with(&own.workspace)
+        && namespace::is(dir, &own.workspace, src)
 }
 
 fn reserve(

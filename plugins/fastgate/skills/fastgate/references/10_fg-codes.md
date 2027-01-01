@@ -60,7 +60,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6925 | advice | a check misses its pass because something beside the files changes | `../optimizations/12_tests-that-keep-their-pass.md` § Take nothing from the shell |
 | FG6926 | advice | a recipe changes files that no test opens, and the tests run again | narrow `reads` as it says, then `../optimizations/02_recipes-that-copy-everything.md` |
 | FG6927 | advice | no pass of a check can count, for the same reason in every run | write what the message says, such as `container-images` or `reads`. `04_reuse.md` has each reason |
-| FG6928 | advice | a RAM budget is set, and the project's Rust builds never use it | take out the setting that it names, such as `target-dir`. `06_queue-and-status.md` § Rust test builds in RAM on Linux |
+| FG6928 | advice | a RAM budget is set, and the project's Rust builds never use it | change the setting that it names, such as a `target-dir` outside the checkout. `06_queue-and-status.md` § Rust test builds in RAM on Linux |
 | FG6929 | advice | Rust builds write much, and no RAM budget is set | show the user the line that it proposes. Only the user sets it |
 | FG6930 | advice | Cargo builds a Rust package again though no file changed, because it watches Git | `../optimizations/08_rust-builds.md` § A package that watches Git |
 | FG6051 | warning | a Rust test program changed between its build and a listing or case. The warning names the first five affected starts and counts the rest | Results can mix builds even if all tests passed. Once the other build ends, rerun the affected group, for example `fastgate run api.unit --no-cache` |

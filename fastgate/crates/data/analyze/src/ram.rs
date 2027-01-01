@@ -216,7 +216,9 @@ impl<'a> Build<'a> {
     /// Whether the project's or Cargo's own settings keep it out of RAM with any budget.
     fn is_kept_out(&self) -> bool {
         [
-            said::OWN_FOLDER,
+            said::FOLDER_OUTSIDE,
+            said::FOLDER_LINK,
+            said::FOLDER_FROM_SHELL,
             said::WRAPPED,
             said::CARGO_CHOSE,
             said::WORKSPACE_ELSEWHERE,
@@ -263,20 +265,26 @@ impl<'a> Seen<'a> {
 /// Which setting is in the way, for a reason that has one.
 fn setting(why: &str) -> Option<&'static str> {
     Some(match why {
-        said::OWN_FOLDER => {
-            "Take `target-dir` out of the Rust groups and of `.fastgate/languages/rust.yaml`, unless something needs the build at that path."
+        said::FOLDER_OUTSIDE => {
+            "Let `target-dir`, or the setting in `.cargo/config.toml`, name a folder inside the checkout."
+        }
+        said::FOLDER_LINK => {
+            "Put a real folder in place of the link, or let `target-dir` name another folder inside the checkout."
+        }
+        said::FOLDER_FROM_SHELL => {
+            "That is `CARGO_TARGET_DIR` or `CARGO_BUILD_TARGET_DIR`. Unset it, or name a folder inside the checkout as `target-dir` in `.fastgate/languages/rust.yaml`."
         }
         said::WRAPPED => {
             "That is its `wrap`. Write `wrap: []` on the Rust groups that can do without it."
         }
         said::CARGO_CHOSE => {
-            "That is `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET` or a `.cargo/config.toml`. Take the setting out."
+            "That is `CARGO_BUILD_BUILD_DIR`, `CARGO_BUILD_TARGET`, or `build-dir` or `target` in a `.cargo/config.toml`. Take the setting out."
         }
         said::OWN_COMPILER => {
-            "That is `build-type`, or a `rustc` or `rustc-wrapper` in Cargo's settings. Take it out where the tests can do without it."
+            "That is `rustc`, `rustc-wrapper` or `rustc-workspace-wrapper` in Cargo's settings, or a variable such as `RUSTC_WRAPPER`. Take it out where the tests can do without it."
         }
         said::FIRST_BUILD => {
-            "So no build left such files. Check whether something deletes the `target` folder between the runs, or sets `CARGO_INCREMENTAL=0`."
+            "So no build left such files. Check whether something deletes the build folder between the runs, or turns such files off, as `CARGO_INCREMENTAL=0` and `build-type: release` do."
         }
         _ if why.contains("ram.budget") => "A larger `ram.budget` gives them room.",
         _ => return None,

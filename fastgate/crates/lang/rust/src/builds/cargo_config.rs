@@ -116,8 +116,8 @@ impl Temporary {
 }
 
 impl Setting {
-    fn literal(self) -> PathBuf {
-        self.base.join(self.value)
+    fn literal(&self) -> PathBuf {
+        self.base.join(&self.value)
     }
 
     fn template(self, workspace: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
@@ -160,8 +160,9 @@ impl Config {
         Ok(config)
     }
 
-    pub(super) fn custom(&self) -> bool {
-        self.target.is_some() || self.build.is_some() || self.platform
+    /// Whether Cargo puts the units of a build elsewhere than in the target folder's profile folder.
+    pub(super) fn custom_layout(&self) -> bool {
+        self.build.is_some() || self.platform
     }
 
     pub(super) fn paths(
@@ -177,8 +178,8 @@ impl Config {
     }
 
     /// The target folder that a variable or a config file sets.
-    pub(super) fn target_dir(self) -> Option<PathBuf> {
-        self.target.map(Setting::literal)
+    pub(super) fn target_dir(&self) -> Option<PathBuf> {
+        self.target.as_ref().map(Setting::literal)
     }
 
     /// The target folder, and the build folder when Cargo has another one for that.
@@ -190,7 +191,7 @@ impl Config {
     ) -> Result<Vec<PathBuf>, String> {
         let target = explicit
             .map(|path| cwd.join(path))
-            .or_else(|| self.target.map(Setting::literal))
+            .or_else(|| self.target_dir())
             .unwrap_or_else(|| workspace.join("target"));
         let build = self
             .build

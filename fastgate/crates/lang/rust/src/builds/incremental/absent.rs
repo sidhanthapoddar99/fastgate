@@ -1,6 +1,6 @@
 //! The queue cannot grant incremental files in memory here. Keep Cargo on disk.
 
-use super::{Config, Entry};
+use super::{Choice, Entry};
 use fastgate_queue::builds::Cache;
 use fastgate_run::placement::Lane;
 use fastgate_workspace::config::Run;
@@ -25,7 +25,7 @@ impl Seeds {
 }
 
 pub(super) fn prepare(
-    _: (Config, PathBuf),
+    _: Choice,
     _: &Run,
     _: &Path,
     _: Option<&Lane>,
