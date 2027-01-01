@@ -81,7 +81,14 @@ impl Store {
         let here = |t: &Ticket| t.who.home.as_deref() == Some(home);
         for live in &mut scan.leases {
             let l = &mut live.lease;
-            if here(&l.ticket) && l.kept.is_some() {
+            if here(&l.ticket)
+                && let Some(recorded) = l.kept
+            {
+                // The run's own starts and stops go by the recorded floor until it ends.
+                let kept = Kept {
+                    floor: recorded.floor,
+                    ..kept
+                };
                 refresh(&mut l.ticket, kept);
                 l.kept = Some(l.ticket.policy.shared.unwrap_or(kept));
             }
@@ -129,7 +136,7 @@ mod tests {
         let old = Kept {
             threads: 4,
             memory: 8 << 30,
-            floor: 1 << 30,
+            floor: 3 << 30,
         };
         for home in ["here", "elsewhere"] {
             let mut t = Ticket::fixture(home, 1, 1 << 30);
@@ -147,7 +154,12 @@ mod tests {
         limits.reserve_cpu = Amount::Count(1);
         store.apply_reserve(&mut scan, &machine, limits).unwrap();
         let current = limits.budget(&machine).unwrap().kept();
-        assert_eq!(scan.leases[0].lease.kept, Some(current));
+        assert!(current.floor < old.floor);
+        let live = Kept {
+            floor: old.floor,
+            ..current
+        };
+        assert_eq!(scan.leases[0].lease.kept, Some(live));
         assert_eq!(scan.leases[1].lease.kept, Some(old));
         assert_eq!(scan.tickets[0].policy.kept, old);
         assert_eq!(scan.tickets[0].policy.shared, Some(current));
