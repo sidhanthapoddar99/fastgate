@@ -60,33 +60,33 @@
  │ Speed            5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Disk             6 │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
  │ Activity         7 │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
- │ Remote CI        · │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
- │                    │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
- │ Analytics          │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
- │ Analytics        · │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
- │ Improve          8 │ │                                                  │ │ PgUp PgDn  one screen up or down       │
- │ Vulnerable    !2 · │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
- │ AI slop guard    · │ │                   not run, – someone stopped it. │ │            g and G                     │
- │ Code quality     · │ │                   A second ! means that files    │ │ J K        scroll the details, also    │
- │                    │ │                   changed while it ran, so its   │ │            the wheel over them         │
- │ Settings           │ │                   result is for older code.      │ │ Enter      open the selected project   │
- │ In force         9 │ │ Whole time        From the command to its        │ │            or row, if it has more to   │
- │ Global        !1 · │ │                   verdict. ▲ means at least a    │ │            show                        │
- │ Project          · │ │                   quarter and a second longer    │ │ Esc        undo the last thing, else   │
- │ Project local    · │ │                   than usual for the same        │ │            back to the projects, then  │
- │ Export           · │ │                   command. The wait in line is   │ │            to the menu. It never quits │
- │                    │ │                   in the number and not in the   │ │ Backspace  back, as Esc                │
- │▌Help             ? │ │                   mark, because it says how busy │ │ /          find a project or a row by  │
- │ Integrations     · │ │                   the computer was.              │ │            its words                   │
- │                    │ │ Built, tested     Checks run side by side. Each  │ │ s          sort by the next column, S  │
- │                    │ │                   moment counts once: as         │ │            the other way               │
- │ Machine            │ │                   building while anything        │ │ p          Analytics: one project of   │
- │ Processor      72% │ │                   builds, as testing when only   │ │            the export in view, or all  │
- │ Memory         65% │ │                   tests or checks run.           │ │ t          in a project: today, 7      │
- │ Writes    212 MB/s │ │ Usual time        The middle one: half of the    │ │            days, 30 days, and on       │
- │                    │ │                   runs are faster. A row takes   │ │            Activity and Analytics all  │
- │ fastgate slot-3    │ │                   passed runs of the same        │ │            days                        │
- ╰────────────────────╯ │                   checks, without their wait in  │ │ n          count full runs, or all     │
+ │ Remote CI        · │ │ gate`, newest first. What runs and waits now     │ │            j and k, Tab and Shift+Tab  │
+ │                    │ │ stands in a box of its own on top. Every bar has │ │ Enter      go into the page, also →    │
+ │ Analytics          │ │ the same length, so it shows what a run spent    │ │ 1 to 9     go to a page                │
+ │ Analytics        · │ │ its time on, and the number beside it says how   │ │ ↑↓         select a row, also j and k  │
+ │ Improve          8 │ │ long that was. A run that broke says there what  │ │ PgUp PgDn  one screen up or down       │
+ │ Vulnerable    !2 · │ │ broke.                                           │ │ Home End   the first or the last, also │
+ │ AI slop guard    · │ │                                                  │ │            g and G                     │
+ │ Code quality     · │ │ The box on top    What goes on now, and what     │ │ J K        scroll the details, also    │
+ │                    │ │                   waits in line. A run that ends │ │            the wheel over them         │
+ │ Settings           │ │                   goes to the list under it. The │ │ Enter      open the selected project   │
+ │ In force         9 │ │                   key numbers count only runs    │ │            or row, if it has more to   │
+ │ Global        !1 · │ │                   that ended, and the days and   │ │            show                        │
+ │ Project          · │ │                   `n` change only their list.    │ │ Esc        undo the last thing, else   │
+ │ Project local    · │ │ Result            ✓ passed, ✗ failed, ! could    │ │            back to the projects, then  │
+ │ Export           · │ │                   not run, – someone stopped it. │ │            to the menu. It never quits │
+ │                    │ │                   A second ! means that files    │ │ Backspace  back, as Esc                │
+ │▌Help             ? │ │                   changed while it ran, so its   │ │ /          find a project or a row by  │
+ │ Integrations     · │ │                   result is for older code.      │ │            its words                   │
+ │                    │ │ Whole time        From the command to its        │ │ s          sort by the next column, S  │
+ │                    │ │                   verdict. ▲ means at least a    │ │            the other way               │
+ │ Machine            │ │                   quarter and a second longer    │ │ p          Analytics: one project of   │
+ │ Processor      72% │ │                   than usual for the same        │ │            the export in view, or all  │
+ │ Memory         65% │ │                   command. The wait in line is   │ │ t          in a project: today, 7      │
+ │ Writes    212 MB/s │ │                   in the number and not in the   │ │            days, 30 days, and on       │
+ │                    │ │                   mark, because it says how busy │ │            Activity and Analytics all  │
+ │ fastgate slot-3    │ │                   the computer was.              │ │            days                        │
+ ╰────────────────────╯ │ Built, tested     Checks run side by side. Each  │ │ n          count full runs, or all     │
 
  Esc close  ↑↓ scroll                                                                                            q quit
 === a find, 80 by 24 ===
@@ -112,7 +112,7 @@
  │ ?     │ │ Reason       timed out after 30s waiting for .sidebar            │
  │ ·     │ │ Place        tests/sidebar.spec.ts:31                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
- find: failed   4 of 10 match
+ find: failed   4 of 12 match
  ↑↓ select  Enter open  c copy  t days  Esc clear find        ? explain  q quit
 === a copy, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
@@ -123,13 +123,13 @@
  │ 4 ✗2  │ │ ✓ 2m 41s       │ │ 138, 81% ok  │ │ 2m 12s       │ │ 902 GB+     │
  │ 5     │ │ 2 minutes ago  │ │ ✗24 !2 –3    │ │ was 1m 54s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 7     │ ╭ Runs ────────────────────────────────────────────────── 5 of 10 ─╮
+ │ 7     │ ╭ Running and waiting ──────────────────────────────────── 1 of 2 ─╮
+ │ ·     │ │ 14:30      ▸ running   api         slot-3     1m 52s   ~28s left │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Runs ────────────────────────────────────────────────── 2 of 10 ─╮
  │ ·     │ │ STARTED    RESULT      WHAT RAN    WORKTREE     TIME   SPLIT     │
- │ 8     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
- │ · !2  │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
- │ ·     │ │ 14:02      ✗ failed    api         slot-2     2m 20s   ░▓▓▓██▒ ✗ │
- │ 9     │ │ 13:31      ✓ passed    gate        slot-3        14s   ░░░░░░░▒▒ │
- │ · !1  │ │ 13:12      ✗ failed    api         slot-2     2m 31s   ░▓▓▓██▒ ✗ │
+ │ 9     │ │▌14:27      ✓ passed    gate        slot-2     2m 41s   ·░▓▓▓███▒ │
+ │ · !1  │ │ 14:24      ✗ failed    web         slot-3        58s   ░▓▓███▒ ✗ │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ Time         2m 41s  no usual time yet                           │
