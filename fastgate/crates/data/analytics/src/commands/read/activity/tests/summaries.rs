@@ -240,6 +240,22 @@ fn day_lists(
     (read.command_days, read.days)
 }
 
+/// The day lists without the bytes that reuse kept off the disk, which an older store never held.
+fn but_saved(
+    (commands, mut days): (
+        Vec<crate::commands::CommandDayRow>,
+        Vec<crate::commands::DayRow>,
+    ),
+) -> (
+    Vec<crate::commands::CommandDayRow>,
+    Vec<crate::commands::DayRow>,
+) {
+    for day in &mut days {
+        (day.saved_bytes, day.saved_bytes_unknown) = (0, 0);
+    }
+    (commands, days)
+}
+
 #[test]
 fn the_day_lists_agree_kept_one_at_a_time_filled_at_once_or_folded_from_an_older_store() {
     let commands = varied();
@@ -255,11 +271,13 @@ fn the_day_lists_agree_kept_one_at_a_time_filled_at_once_or_folded_from_an_older
     }
     drop(old);
     let want = day_lists(one_by_one.path());
-    assert_eq!(
-        day_lists(older_only.path()),
-        want,
-        "folded from every kept command"
-    );
+    assert!(want.1.iter().any(|d| d.saved_bytes > 0));
+    let want = but_saved(want);
+    let folded = day_lists(older_only.path());
+    for day in &folded.1 {
+        assert_eq!((day.saved_bytes, day.saved_bytes_unknown), (0, day.reused));
+    }
+    assert_eq!(but_saved(folded), want, "folded from every kept command");
     let (last, before) = commands.split_last().expect("commands");
     let filled = tempfile::tempdir().expect("temp");
     let mut old = older(filled.path());
@@ -268,7 +286,7 @@ fn the_day_lists_agree_kept_one_at_a_time_filled_at_once_or_folded_from_an_older
     }
     drop(old);
     keep(&mut store(filled.path()), last);
-    assert_eq!(day_lists(filled.path()), want, "filled at once");
+    assert_eq!(but_saved(day_lists(filled.path())), want, "filled at once");
     let (command_days, days) = want;
     let runs: u64 = command_days
         .iter()
