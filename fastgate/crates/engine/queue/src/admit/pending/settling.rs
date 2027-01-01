@@ -120,6 +120,7 @@ mod tests {
             in_limits: 0,
             promised: None,
             cpu_threads: None,
+            cpu_us: None,
             remaining_threads: None,
             slice: None,
             lease: Lease::fixture(ending, 28),

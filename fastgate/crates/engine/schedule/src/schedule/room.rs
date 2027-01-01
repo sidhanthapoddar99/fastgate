@@ -16,9 +16,11 @@ use std::path::PathBuf;
 
 mod grow;
 pub(super) use grow::minimum;
+mod held_back;
 mod lend;
 mod shares;
 pub use grow::{live_growth, live_loan, live_width};
+pub use held_back::{Reach, reach};
 pub use lend::{beside, even_part, lent_width, outside_threads};
 pub use shares::{CpuShares, cpu_shares, saw};
 

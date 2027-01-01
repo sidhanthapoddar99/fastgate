@@ -476,12 +476,14 @@ fn going(targets: Vec<Target>, steps: Vec<Step>) -> Running {
         ..step
     });
     let label = format!("{} and {} others", targets[0].name, targets.len() - 1);
-    Running {
+    let mut run = Running {
         target: label,
         running_ms: 20 * SECOND,
         usual_ms: None,
         targets: Some(targets),
         steps: steps.collect(),
         ..live::queue().running.remove(0)
-    }
+    };
+    live::look(&mut run, live::READ.read_at_ms);
+    run
 }

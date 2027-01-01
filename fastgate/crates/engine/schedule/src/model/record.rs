@@ -471,6 +471,13 @@ pub enum Start {
     },
 }
 
+impl Start {
+    /// Whether memory, or threads that other runs held, kept the run from what its tools asked for.
+    pub fn held_back(&self) -> bool {
+        !matches!(self, Self::Tools { .. })
+    }
+}
+
 /// What a run was granted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {

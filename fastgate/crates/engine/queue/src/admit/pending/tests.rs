@@ -154,6 +154,18 @@ fn start_reason_survives_a_change_in_the_queue() {
         assert_eq!(row["start"]["kind"], kind);
         let reason = row["start_reason"].as_str().unwrap_or_default();
         assert!(reason.contains(expected), "{expected} in {row}");
+        // The 9 GiB that it may have at most carry 3 threads beside its services.
+        let held_back = if tools == 3 { "own-tests" } else { "memory" };
+        let threads = serde_json::json!({
+            "maximum": tools, "allowed_now": 3, "busy": null, "used": null,
+            "held_back_by": held_back,
+        });
+        assert_eq!(row["thread_use"], threads, "{row}");
+        let all = &view["thread_use"];
+        assert_eq!(
+            (&all["maximum"], &all["allowed_now"]),
+            (&8.into(), &3.into())
+        );
     }
 }
 

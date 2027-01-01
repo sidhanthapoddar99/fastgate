@@ -184,6 +184,8 @@
             }
           ]
         },
+        "thread_use": { "$ref": "envelope.json#/$defs/thread_use" },
+        "memory_use": { "$ref": "envelope.json#/$defs/memory_use" },
         "running_ms": {
           "type": "integer",
           "minimum": 0

@@ -20,6 +20,7 @@ fn live(run: &str, threads: u32) -> Live {
         in_limits: 0,
         promised: None,
         cpu_threads: None,
+        cpu_us: None,
         remaining_threads: None,
         age_ms: 5_000,
         grown_ms: None,

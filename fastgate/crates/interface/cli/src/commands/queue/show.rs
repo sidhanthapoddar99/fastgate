@@ -12,6 +12,8 @@ use fastgate_queue::view::{Containment, Running, Snapshot, Waiting};
 use serde::Serialize;
 use std::fmt::Write;
 
+mod uses;
+
 /// The queue as it stands; the machine alone when there is no queue yet.
 fn snapshot(explain: bool) -> Result<(Snapshot, Vec<Diagnostic>), Failure> {
     let (queue, limits, warnings) = observe()?;
@@ -64,6 +66,8 @@ fn text(s: &Snapshot) -> String {
         bytes(b.floor),
     );
     let _ = writeln!(out, "process containment: {}", containment(s.containment));
+    let _ = writeln!(out, "threads of all runs: {}", uses::threads(&s.thread_use));
+    let _ = writeln!(out, "memory of all runs: {}", uses::memory(&s.memory_use));
     if s.running.is_empty() && s.waiting.is_empty() && s.damaged.is_empty() {
         out.push_str("\nnothing runs or waits\n");
     }
@@ -71,6 +75,7 @@ fn text(s: &Snapshot) -> String {
         let _ = writeln!(out, "\nrunning ({}):", s.running.len());
         for r in &s.running {
             out.push_str(&running_line(r));
+            out.push_str(&use_lines(r));
         }
     }
     if !s.waiting.is_empty() {
@@ -98,19 +103,31 @@ fn cores(pid: u32) -> String {
     }
 }
 
+/// What set the number of threads at the start, as a sentence of its own, when something held the
+/// run back then: memory, or threads that others had. A run whose tools asked for no more got all
+/// it wanted.
 fn start_reason(r: &Running) -> String {
     r.start_reason
         .as_ref()
-        .map(|why| format!(" {why}"))
+        .filter(|_| r.start.is_none_or(|start| start.held_back()))
+        .map(|why| format!(". {why}"))
         .unwrap_or_default()
+}
+
+/// What the run may use and does use. A claim, such as on a run's outputs, has nothing of its own.
+fn use_lines(r: &Running) -> String {
+    if r.claim {
+        return String::new();
+    }
+    format!(
+        "    threads: {}\n    memory: {}\n",
+        uses::threads(&r.thread_use),
+        uses::memory(&r.memory_use)
+    )
 }
 
 fn running_line(r: &Running) -> String {
     let allowed = cores(r.pid);
-    let used = r
-        .memory_now
-        .map(|n| format!(", using {}", bytes(n)))
-        .unwrap_or_default();
     let orphan = if r.holder_alive {
         ""
     } else {
@@ -123,14 +140,12 @@ fn running_line(r: &Running) -> String {
         .collect();
     let holds: String = holds(r).map(|why| format!(", {why}")).collect();
     format!(
-        "  {}  {}  {}  {} ({})  {} threads, {}{used}{allowed}  for {}, started by {}{orphan}{uncertainty}{holds}{}\n",
+        "  {}  {}  {}  {} ({}){allowed}  for {}, started by {}{orphan}{uncertainty}{holds}{}\n",
         r.run,
         r.project,
         folder(&r.worktree),
         r.target,
         r.class.name(),
-        r.threads,
-        bytes(r.memory),
         duration(r.running_ms),
         r.started_by.label(),
         start_reason(r),
@@ -314,6 +329,9 @@ fn why_text(w: &Why) -> String {
             bytes(r.memory),
             duration(r.running_ms)
         );
+        if let Some(why) = r.thread_use.held_back() {
+            let _ = write!(text, "; held back by {}", why.words());
+        }
         for why in holds(r) {
             let _ = write!(text, "; {why}");
         }
@@ -363,8 +381,10 @@ mod profiles;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::allowance::{HeldBack, MemoryUse, ThreadUse};
     use fastgate_base::progress::Late;
     use fastgate_base::starter::Starter;
+    use fastgate_schedule::model::Start;
     use fastgate_schedule::{Class, Priority};
 
     fn running(running_ms: u64) -> Running {
@@ -384,6 +404,18 @@ mod tests {
             memory: 3 << 29,
             memory_now: None,
             cpu_threads: None,
+            thread_use: ThreadUse {
+                maximum: 4,
+                allowed_now: 4,
+                ..ThreadUse::default()
+            },
+            memory_use: MemoryUse {
+                maximum: 3 << 29,
+                allowed_now: 3 << 29,
+                in_use: None,
+            },
+            spent: None,
+            allowed: Vec::new(),
             running_ms,
             pid: 0,
             holder_alive: true,
@@ -425,21 +457,58 @@ mod tests {
         }
     }
 
-    #[test]
-    fn start_reason_reaches_both_queue_commands() {
-        let mut r = running(100);
-        let reason = "Started on 3 of the 8 requested.";
-        r.start_reason = Some(reason.into());
-        let why = Why {
+    /// What `queue why` says of a run that goes on.
+    fn why_runs(r: &Running) -> String {
+        why_text(&Why {
             run: &r.run,
             state: "running",
             ahead: vec![],
             waiting: None,
-            running: Some(&r),
+            running: Some(r),
             memory_start_block: None,
+        })
+    }
+
+    #[test]
+    fn what_held_a_run_back_at_its_start_is_a_sentence_of_its_own_in_both_commands() {
+        let mut r = running(4_200);
+        let reason = "Started on 3 of the 8 requested.";
+        r.start = Some(Start::Threads {
+            available: 3,
+            asked: 8,
+        });
+        r.start_reason = Some(reason.into());
+        let line = running_line(&r);
+        assert!(
+            line.ends_with(&format!("started by you. {reason}\n")),
+            "{line}"
+        );
+        let why = why_runs(&r);
+        assert!(why.ends_with(&format!("for 4.2s. {reason}\n")), "{why}");
+        // Its tools asked for no more, so nothing held it back.
+        r.start = Some(Start::Tools { threads: 4 });
+        r.start_reason = Some("At start, its tools asked for 4 threads.".into());
+        assert!(running_line(&r).ends_with("started by you\n"));
+        assert!(why_runs(&r).ends_with("for 4.2s\n"));
+    }
+
+    #[test]
+    fn a_run_shows_what_it_may_use_and_why_not_more() {
+        let mut r = running(4_200);
+        r.thread_use = ThreadUse {
+            maximum: 28,
+            allowed_now: 16,
+            busy: Some(11.4),
+            used: Some(0.71),
+            held_back_by: Some(HeldBack::Memory),
         };
-        assert!(running_line(&r).contains(reason));
-        assert!(why_text(&why).contains(reason));
+        let said = "    threads: 28 maximum, 16 allowed now, 11.4 busy, 71% used, held back by memory\n    \
+                    memory: 1.5 GiB maximum, 1.5 GiB allowed now, use unknown\n";
+        assert_eq!(use_lines(&r), said);
+        let why = why_runs(&r);
+        assert!(why.ends_with("for 4.2s; held back by memory\n"), "{why}");
+        r.claim = true;
+        assert_eq!(use_lines(&r), "", "the run that it is part of says it");
     }
 
     /// A run with a test that hangs names it on its own line, however many targets it has.
@@ -533,11 +602,11 @@ mod tests {
     fn queue_lines_write_durations_in_the_one_shape_every_view_uses() {
         assert_eq!(
             running_line(&running(4_200)),
-            "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 4.2s, started by you\n"
+            "  run-a  p  slot-1  api (suite)  for 4.2s, started by you\n"
         );
         assert_eq!(
             running_line(&running(62_000)),
-            "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 1m02s, started by you\n"
+            "  run-a  p  slot-1  api (suite)  for 1m02s, started by you\n"
         );
         assert_eq!(
             waiting_line(&waiting(850, Some(3_000))),

@@ -1,7 +1,9 @@
 //! The queue and fastgate's share, read without the admission lock.
 
 use super::count;
-use crate::doc::{Budget, Clock, Damaged, Part, QueueView, Running, Share, ShareRow, Waiting};
+use crate::doc::{
+    Budget, Clock, Damaged, Moment, Part, QueueView, Running, Share, ShareRow, Waiting,
+};
 use fastgate_base::progress::Target;
 use fastgate_queue::view::{Containment, Snapshot};
 use fastgate_queue::{CpuWindow, DiskProbes, Queue, Store};
@@ -187,6 +189,8 @@ fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
             reserve_memory: b.reserve_memory,
             floor: b.floor,
         },
+        thread_use: Some(s.thread_use),
+        memory_use: Some(s.memory_use),
         running,
         waiting: s.waiting.iter().map(waiting).collect(),
         damaged: s
@@ -228,6 +232,9 @@ fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u
         memory: r.memory,
         memory_now: r.memory_now,
         cpu_threads: r.cpu_threads,
+        thread_use: Some(r.thread_use),
+        memory_use: Some(r.memory_use),
+        past: r.allowed.iter().map(changed).collect(),
         running_ms: r.running_ms,
         usual_ms,
         pid: r.pid,
@@ -238,6 +245,17 @@ fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u
         targets: r.targets.clone(),
         steps: r.steps.clone(),
         note: (!note.is_empty()).then(|| note.join("; ")),
+    }
+}
+
+/// What the run noted itself. Nobody looked at what it used then.
+fn changed(it: &fastgate_queue::view::Allowed) -> Moment {
+    Moment {
+        at_ms: it.from_ms,
+        allowed: it.threads,
+        busy: None,
+        memory_allowed: it.memory,
+        memory_in_use: None,
     }
 }
 
@@ -392,6 +410,9 @@ mod tests {
             memory: 1 << 30,
             memory_now: memory,
             cpu_threads: cpu,
+            thread_use: None,
+            memory_use: None,
+            past: Vec::new(),
             running_ms: 1_000,
             usual_ms: None,
             pid: 1,

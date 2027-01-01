@@ -557,17 +557,22 @@ pub(crate) fn skipped(tally: &Value) -> Option<String> {
     Some(format!("{} skipped", count(skipped as usize)))
 }
 
-/// The threads that a run or a target kept busy on average. Of a run also how many it was allowed
-/// meanwhile, when it says so, and then without its wait in line. The CPU-idle share is a lower
-/// bound. Cargo lock time can overlap active work.
+/// How many threads a run was allowed and the part of them that it used, or the threads that a
+/// target kept busy on average, as of a run that does not know what it was allowed. The CPU-idle
+/// share is a lower bound. Cargo lock time can overlap active work.
 pub(super) fn busy_text(measured: &Value) -> String {
-    let number = |key: &str| measured[key].as_f64();
-    let of_run = number("threads_used").zip(number("threads_allowed"));
-    let mut text = match (number("effective_width"), of_run) {
-        (Some(_), Some((used, allowed))) => format!("width {used:.1} of {}", threads(allowed)),
-        (Some(width), None) => format!("width {width:.1}"),
-        (None, _) => "width unknown".to_owned(),
+    let width = measured["effective_width"].as_f64();
+    let unmeasured = if measured["threads_used"].is_null() {
+        ", used unknown"
+    } else {
+        ""
     };
+    let threads = crate::runview::costs::threads_text(measured);
+    let threads = threads.map(|threads| format!("{threads}{unmeasured}"));
+    let mut text = threads.unwrap_or_else(|| match width {
+        Some(width) => format!("width {width:.1}"),
+        None => "width unknown".to_owned(),
+    });
     if let Some(share) = measured["waiting_share"].as_f64() {
         text.push_str(&format!(" · idle {:.0}%", share * 100.0));
     }

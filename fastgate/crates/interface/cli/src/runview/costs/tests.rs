@@ -19,6 +19,7 @@ pub(super) fn origin(home: &Path) -> Origin {
         args: Some(vec!["api".into()]),
         grant_bytes: Some(1 << 30),
         grant_threads: Some(8),
+        threads_maximum: Some(8),
         widths: None,
         picked: vec!["api".into()],
         wide: None,
@@ -775,10 +776,13 @@ fn a_report_says_how_many_threads_the_run_used_and_was_allowed_on_average() {
     let allowed = grown["threads_allowed"].as_f64().expect("known");
     // The command's begin is worked out again, some milliseconds later.
     assert!((allowed - 840.0 / 90.0).abs() < 0.1, "{grown}");
+    // It had more than the 8 that are its maximum, because it borrowed the reserve.
+    assert_eq!(grown["threads_maximum"], 12, "{grown}");
 
     let untold = describe(None);
     assert_eq!(untold["threads_used"], 1.78, "{untold}");
     assert_eq!(untold["threads_allowed"], Value::Null, "{untold}");
+    assert_eq!(untold["threads_maximum"], Value::Null, "{untold}");
 }
 
 #[test]

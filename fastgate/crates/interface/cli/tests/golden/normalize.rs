@@ -27,6 +27,10 @@ const LIVE_KEYS: &[&str] = &[
     "waited_ms",
     "memory_now",
     "cpu_threads",
+    // What runs use of the threads and the memory they are allowed.
+    "busy",
+    "used",
+    "in_use",
     "last_ms",
     "previous_ms",
     "p50_ms",
@@ -173,12 +177,18 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
                 r"\b(using|peak) [0-9]+(\.[0-9]+)? [KMGT]?i?B\b",
                 "$1 <bytes>",
             ),
+            (
+                r"\b[0-9]+(\.[0-9]+)? [KMGT]?i?B in use\b",
+                "<bytes> in use",
+            ),
+            (r"\b[0-9]+% used\b", "<share>% used"),
             // systemd unit names, which carry a hash of the run's process and clock.
             (r"\b[A-Za-z0-9_-]+\.(slice|scope)\b", "<unit>.$1"),
-            // A run's measured width, its threads on average and its idle share in its verdict line.
+            // The threads that a run was allowed, which it gives back as its targets end, and its idle
+            // share in its verdict line. The most it could get is the fixed machine's.
             (
-                r"\bwidth [0-9]+\.[0-9]+ of [0-9]+(\.[0-9])?",
-                "width <share> of <threads>",
+                r"\bthreads(:?) [0-9]+( to [0-9]+)? of ([0-9]+)\b",
+                "threads$1 <allowed> of $3",
             ),
             (r"\bidle [0-9]+%", "idle <share>%"),
             // How the guard proved there is no swap, which only the host decides: a machine with no
@@ -367,6 +377,22 @@ fn a_hex_name_without_a_letter_is_masked() {
         masked("<project-name>-790371414696"),
         "<project-name>-<hex>"
     );
+}
+
+/// A run gives threads back as its targets end, so how few it had at last is its own timing.
+#[test]
+fn the_threads_of_a_run_are_masked_but_not_the_most_it_could_get() {
+    for (said, masks) in [
+        (
+            "1ms · threads 12 of 12, 8% used",
+            "1ms · threads <allowed> of 12, <share>% used",
+        ),
+        ("threads: 1 to 12 of 12", "threads: <allowed> of 12"),
+        ("busy unknown, 71% used", "busy unknown, <share>% used"),
+        ("32.0 MiB in use", "<bytes> in use"),
+    ] {
+        assert_eq!(masked(said), masks);
+    }
 }
 
 /// Two targets that end at the same moment give nothing back in between.

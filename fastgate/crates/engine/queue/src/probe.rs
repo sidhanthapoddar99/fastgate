@@ -150,6 +150,7 @@ mod tests {
                 in_limits: 0,
                 promised: None,
                 cpu_threads: None,
+                cpu_us: None,
                 remaining_threads: None,
                 age_ms: 0,
                 grown_ms: None,

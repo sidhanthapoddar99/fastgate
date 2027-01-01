@@ -73,10 +73,10 @@
  │ Errors        ✗2 4 │ │ ! 1 over its time            │ │ earliest start ~28s            │ │ ✓ 43  ✗ 5  ! 1            │ │ by 70 passes reused               │
  │                    │ ╰──────────────────────────────╯ ╰────────────────────────────────╯ ╰───────────────────────────╯ ╰───────────────────────────────────╯
  │ Resources          │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Speed            5 │ │    PROJECT      CHECK     WORKTREE  BY          PROGRESS OF ITS USUAL TIME         LEFT  CORES  SHARE              MEMORY   STARTED │
- │ Disk             6 │ │ ⠦  ● notebook   rust      main        you       ━━━━━━━! 41s of ~30s         ! 11s over    2.9      3      1.4 of 3.9 GiB  14:31:25 │
- │ Activity         7 │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━╸─ 1m 52s of ~2m 20s         ~28s    9.6     10    11.2 of 24.0 GiB  14:30:14 │
- │ Remote CI        · │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━╸────── 34s of ~3m 10s         ~2m 36s    6.3      7     6.0 of 12.0 GiB  14:31:32 │
+ │ Speed            5 │ │    PROJECT      CHECK     WORKTREE  BY          PROGRESS OF ITS USUAL TIME         LEFT  BUSY THREADS              MEMORY   STARTED │
+ │ Disk             6 │ │ ⠦  ● notebook   rust      main        you       ━━━━━━━! 41s of ~30s         ! 11s over      2.9 of 3      1.4 of 3.9 GiB  14:31:25 │
+ │ Activity         7 │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━╸─ 1m 52s of ~2m 20s         ~28s     9.6 of 10    11.2 of 24.0 GiB  14:30:14 │
+ │ Remote CI        · │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━╸────── 34s of ~3m 10s         ~2m 36s      6.3 of 7     6.0 of 12.0 GiB  14:31:32 │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Analytics          │ ╭ Waiting ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ Analytics        · │ │                                                 WHY IT WAITS                     EARLIEST      WAITED     THREADS, MEMORY     SINCE │
@@ -154,6 +154,31 @@
  ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 1 below, J or the wheel ─╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  Tab graph                                         ? explain  q quit
+=== A running run is selected, 80 by 24 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Now   What is running, and why is something waiting?
+ │▌1 ●3  │
+ │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
+ │ 3     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
+ │ 4 ✗2  │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 6     │ ╭ Running ──────────────────────────────────────────────── 1 of 3 ─╮
+ │ 7     │ │    PROJECT      CHECK     WHERE   PROGRESS                  LEFT │
+ │ ·     │ │▌⠦  ● harbor     api       slot-3   1m 52s of ~2m 20s        ~28s │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╭ Waiting ──────────────────────────────────── ↓ Last finished 10 ─╮
+ │ ·     │ │                                   WHY IT WAITS          EARLIEST │
+ │ 9     │ │ ○  ● harbor     web       slot-2  48s for memory         in ~28s │
+ │ · !1  │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ───────────────────────────────────── 1m 52s of ~2m 20s ─╮
+ │ ·     │ │ Threads      9.6 busy, 10 allowed now, 24 maximum, 93% used      │
+ │       │ │              ━━━━━━━━━━━━━━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ │
+ │ ?     │ │ Held back by memory: more threads need more than is free         │
+ │ ·     │ │ Memory       11.2 GiB in use, 24.0 allowed now, 48.0 maximum     │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  Enter its runs  / find  s sort  c copy            ? explain  q quit
 === A finished run is selected, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Now   What is running, and why is something waiting?

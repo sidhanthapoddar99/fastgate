@@ -6,6 +6,10 @@ use crate::theme::{Role, Theme};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+mod held;
+
+pub(crate) use held::{ALLOWED, Held, held};
+
 /// Blocks from the floor of a cell, by eighths.
 const EIGHTHS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 /// The foot of a column that has no reading.

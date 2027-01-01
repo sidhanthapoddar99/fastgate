@@ -5,6 +5,7 @@ use crate::admit::plan_observed;
 use crate::machine::procs;
 use crate::store::{CpuWindow, Damaged, Liveness, liveness};
 use fastgate_base::RunId;
+use fastgate_base::allowance::{MemoryUse, Spent, ThreadUse};
 use fastgate_base::progress::{Step, Target};
 use fastgate_base::starter::Starter;
 use fastgate_base::time::now_ms;
@@ -15,7 +16,11 @@ use fastgate_schedule::schedule::{Live, Plan, Reason, Verdict};
 use serde::Serialize;
 use std::path::PathBuf;
 
+mod allowance;
 mod holds;
+
+pub use allowance::{Allowed, of_all};
+use allowance::{Look, Told};
 
 /// The whole queue now.
 #[derive(Debug, Clone, Serialize)]
@@ -23,6 +28,9 @@ pub struct Snapshot {
     pub containment: Containment,
     pub machine: Machine,
     pub budget: Budget,
+    /// The threads and the memory of all runs together.
+    pub thread_use: ThreadUse,
+    pub memory_use: MemoryUse,
     pub running: Vec<Running>,
     pub waiting: Vec<Waiting>,
     /// Live entries that cannot be read. A damaged lease holds every waiting run.
@@ -87,6 +95,15 @@ pub struct Running {
     pub memory_now: Option<u64>,
     /// The CPU it kept busy over the last sampling window, in threads, when its cgroup measures it.
     pub cpu_threads: Option<f64>,
+    /// How many threads it may use and does use, and why not more.
+    pub thread_use: ThreadUse,
+    pub memory_use: MemoryUse,
+    /// What `thread_use.used` is worked out from, to add it up over the runs.
+    #[serde(skip)]
+    pub spent: Option<Spent>,
+    /// What it was allowed since its start, for a view that draws it over time.
+    #[serde(skip)]
+    pub allowed: Vec<Allowed>,
     pub running_ms: u64,
     pub pid: u32,
     /// False once the process that took the lease has exited and only its children hold it.
@@ -124,7 +141,13 @@ pub struct Running {
 }
 
 impl Running {
-    fn from_live(live: &Live, now: u64, holder_alive: bool) -> Self {
+    /// `ended`: only its services are left.
+    fn from_live(
+        live: &Live,
+        (told, ended): (Told<'_>, bool),
+        look: &Look<'_>,
+        holder_alive: bool,
+    ) -> Self {
         let ticket = &live.lease.ticket;
         Self {
             run: ticket.run.clone(),
@@ -146,12 +169,16 @@ impl Running {
             memory: live.lease.grant.memory,
             memory_now: live.memory_now,
             cpu_threads: live.cpu_threads,
-            running_ms: now.saturating_sub(live.lease.grant.at_ms),
+            thread_use: look.threads(live, told, ended),
+            memory_use: look.memory(live),
+            spent: told.spent(live),
+            allowed: told.allowed(look.now_ms),
+            running_ms: look.now_ms.saturating_sub(live.lease.grant.at_ms),
             pid: ticket.who.pid,
             holder_alive,
             machine_charge: true,
             waiting_to_start: false,
-            cleanup_pending: false,
+            cleanup_pending: ended,
             parent_project: None,
             claim: false,
             targets: None,
@@ -220,9 +247,13 @@ impl Snapshot {
             machine.busy_threads =
                 crate::machine::busy_threads(std::time::Duration::from_millis(250))?;
         }
+        let budget = limits.budget(&machine)?;
+        let (thread_use, memory_use) = of_all(&budget, &[]);
         Ok(Self {
             containment: Containment::selected(true),
-            budget: limits.budget(&machine)?,
+            budget,
+            thread_use,
+            memory_use,
             machine,
             running: Vec::new(),
             waiting: Vec::new(),
@@ -312,11 +343,18 @@ impl Queue {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
         let now = now_ms();
+        let look = Look {
+            now_ms: now,
+            machine: &machine,
+            budget: &budget,
+            leases: &scan.leases,
+        };
         let mut running: Vec<Running> = scan
             .charged_leases()
             .filter(|l| !l.lease.kept_service())
-            .map(|l| running(&self.store, l, now, &disk, &scan.leases, explain))
+            .map(|l| running(&self.store, l, &look, &disk, explain))
             .collect();
+        let (thread_use, memory_use) = of_all(&budget, &running);
         let boards = self.store.boards(running.iter().map(|r| &r.run));
         for (run, doing) in running.iter_mut().zip(boards) {
             let Some(doing) = doing else { continue };
@@ -351,6 +389,8 @@ impl Queue {
             containment: Containment::selected(self.scopes),
             machine,
             budget,
+            thread_use,
+            memory_use,
             running,
             waiting,
             damaged: scan.damaged,
@@ -380,12 +420,11 @@ impl Queue {
 fn running(
     store: &crate::Store,
     l: &Live,
-    now: u64,
+    look: &Look<'_>,
     disk: &crate::disk::ProbeSet,
-    leases: &[Live],
     explain: bool,
 ) -> Running {
-    let t = &l.lease.ticket;
+    let (t, leases) = (&l.lease.ticket, look.leases);
     let parent = fastgate_schedule::schedule::holding_parent(t, leases);
     let holder_alive = procs::starter_runs(&t.who);
     let launch = store.launch_record(&t.run);
@@ -400,16 +439,17 @@ fn running(
     } else {
         Ok(false)
     };
+    let services_left = record.is_some_and(|r| {
+        matches!(
+            r.stage,
+            crate::store::Stage::Ended | crate::store::Stage::Running
+        ) && r.registered == Some(t.seq)
+            && !r.external_services.is_empty()
+            && r.external_memory
+                .is_some_and(|b| b.get() == l.lease.grant.memory)
+    });
+    let told = (Told::of(record, t.seq), services_left);
     Running {
-        cleanup_pending: record.is_some_and(|r| {
-            matches!(
-                r.stage,
-                crate::store::Stage::Ended | crate::store::Stage::Running
-            ) && r.registered == Some(t.seq)
-                && !r.external_services.is_empty()
-                && r.external_memory
-                    .is_some_and(|b| b.get() == l.lease.grant.memory)
-        }),
         waiting_to_start: waiting.as_ref().is_ok_and(|waiting| *waiting),
         machine_charge: parent.is_none(),
         parent_project: parent.map(|p| p.lease.ticket.who.project.clone()),
@@ -427,7 +467,7 @@ fn running(
             Err(why) => Some(format!("its start receipt cannot be verified: {why}")),
             _ => launch_uncertainty(store, t, holder_alive, record),
         },
-        ..Running::from_live(l, now, holder_alive)
+        ..Running::from_live(l, told, look, holder_alive)
     }
 }
 

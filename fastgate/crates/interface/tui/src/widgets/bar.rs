@@ -8,6 +8,10 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 use std::ops::Range;
 
+mod allowed;
+
+pub(crate) use allowed::allowed;
+
 const LINE: &str = "━";
 /// Half a cell of a thin line, so a small share still shows.
 const HALF: &str = "╸";

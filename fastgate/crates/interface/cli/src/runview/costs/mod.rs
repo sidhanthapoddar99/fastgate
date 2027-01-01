@@ -21,6 +21,7 @@ pub(crate) use asked::own_args;
 pub(crate) use proofs::{Leaf, leaves};
 pub(crate) use run_end::{
     chain_line, line as run_end_line, notice_lines as run_notice_lines, queue_wait_line,
+    threads_text,
 };
 pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
@@ -53,6 +54,8 @@ pub(crate) struct Origin {
     pub grant_bytes: Option<u64>,
     /// The threads it started on, once it was granted some.
     pub grant_threads: Option<u32>,
+    /// The most threads it could ever get.
+    pub threads_maximum: Option<u32>,
     /// What each grant of its own held until it ended, on the boot clock.
     pub widths: Option<Widths>,
     /// The targets it was to run.
@@ -82,6 +85,7 @@ impl Origin {
             args: None,
             grant_bytes: None,
             grant_threads: None,
+            threads_maximum: None,
             widths: None,
             picked: Vec::new(),
             wide: None,
@@ -98,9 +102,11 @@ impl Origin {
         known.or_else(|| failed.then(Self::here).flatten())
     }
 
-    /// What the queue granted the command: `memory` bytes and `threads`.
-    pub(crate) fn granted(&mut self, memory: u64, threads: u32) {
+    /// What the queue granted the command: `memory` bytes and `threads`, and at most `maximum` of
+    /// them, when that is known.
+    pub(crate) fn granted(&mut self, memory: u64, threads: u32, maximum: Option<u32>) {
         (self.grant_bytes, self.grant_threads) = (Some(memory), Some(threads));
+        self.threads_maximum = maximum;
     }
 
     /// What one more grant of the command held until it ended.
@@ -149,6 +155,11 @@ impl Costs {
         let round = |n: f64| (n * 100.0).round() / 100.0;
         doc["threads_used"] = json!(threads.used.map(round));
         doc["threads_allowed"] = json!(threads.allowed.map(round));
+        let widths = self.command.widths.as_ref();
+        let most = widths.and_then(Widths::least_and_most);
+        // A run that borrowed the threads that the reserve keeps free had more than its maximum.
+        let maximum = self.origin.threads_maximum.zip(most);
+        doc["threads_maximum"] = json!(maximum.map(|(maximum, (_, most))| maximum.max(most)));
         if let Some(wait) = self.queue_wait() {
             doc["queue_wait"] = wait;
         }

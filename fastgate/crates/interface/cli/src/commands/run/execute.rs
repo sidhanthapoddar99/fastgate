@@ -193,6 +193,7 @@ fn origin(
             args: runview::costs::own_args("run", session::run_redactor(&loaded.config, filter)),
             grant_bytes: None,
             grant_threads: None,
+            threads_maximum: None,
             widths: None,
             picked: selected.picked.targets.clone(),
             wide: selected.picked.wide.clone(),

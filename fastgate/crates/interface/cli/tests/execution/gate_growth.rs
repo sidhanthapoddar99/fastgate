@@ -824,7 +824,7 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
     assert!(text_out.status.success());
     let text = String::from_utf8_lossy(&text_out.stdout);
     assert!(
-        text.contains(&format!("{grown_threads} threads,")),
+        text.contains(&format!(" {grown_threads} allowed now,")),
         "queue text did not show {grown_threads} threads:\n{text}"
     );
 

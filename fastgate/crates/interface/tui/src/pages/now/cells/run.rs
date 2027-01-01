@@ -42,8 +42,7 @@ pub(in crate::pages::now) fn cells(
     ));
     row.push(Line::from(left(t, r, gone, cells(row.len()))));
     if cx.page == Width::Wide {
-        row.push(cores(t, r));
-        row.push(Line::raw(r.threads.to_string()));
+        row.push(threads(t, r));
         row.push(memory(t, r));
         row.push(clock(cx, q.clock.read_at_ms.saturating_sub(r.running_ms)));
     }
@@ -139,12 +138,12 @@ fn left(t: &Theme, r: &Running, gone: u64, room: usize) -> Span<'static> {
     }
 }
 
-/// The cores that it uses now. Its share stands in a column of its own, because a run can use more
-/// cores than it may start threads.
-fn cores(t: &Theme, r: &Running) -> Line<'static> {
+/// The threads that work now of those that it is allowed, which can be more than all of them: its
+/// tests can start programs of their own.
+fn threads(t: &Theme, r: &Running) -> Line<'static> {
     Line::from(match r.cpu_threads {
-        None => dash(t),
-        Some(n) => t.span(Role::Text, fmt::threads(n)),
+        None => t.span(Role::Dim, format!("{} allowed", r.threads)),
+        Some(n) => t.span(Role::Text, format!("{} of {}", fmt::threads(n), r.threads)),
     })
 }
 

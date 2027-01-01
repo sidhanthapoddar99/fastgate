@@ -32,19 +32,38 @@ pub(in crate::pages) const WORDS: &[(&str, &str)] = &[
         "Runs wait in line so that they never overload the machine. The first in line starts as \
          soon as what it needs is free.",
     ),
-    ("Cores", "How many cores the run keeps busy now."),
     (
-        "Share",
-        "How many threads, such as tests, the run may start at once. It is no hard limit: a test \
-         can start programs of its own, so a run can use more cores than its share. A run gets \
-         less than the others when they hold the rest, or when it has no use for more, such as a \
-         command that uses one thread. Most test tools keep the share that they start with.",
+        "Busy",
+        "The threads of the run that work at this moment. A thread does one thing at a time, \
+         such as one test.",
     ),
     (
-        "Holds and uses",
-        "A run holds the threads and the memory that it was given until it ends, also what it \
-         does not use. What fastgate leaves to your other programs stands in Setup, under \
-         reserve.",
+        "Allowed now",
+        "The threads that the run may use at this moment. fastgate changes the number while the \
+         run goes on, by the memory and the threads that are free. It is no hard limit: a test \
+         can start programs of its own, so more can be busy than are allowed.",
+    ),
+    (
+        "Maximum",
+        "The most threads that the run may ever get, as when nothing else runs. What fastgate \
+         leaves to your other programs is not in it, and stands in Setup, under reserve.",
+    ),
+    (
+        "Used",
+        "The busy threads as a part of the allowed ones, over the whole run so far. 100% means \
+         that none of them ever stood idle.",
+    ),
+    (
+        "Held back by",
+        "Why the run has no more threads now. Memory: each test needs some, and there is not \
+         enough free for one more. Other runs: they have the rest of the threads. Its own tests: \
+         they have no use for more, as a command that uses one thread. The line is missing when \
+         fastgate does not know why, and when the run has its maximum.",
+    ),
+    (
+        "Memory",
+        "The same words for memory. A run holds what it is allowed until it ends, also what it \
+         does not use.",
     ),
     (
         "stuck",
@@ -110,7 +129,7 @@ fn running(q: &QueueView, r: &Running, said: &mut Said) {
         } else {
             "On this machine the use of one run cannot be measured. Setup says why."
         };
-        add("Cores", format!("{}: {why}", fmt::UNKNOWN));
+        add("Busy", format!("{}: {why}", fmt::UNKNOWN));
     }
     if r.memory_now.is_none() {
         let why = "the memory of this run could not be read.";
@@ -125,8 +144,8 @@ fn spare(r: &Running) -> Option<String> {
     // A label with a space is no target, so it has no setting of its own.
     (r.charged && little && !r.target.contains(' ')).then(|| {
         format!(
-            "It holds {} threads and uses {}. If that is usual, `parallel: false` for {} in its \
-             boundary's file lets other runs start sooner.",
+            "It is allowed {} threads and keeps {} busy. If that is usual, `parallel: false` for \
+             {} in its boundary's file lets other runs start sooner.",
             r.threads,
             fmt::threads(used),
             r.target

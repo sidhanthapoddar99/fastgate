@@ -2,7 +2,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 check · cases unknown · time unknown
-fastgate run: green · 1 check · 1 case · <dur> · width <share> of <threads> · idle <share>% · in .<project-name> (main)
+fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, <share>% used · idle <share>% · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -215,6 +215,7 @@ exit: Some(0)
   },
   "threads_used": <live>,
   "threads_allowed": <live>,
+  "threads_maximum": 12,
   "warnings": [],
   "warnings_ignored": 0
 }
@@ -224,7 +225,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.fail --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 1 check · cases unknown · time unknown
-fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · width <share> of <threads> · idle <share>% · in .<project-name> (main)
+fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · threads <allowed> of 12, <share>% used · idle <share>% · in .<project-name> (main)
 ✗ app.fail app.fail the command exited 1
   out
   err
@@ -511,6 +512,7 @@ exit: Some(1)
   },
   "threads_used": <live>,
   "threads_allowed": <live>,
+  "threads_maximum": 12,
   "warnings": [],
   "warnings_ignored": 0
 }
@@ -520,7 +522,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 2 checks · about 2 cases · about <dur>
-fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · width <share> of <threads> · idle <share>% · in .<project-name> (main)
+fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · threads <allowed> of 12, <share>% used · idle <share>% · in .<project-name> (main)
 ✗ app.fail app.fail the command exited 1
   out
   err
@@ -855,6 +857,7 @@ exit: Some(1)
   },
   "threads_used": <live>,
   "threads_allowed": <live>,
+  "threads_maximum": 12,
   "warnings": [],
   "warnings_ignored": 0
 }
@@ -1055,6 +1058,7 @@ exit: Some(0)
   "widths": null,
   "threads_used": null,
   "threads_allowed": null,
+  "threads_maximum": null,
   "warnings": [],
   "warnings_ignored": 0
 }
@@ -1119,6 +1123,7 @@ exit: Some(2)
   "widths": null,
   "threads_used": null,
   "threads_allowed": null,
+  "threads_maximum": null,
   "warnings": [],
   "warnings_ignored": 0
 }
@@ -1180,6 +1185,7 @@ exit: Some(2)
   "widths": null,
   "threads_used": null,
   "threads_allowed": null,
+  "threads_maximum": null,
   "warnings": [],
   "warnings_ignored": 0
 }
@@ -1193,7 +1199,7 @@ warning FG6031  3e9afa9d  the memory guard is required but cannot start here
   FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: <host swap proof>
   next: fastgate help run
 to ignore a warning, ask the user first, then run: fastgate improve set <ID> ignored --reason "…"
-fastgate run: green · 1 check · 1 case · <dur> · width unknown · in .<project-name> (main)
+fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, used unknown · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -1418,6 +1424,7 @@ exit: Some(0)
   },
   "threads_used": null,
   "threads_allowed": <live>,
+  "threads_maximum": 12,
   "warnings": [
     {
       "id": "3e9afa9d",

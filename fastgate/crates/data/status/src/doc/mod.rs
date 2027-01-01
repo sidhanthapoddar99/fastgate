@@ -38,7 +38,7 @@ pub use project::{
     Analytics, Builds, ConfigRow, ConfigView, ProjectStats, Retention, Storage, StoredProject,
     TemporaryProjects, WorktreeBuild,
 };
-pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
+pub use queue::{Budget, Clock, Damaged, Moment, QueueView, Running, Waiting};
 pub use secrets::{CheckedKeys, KeyGap, LeakedKey, SecretChecks};
 pub use shared::Shared;
 pub use vulnerabilities::{

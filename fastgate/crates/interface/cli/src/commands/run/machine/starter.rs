@@ -339,7 +339,9 @@ impl Starter<'_> {
     fn plan(&self, grant: &mut Grant) -> Result<(WorkerPlan, File), Failure> {
         let (ctx, queue, work, lease) = (self.ctx, self.queue, self.work, &grant.lease);
         if let Some(live) = ctx.live {
-            live.granted(lease.memory(), lease.threads());
+            // It only stands in a line at the end, so a run goes on without it.
+            let maximum = queue.maximum_threads(lease).ok();
+            live.granted(lease.memory(), lease.threads(), maximum);
             live.stopped_by(grant.interrupt.flag());
             // Only a view reads it, so a run goes on without it.
             if let Ok(board) = queue.store.board(lease.run()) {

@@ -47,6 +47,17 @@ exit: Some(0)
         "reserve_memory": 8589934592,
         "floor": 1610612736
       },
+      "thread_use": {
+        "maximum": 12,
+        "allowed_now": 0,
+        "busy": <live>,
+        "used": null
+      },
+      "memory_use": {
+        "maximum": 128849018880,
+        "allowed_now": 0,
+        "in_use": <live>
+      },
       "running": [],
       "waiting": [],
       "damaged": [],

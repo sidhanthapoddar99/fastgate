@@ -202,7 +202,8 @@ impl Ask {
 }
 
 impl super::Lease {
-    fn fixed_width(&self) -> bool {
+    /// Whether the run keeps the width it started on until it ends.
+    pub(crate) fn fixed_width(&self) -> bool {
         let ticket = &self.ticket;
         ticket.parent.is_some()
             || ticket.explicit_share()

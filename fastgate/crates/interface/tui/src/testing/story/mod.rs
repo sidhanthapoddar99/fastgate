@@ -156,6 +156,7 @@ fn commands() -> Commands {
     }
 }
 
+pub(super) use live::{allowed, looked};
 pub(crate) use runs::graphs;
 pub(super) use runs::logs;
 

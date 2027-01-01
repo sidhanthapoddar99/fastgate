@@ -30,8 +30,8 @@ use crate::model::{Ask, Budget, CgroupMemory, Lease, Machine, Registration, Tick
 use fastgate_base::RunId;
 use room::Room;
 pub use room::{
-    CpuShares, beside, cpu_shares, even_part, lent_width, live_growth, live_loan, live_width,
-    outside_threads, saw,
+    CpuShares, Reach, beside, cpu_shares, even_part, lent_width, live_growth, live_loan,
+    live_width, outside_threads, reach, saw,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -58,6 +58,8 @@ pub struct Live {
     /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
     /// was not sampled twice, and then its grant stands in for it.
     pub cpu_threads: Option<f64>,
+    /// The CPU time that its slice has used since it started, in microseconds, when it has one.
+    pub cpu_us: Option<u64>,
     /// How long ago it was granted.
     pub age_ms: u64,
     /// How long ago it last took more threads, when it did.
