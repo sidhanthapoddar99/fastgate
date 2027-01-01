@@ -1,4 +1,4 @@
-use super::{never_started, run, secs, target, unmeasured};
+use super::{grown, held, never_started, run, secs, target, unmeasured};
 use crate::{MANY, Machine, machine};
 use fastgate_analytics::commands::{Command, Parts};
 
@@ -51,7 +51,7 @@ fn the_waits_of_one_reason_give_the_middle_one_and_the_longest() {
 fn a_run_is_at_work_from_its_first_target_to_its_last() {
     // At work from second 15 to 95, 75 to 155 and 255 to 335.
     let (first, mut second, mut third) = (run("a", 0), run("b", 1), run("c", 4));
-    second.grant_threads = Some(8);
+    second.widths = Some(held(&[(10, 8)]));
     // The gap between two targets of one run is no pause of the run.
     third.targets = vec![target("api", 15, 35), target("web", 60, 95)];
     third.targets.push(never_started("mail"));
@@ -76,6 +76,20 @@ fn a_run_is_at_work_from_its_first_target_to_its_last() {
     assert_eq!((found.runs, found.unknown), (3, 1));
     let shares: f64 = found.at_once.iter().filter_map(|at| at.share).sum();
     assert!((shares - 1.0).abs() < 1e-9, "{shares}");
+}
+
+/// At work from second 15 to 95: 25 s with 4 threads and 55 s with 12.
+#[test]
+fn the_threads_of_the_runs_at_work_are_those_of_each_moment() {
+    let mut untold = run("b", 9);
+    untold.widths = None;
+    let found = told(&[grown("a", 0), untold]).beside;
+    let [row] = &found.at_once[..] else {
+        panic!("{:?}", found.at_once)
+    };
+    let threads = (25.0 * 4.0 + 55.0 * 12.0) / 80.0;
+    assert_eq!((row.runs, row.ms, row.threads), (1, 80_000, Some(threads)));
+    assert_eq!((found.runs, found.unknown), (1, 1));
 }
 
 #[test]

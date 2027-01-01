@@ -11,7 +11,7 @@ use crate::pages::opened::facts;
 use crate::pages::said::{Said, Tip};
 use crate::theme::Role;
 use crate::widgets::{bar, label, told};
-use fastgate_status::CommandRun;
+use fastgate_status::{AllowedThreads, CommandRun};
 use ratatui::text::{Line, Span};
 
 /// The longest bar, so the words beside it keep their room.
@@ -97,10 +97,11 @@ fn line(
     said
 }
 
-/// The processor time of a run against the threads it held while it built and tested.
+/// The processor time of a run against the threads it was allowed.
 struct Busy {
+    /// The threads it kept busy while it built and tested.
     busy: Ratio,
-    held: Option<u32>,
+    allowed: Option<AllowedThreads>,
     worked_ms: u64,
     cpu_ms: Option<u64>,
 }
@@ -109,21 +110,29 @@ impl Busy {
     fn of(run: &CommandRun) -> Self {
         Self {
             busy: spent::busy_run(run),
-            held: run.grant_threads.filter(|n| *n > 0),
+            allowed: run.allowed_threads,
             worked_ms: spent::worked(run).unwrap_or(0),
             cpu_ms: spent::processor(run).sum(),
         }
     }
 
+    /// `24`, or `4 to 12` when they changed.
+    fn held(&self) -> Option<String> {
+        let AllowedThreads { least, most, .. } = self.allowed?;
+        Some(match least == most {
+            true => most.to_string(),
+            false => format!("{least} to {most}"),
+        })
+    }
+
+    /// How much of the thread time it held was work: what [`Self::idle`] leaves.
     fn share(&self) -> Option<f64> {
-        match self.busy {
-            Ratio::Exact(busy) => Some(busy / f64::from(self.held?)),
-            _ => None,
-        }
+        let (idle, held) = self.idle()?;
+        (held > 0).then(|| 1.0 - idle as f64 / held as f64)
     }
 
     fn says(&self) -> String {
-        match (&self.busy, self.held) {
+        match (&self.busy, self.held()) {
             (Ratio::Unknown, _) => NOT_KEPT.to_owned(),
             (busy, Some(held)) => {
                 format!("{} of {held} busy on average", busy.show(fmt::threads))
@@ -132,26 +141,29 @@ impl Busy {
         }
     }
 
-    /// The thread time it held and did not use, and its share.
-    fn idle(&self) -> Option<(u64, String)> {
-        let held = u64::from(self.held?) * self.worked_ms;
-        let idle = held.saturating_sub(self.cpu_ms?);
-        Some((idle, fmt::percent(idle, held)?))
+    /// The thread time it held and did not use, and all that it held.
+    fn idle(&self) -> Option<(u64, u64)> {
+        let Ratio::Exact(_) = self.busy else {
+            return None;
+        };
+        let held = self.allowed?.thread_ms;
+        Some((held.saturating_sub(self.cpu_ms?), held))
     }
 
     fn idle_says(&self) -> String {
-        match self.idle() {
+        let idle = self.idle();
+        match idle.and_then(|(idle, held)| Some((idle, fmt::percent(idle, held)?))) {
             Some((idle, share)) => format!(
                 "{share} of the thread time it held, {} in all",
                 fmt::took(idle)
             ),
-            None if self.held.is_none() => format!("{NOT_KEPT}: how many threads it held"),
+            None if self.allowed.is_none() => format!("{NOT_KEPT}: how many threads it held"),
             None => NOT_KEPT.to_owned(),
         }
     }
 
     fn tip(&self) -> Tip {
-        let held = self.held.map(|n| fmt::count(n.into(), "thread", "threads"));
+        let held = self.held().map(|held| format!("{held} at once"));
         Tip::new("Threads")
             .fact("Busy", self.says())
             .fact("Held", held.unwrap_or_else(|| NOT_KEPT.to_owned()))

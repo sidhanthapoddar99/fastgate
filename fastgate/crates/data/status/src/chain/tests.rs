@@ -92,6 +92,7 @@ fn shared() -> CommandRun {
         edited: None,
         grant_bytes: None,
         grant_threads: None,
+        allowed_threads: None,
         targets: vec![target("api", 3_100, 28_200), target("web", 19_250, 23_200)],
         reused: Vec::new(),
         failures: Vec::new(),

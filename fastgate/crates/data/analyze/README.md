@@ -9,7 +9,7 @@ A number that nobody measured is unknown and never zero, and a sum says how many
 | Type or function | What it gives |
 |---|---|
 | `Filter` | which runs an answer is about. Every view takes the same filter |
-| `Time`, `Bytes`, `Cost`, `Stage`, `stages`, `share`, `middle`, `ENOUGH` | the shared numbers: a sum that knows what it lacks and whether half of it is known (`mostly`), the three numbers of some runs (core time, time to the verdict, and how much of the granted threads was used), and the stages of the time to the verdict. A new view is made of these |
+| `Time`, `Bytes`, `Cost`, `Threads`, `Stage`, `stages`, `share`, `middle`, `ENOUGH` | the shared numbers: a sum that knows what it lacks and whether half of it is known (`mostly`), the three numbers of some runs (core time, time to the verdict, and how much of the granted threads was used), the busy and the allowed threads of one run on average, and the stages of the time to the verdict. A new view is made of these. The threads of a run can change while it goes, so its share is its processor time against `Command::thread_time` of `fastgate-analytics`, and never against the threads at its start |
 | `Read` | the first lines of every answer: how many runs, of which projects, and how many of them lack a number |
 | `summary`, `Summary` | many runs: their cost, stages, waits and results, and the targets and runs that took the most |
 | `story`, `Story` | one run: what it was, where its time went, what set its end, its targets, its usual time, its failures and whether earlier runs had them, and what came next |

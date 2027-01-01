@@ -206,9 +206,9 @@
  │ Project          · │ │               ▁▆▆▄▁         ▃▅▆▅              │ │ ───────────────────────────────────────── ▐
  │ Project local    · │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │ What it used                              ▐
  │ Export           · │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ Threads      9.0 of 24 busy on average    │
- │                    │ │            ▃████████▅▇▁▄▄▂████████            │ │              ━━━━━━━━━───────────────     │
- │ Help             ? │ │            ███████████▄▄▆█████████          0 │ │ Idle         62% of the thread time it    │
- │ Integrations     · │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │              held, 13m 00s in all         │
+ │                    │ │            ▃████████▅▇▁▄▄▂████████            │ │              ━━━━━━━━────────────────     │
+ │ Help             ? │ │            ███████████▄▄▆█████████          0 │ │ Idle         66% of the thread time it    │
+ │ Integrations     · │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │              held, 15m 24s in all         │
  │                    │ │ 65% now                                       │ │ Memory       3.6 GiB on average, 6.0 GiB  │
  │                    │ │            ▃▂             ▁▃▃▄▃▂              │ │              at most of 24.0 GiB          │
  │ Machine            │ │           ┈███▆▄▂┈┈┈┈┈▂▃▅▇███████▆ 32.0 GiB   │ │              ━━━╸━━╸─────────────────     │

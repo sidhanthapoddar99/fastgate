@@ -3,7 +3,7 @@
 //! ran whole for the same command.
 
 use super::judge::{Change, Side, Verdict};
-use crate::numbers::{core_of, core_time, own_time, past_wait, phase, share, waited};
+use crate::numbers::{core_of, core_time, own_time, phase, share, waited};
 use fastgate_analytics::commands::{Cases, Command, TargetCost};
 use fastgate_analytics::outcome;
 use serde::Serialize;
@@ -90,7 +90,7 @@ pub(crate) struct Sample {
 impl Sample {
     /// Without its wait in line, which says how busy the machine was and nothing of the run.
     pub(super) fn run(run: &Command) -> Self {
-        let time = past_wait(run);
+        let time = run.past_wait();
         Self {
             time,
             surely: time,

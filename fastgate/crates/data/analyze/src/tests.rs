@@ -18,6 +18,7 @@ mod trends;
 mod two;
 mod writes;
 
+use crate::example::held;
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
 use fastgate_analytics::commands::{Held, Reused, TargetCost, UnitCost, Waits, WhyRan};
 use fastgate_analytics::outcome;
@@ -64,12 +65,20 @@ fn run(id: &str, minute: i64) -> Command {
         edited: None,
         grant_bytes: None,
         grant_threads: Some(4),
-        widths: None,
+        widths: Some(held(&[(10, 4)])),
         targets: vec![target("api", 15, 95)],
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
         graph: None,
+    }
+}
+
+/// That run with 4 threads for 30 s, and with 12 for the 60 s that were left: 840 thread-seconds.
+fn grown(id: &str, minute: i64) -> Command {
+    Command {
+        widths: Some(held(&[(10, 4), (40, 12)])),
+        ..run(id, minute)
     }
 }
 
@@ -155,7 +164,7 @@ fn never_started(name: &str) -> TargetCost {
 /// The run as it is when nobody measured where its time went, nor what its targets used.
 fn unmeasured(mut run: Command) -> Command {
     run.parts = Err("the run was stopped".into());
-    run.grant_threads = None;
+    (run.grant_threads, run.widths) = (None, None);
     for target in &mut run.targets {
         target.cpu = Err("not measured".into());
         target.phases = Err("not measured".into());

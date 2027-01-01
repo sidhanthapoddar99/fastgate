@@ -65,8 +65,8 @@
  │ Global        !1 · │ │                                                                  │ │ fastgate gate --all  ⧉ c                             ▐
  │ Project          · │ │                                                                  │ │ ──────────────────────────────────────────────────── ▐
  │ Project local    · │ │                                                                  │ │ What it used                                         ▐
- │ Export           · │ │                                                                  │ │ Threads      ━━━━━───────  9.6 of 24 busy on average ▐
- │                    │ │                                                                  │ │ Idle         60% of the thread time it held, 32m 23s ▐
+ │ Export           · │ │                                                                  │ │ Threads      ━━━━╸───────  9.6 of 24 busy on average ▐
+ │                    │ │                                                                  │ │ Idle         64% of the thread time it held, 37m 59s ▐
  │ Help             ? │ │                                                                  │ │              in all                                  ▐
  │ Integrations     · │ │                                                                  │ │ Memory       6.9 GiB on average, 11.6 GiB at most of ▐
  │                    │ │                                                                  │ │              24.0 GiB                                ▐
@@ -107,8 +107,8 @@
  │ Code quality     · │ │ Thu 17:05  ✓ passed    gate        slot-3    ● Agy        2m 50s   ·░▓▓▓▓▓▓▓██████▒    8.9 GB    3 of 5 │ │ fastgate gate --all  ⧉ c                                                            │
  │                    │ │ Thu 16:40  ✓ passed    gate        slot-3    ● Agy        2m 44s   ░▓▓▓▓▓▓▓▓██████▒    8.9 GB    3 of 5 │ │ ─────────────────────────────────────────────────────────────────────────────────── │
  │ Settings           │ │ Thu 15:20  ✓ passed    gate        slot-3    ● Agy        2m 40s   ░▓▓▓▓▓▓▓▓██████▒    8.9 GB    3 of 5 │ │ What it used                                                                        │
- │ In force         9 │ │                                                                                                         │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                    │
- │ Global        !1 · │ │                                                                                                         │ │ Idle         60% of the thread time it held, 32m 23s in all                         │
+ │ In force         9 │ │                                                                                                         │ │ Threads      ━━━━━━━━╸───────────────  9.6 of 24 busy on average                    │
+ │ Global        !1 · │ │                                                                                                         │ │ Idle         64% of the thread time it held, 37m 59s in all                         │
  │ Project          · │ │                                                                                                         │ │ Memory       ━━━━━━━━━━──────────  6.9 GiB on average, 11.6 GiB at most of 24.0 GiB │
  │ Project local    · │ │                                                                                                         │ │ Written      8.4 GB: 8.4 GB to the SSD, 0 GB to RAM · ~10.8 GB saved by reuse ·     │
  │ Export           · │ │                                                                                                         │ │              ~10.8 GB kept off the SSD, ~56% cached                                 │

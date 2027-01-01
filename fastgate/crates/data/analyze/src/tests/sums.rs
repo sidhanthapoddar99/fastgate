@@ -1,4 +1,4 @@
-use super::{failed, never_started, reused, run, secs, target, unmeasured};
+use super::{failed, grown, held, never_started, reused, run, secs, target, unmeasured};
 use crate::{Bytes, Cost, Filter, Read, Time, middle, stages, story, summary};
 use fastgate_analytics::commands::{Command, Reused};
 use serde_json::json;
@@ -80,7 +80,7 @@ fn the_threads_used_leave_out_the_wait_and_every_run_that_lacks_a_number() {
     assert!((used - 160.0 / 360.0).abs() < 1e-9, "{used}");
 
     let mut half = run("b", 1);
-    half.grant_threads = None;
+    half.widths = None;
     let mut partly = run("d", 3);
     partly.targets = vec![target("api", 15, 35), target("web", 15, 95)];
     partly.targets[1].cpu = Err("not measured".into());
@@ -89,6 +89,48 @@ fn the_threads_used_leave_out_the_wait_and_every_run_that_lacks_a_number() {
     assert_eq!((all.core.unknown(), all.held.unknown()), (2, 2));
     assert_eq!(all.wall.whole(), Some(secs(400)));
     assert_eq!(Cost::of([&unmeasured(run("c", 2))]).utilisation, None);
+}
+
+/// Against the threads at the start, the last of these runs used 117 % of its threads.
+#[test]
+fn the_threads_used_are_a_share_of_those_the_run_had_at_each_moment() {
+    let of = |threads: &[(u64, u32)], core: u64| {
+        let mut run = run("a", 0);
+        run.widths = Some(held(threads));
+        run.targets[0].cpu.as_mut().expect("measured").cpu = secs(core);
+        let cost = Cost::of([&run]);
+        (cost.held.whole(), cost.utilisation)
+    };
+    // 4 for 90 s, as 4 threads at the start times the time past the line.
+    assert_eq!(of(&[(10, 4)], 90), (Some(secs(360)), Some(0.25)));
+    // 12 for 30 s and 4 for 60 s.
+    let shrinks = of(&[(10, 12), (40, 4)], 150);
+    assert_eq!(shrinks, (Some(secs(600)), Some(0.25)));
+    // 4 for 30 s and 12 for 60 s.
+    let grows = of(&[(10, 4), (40, 12)], 420);
+    assert_eq!(grows, (Some(secs(840)), Some(0.5)));
+}
+
+/// An older fastgate kept the threads at the start only, and a run inside another run has those of
+/// that one, which already count there.
+#[test]
+fn a_run_that_does_not_say_how_its_threads_changed_has_no_share() {
+    let mut untold = run("b", 1);
+    untold.widths = None;
+    let mut cut = grown("c", 2);
+    cut.widths.as_mut().expect("its widths").left_out = 1;
+    for run in [&untold, &cut] {
+        let cost = Cost::of([run]);
+        assert_eq!((cost.held.total(), cost.utilisation), (None, None));
+        assert_eq!(cost.core.whole(), Some(secs(160)), "that is known");
+        assert_eq!(Read::of(&[run]).lacking.threads, 1);
+    }
+    let with_outer = Cost::of([&grown("a", 0), &untold]);
+    assert_eq!(with_outer.held.total(), Some(secs(840)), "counted once");
+    assert_eq!(
+        with_outer.utilisation,
+        Cost::of([&grown("a", 0)]).utilisation
+    );
 }
 
 #[test]
@@ -108,7 +150,7 @@ fn what_was_read_counts_the_runs_that_lack_a_number() {
     other.project = "bakery".into();
     // It ran nothing, so it asked for no threads.
     other.targets.clear();
-    other.grant_threads = None;
+    (other.grant_threads, other.widths) = (None, None);
     let read = Read::of(&[&whole, &lacking, &other]);
     assert_eq!(
         (read.runs, read.first_ms, read.last_ms),

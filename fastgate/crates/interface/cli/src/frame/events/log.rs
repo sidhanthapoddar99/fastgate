@@ -225,7 +225,7 @@ pub(crate) fn report_text(doc: &Value) -> String {
         "verdict: {} {} · {}\n",
         v["state"].as_str().unwrap_or("could_not_run"),
         v["reason"].as_str().unwrap_or_default(),
-        super::agent::busy_text(doc, doc["width"].as_u64()),
+        super::agent::busy_text(doc),
     ));
     if let Some(wait) = crate::runview::costs::queue_wait_line(doc) {
         out.push_str(&wait);
@@ -317,7 +317,7 @@ fn target_text(t: &Value) -> String {
         t["name"].as_str().unwrap_or_default(),
         t["status"].as_str().unwrap_or_default(),
         t["wall_ms"].as_f64().unwrap_or(0.0) / 1000.0,
-        super::agent::busy_text(t, None),
+        super::agent::busy_text(t),
     )
 }
 

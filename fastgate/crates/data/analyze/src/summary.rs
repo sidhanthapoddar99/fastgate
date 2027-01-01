@@ -3,9 +3,7 @@
 
 use crate::compare::{Sample, Side, Sides, is_whole_and_green};
 use crate::filter::Filter;
-use crate::numbers::{
-    self, Bytes, Cost, Stage, Time, core_of, core_time, millis, past_wait, stages, written,
-};
+use crate::numbers::{self, Bytes, Cost, Stage, Time, core_of, core_time, millis, stages, written};
 use fastgate_analytics::commands::{Command, Phases, TargetCost};
 use fastgate_analytics::outcome;
 use fastgate_base::written::Written;
@@ -41,7 +39,7 @@ pub struct Lacking {
     /// The targets of those runs that lack it. The sum of the core time leaves out so many, so a
     /// reader is shown this number and not the runs'.
     pub core_targets: u64,
-    /// The threads they were granted.
+    /// How many threads they had at each moment.
     pub threads: usize,
 }
 
@@ -65,7 +63,7 @@ impl Read {
                 stages: lacks(&|r| r.parts.is_err()),
                 core: lacks(&|r| core_of(r).unknown() > 0),
                 core_targets: runs.iter().map(|r| core_of(r).unknown()).sum(),
-                threads: lacks(&|r| r.grant_threads.is_none() && !r.targets.is_empty()),
+                threads: lacks(&Command::lacks_threads),
             },
         }
     }
@@ -179,7 +177,7 @@ impl RunRow {
     }
 
     pub(crate) fn of(run: &Command) -> Self {
-        let waited = past_wait(run).map(|past| run.whole.saturating_sub(past));
+        let waited = run.past_wait().map(|past| run.whole.saturating_sub(past));
         Self {
             short_id: run.short_id.clone(),
             run_id: run.id.clone(),

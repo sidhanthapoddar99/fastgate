@@ -1,9 +1,9 @@
 //! The kept commands, as the document shows them.
 
 use crate::doc::{
-    BuildDay, CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts,
-    CommandRun, Commands, Cpu, FailureCause, Held, Listed, Part, ReusedPass, Shared, ShownBy,
-    Spread, TargetCost, TargetDay, TargetPhases, Writes, added_up,
+    AllowedThreads, BuildDay, CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure,
+    CommandParts, CommandRun, Commands, Cpu, FailureCause, Held, Listed, Part, ReusedPass, Shared,
+    ShownBy, Spread, TargetCost, TargetDay, TargetPhases, Writes, added_up,
 };
 use crate::outcome;
 use fastgate_analytics::Reader;
@@ -144,6 +144,7 @@ pub(crate) fn run(c: &kept::Command) -> CommandRun {
         edited: c.edited.clone(),
         grant_bytes: c.grant_bytes,
         grant_threads: c.grant_threads,
+        allowed_threads: allowed(c),
         targets: c.targets.iter().map(|t| target(c, t)).collect(),
         reused: c
             .reused
@@ -161,6 +162,15 @@ pub(crate) fn run(c: &kept::Command) -> CommandRun {
             .as_ref()
             .map(|graph| super::graph::of(graph, &c.units)),
     }
+}
+
+fn allowed(c: &kept::Command) -> Option<AllowedThreads> {
+    let (least, most) = c.widths.as_ref()?.least_and_most()?;
+    Some(AllowedThreads {
+        least,
+        most,
+        thread_ms: millis(c.thread_time()?),
+    })
 }
 
 /// The parts in whole milliseconds that still add up to the whole: each ends where the next

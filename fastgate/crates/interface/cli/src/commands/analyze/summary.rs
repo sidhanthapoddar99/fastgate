@@ -69,7 +69,7 @@ pub(super) fn projects_and_gaps(
     }
     let lacking = [
         (read.lacking.stages, "do not say where their time went"),
-        (read.lacking.threads, "lack the threads they were granted"),
+        (read.lacking.threads, "do not say how many threads they had"),
     ];
     let mut lacking: Vec<String> = (lacking.iter())
         .filter(|(runs, _)| *runs > 0)

@@ -203,6 +203,16 @@
         "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
       }
     },
+    "threads_used": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "description": "How many threads the targets of the command kept busy, on average over its time without the wait in line. Divided by `threads_allowed` it is the share of its threads that it used. Null when a target that ran was not measured, as the lint and type checks of a gate, and when the command was granted nothing."
+    },
+    "threads_allowed": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "description": "How many threads the command was allowed, on average over the same time. They can change while it runs, as `widths` tells. Null when nobody knows how: in a run inside another run, after so many changes that not all were kept, and when the command was granted nothing."
+    },
     "queue_wait": {
       "type": "object",
       "description": "Time waiting for a build folder and queue admission, when measured and at least five seconds. The reason is the last one recorded for the wait.",
@@ -1269,7 +1279,7 @@
         },
         "held": {
           "$ref": "#/$defs/analyzed_time",
-          "description": "The granted threads times the time each run held them."
+          "description": "The threads that each run was allowed times how long it had them, each number for its own time and without the wait in line. Unknown for a run that does not say how its threads changed."
         },
         "utilisation": {
           "type": [
@@ -1277,7 +1287,7 @@
             "null"
           ],
           "minimum": 0,
-          "description": "The part of the held threads that the targets used, over the runs that know both numbers. Null when none does."
+          "description": "The part of that time that was the processor time of the targets, over the runs that know both numbers. Null when none does."
         }
       }
     },
@@ -1734,7 +1744,7 @@
             "threads": {
               "type": "integer",
               "minimum": 0,
-              "description": "The threads they were granted."
+              "description": "How many threads they had at each moment. That is so for a run inside another run, for one of a fastgate before 0.8.0, and for one with so many changes that not all were kept."
             }
           }
         }
@@ -2000,6 +2010,7 @@
       "required": [
         "threads",
         "threads_used",
+        "threads_allowed",
         "memory_bytes",
         "peak_bytes",
         "peak_target"
@@ -2011,7 +2022,8 @@
             "integer",
             "null"
           ],
-          "minimum": 0
+          "minimum": 0,
+          "description": "Those that it started on."
         },
         "threads_used": {
           "type": [
@@ -2020,6 +2032,14 @@
           ],
           "minimum": 0,
           "description": "How many were busy on average from its grant to its end."
+        },
+        "threads_allowed": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many it was allowed on average over the same time. Null when nobody knows how they changed: in a run inside another run, in one of a fastgate before 0.8.0, and after so many changes that not all were kept."
         },
         "memory_bytes": {
           "type": [

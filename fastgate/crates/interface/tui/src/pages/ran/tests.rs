@@ -291,7 +291,7 @@ fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
         &[
             "│ What it used ",
             "9.6 of 24 busy on average",
-            "60% of the thread time it held",
+            "64% of the thread time it held",
             "6.9 GiB on average, 11.6 GiB at most",
             "8.4 GB: 8.4 GB to the",
             "│ [Time line]  Graph  v ",
@@ -350,13 +350,33 @@ fn a_run_has_one_number_of_busy_threads_on_every_page() {
     }
 }
 
+/// 4 threads for 8 s and 28 for 180 s are 5,072 thread-seconds, and the targets took 2,150 of them.
+/// Against the 4 at its start it would have been busy three times over, with nothing idle.
+#[test]
+fn a_run_that_grew_is_idle_by_the_threads_it_had_at_each_moment() {
+    let grew = |run: &mut fastgate_status::CommandRun| {
+        run.grant_threads = Some(4);
+        run.allowed_threads = Some(fastgate_status::AllowedThreads {
+            least: 4,
+            most: 28,
+            thread_ms: (4 * 8 + 28 * 180) * SECOND,
+        });
+    };
+    let screen = friday(grew, TALL).screens(TALL.0, TALL.1);
+    let said = [
+        "12.2 of 4 to 28 busy on average",
+        "58% of the thread time it held, 48m 41s in all",
+    ];
+    has(&screen, &said);
+}
+
 /// What was kept before the average memory and the threads were, as by an older fastgate.
 #[test]
 fn what_was_not_recorded_is_said_and_is_no_zero() {
     let mut doc = story();
     if let Part::Read(commands) = &mut doc.commands {
         for run in &mut commands.runs {
-            run.grant_threads = None;
+            run.allowed_threads = None;
             run.targets.iter_mut().for_each(|t| t.average_bytes = None);
         }
     }
@@ -367,6 +387,8 @@ fn what_was_not_recorded_is_said_and_is_no_zero() {
         &screen,
         &["Idle         not recorded", "11.6 GiB at most", "Most mem"],
     );
+    // It says on how many threads it started, and not how many it had later.
+    has(&screen, &["9.6 busy on average"]);
     assert!(!screen.contains("GiB on average"), "{screen}");
     has(
         &over(&mut runs, "11.6 GiB at most"),

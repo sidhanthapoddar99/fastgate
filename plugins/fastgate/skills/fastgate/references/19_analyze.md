@@ -114,7 +114,7 @@ The runs that took the longest
 Read it in this order:
 
 1. The first lines: which runs were read, and how many lack a number.
-2. The three numbers. Core time is the processor time of the checks, so it says how much work there was: better reuse and narrower checks lower it. The time from command to verdict is what people waited. "Granted threads used" is how well the work filled the threads: a low share means that something ran alone, such as one long build or one long case.
+2. The three numbers. Core time is the processor time of the checks, so it says how much work there was: better reuse and narrower checks lower it. The time from command to verdict is what people waited. "Granted threads used" is how well the work filled the threads: a low share means that something ran alone, such as one long build or one long case. A run can get more threads while it goes, or give some back, so each number of threads counts for as long as the run had it, and the wait in line counts for nothing. A run that does not say how its threads changed is left out of this share: a run inside another run, one of a fastgate before 0.8.0, and one with so many changes that not all were kept. The first lines say how many those are.
 3. What was written. `cached` is the part that did not go to the SSD: the bytes to RAM and those that reused checks would have written, held against all of it. Below are the signs.
 4. Where the time went. Much `waited` is a full machine (`06_queue-and-status.md`), much `built` is compiling (`15_test-speed.md`), and much `tested` is the tests themselves (`07_flaky-and-slow.md`).
 5. The checks at the top, then one run of them with `fastgate analyze run <ID>`.
@@ -283,6 +283,7 @@ The memory that one run was granted, and what its targets held of it, 1 of 9
 - Waits of a share below a tenth are no reason to change anything. When threads hold the runs back, start fewer runs at once or narrower ones (`06_queue-and-status.md`), and look at `fastgate analyze time --by hour` for when.
 - `none` for most of the time, with long waits elsewhere, means that the runs came in bursts, not that the machine is too small.
 - Only the runs that the filters keep count. Without `--all-projects`, the other projects' runs are missing from "at once".
+- "Threads granted" adds up the threads that those runs had at each moment. A run that does not say how its threads changed is missing from "at once".
 - "Held at most" adds up the most of each check, so it is never too low for the checks. Containers and services are not in it. fastgate sets the grant by itself, from what earlier runs used and from what is free, so change no setting for the sentence at the end. Tell the user about it when runs also waited for memory.
 
 ## What goes red
@@ -353,6 +354,8 @@ Its report and log are no longer kept.
 ```
 
 `waited` is what the check waited for others: the lock of another command's build and, inside the run, a shared build, a test slot or memory.
+
+`threads: 5.4 used on average of 13 granted` holds the busy threads against those that the run was allowed on average, such as 9.3 for one that grew from 4 to 12. `of 4 granted at its start` means that nobody knows how its threads changed later, so it has no share.
 
 "What set its end" is the way to look for time: only a faster step on that way makes the run end earlier. Here the build of `api.tests` held up the other two, so the 47 s of building matter and the 8.9 s of `mail.tests` do not.
 

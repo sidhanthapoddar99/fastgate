@@ -43,6 +43,8 @@ exit: Some(0)
     ],
     "left_out": 0
   },
+  "threads_used": null,
+  "threads_allowed": <live>,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -357,6 +359,8 @@ exit: Some(0)
   "short_id": <live>,
   "fastgate": "<version>",
   "widths": null,
+  "threads_used": null,
+  "threads_allowed": null,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -700,6 +704,8 @@ exit: Some(1)
     ],
     "left_out": 0
   },
+  "threads_used": null,
+  "threads_allowed": <live>,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -1113,6 +1119,8 @@ exit: Some(3)
   "short_id": <live>,
   "fastgate": "<version>",
   "widths": null,
+  "threads_used": null,
+  "threads_allowed": null,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",

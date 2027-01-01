@@ -2,6 +2,7 @@
 //! since when, and what the queue counted of the machine's cores when it decided on it.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::time::Duration;
 
 /// The most changes a run keeps. A run changes a few times, and its record is read at every look at
 /// the queue.
@@ -111,6 +112,49 @@ impl Widths {
         (fewer && self.left_out == 0).then_some(last.at_ms)
     }
 
+    /// Whether it says what the run held at each moment from its start on.
+    pub fn is_whole(&self) -> bool {
+        let known = |width: &Width| width.kind != Kind::Unknown;
+        self.left_out == 0 && self.started().is_some() && self.entries.iter().all(known)
+    }
+
+    fn started(&self) -> Option<&Width> {
+        self.entries.iter().find(|w| w.kind == Kind::Started)
+    }
+
+    /// The threads that the run was allowed, each number with the times from and until which it held,
+    /// for a command that ended `whole` after it began. In line it was allowed none.
+    pub fn allowed(&self, whole: Duration) -> impl Iterator<Item = (Duration, Duration, u32)> {
+        let at = |width: &Width| Duration::from_millis(width.at_ms);
+        let until = self.entries.iter().skip(1).map(at).chain([whole]);
+        let held = self.entries.iter().zip(until);
+        held.filter(|(width, _)| width.kind != Kind::Waited)
+            .map(move |(width, until)| (at(width), until, width.threads))
+    }
+
+    /// The fewest and the most threads that the run was allowed.
+    pub fn least_and_most(&self) -> Option<(u32, u32)> {
+        let held = || self.allowed(Duration::MAX).map(|(_, _, threads)| threads);
+        held().min().zip(held().max())
+    }
+
+    /// The threads that the run was allowed times how long it was allowed them, added up, for a
+    /// command that took `whole` and was `past_wait` of that not in line. What it did before its
+    /// start counts with the threads that it started on. `None` when a change is missing.
+    pub fn thread_time(&self, past_wait: Duration, whole: Duration) -> Option<Duration> {
+        let first = self.started().filter(|_| self.is_whole())?.threads;
+        let (mut more, mut fewer) = (Duration::ZERO, Duration::ZERO);
+        for (from, until, threads) in self.allowed(whole) {
+            let time = until.saturating_sub(from);
+            let beyond = time.saturating_mul(threads.saturating_sub(first));
+            let below = time.saturating_mul(first.saturating_sub(threads));
+            more = more.saturating_add(beyond);
+            fewer = fewer.saturating_add(below);
+        }
+        let all = past_wait.saturating_mul(first).saturating_add(more);
+        Some(all.saturating_sub(fewer))
+    }
+
     /// Adds what a later grant of the same command held.
     pub fn join(&mut self, later: Self) {
         self.container_service |= later.container_service;
@@ -174,6 +218,79 @@ mod tests {
         let ends = [&two.entries[0], &two.entries[1], &two.entries[MOST - 1]];
         assert_eq!(ends.map(|width| width.at_ms), [3, 0, 98]);
         assert_eq!((two.entries.len(), two.left_out), (MOST, 6));
+    }
+
+    /// What a run held that had these numbers of threads, each from this second on. It is in line
+    /// while it has none.
+    fn held(threads: &[(u64, u32)]) -> Widths {
+        let mut widths = Widths::default();
+        let mut kind = Kind::Waited;
+        for &(second, threads) in threads {
+            kind = match (threads, kind) {
+                (0, _) => Kind::Waited,
+                (_, Kind::Waited) => Kind::Started,
+                _ => Kind::Changed,
+            };
+            widths.push(Width {
+                kind,
+                threads,
+                ..width(second * 1000)
+            });
+        }
+        widths
+    }
+
+    /// The thread-seconds of a run that took 100 s, this many of them in line.
+    fn thread_seconds(widths: &Widths, in_line: u64) -> Option<u64> {
+        let secs = Duration::from_secs;
+        let time = widths.thread_time(secs(100 - in_line), secs(100));
+        time.map(|time| time.as_secs())
+    }
+
+    #[test]
+    fn each_number_of_threads_counts_for_as_long_as_the_run_had_it() {
+        // 4 for 30 s and 12 for 60 s.
+        let grows = held(&[(0, 0), (10, 4), (40, 12)]);
+        assert_eq!(thread_seconds(&grows, 10), Some(120 + 720));
+        // 12 for 30 s and 4 for 60 s.
+        let shrinks = held(&[(0, 0), (10, 12), (40, 4)]);
+        assert_eq!(thread_seconds(&shrinks, 10), Some(360 + 240));
+        assert_eq!(shrinks.least_and_most(), Some((4, 12)));
+        // 4 for 90 s, as its threads at the start times the time past the line.
+        let same = held(&[(0, 0), (10, 4)]);
+        assert_eq!(thread_seconds(&same, 10), Some(360));
+        // The 3 s before it stood in line count with the threads that it started on.
+        let late = held(&[(3, 0), (10, 4), (40, 12)]);
+        assert_eq!(thread_seconds(&late, 7), Some(12 + 120 + 720));
+    }
+
+    #[test]
+    fn a_second_wait_in_line_counts_for_nothing() {
+        // 4 for 30 s, then 20 s in line, and 2 for 40 s.
+        let twice = held(&[(0, 0), (10, 4), (40, 0), (60, 2)]);
+        assert_eq!(thread_seconds(&twice, 30), Some(120 + 80));
+        let spans: Vec<_> = twice.allowed(Duration::from_secs(100)).collect();
+        let secs = |from, until, threads: u32| {
+            let at = Duration::from_secs;
+            (at(from), at(until), threads)
+        };
+        assert_eq!(spans, [secs(10, 40, 4), secs(60, 100, 2)]);
+    }
+
+    #[test]
+    fn a_record_with_a_gap_gives_no_thread_time() {
+        let whole = held(&[(0, 0), (10, 4), (40, 12)]);
+        assert!(whole.is_whole());
+        let mut cut = whole.clone();
+        cut.left_out = 1;
+        let mut newer = whole;
+        newer.entries[2].kind = Kind::Unknown;
+        let only_waited = held(&[(0, 0)]);
+        assert_eq!(only_waited.least_and_most(), None);
+        for widths in [cut, newer, only_waited, Widths::default()] {
+            assert!(!widths.is_whole(), "{widths:?}");
+            assert_eq!(thread_seconds(&widths, 10), None, "{widths:?}");
+        }
     }
 
     #[test]

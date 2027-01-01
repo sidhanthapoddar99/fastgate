@@ -10,6 +10,7 @@ use crate::common::{Sample, code, conforms, stderr, stdout, write};
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
 use fastgate_analytics::commands::{Held, Reused, TargetCost, Waits};
 use fastgate_base::starter::Starter;
+use fastgate_base::widths::{Kind, Width, Widths};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -88,12 +89,33 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         edited: None,
         grant_bytes: Some(1 << 30),
         grant_threads: Some(4),
-        widths: None,
+        widths: Some(held(&[(3, 4)])),
         targets: vec![target],
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
         graph: None,
+    }
+}
+
+/// What a run held that had these numbers of threads, each from this second after its command on.
+fn held(threads: &[(u64, u32)]) -> Widths {
+    let entry = |(at, &(second, threads)): (usize, &(u64, u32))| Width {
+        kind: if at == 0 {
+            Kind::Started
+        } else {
+            Kind::Changed
+        },
+        at_ms: second * 1000,
+        threads,
+        memory_bytes: 1 << 30,
+        runner_memory_bytes: None,
+        service_memory_bytes: None,
+        queue_saw: None,
+    };
+    Widths {
+        entries: threads.iter().enumerate().map(entry).collect(),
+        ..Widths::default()
     }
 }
 
@@ -184,7 +206,7 @@ fn a_store_and_its_export_give_the_same_answer() {
     let made = |id: &str, minutes| run(&project, &root, id, minutes);
     let mut reusing = made("eeee00000005", 6);
     reusing.targets.clear();
-    reusing.grant_threads = None;
+    (reusing.grant_threads, reusing.widths) = (None, None);
     reusing.reused = vec![Reused {
         target: "t".into(),
         origin: "1-1-aaaa00000001".into(),

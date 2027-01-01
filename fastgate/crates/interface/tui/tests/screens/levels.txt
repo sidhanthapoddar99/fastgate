@@ -586,8 +586,8 @@
  │                    │ │ fastgate gate --all  ⧉ c                                                               │
  │                    │ │ ────────────────────────────────────────────────────────────────────────────────────── │
  │                    │ │ What it used                                                                           │
- │                    │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                       │
- │                    │ │ Idle         60% of the thread time it held, 32m 23s in all                            │
+ │                    │ │ Threads      ━━━━━━━━╸───────────────  9.6 of 24 busy on average                       │
+ │                    │ │ Idle         64% of the thread time it held, 37m 59s in all                            │
  │                    │ │ Memory       ━━━━━━╸━━━━╸───────────  6.9 GiB on average, 11.6 GiB at most of 24.0 GiB │
  │                    │ │ Written      8.4 GB: 8.4 GB to the SSD, 0 GB to RAM · ~10.8 GB saved by reuse · ~10.8  │
  │                    │ │              GB kept off the SSD, ~56% cached                                          │
@@ -647,8 +647,8 @@
  │ Machine            │ │ fastgate gate --all  ⧉ c                                                                    │
  │ Processor      72% │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
  │ Memory         65% │ │ What it used                                                                                │
- │ Writes    212 MB/s │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                            │
- │                    │ │ Idle         60% of the thread time it held, 32m 23s in all                                 │
+ │ Writes    212 MB/s │ │ Threads      ━━━━━━━━╸───────────────  9.6 of 24 busy on average                            │
+ │                    │ │ Idle         64% of the thread time it held, 37m 59s in all                                 │
  │ fastgate slot-3    │ │ Memory       ━━━━━━━━━━━╸────────────  6.9 GiB on average, 11.6 GiB at most of 24.0 GiB     │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 18 below, J or the wheel ─╯
 
@@ -679,8 +679,8 @@
  │ Global        !1 · │ │                                                                        │ │ fastgate gate --all  ⧉ c                                 ▐
  │ Project          · │ │                                                                        │ │ ──────────────────────────────────────────────────────── ▐
  │ Project local    · │ │                                                                        │ │ What it used                                             ▐
- │ Export           · │ │                                                                        │ │ Threads      ━━━━━━╸─────────  9.6 of 24 busy on average ▐
- │                    │ │                                                                        │ │ Idle         60% of the thread time it held, 32m 23s in  ▐
+ │ Export           · │ │                                                                        │ │ Threads      ━━━━━━──────────  9.6 of 24 busy on average ▐
+ │                    │ │                                                                        │ │ Idle         64% of the thread time it held, 37m 59s in  ▐
  │ Help             ? │ │                                                                        │ │              all                                         ▐
  │ Integrations     · │ │                                                                        │ │ Memory       6.9 GiB on average, 11.6 GiB at most of     ▐
  │                    │ │                                                                        │ │              24.0 GiB                                    ▐
