@@ -1105,9 +1105,10 @@ mod tests {
         let root = tempfile::tempdir().expect("temp");
         let store = Store::at(&root.path().join("queue")).expect("store");
         let run = RunId::new("ext-budget").expect("id");
-        let mut queue = crate::launch::tests::fixture_queue(&store);
-        queue.scopes = false;
-        assert!(queue.enclosing_for_run(false).unwrap().is_none());
+        // Outside any other run, because this test can itself run inside one of another queue.
+        let fixture = crate::launch::tests::fixture_queue(&store);
+        let mut queue = crate::Queue::of_a_run(store.clone(), fixture.limits);
+        queue.probe = fixture.probe;
         let lease = queue
             .admit(
                 crate::ticket::fixture(run.clone(), root.path(), "p", "t", 1, 512 << 20),
