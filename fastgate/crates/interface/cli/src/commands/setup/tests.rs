@@ -12,7 +12,9 @@ mod sample;
 
 const EVERYTHING: Machine = Machine {
     cleans_builds: true,
+    ram_builds: true,
     ram_gib: Some(4),
+    ram_most_gib: Some(16),
     threads: Some(16),
     room_gib: Some(32),
     memory_gib: Some(64),
@@ -164,7 +166,9 @@ fn the_cores_a_lone_run_uses_follow_the_reserve_set_now() {
 fn a_system_without_the_feature_is_not_offered_it() {
     let keys: Vec<&str> = defs(&Machine {
         cleans_builds: false,
+        ram_builds: false,
         ram_gib: None,
+        ram_most_gib: None,
         threads: None,
         room_gib: None,
         memory_gib: None,
@@ -186,6 +190,37 @@ fn a_system_without_the_feature_is_not_offered_it() {
     );
     assert_eq!(ram_gib(8 << 30), Some(2));
     assert_eq!(ram_gib(1 << 40), Some(256), "no most of its own");
+}
+
+/// The person decides how much memory builds may keep: a recommendation warns and hides nothing.
+#[test]
+fn every_size_of_rust_builds_in_memory_can_be_picked_and_only_warns_past_the_recommendation() {
+    let sizes = |machine: &Machine| -> Vec<(String, bool, String)> {
+        let defs = defs(machine);
+        let def = defs.iter().find(|d| d.spot.name() == "ram.budget");
+        let options = &def.expect("offered on every Linux computer").options;
+        let manual = options.iter().filter(|o| o.row.is_some());
+        manual
+            .map(|o| (o.label.clone(), o.warns, o.says.clone()))
+            .collect()
+    };
+    let small = sizes(&Machine {
+        ram_gib: None,
+        ram_most_gib: Some(0),
+        room_gib: Some(7),
+        memory_gib: Some(14),
+        ..EVERYTHING
+    });
+    assert_eq!(small.len(), 14, "up to all the memory");
+    assert!(small.iter().all(|(_, warns, _)| *warns));
+    assert!(small[1].2.contains("less than 32 GB"), "{}", small[1].2);
+    assert!(!small[6].2.contains("7 GiB free"), "{}", small[6].2);
+    assert!(small[7].2.contains("7 GiB free"), "{}", small[7].2);
+    let large = sizes(&EVERYTHING);
+    assert_eq!(large.len(), 64);
+    let first = large.iter().find(|(_, warns, _)| *warns).expect("one");
+    assert_eq!(first.0, "17 GiB");
+    assert!(first.2.contains("16 GiB recommended"), "{}", first.2);
 }
 
 #[test]

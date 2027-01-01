@@ -215,7 +215,7 @@ fn ask_person(
 }
 
 /// What this system offers. Neither question can fail the command: a system that cannot say
-/// whether it has memory disk room is offered no Rust builds in memory.
+/// whether it has memory disk room is suggested no size for Rust builds in memory.
 fn machine() -> Machine {
     let memory = fastgate_queue::machine::probe().ok();
     let free = match fastgate_queue::builds::NOT_OFFERED {
@@ -224,9 +224,16 @@ fn machine() -> Machine {
             .ok()
             .map(|seen| seen.tmpfs_free_bytes),
     };
+    let most = memory
+        .as_ref()
+        .map(|seen| super::doctor::most_for_builds(seen.memory_total) >> 30);
     Machine {
         cleans_builds: fastgate_lang_rust::builds::old::CLEANS,
-        ram_gib: free.and_then(choices::ram_gib),
+        ram_builds: fastgate_queue::builds::NOT_OFFERED.is_none(),
+        ram_gib: free
+            .and_then(choices::ram_gib)
+            .filter(|gib| most.is_none_or(|most| *gib <= most)),
+        ram_most_gib: most,
         threads: fastgate_base::threads::own()
             .ok()
             .and_then(|n| u64::try_from(n.get()).ok()),

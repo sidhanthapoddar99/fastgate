@@ -64,8 +64,13 @@ pub(super) struct Offer {
 pub(super) struct Machine {
     /// Whether old Rust builds can be cleaned here: Linux and macOS.
     pub(super) cleans_builds: bool,
-    /// The whole GiB of memory disk to offer for Rust builds, when there is room for it.
+    /// Whether Rust builds can keep files in memory here: Linux.
+    pub(super) ram_builds: bool,
+    /// The whole GiB of memory disk to suggest for Rust builds, when there is room for it.
     pub(super) ram_gib: Option<u64>,
+    /// The most GiB recommended for Rust builds in memory, and 0 on a small computer. It only
+    /// warns: every size can be picked. `None` when the memory could not be read.
+    pub(super) ram_most_gib: Option<u64>,
     /// The threads tests may run on, when they could be counted.
     pub(super) threads: Option<u64>,
     /// The memory disk's free room in whole GiB, when it could be read.
@@ -94,15 +99,15 @@ pub(super) fn defs(machine: &Machine) -> Vec<Def> {
         defs.push(each::old_builds_after());
         defs.push(each::old_builds_keep());
     }
-    if let Some(gib) = machine.ram_gib {
-        defs.push(each::ram(gib, machine));
+    if machine.ram_builds {
+        defs.push(each::ram(machine));
         defs.push(each::empty_after());
     }
     defs
 }
 
-/// The GiB of memory disk to offer for Rust builds: a quarter of its free room, and
-/// nothing when that is less than 2 GiB.
+/// The GiB of memory disk to suggest for Rust builds: a quarter of its free room, and
+/// nothing when that is less than 2 GiB. A person can pick any size all the same.
 pub(super) fn ram_gib(tmpfs_free_bytes: u64) -> Option<u64> {
     let gib = tmpfs_free_bytes / 4 / (1 << 30);
     (gib >= 2).then_some(gib)
