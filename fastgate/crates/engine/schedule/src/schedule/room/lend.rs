@@ -57,13 +57,19 @@ pub fn even_part(
     let budget = budget.on_cores(machine.allowed.unwrap_or(machine.threads));
     let room = Room::new(&budget, machine, leases);
     let over = u32::try_from(room.over_threads).unwrap_or(0);
-    let holds = beside(leases, own).map(|live| match live.remaining_threads {
-        // It gave the rest back, so it can use no more.
-        Some(_) => live.common_threads(),
-        None => live
-            .lease
-            .ticket
-            .on_common(live.lease.width_limit(live.lease.grant.memory)),
+    let holds = beside(leases, own).map(|live| {
+        let active = super::grow::peer_charge(machine, live);
+        if active < live.common_threads() {
+            return active.max(1);
+        }
+        match live.remaining_threads {
+            // It gave the rest back, so it can use no more.
+            Some(_) => live.common_threads(),
+            None => live
+                .lease
+                .ticket
+                .on_common(live.lease.width_limit(live.lease.grant.memory)),
+        }
     });
     let waits = waiting
         .iter()

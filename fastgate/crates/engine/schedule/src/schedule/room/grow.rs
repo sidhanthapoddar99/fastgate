@@ -145,19 +145,21 @@ pub fn live_width(
 /// after its new work has had a full interval to start. Unknown counters,
 /// restricted CPU sets and partial overlaps keep their whole charge.
 pub(super) fn taken(machine: &crate::model::Machine, leases: &[Live], own: &Live) -> u32 {
-    let window = machine.cpu_window_ms.filter(|_| machine.allowed.is_none());
     super::beside(leases, own)
-        .map(|live| {
-            let width = live.common_threads();
-            if super::covered(window, live)
-                && live.lease.ticket.overlap.is_none()
-                && let Some(busy) = live.cpu_threads
-            {
-                return width.min(busy.ceil() as u32);
-            }
-            width
-        })
+        .map(|live| peer_charge(machine, live))
         .fold(own.common_threads(), u32::saturating_add)
+}
+
+pub(super) fn peer_charge(machine: &crate::model::Machine, live: &Live) -> u32 {
+    let width = live.common_threads();
+    if machine.allowed.is_none()
+        && super::covered(machine.cpu_window_ms, live)
+        && live.lease.ticket.overlap.is_none()
+        && let Some(busy) = live.cpu_threads
+    {
+        return width.min(busy.ceil() as u32);
+    }
+    width
 }
 
 /// The ordinary offer already checks host pressure, outside work and local caps.

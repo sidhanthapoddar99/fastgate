@@ -40,6 +40,8 @@ pub struct CapacityEvents {
     /// The threads of the usual budget, which every growth but a loan stays within.
     usual: u32,
     follows_home: bool,
+    flexible: bool,
+    contended: AtomicBool,
     total_threads: u32,
     /// What [`Self::borrows`] says.
     borrowed: AtomicBool,
@@ -64,7 +66,7 @@ impl Lease {
             true => self.width_ceiling(),
             false => self.width_limit(),
         };
-        if ceiling <= self.threads() && !self.follows_home() {
+        if ceiling <= self.threads() && !self.follows_home() && !self.flexible() {
             return None;
         }
         let limits = limits.lending(limits.lends && self.may_borrow());
@@ -72,6 +74,15 @@ impl Lease {
         let mut events = self.subscribe(queue, ceiling, wake)?;
         events.more_memory = more_memory;
         Some(events)
+    }
+
+    fn flexible(&self) -> bool {
+        let t = &self.record.ticket;
+        t.parent.is_none()
+            && !t.explicit_share()
+            && !t.ask.alone
+            && t.ask.slots.is_empty()
+            && t.ask.threads_min < t.ask.threads_max
     }
 
     fn follows_home(&self) -> bool {
@@ -132,7 +143,7 @@ impl Lease {
         let admission = self.store.admission()?;
         let registration = self.registration();
         let mut record = self.store.registered_launch(&registration)?;
-        record.exec_follows = Some(follows);
+        record.sharing.follows_jobs = Some(follows);
         self.store.write_launch(&admission, self.run(), &record)
     }
 
@@ -178,10 +189,15 @@ impl Lease {
             false => budget.threads,
         };
         let ceiling = ceiling.min(most);
-        if ceiling <= self.threads() && !self.follows_home() {
+        if ceiling <= self.threads() && !self.follows_home() && !self.flexible() {
             return None;
         }
-        self.watch(queue, (ceiling, budget.threads), lends, wake)
+        self.watch(
+            queue,
+            (ceiling, budget.threads),
+            lends || self.flexible(),
+            wake,
+        )
     }
 
     /// Hears of what the other runs take and free, and with `arrivals` of each new one too.
@@ -226,6 +242,8 @@ impl Lease {
             ceiling,
             usual,
             follows_home: self.follows_home(),
+            flexible: self.flexible(),
+            contended: AtomicBool::new(false),
             total_threads,
             borrowed: AtomicBool::new(false),
             more_memory: true,
@@ -271,6 +289,16 @@ impl CapacityEvents {
         self.ceiling
     }
 
+    /// A sleeping peer can wake without changing its record. While sharing,
+    /// look at each new full CPU window. Alone keep the ordinary idle retry.
+    pub fn recheck_after(&self) -> Duration {
+        if self.contended.load(Ordering::Acquire) {
+            Duration::from_secs(1)
+        } else {
+            LOOKS_AGAIN
+        }
+    }
+
     /// The threads of the usual budget, which every growth but a loan stays within.
     pub fn usual(&self) -> u32 {
         if self.follows_home
@@ -285,7 +313,7 @@ impl CapacityEvents {
 
     /// A new home setting may give back threads even after the run reached its ceiling.
     pub fn watches_width(&self) -> bool {
-        self.follows_home || self.lends()
+        self.follows_home || self.lends() || self.flexible
     }
 
     /// The width of the run within the usual budget, at least the one it has now, with the memory for

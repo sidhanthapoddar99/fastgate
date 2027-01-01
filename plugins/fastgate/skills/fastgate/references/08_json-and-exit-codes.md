@@ -8,6 +8,8 @@ In `fastgate status --machine --json`, read the version from `.status.fastgate`.
 
 ## Read a memory wait
 
+In `fastgate queue --json`, `queue.running[].thread_sharing` is optional. For a queue command, `follows_jobs` says whether it can change its job count. `returned` and `for_runs` name the last release and the run IDs that could use it. A later grant can differ. Read `thread_use.allowed_now` for the current width.
+
 In `fastgate queue why gate-42 --json`, read `why[0].waiting.memory_detail`. The same optional object appears on `queue.waiting[]` in queue and machine status documents. Older versions and unrelated waits can omit it.
 
 All sizes are bytes. Each of `minimum` and `preferred` equals its runner part (`minimum_runner` or `preferred_runner`) plus `services`. Subtract `reusable` once to find the extra memory. Read `limit` for the reason, `per_thread` for the initial estimate when known, and `available` and `floor` for host headroom.

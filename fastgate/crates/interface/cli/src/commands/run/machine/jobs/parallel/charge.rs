@@ -1,7 +1,7 @@
 //! Reconsider CPU funding when a peer releases work or a worker settles.
 
 use super::{Batch, Driver, Failure, JobId, State, WorkerEvent, mpsc};
-use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
+use fastgate_queue::lease::{CapacityEvents, Use};
 use std::time::Instant;
 
 pub(super) struct Charge {
@@ -50,7 +50,10 @@ impl Charge {
         batch: &mut Batch,
         ready: &[JobId],
     ) -> Result<(), Failure> {
-        let due = self.events.is_some() && self.looked.elapsed() >= LOOKS_AGAIN;
+        let due = self
+            .events
+            .as_ref()
+            .is_some_and(|e| self.looked.elapsed() >= e.recheck_after());
         let released = std::mem::take(&mut batch.capacity_changed) || due;
         let settled = settled(batch);
         let config = &driver.work.loaded.config;

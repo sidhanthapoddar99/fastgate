@@ -44,6 +44,7 @@ pub(crate) fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Runnin
         memory: 2 << 30,
         memory_now: None,
         cpu_threads: None,
+        thread_sharing: Default::default(),
         thread_use: None,
         memory_use: None,
         past: Vec::new(),

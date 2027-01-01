@@ -107,12 +107,11 @@ pub struct LaunchRecord {
     /// The run went below its grant for another run, so its memory says little about its grant.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) gave_way: bool,
-    /// Whether a command launched through the queue follows live job counts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) exec_follows: Option<bool>,
-    /// Runs that could start or grow when this one released threads.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) yielded_to: Vec<RunId>,
+    #[serde(
+        default,
+        skip_serializing_if = "fastgate_base::allowance::ThreadSharing::is_empty"
+    )]
+    pub(crate) sharing: fastgate_base::allowance::ThreadSharing,
     /// The boot clock when the run last got another width. The file is written for its memory too, so
     /// the file's own time does not say this. A record of an older version has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,8 +175,7 @@ impl LaunchRecord {
             promised_memory: None,
             remaining_threads: None,
             gave_way: false,
-            exec_follows: None,
-            yielded_to: Vec::new(),
+            sharing: Default::default(),
             width_since_ms: None,
             widths: Widths::default(),
             borrowed: false,
@@ -222,8 +220,7 @@ impl LaunchRecord {
             promised_memory: _,
             remaining_threads: _,
             gave_way: _,
-            exec_follows: _,
-            yielded_to: _,
+            sharing: _,
             width_since_ms: _,
             widths: _,
             borrowed: _,
@@ -255,8 +252,7 @@ impl LaunchRecord {
             promised_memory: None,
             remaining_threads: None,
             gave_way: false,
-            exec_follows: None,
-            yielded_to: Vec::new(),
+            sharing: Default::default(),
             width_since_ms: None,
             widths: Widths::default(),
             borrowed: false,

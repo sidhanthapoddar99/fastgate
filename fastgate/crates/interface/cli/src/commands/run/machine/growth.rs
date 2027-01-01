@@ -11,7 +11,9 @@ use super::{Place, Reserved, Work, growth_limits, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
-use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN};
+use fastgate_queue::lease::CapacityEvents;
+#[cfg(test)]
+use fastgate_queue::lease::LOOKS_AGAIN;
 use fastgate_queue::run_table::Turns;
 use fastgate_schedule::run_table::Allowance;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -185,11 +187,12 @@ impl Grows<'_> {
     /// has all it could use. A run that borrows goes on, because others may come.
     fn until_ended(mut self, told: &mpsc::Receiver<Told>, ended: &AtomicBool) {
         let runs = || !ended.load(Ordering::Acquire);
-        while next(told, ended, LOOKS_AGAIN, || self.over()) {
+        while next(told, ended, self.events.recheck_after(), || self.over()) {
             // Do not expand a tail with unused slots. Keep listening for later work.
             let wanted = match self.turns.quiet_width() {
                 Ok(None) => self.most,
-                Ok(Some(_)) | Err(_) => self.width,
+                Ok(Some(held)) => held.max(1),
+                Err(_) => self.width,
             };
             let adjusted = self.events.adjust_table(
                 self.lease,
