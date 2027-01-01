@@ -21,25 +21,20 @@ pub(in crate::builds) struct Seeds {
 }
 
 impl Seeds {
-    /// Those that `lane`, which this run holds, has in `folder` for the checkout of `workspace`.
-    /// Taking the lane has just brought its record up to date.
-    pub(in crate::builds) fn of(
-        lane: &Lane,
-        workspace: &Path,
-        folder: &Path,
-    ) -> Result<Self, String> {
+    /// Those that `lane`, which this run holds, has for the checkout of `workspace`, of every Cargo
+    /// profile. Taking the lane has just brought its record up to date.
+    pub(in crate::builds) fn of(lane: &Lane, workspace: &Path) -> Result<Self, String> {
         let state: State = read(&lane.dir.join(STATE)).ok_or("the lane has no record")?;
         if state.last.as_ref() != Some(&lane.id) || super::id(workspace)? != lane.id {
             return Err("the lane is another checkout's".into());
         }
-        let below = folder
-            .strip_prefix(super::build_dir(&lane.dir))
-            .map_err(|_| "the folder is not the lane's")?;
         let mine = state.made.iter().filter(|(_, owner)| **owner == lane.id);
-        let units: BTreeSet<PathBuf> = mine
-            .filter(|(path, _)| path.parent() == Some(below))
-            .filter_map(|(path, _)| path.file_name().map(PathBuf::from))
-            .collect();
+        // `<profile>/incremental/<unit>`, beside `<profile>/build/<package>/<unit>`.
+        let unit = |path: &PathBuf| {
+            let folder = path.parent().filter(|dir| dir.ends_with("incremental"))?;
+            (folder.iter().count() == 2).then_some(path.file_name()?.into())
+        };
+        let units: BTreeSet<PathBuf> = mine.filter_map(|(path, _)| unit(path)).collect();
         if units.is_empty() {
             return Err("this checkout has no incremental files in the lane yet".into());
         }

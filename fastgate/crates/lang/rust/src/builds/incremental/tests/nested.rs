@@ -1,10 +1,10 @@
-use super::super::*;
+use crate::builds::*;
 use std::fs;
 use std::process::Command;
 
 #[test]
 fn independent_nested_cargo_fixtures_keep_their_own_targets() {
-    let fixture = super::super::tests::other_filesystem().expect("fixture tmpfs");
+    let fixture = crate::builds::tests::other_filesystem().expect("fixture tmpfs");
     let root = fixture.path();
     for (name, source) in [
         (

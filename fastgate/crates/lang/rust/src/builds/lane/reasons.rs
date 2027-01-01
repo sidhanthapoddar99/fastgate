@@ -30,7 +30,7 @@ pub(super) fn workspace_of(
     }
     let (mut found, mut key) = (None, Key::default());
     for run in runs {
-        let (config, workspace) = free_choice(checkout, run)?;
+        let (config, workspace, _) = free_choice(checkout, run)?;
         if found.as_ref().is_some_and(|other| *other != workspace) {
             return Err("the run builds two Cargo workspaces".into());
         }

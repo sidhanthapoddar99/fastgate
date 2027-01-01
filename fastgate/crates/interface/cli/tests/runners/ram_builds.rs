@@ -4,8 +4,10 @@ use super::rust_group::{calls, recording};
 use super::rust_pool::boundary;
 use crate::common::cargo::write_workspace;
 use crate::common::{Sample, commit, document, fixture, guard_off, has_swap, write};
+use fastgate_base::ram_builds::{FOLDER_FROM_SHELL, FOLDER_OUTSIDE};
 use serde_json::Value;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The home without a word about memory for builds.
@@ -248,4 +250,104 @@ fn missing_crate_incremental_folders_report_disk_then_next_edit_reports_ram() {
         third["ram_builds"]["units_in_ram"].as_u64() > Some(0),
         "{third:#}"
     );
+}
+
+/// Makes `folder` the build folder that the project names for its Rust tests.
+fn name_folder(sample: &Sample, folder: &Path) {
+    let rust = format!("target-dir: '{}'\n", folder.display());
+    write(sample.dir.path(), ".fastgate/languages/rust.yaml", &rust);
+}
+
+/// A project that builds in a folder of its own, with a value of a Cargo profile, and that folder,
+/// which a first run has filled.
+fn with_own_folder() -> Option<(Sample, PathBuf)> {
+    let sample = project()?;
+    let root = sample.dir.path();
+    let rust = boundary("beta: { packages: [beta] }") + "env: { CARGO_PROFILE_TEST_DEBUG: '0' }\n";
+    write(root, ".fastgate/boundaries/rust.yaml", &rust);
+    name_folder(&sample, Path::new("target/native"));
+    let (doc, exit) = finish(command(&sample, None, &["run", "rust.beta"]));
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(placements(&doc)[0].0, "disk", "{doc:#}");
+    let folder = root.join("target/native");
+    Some((sample, folder))
+}
+
+/// Runs the tests of `beta` after an edit to this code, and says where it was built.
+#[track_caller]
+fn edited(sample: &Sample, code: &str, exit: i32) -> String {
+    write(sample.dir.path(), "beta/src/lib.rs", code);
+    let (doc, got) = finish(command(sample, None, &["run", "rust.beta"]));
+    assert_eq!(got, exit, "{doc:#}");
+    placements(&doc)[0].0.to_owned()
+}
+
+/// The compiler's finished sessions below `folder`.
+fn sessions(folder: &Path) -> Vec<PathBuf> {
+    let units = fs::read_dir(folder.join("debug/incremental")).expect("incremental files");
+    let units = units.map(|unit| unit.expect("unit").path());
+    let all = units.flat_map(|unit| fs::read_dir(unit).expect("sessions"));
+    let mut all: Vec<_> = all.map(|entry| entry.expect("session").path()).collect();
+    all.retain(|path| path.is_dir());
+    all.sort();
+    all
+}
+
+#[test]
+fn a_folder_that_the_project_names_keeps_its_programs_and_sends_new_sessions_to_ram() {
+    let Some((sample, folder)) = with_own_folder() else {
+        return;
+    };
+    let first = sessions(&folder);
+    assert!(!first.is_empty());
+    assert_eq!(edited(&sample, "#[test] fn one() {}", 0), "ram");
+    assert_eq!(edited(&sample, "#[test] fn two() { panic!() }", 1), "ram");
+    assert_eq!(
+        sessions(&folder),
+        first,
+        "an edit wrote sessions to the disk"
+    );
+    assert!(folder.join("debug/build").is_dir());
+    assert!(!sample.dir.path().join("target/debug").exists());
+}
+
+#[test]
+fn a_plain_cargo_call_and_a_lost_ram_folder_need_no_repair_of_a_named_folder() {
+    let Some((sample, folder)) = with_own_folder() else {
+        return;
+    };
+    assert_eq!(edited(&sample, "#[test] fn one() {}", 0), "ram");
+    let root = sample.dir.path();
+    write(root, "beta/src/lib.rs", "#[test] fn by_hand() {}");
+    let mut cargo = Command::new("cargo");
+    cargo.args(["test", "--offline", "-p", "beta", "--target-dir"]);
+    cargo.arg(&folder).current_dir(root).env_remove("CI");
+    let out = cargo.env("CARGO_PROFILE_TEST_DEBUG", "0").output();
+    let out = out.expect("cargo");
+    let told = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && told.contains("by_hand"), "{out:?}");
+    assert!(sessions(&folder).iter().all(|path| !path.is_symlink()));
+    assert_eq!(edited(&sample, "#[test] fn two() { panic!() }", 1), "ram");
+
+    let cache = sample.runtime().join("fastgate/queue/v5/ram-builds-v3");
+    fs::remove_dir_all(&cache).expect("the RAM is lost");
+    assert_eq!(edited(&sample, "#[test] fn three() {}", 0), "ram");
+}
+
+#[test]
+fn a_build_folder_outside_the_project_stays_on_disk_and_the_run_says_why() {
+    let Some(sample) = project() else { return };
+    let outside = tempfile::tempdir().expect("another folder");
+    let run = |variable: Option<&Path>| {
+        let mut command = command(&sample, None, &["run", "rust.beta"]);
+        command.envs(variable.map(|folder| ("CARGO_TARGET_DIR", folder)));
+        let (doc, exit) = finish(command);
+        assert_eq!(exit, 0, "{doc:#}");
+        doc
+    };
+    let doc = run(Some(&sample.dir.path().join("target/shell")));
+    assert_eq!(placements(&doc), [("disk", FOLDER_FROM_SHELL)], "{doc:#}");
+    name_folder(&sample, outside.path());
+    let doc = run(None);
+    assert_eq!(placements(&doc), [("disk", FOLDER_OUTSIDE)], "{doc:#}");
 }

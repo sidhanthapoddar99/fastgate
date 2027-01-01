@@ -132,7 +132,7 @@ pub(super) fn builds() -> Vec<BuildDay> {
                     age,
                     "harbor",
                     5,
-                    Some("the target declares its own Cargo target directory"),
+                    Some("the build folder is outside the checkout"),
                 ),
             ]
         })

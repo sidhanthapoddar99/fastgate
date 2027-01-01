@@ -1,10 +1,13 @@
-//! Cargo target folders outside the checkout, which every checkout with the same settings builds into.
+//! Whether the target folder that the settings of a Cargo run name lies in the checkout. Every
+//! checkout with the same settings builds into one that lies outside.
 
 use super::cargo_config::{Config, TARGET, TARGET_CONFIG, env};
 use super::native_settings;
-use fastgate_base::path::lexical;
+use fastgate_base::path::{canonical, lexical};
+use fastgate_base::ram_builds;
 use fastgate_workspace::config::Run;
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// A hint for each target folder outside the checkout at `root` that settings of `runs` name.
@@ -32,24 +35,47 @@ fn outside(root: &Path, run: &Run) -> Option<(PathBuf, String)> {
     let (folder, setting) = match explicit {
         Some(path) => (cwd.join(path), "its `target-dir`".to_owned()),
         None => {
-            let variable = [TARGET, TARGET_CONFIG]
-                .into_iter()
-                .find(|key| env(&run.env, key).is_some());
             let folder = Config::read(cwd, &run.env).ok()?.target_dir()?;
-            let setting = variable.map_or_else(
+            let setting = variable(run).map_or_else(
                 || "`build.target-dir` in Cargo's config".to_owned(),
                 |key| format!("`{key}`"),
             );
             (folder, setting)
         }
     };
-    let folder = lexical(&folder);
-    let real = fastgate_base::path::canonical(root).ok();
-    let inside = [Some(root), real.as_deref()]
+    (!written_inside(root, &folder)).then(|| (lexical(&folder), setting))
+}
+
+/// The variable that names the target folder of a run without a `target-dir`.
+fn variable(run: &Run) -> Option<&'static str> {
+    [TARGET, TARGET_CONFIG]
         .into_iter()
-        .flatten()
-        .any(|root| folder.starts_with(root));
-    (!inside).then_some((folder, setting))
+        .find(|key| env(&run.env, key).is_some())
+}
+
+/// Whether that variable comes from the shell that started fastgate and not from the run's settings.
+pub(super) fn named_by_the_shell(run: &Run) -> bool {
+    variable(run).is_some_and(|key| fastgate_base::env::lookup(&run.env, key).is_none())
+}
+
+/// Whether `folder` lies in the checkout at `root` as the two are written, links aside.
+fn written_inside(root: &Path, folder: &Path) -> bool {
+    let (folder, real) = (lexical(folder), canonical(root).ok());
+    let mut roots = [Some(root), real.as_deref()].into_iter().flatten();
+    roots.any(|root| folder.starts_with(root))
+}
+
+/// The real path of a target folder in the checkout at `root`, or why it is not in there. One that
+/// no build has made yet has its written path.
+pub(super) fn inside(root: &Path, folder: &Path) -> Result<PathBuf, String> {
+    let checkout = canonical(root).map_err(|why| why.to_string())?;
+    match canonical(folder) {
+        Ok(real) if real.starts_with(&checkout) => Ok(real),
+        _ if !written_inside(root, folder) => Err(ram_builds::FOLDER_OUTSIDE.into()),
+        Ok(_) => Err(ram_builds::FOLDER_LINK.into()),
+        Err(why) if why.kind() == ErrorKind::NotFound => Ok(lexical(folder)),
+        Err(why) => Err(format!("{}: {why}", folder.display())),
+    }
 }
 
 fn hint(folder: &Path, setting: &str, names: &[&str]) -> String {

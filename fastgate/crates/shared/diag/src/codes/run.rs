@@ -453,11 +453,12 @@ pub const RAM_BUDGET_UNUSED: Code = Code {
     title: "Rust builds never used the RAM budget of this computer",
     explain: "`ram.budget` in `~/.fastgate/fastgate.yaml` is above zero. In seven days at least \
 five runs of one project built Rust tests and wrote 1 GB or more, and none kept compiler files in \
-RAM. The advice has the reason that most of these runs recorded. A `target-dir`, `wrap` or \
-`build-type` in the project's config keeps its builds on disk, and so do `CARGO_TARGET_DIR`, \
-`CARGO_BUILD_TARGET`, a build folder in `.cargo/config.toml` and a `rustc-wrapper`. The first build \
-always stays on disk, so a `target` folder that something deletes each time never leaves that \
-stage. Write `budget: 0GiB` to do without RAM.",
+RAM. The advice has the reason that most of these runs recorded. RAM serves a build folder inside \
+the checkout, also one that `target-dir` names. These keep a build on disk: a folder outside the \
+checkout or behind a link that leaves it, `CARGO_TARGET_DIR` in the shell, `wrap`, \
+`CARGO_BUILD_TARGET`, and a `build-dir`, `target` or `rustc-wrapper` in `.cargo/config.toml`. The \
+first build always stays on disk, so a build folder that something deletes each time never leaves \
+that stage. Write `budget: 0GiB` to do without RAM.",
     next: Some("fastgate improve"),
 };
 
