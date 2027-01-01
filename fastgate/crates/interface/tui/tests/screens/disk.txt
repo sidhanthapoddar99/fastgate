@@ -35,8 +35,8 @@
  │ Speed            5 │ │            WRITTEN        SSD        RAM      REUSED       SAVED   CACHED  ━SSD ▒RAM ░reuse │
  │▌Disk             6 │ │ Today       247 GB     182 GB    65.7 GB     ~203 GB     ~268 GB     ~60%  ━━━━━━▒▒▒░░░░░░░ │
  │ Activity         7 │ │ 7 days   1,960 GB+  1,402 GB+     558 GB   ~1,481 GB   ~2,039 GB     ~59%  ━━━━━━━▒▒░░░░░░░ │
- │ Remote CI        · │ │ Builds in 7 days: 63 in RAM, 49 not: the target declares its own Cargo target directory     │
- │                    │ │ (35), ram.budget is full (14)                                                               │
+ │ Remote CI        · │ │ Builds in 7 days: 63 in RAM, 49 not: the build folder is outside the checkout (35),         │
+ │                    │ │ ram.budget is full (14)                                                                     │
  │ Analytics          │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Analytics        · │ ╭ Project storage · 25 GB in fastgate's home ─────────────────────────────────────────────────╮
  │ Improve          8 │ │ fastgate  7.0 GB   Space fine · 429 GB free · floor 100 GB                                  │
@@ -76,7 +76,7 @@
  │ Speed            5 │ │            WRITTEN        SSD        RAM      REUSED       SAVED   CACHED  ━ SSD ▒ RAM ░ reuse                                      │
  │▌Disk             6 │ │ Today       247 GB     182 GB    65.7 GB     ~203 GB     ~268 GB     ~60%  ━━━━━━━━━━━━━━━━━━━━━━━▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░░░░░░░░░░ │
  │ Activity         7 │ │ 7 days   1,960 GB+  1,402 GB+     558 GB   ~1,481 GB   ~2,039 GB     ~59%  ━━━━━━━━━━━━━━━━━━━━━━━▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░░░░░░░░░ │
- │ Remote CI        · │ │ Builds in 7 days: 63 in RAM, 49 not: the target declares its own Cargo target directory (35), ram.budget is full (14)               │
+ │ Remote CI        · │ │ Builds in 7 days: 63 in RAM, 49 not: the build folder is outside the checkout (35), ram.budget is full (14)                         │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Analytics          │ ╭ Project storage · 25 GB in fastgate's home ─────────────────────────────────────────────────────────────────────────────────────────╮
  │ Analytics        · │ │ fastgate  7.0 GB   Space fine · 429 GB free · floor 100 GB                                                                          │
@@ -274,7 +274,7 @@
  │ Vulnerable    !2 · │ │ Mon        154 GB+    154 GB+       0 GB    ~85.5 GB    ~85.5 GB     ~36%  ━━━━━━━━━━░░░░░░ │
  │ AI slop guard    · │ │ Sun         136 GB     136 GB       0 GB    ~86.7 GB    ~86.7 GB     ~39%  ━━━━━━━━━━░░░░░░ │
  │ Code quality     · │ │ 7 days     902 GB+    902 GB+       0 GB     ~546 GB     ~546 GB     ~38%  ━━━━━━━━━━░░░░░░ │
- │                    │ │ Builds in 7 days: 0 in RAM, 35 not: the target declares its own Cargo target directory (35) │
+ │                    │ │ Builds in 7 days: 0 in RAM, 35 not: the build folder is outside the checkout (35)           │
  │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ In force         9 │ ╭ Project storage · 25 GB in fastgate's home ─────────────────────────────────────────────────╮
  │ Global        !1 · │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB                                     │
@@ -315,7 +315,7 @@
  │ Vulnerable    !2 · │ │ Mon        154 GB+    154 GB+       0 GB    ~85.5 GB    ~85.5 GB     ~36%  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━░░░░░░░░░░░░░░░░░░░░ │
  │ AI slop guard    · │ │ Sun         136 GB     136 GB       0 GB    ~86.7 GB    ~86.7 GB     ~39%  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━░░░░░░░░░░░░░░░░░░░░░░ │
  │ Code quality     · │ │ 7 days     902 GB+    902 GB+       0 GB     ~546 GB     ~546 GB     ~38%  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━░░░░░░░░░░░░░░░░░░░░░ │
- │                    │ │ Builds in 7 days: 0 in RAM, 35 not: the target declares its own Cargo target directory (35)                                         │
+ │                    │ │ Builds in 7 days: 0 in RAM, 35 not: the build folder is outside the checkout (35)                                                   │
  │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ In force         9 │ ╭ Project storage · 25 GB in fastgate's home ─────────────────────────────────────────────────────────────────────────────────────────╮
  │ Global        !1 · │ │ harbor  18 GB   Space fine · 429 GB free · floor 100 GB                                                                             │
@@ -381,8 +381,8 @@
  │ Speed            5 │ │            WRITTEN        SSD        RAM      REUSED       SAVED   CACHED  ━SSD ▒RAM ░reuse │
  │▌Disk             6 │ │ Today       247 GB     182 GB    65.7 GB     ~203 GB     ~268 GB     ~60%  ━━━━━━▒▒▒░░░░░░░ │
  │ Activity         7 │ │ 7 days   1,475 GB+  1,056 GB+     419 GB   ~1,072 GB   ~1,491 GB     ~59%  ━━━━━━━▒▒░░░░░░░ │
- │ Remote CI        · │ │ Builds in 7 days: 63 in RAM, 49 not: the target declares its own Cargo target directory     │
- │                    │ │ (35), ram.budget is full (14)                                                               │
+ │ Remote CI        · │ │ Builds in 7 days: 63 in RAM, 49 not: the build folder is outside the checkout (35),         │
+ │                    │ │ ram.budget is full (14)                                                                     │
  │ Analytics          │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Analytics        · │ ╭ Project storage · 25 GB in fastgate's home ─────────────────────────────────────────────────╮
  │ Improve          8 │ │ fastgate  7.0 GB   Space fine · 429 GB free · floor 100 GB                                  │
