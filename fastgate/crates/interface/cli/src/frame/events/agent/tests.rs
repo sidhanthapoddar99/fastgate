@@ -68,7 +68,7 @@ fn the_start_and_verdict_show_the_same_limits_after_the_estimate_and_width() {
     let start = start_line("run", &snap, plain);
     let end = verdict_line(&doc, plain);
     assert!(!start.contains("cores"));
-    assert!(end.ends_with("threads 4 to 12 of 32, 40% used · idle 35%"));
+    assert!(end.ends_with("threads 4 to 12 of 32, 40% used · idle 35% of the time"));
     let limited = RunLimits {
         cores: Some(Limit {
             threads: 4,
@@ -95,7 +95,7 @@ fn a_green_run_prints_three_lines_with_the_start() {
     );
     assert_eq!(
         out.stdout,
-        "fastgate run: green · 14 checks · 1,203 cases · 1m42s · threads 4 to 12 of 32, 40% used · idle 35%\n\
+        "fastgate run: green · 14 checks · 1,203 cases · 1m42s · threads 4 to 12 of 32, 40% used · idle 35% of the time\n\
          log: /tmp/fastgate/r/run.log\n"
     );
     assert!(out.stderr.is_empty(), "the log keeps the diagnostics");
@@ -128,7 +128,7 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
     );
     assert_eq!(
         lines[0],
-        "fastgate run: red · 2 of 14 checks failed · 1,203 cases, 40 failed · 1m42s · threads 4 to 12 of 32, 40% used · idle 35%"
+        "fastgate run: red · 2 of 14 checks failed · 1,203 cases, 40 failed · 1m42s · threads 4 to 12 of 32, 40% used · idle 35% of the time"
     );
     assert_eq!(
         lines[1],
@@ -163,7 +163,7 @@ fn an_unmeasured_run_says_its_use_is_unknown_never_zero() {
     );
     assert_eq!(
         busy_text(&json!({"effective_width": 0.0, "waiting_share": 1.0})),
-        "width 0.0 · idle 100%",
+        "width 0.0 · idle 100% of the time",
         "a measured idle target is 0, shown as measured"
     );
 }

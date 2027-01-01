@@ -227,7 +227,7 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
          \x20✓ web    400 cases · 41s\n\
          \x20✓ docs   3 cases\n\
          \x20! parity not run\n\
-         Failed 1 of 4 checks in 1m42s · 1,003 cases, 1 failed · 1 not run · threads 32 of 32, 4% used · idle 35%\n\
+         Failed 1 of 4 checks in 1m42s · 1,003 cases, 1 failed · 1 not run · threads 32 of 32, 4% used · idle 35% of the time\n\
          next: fix src/grants.rs:88\n\
          log: /tmp/r/run.log\n"
     );
@@ -251,7 +251,7 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
     let lines = text(&run::summary(&green, 120, &theme()));
     assert!(
         lines.ends_with(
-            "Passed 4 checks in 1m42s · 1,003 cases · 1 not run · threads 32 of 32, 4% used · idle 35%\n"
+            "Passed 4 checks in 1m42s · 1,003 cases · 1 not run · threads 32 of 32, 4% used · idle 35% of the time\n"
         ),
         "{lines}"
     );

@@ -573,7 +573,7 @@ pub(super) fn busy_text(measured: &Value) -> String {
         None => "width unknown".to_owned(),
     });
     if let Some(share) = measured["waiting_share"].as_f64() {
-        text.push_str(&format!(" · idle {:.0}%", share * 100.0));
+        text.push_str(&format!(" · idle {:.0}% of the time", share * 100.0));
     }
     if let Some(ms) = measured["phases"]["lock_wait_ms"]
         .as_u64()

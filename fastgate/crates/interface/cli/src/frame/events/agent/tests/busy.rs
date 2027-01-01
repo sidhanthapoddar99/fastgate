@@ -19,11 +19,11 @@ fn a_run_says_what_it_was_allowed_and_the_part_of_it_that_worked() {
         "threads_used": 1.78, "threads_allowed": 9.33, "threads_maximum": 12,
         "widths": {"entries": entries, "left_out": 0},
     });
-    let said = "threads 4 to 12 of 12, 19% used · idle 10%";
+    let said = "threads 4 to 12 of 12, 19% used · idle 10% of the time";
     assert_eq!(busy_text(&run), said);
     // Nobody knows how its threads changed, as in a run inside another run and in an old record.
     run["threads_allowed"] = Value::Null;
-    assert_eq!(busy_text(&run), "width 1.6 · idle 10%");
+    assert_eq!(busy_text(&run), "width 1.6 · idle 10% of the time");
     // A target that ran was not measured.
     run["threads_allowed"] = json!(9.33);
     for field in ["threads_used", "effective_width", "waiting_share"] {
