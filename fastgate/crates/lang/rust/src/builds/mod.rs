@@ -169,7 +169,11 @@ pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Pla
         Placement::Lane(lane) => free_choice(root, run).map(|choice| {
             let mut placed = lane.clone();
             let cache = placed.ram.take();
-            placed.ram = cache.and_then(|cache| ram(choice, &cache, Some(lane)).ok());
+            match cache.map(|cache| ram(choice, &cache, Some(lane))) {
+                Some(Ok(dir)) => placed.ram = Some(dir),
+                Some(Err(why)) => placed.no_ram = Some(why),
+                None => {}
+            }
             Placement::Lane(placed)
         }),
         Placement::Disk(_) | Placement::Mixed => Ok(cache.clone()),

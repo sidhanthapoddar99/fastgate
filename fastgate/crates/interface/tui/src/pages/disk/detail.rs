@@ -18,11 +18,13 @@ use ratatui::text::{Line, Span};
 
 /// The columns of the names.
 const NAMES: u16 = 13;
+/// The days stand under at least so many lines of what the row wrote, when there are so many.
+const FACTS: usize = 4;
 
 pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     let t = cx.theme;
     // What it wrote in a sentence, first and in bold, where other pages name their row.
-    let mut lines = crate::widgets::details::lead(t, &title(cx, row), room.width);
+    let mut lines = crate::widgets::details::lead(t, &title(cx, row, room.width), room.width);
     lines.extend(match row.what {
         What::Rest | What::Whole => about_disk(cx, row, room.width),
         _ => facts(cx, row, room.width),
@@ -30,7 +32,10 @@ pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     let at = lines.len().min(said_rows(cx, row, room.width));
     lines.splice(at..at, ranges(cx, row, room.width));
     let days = each_day(cx, row, room.width.min(120));
-    if lines.len() + 1 + days.len() <= room.rows.into() {
+    // The days say more than the last of the facts, so those give way to them.
+    let free = usize::from(room.rows).checked_sub(days.len() + 1);
+    if let Some(free) = free.filter(|free| *free >= FACTS.min(lines.len())) {
+        lines.truncate(free);
         lines.push(Line::default());
         lines.extend(days);
     }
@@ -40,7 +45,7 @@ pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
 
 /// The rows of the sentence that opens the box.
 fn said_rows(cx: &Cx<'_>, row: &Row, width: u16) -> usize {
-    wrapped(cx.theme, Role::Text, &title(cx, row), width).len()
+    wrapped(cx.theme, Role::Text, &title(cx, row, width), width).len()
 }
 
 /// The ranges that have no column in the table.
@@ -79,6 +84,14 @@ fn facts(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
         true => folders.clone(),
         false => Vec::new(),
     };
+    if let Some(bytes) = row.bytes.filter(|bytes| !bytes.is_empty()) {
+        let shown = bytes.shown(fmt::disk);
+        let text = format!(
+            "{} to RAM, {} by reuse: {} off the SSD",
+            shown.ram, shown.reused, shown.off_ssd
+        );
+        lines.extend(told(t, "Saved", &text, width, NAMES));
+    }
     for (name, by) in [("By check", &row.targets), ("By worktree", &row.trees)] {
         if !by.is_empty() {
             lines.extend(told(t, name, &wrote(by), width, NAMES));
@@ -180,8 +193,8 @@ fn about_disk(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
     lines
 }
 
-/// What the row wrote, in which days, and how much a day.
-fn title(cx: &Cx<'_>, row: &Row) -> String {
+/// What the row wrote, in which days, and how much a day where one line has room for that.
+fn title(cx: &Cx<'_>, row: &Row, width: u16) -> String {
     let (name, verb) = match &row.what {
         What::Nobody => return "Build folders of no known project".into(),
         What::Project(_) | What::Tree(_) | What::Check { .. } => (row.name.clone(), "wrote"),
@@ -204,7 +217,18 @@ fn title(cx: &Cx<'_>, row: &Row) -> String {
         Some(took) => of_disk(cx, row, &took),
         None => (when(cx), of_runs(cx, row)),
     };
-    format!("{name} {verb} {bytes} {days}{}", pace.unwrap_or_default())
+    // What the whole disk took went to it, and a run's bytes can have gone to RAM.
+    let to = if row.bytes.is_some() {
+        " to the SSD"
+    } else {
+        ""
+    };
+    let said = format!("{name} {verb} {bytes}{to} {days}");
+    let whole = format!("{said}{}", pace.unwrap_or_default());
+    match fmt::cells(&whole) <= usize::from(width) {
+        true => whole,
+        false => said,
+    }
 }
 
 /// `in 7 days`, or `today`.

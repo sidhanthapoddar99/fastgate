@@ -97,6 +97,8 @@ pub(crate) fn fresh() -> Status {
         causes: Vec::new(),
         days: Vec::new(),
         targets: Vec::new(),
+        written: Vec::new(),
+        builds: Vec::new(),
         read_at_ms,
     }));
     doc.activity = Part::Read(Shared::from(fastgate_status::Activity {

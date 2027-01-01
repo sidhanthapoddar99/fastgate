@@ -207,6 +207,7 @@ fn the_usual_time_is_that_of_runs_that_reused_the_same_targets() {
             target: last.target,
             origin: "a".into(),
             saved_ms: Some(1),
+            saved_bytes: None,
         }];
         runs.push(other);
     }

@@ -87,9 +87,11 @@ pub(in crate::commands) fn whole(
            not_run{newer}
          FROM command_target WHERE command_id = ?1 ORDER BY start_ns, target"
     ))?;
-    let mut reused = conn.prepare_cached(
-        "SELECT target, origin, saved_ns FROM command_reused WHERE command_id = ?1 ORDER BY target",
-    )?;
+    let newer = columns::select(columns::OF_REUSED, "", written);
+    let mut reused = conn.prepare_cached(&format!(
+        "SELECT target, origin, saved_ns{newer} FROM command_reused
+         WHERE command_id = ?1 ORDER BY target"
+    ))?;
     let mut failures = conn.prepare_cached(
         "SELECT f.target, f.case_id, f.status, f.why, f.same_cause, f.same_cases, f.rerun, f.log,
            c.location, c.cause
@@ -102,13 +104,7 @@ pub(in crate::commands) fn whole(
             .query_map([&command.id], target)?
             .collect::<Result<_, _>>()?;
         command.reused = reused
-            .query_map([&command.id], |row| {
-                Ok(Reused {
-                    target: row.get(0)?,
-                    origin: row.get(1)?,
-                    saved: duration(row, 2)?,
-                })
-            })?
+            .query_map([&command.id], pass)?
             .collect::<Result<_, _>>()?;
         command.failures = failures
             .query_map([&command.id, &command.project], failure)?
@@ -194,6 +190,8 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        ram_bytes: None,
+        ram_skipped: None,
         rebuilt: Vec::new(),
         rerun_cause: None,
         placement: placement
@@ -205,6 +203,17 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
     };
     columns::read(columns::OF_TARGET, (row, OF_TARGET), &mut cost)?;
     Ok(cost)
+}
+
+fn pass(row: &Row<'_>) -> rusqlite::Result<Reused> {
+    let mut pass = Reused {
+        target: row.get(0)?,
+        origin: row.get(1)?,
+        saved: duration(row, 2)?,
+        saved_bytes: None,
+    };
+    columns::read(columns::OF_REUSED, (row, 3), &mut pass)?;
+    Ok(pass)
 }
 
 fn failure(row: &Row<'_>) -> rusqlite::Result<Failed> {

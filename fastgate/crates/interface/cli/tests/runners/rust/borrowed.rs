@@ -54,7 +54,7 @@ fn an_explicit_shared_queue_command_builds_on_disk() {
     let target = &report["targets"][0];
     assert_tool(&report);
     assert_eq!(
-        target["build_placement_reason"], "checkout builds preserve memory in the enclosing grant",
+        target["build_placement_reason"], "a run inside another run leaves the memory to that run",
         "{target}"
     );
     let out = fs::read_to_string(root.join("built-at")).unwrap();

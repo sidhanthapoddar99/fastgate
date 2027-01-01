@@ -5,6 +5,7 @@ use super::life::Why;
 use crate::fmt;
 use crate::model::sum::{Ratio, Sum};
 use crate::model::totals::Range;
+use fastgate_base::written::Written;
 use fastgate_status::TargetDay;
 use std::collections::BTreeSet;
 
@@ -75,7 +76,7 @@ impl Amount {
 
     pub(super) fn bytes(&self) -> Option<u64> {
         match self {
-            Self::Of(sum) if !sum.unknown() => Some(sum.known),
+            Self::Of(sum) if !says_nothing(sum) => Some(sum.known),
             Self::About(bytes) => Some(*bytes),
             _ => None,
         }
@@ -84,12 +85,18 @@ impl Amount {
     /// `902 GB`, `902 GB+`, `~3,468 GB`, `unknown` or `—`.
     pub(super) fn show(&self) -> String {
         match self {
+            Self::Of(sum) if says_nothing(sum) => fmt::UNKNOWN.into(),
             Self::Of(sum) => sum.show(fmt::disk),
             Self::About(bytes) => format!("~{}", fmt::disk(*bytes)),
             Self::Unknown(_) => fmt::UNKNOWN.into(),
             Self::Not => "—".into(),
         }
     }
+}
+
+/// "At least nothing" tells no more than `unknown`.
+fn says_nothing(sum: &Sum) -> bool {
+    sum.unknown() || (sum.known == 0 && !sum.exact())
 }
 
 /// One sum of many, which still knows what they miss.
@@ -107,8 +114,11 @@ pub(super) struct Row {
     pub(super) what: What,
     pub(super) stored: Option<usize>,
     pub(super) name: String,
-    /// In the order of [`RANGES`].
+    /// To the SSD, in the order of [`RANGES`].
     pub(super) wrote: [Amount; 3],
+    /// In the range looked at: to the SSD and to RAM, and saved by reuse. `None` for a row that
+    /// is no part of the runs.
+    pub(super) bytes: Option<Written>,
     /// Its bytes in the range looked at and those of the whole disk, or in a project those of the
     /// project, or why one is not known.
     pub(super) share: Share,

@@ -16,6 +16,7 @@ The tables and live view call a job a check, or a test group when it only runs t
 | On which day, in which worktree, at which hour, or by which agent did the time go? | `fastgate analyze time --by day`, or `worktree`, `hour`, `starter`, `session`, `project`, `command` |
 | What does one run of each check take, and how often does it fail? | `fastgate analyze time --by target` |
 | How much did the runs write to disk? | the last column of `fastgate analyze time` |
+| How much did caching keep off the SSD? | the line `written` of `fastgate analyze`, or of `fastgate analyze run <ID>` for one run |
 | Did the machine hold the runs back? What did they wait for? | `fastgate analyze machine --all-projects` |
 | What goes red again and again? Which test is unsteady? | `fastgate analyze failures` |
 | Which checks and runs cost the most on this machine? | `fastgate analyze --all-projects` |
@@ -71,6 +72,7 @@ projects: shop-4f2a9c01d7be (60)
 of these runs, 2 do not say where their time went, 4 targets lack their core time
 
 core time 2h57m (4 targets unknown), from command to verdict 53m02s, granted threads used 30%
+written 96.3 GiB+: 61.2 GiB+ to the SSD, 35.1 GiB to RAM · ~2.6 GiB saved by reuse · ~37.7 GiB kept off the SSD, ~38% cached
 
 Where the time went
   stage        time  share
@@ -113,9 +115,12 @@ Read it in this order:
 
 1. The first lines: which runs were read, and how many lack a number.
 2. The three numbers. Core time is the processor time of the checks, so it says how much work there was: better reuse and narrower checks lower it. The time from command to verdict is what people waited. "Granted threads used" is how well the work filled the threads: a low share means that something ran alone, such as one long build or one long case.
-3. Where the time went. Much `waited` is a full machine (`06_queue-and-status.md`), much `built` is compiling (`15_test-speed.md`), and much `tested` is the tests themselves (`07_flaky-and-slow.md`).
-4. The checks at the top, then one run of them with `fastgate analyze run <ID>`.
-5. What is worth doing, the last part.
+3. What was written. `cached` is the part that did not go to the SSD: the bytes to RAM and those that reused checks would have written, held against all of it. Below are the signs.
+4. Where the time went. Much `waited` is a full machine (`06_queue-and-status.md`), much `built` is compiling (`15_test-speed.md`), and much `tested` is the tests themselves (`07_flaky-and-slow.md`).
+5. The checks at the top, then one run of them with `fastgate analyze run <ID>`.
+6. What is worth doing, the last part.
+
+In the line `written`, `~` marks an estimate: a reused check saves the middle of what its last ten passes wrote. `+` means at least so much, because some checks have no number. Runs of a fastgate that did not count a number yet read `unknown`, never 0. Lint and type checks that a gate reused have no number for what they saved. Copies that fastgate later saves from RAM to the SSD are in no check's bytes. `--json` has it under `written`, with how many checks each number lacks in `unknown`.
 
 ## What is worth doing
 
@@ -296,6 +301,7 @@ Where its time went
   it waited for threads: it waits for 6 threads, 2 are free, and it starts on what is free within 9.6s
 
 core time 6m01s, from command to verdict 1m08s, granted threads used 41%
+written 7.9 GiB: 1.8 GiB to the SSD, 6.1 GiB to RAM · 0 B saved by reuse · 6.1 GiB kept off the SSD, 77% cached
 threads: 5.4 used on average of 13 granted; memory: 6.8 GiB at most in one target (api.tests), 17.8 GiB granted
 
 What set its end

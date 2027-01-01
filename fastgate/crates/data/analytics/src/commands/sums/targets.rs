@@ -2,7 +2,8 @@
 //! lists read.
 
 use super::command::ENDED_S;
-use super::{Added, Source, spread};
+use super::{Added, Known, Source, spread, written};
+use crate::store::WRITTEN_SCHEMA;
 use crate::timings::nanos;
 use rusqlite::{Connection, Row, Transaction, params};
 use std::time::Duration;
@@ -24,6 +25,9 @@ pub(crate) struct TargetSum {
     pub(crate) saved_unknown: u64,
     pub(crate) write_bytes: u64,
     pub(crate) write_unknown: u64,
+    /// What its compilers wrote to memory, and what its reused passes would have written.
+    pub(crate) ram: Known,
+    pub(crate) kept_off: Known,
     pub(crate) cpu: Duration,
     pub(crate) cpu_unknown: u64,
     /// The wall time of the runs whose processor time is in `cpu`.
@@ -50,6 +54,8 @@ impl TargetSum {
         self.saved_unknown += o.saved_unknown;
         self.write_bytes += o.write_bytes;
         self.write_unknown += o.write_unknown;
+        self.ram.add(o.ram);
+        self.kept_off.add(o.kept_off);
         self.cpu += o.cpu;
         self.cpu_unknown += o.cpu_unknown;
         self.cpu_wall += o.cpu_wall;
@@ -84,6 +90,7 @@ impl TargetSum {
             wall,
             write_bytes: write.map_or(0, |b| u64::try_from(b).unwrap_or(0)),
             write_unknown: u64::from(write.is_none()),
+            ram: Known::one(row.get(16)?),
             cpu: cpu.unwrap_or_default(),
             cpu_unknown: u64::from(cpu.is_none()),
             cpu_wall: if cpu.is_some() { wall } else { Duration::ZERO },
@@ -98,16 +105,19 @@ impl TargetSum {
 
 /// The started targets of the commands of `source`: the key in columns 0 to 5, then the commit,
 /// the start, the wall time, whether it failed, whether it was a full pass, the bytes written,
-/// the processor time, whether the phases were read, and the build and test time.
+/// the processor time, whether the phases were read, the build and test time, and what
+/// [`written::skipped`] reads.
 pub(crate) fn targets_sql(source: Source) -> String {
     format!(
         "SELECT date({ENDED_S}, 'unixepoch', 'localtime'), c.project, t.kind, t.target,
            c.worktree, c.filter IS NOT NULL, c.commit_id, c.started_ms, t.wall_ns,
            t.status = 'failed', t.status = 'passed' AND c.filter IS NULL, t.write_bytes,
-           t.cpu_ns, t.phases_reason IS NULL, t.build_ns, t.test_ns
+           t.cpu_ns, t.phases_reason IS NULL, t.build_ns, t.test_ns, {ram}, t.placement, {skipped}
          FROM {from} JOIN command_target t ON t.command_id = c.id
          WHERE t.wall_ns > 0",
         from = source.commands(),
+        ram = source.column("t.ram_bytes", WRITTEN_SCHEMA),
+        skipped = source.column("t.ram_skipped", WRITTEN_SCHEMA),
     )
 }
 
@@ -116,9 +126,10 @@ pub(crate) fn targets_sql(source: Source) -> String {
 fn reused_sql(source: Source) -> String {
     format!(
         "SELECT date({ENDED_S}, 'unixepoch', 'localtime'), c.project, 'test', r.target,
-           c.worktree, c.filter IS NOT NULL, r.saved_ns
+           c.worktree, c.filter IS NOT NULL, r.saved_ns, {bytes}
          FROM {from} JOIN command_reused r ON r.command_id = c.id",
         from = source.commands(),
+        bytes = source.column("r.saved_bytes", WRITTEN_SCHEMA),
     )
 }
 
@@ -148,6 +159,10 @@ pub(super) fn fold(conn: &Connection, source: Source, added: &mut Added) -> rusq
                 .entry((key.clone(), spread::bucket_of(ms)))
                 .or_default() += 1;
         }
+        if let Some(skipped) = written::skipped(row, 16)? {
+            let build = (key.0.clone(), key.1.clone(), skipped);
+            *added.builds.entry(build).or_default() += 1;
+        }
         added.targets.entry(key).or_default().add(&run);
     }
     let mut statement = conn.prepare_cached(&reused_sql(source))?;
@@ -158,6 +173,7 @@ pub(super) fn fold(conn: &Connection, source: Source, added: &mut Added) -> rusq
             reused: 1,
             saved: Duration::from_nanos(saved.map_or(0, |ns| u64::try_from(ns).unwrap_or(0))),
             saved_unknown: u64::from(saved.is_none()),
+            kept_off: Known::one(row.get(7)?),
             ..TargetSum::default()
         };
         added.targets.entry(key(row)?).or_default().add(&one);

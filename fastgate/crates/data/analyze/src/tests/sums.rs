@@ -1,6 +1,6 @@
 use super::{failed, never_started, reused, run, secs, target, unmeasured};
-use crate::{Bytes, Cost, Filter, Read, Time, middle, stages, summary};
-use fastgate_analytics::commands::Command;
+use crate::{Bytes, Cost, Filter, Read, Time, middle, stages, story, summary};
+use fastgate_analytics::commands::{Command, Reused};
 use serde_json::json;
 use std::time::Duration;
 
@@ -220,4 +220,32 @@ fn the_waits_stand_by_their_reason_and_the_results_by_their_number() {
 fn the_middle_needs_three_values() {
     assert_eq!(middle(vec![secs(1), secs(2)]), None);
     assert_eq!(middle(vec![secs(9), secs(1), secs(2)]), Some(secs(2)));
+}
+
+/// One run built in RAM, one on the SSD, and one reused the pass of the first.
+#[test]
+fn bytes_to_ram_and_to_the_ssd_are_told_apart_for_one_run_and_for_many() {
+    let wrote = |id: &str, minute, ssd: u64, ram: u64| {
+        let mut run = run(id, minute);
+        run.targets[0].writes = Ok((ssd, "cgroup".into()));
+        run.targets[0].ram_bytes = Some(ram);
+        run
+    };
+    let mut answered = run("c", 3);
+    answered.targets = vec![never_started("web")];
+    answered.reused = vec![Reused {
+        saved_bytes: Some(20),
+        ..reused("api", "a")
+    }];
+    let runs = [wrote("a", 1, 10, 50), wrote("b", 2, 40, 0), answered];
+    let one = story(&runs[0], &runs, &runs).written.told();
+    let split = (one.written_bytes, one.ssd_bytes, one.ram_bytes);
+    assert_eq!(split, (Some(60), Some(10), Some(50)));
+    let all: Vec<&Command> = runs.iter().collect();
+    let all = json!(summary(&all, &Filter::default(), 5).written);
+    let told = json!({
+        "written_bytes": 100, "ssd_bytes": 50, "ram_bytes": 50, "reused_bytes": 20,
+        "off_ssd_bytes": 70, "cached": 0.583, "unknown": {"ssd": 0, "ram": 0, "reused": 0},
+    });
+    assert_eq!(all, told);
 }

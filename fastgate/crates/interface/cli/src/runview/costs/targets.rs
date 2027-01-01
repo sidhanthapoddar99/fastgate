@@ -1,7 +1,7 @@
 //! The targets a run's report lists: what each one that ran cost, and which passes it reused.
 
 use super::{Stages, builds, rows, why_ran};
-use crate::runview::facts::Facts;
+use crate::runview::facts::{Facts, RAM_WRITE_BYTES};
 use fastgate_analytics::commands::{
     Busy, Cases, Held, Measured, Parts, Phases, Reused, TargetCost, Waits,
 };
@@ -40,6 +40,8 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        ram_bytes: None,
+        ram_skipped: None,
         rebuilt: Vec::new(),
         rerun_cause: None,
         placement: None,
@@ -56,6 +58,7 @@ pub(super) fn reused(doc: &Value) -> Vec<Reused> {
                 target: target["name"].as_str()?.to_owned(),
                 origin: origin(target)?.to_owned(),
                 saved: None,
+                saved_bytes: None,
             })
         })
         .collect()
@@ -107,6 +110,8 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
             false => builds::held(target),
         },
         why_ran: started.then(|| why_ran::of(target)).flatten(),
+        ram_bytes: (started && !cut).then(|| to_ram(target)).flatten(),
+        ram_skipped: facts.ram_skipped.filter(|_| started),
         rebuilt: facts.rebuilt,
         rerun_cause: started.then(|| rerun_cause_of(target)).flatten(),
         placement: target["build_placement"].as_str().map(|name| {
@@ -143,6 +148,16 @@ fn writes(target: &Value) -> Measured<(u64, String)> {
         (Some(bytes), Some(source)) => Ok((bytes, source)),
         _ => Err(text(&target["write_reason"])
             .unwrap_or_else(|| "the report gives no reason".to_owned())),
+    }
+}
+
+/// What its compilers wrote to memory. Only a build with a folder there has a count, which is null
+/// when it could not be measured.
+pub(super) fn to_ram(target: &Value) -> Option<u64> {
+    let had_folder = matches!(target["build_placement"].as_str(), Some("ram" | "mixed"));
+    match target.get(RAM_WRITE_BYTES) {
+        Some(wrote) => wrote.as_u64(),
+        None => (!had_folder).then_some(0),
     }
 }
 

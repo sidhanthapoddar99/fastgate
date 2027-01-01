@@ -92,6 +92,7 @@ impl Build<'_> {
         Row {
             runs: Some(now.runs),
             reused: now.reused,
+            bytes: Some(now.bytes),
             a_run: ratio(&now.written, &Sum::exactly(now.runs)),
             ..plain(what, name, wrote)
         }

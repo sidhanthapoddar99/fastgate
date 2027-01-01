@@ -21,6 +21,7 @@ pub(crate) mod shared;
 pub(crate) mod test_profile;
 
 use crate::builds::turn;
+use fastgate_base::env::RAM_WRITER_ENV;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
@@ -68,6 +69,13 @@ impl<'a> RustRunner<'a> {
         self.builds = Some(builds);
         self
     }
+}
+
+/// Tells the compilers of a build in RAM for which target they write.
+fn ram_writer(ctx: &RunCtx<'_>) -> Option<(String, String)> {
+    ctx.placement?.ram()?;
+    let writer = ctx.whole_target().to_owned();
+    Some((RAM_WRITER_ENV.to_owned(), writer))
 }
 
 /// A Cargo command line with the target's build placement applied.

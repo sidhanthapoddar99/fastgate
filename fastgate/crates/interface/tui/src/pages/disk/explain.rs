@@ -30,8 +30,31 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "~3,468 GB",
-        "Worked out, not counted: the whole disk less fastgate's runs.",
+        "Worked out, not counted: the whole disk less fastgate's runs, or what reuse saved.",
     ),
+    (
+        "Written",
+        "What the checks wrote in all: to the SSD and to RAM.",
+    ),
+    (
+        "SSD",
+        "What the checks wrote to the disk. By check, By worktree and A run count this too.",
+    ),
+    (
+        "RAM",
+        "What compilers wrote to the RAM build cache. Copies that fastgate saves from there to \
+         the SSD later are in no check's bytes.",
+    ),
+    (
+        "Reused",
+        "What the checks whose earlier pass was reused would have written: the middle of each \
+         one's last ten passes. Lint and type checks that a gate reused have no number here.",
+    ),
+    (
+        "Saved",
+        "RAM and Reused together: what did not go to the SSD.",
+    ),
+    ("Cached", "Saved, as a part of Saved and SSD together."),
     (
         "A run",
         "What one command wrote on average, such as one gate. A stopped run counts too, because \
@@ -42,7 +65,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "How often the checks ran in these days, and what one of them wrote each time on average.",
     ),
     (
-        "Reused",
+        "Reuses",
         "How often an earlier pass answered in place of the check, which then wrote nothing.",
     ),
     (

@@ -45,11 +45,11 @@ pub(super) fn lines(cx: &Cx<'_>, run: &CommandRun, (width, names): (u16, u16)) -
         place,
         memory.tip(),
     ));
-    let written = run_written(run);
+    let (written, bytes) = (run_written(run), run.written());
     let tip = written_tip(run, &written);
-    let says = match written.unknown() {
+    let says = match written.unknown() && bytes.off_ssd().known == 0 {
         true => NOT_KEPT.to_owned(),
-        false => format!("{} to disk", written.show(fmt::disk)),
+        false => bytes.shown(fmt::disk).line(),
     };
     said.join(line(cx, ("Written", says), None, place, tip));
     said

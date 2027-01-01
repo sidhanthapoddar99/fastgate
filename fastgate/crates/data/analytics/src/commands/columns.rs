@@ -3,11 +3,11 @@
 //! read, so that a new one is a new entry here and nothing else.
 
 use super::read::{duration, unsigned};
-use super::{Command, Held, TargetCost, Waits, short_id, why_ran};
+use super::{Command, Held, Reused, TargetCost, Waits, short_id, why_ran};
 use crate::store::{
     ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, REBUILT_SCHEMA, RERUN_CAUSE_SCHEMA,
     SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
-    WIDTHS_SCHEMA,
+    WIDTHS_SCHEMA, WRITTEN_SCHEMA,
 };
 use crate::timings::{clamp, nanos};
 use fastgate_base::starter::Starter;
@@ -224,7 +224,28 @@ pub(super) const OF_TARGET: &[Newer<TargetCost>] = &[
             Ok(())
         },
     },
+    Newer {
+        schema: WRITTEN_SCHEMA,
+        names: &["ram_bytes", "ram_skipped"],
+        cells: |t| vec![t.ram_bytes.map(clamp).into(), t.ram_skipped.clone().into()],
+        read: |t, cells| {
+            t.ram_bytes = cells.get::<Option<i64>>("ram_bytes")?.map(unsigned);
+            t.ram_skipped = cells.get("ram_skipped")?;
+            Ok(())
+        },
+    },
 ];
+
+/// The newer column of `command_reused`.
+pub(super) const OF_REUSED: &[Newer<Reused>] = &[Newer {
+    schema: WRITTEN_SCHEMA,
+    names: &["saved_bytes"],
+    cells: |r| vec![r.saved_bytes.map(clamp).into()],
+    read: |r, cells| {
+        r.saved_bytes = cells.get::<Option<i64>>("saved_bytes")?.map(unsigned);
+        Ok(())
+    },
+}];
 
 fn text(cell: Option<&str>) -> Value {
     cell.map(str::to_owned).into()

@@ -565,6 +565,8 @@
       "placement_reason": "no RAM budget is set",
       "peak_bytes": 11811160064,
       "average_bytes": 7086696038,
+      "ram_bytes": 0,
+      "ram_skipped": "no RAM budget is set",
       "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
      },
      {
@@ -598,6 +600,7 @@
       "placement_reason": null,
       "peak_bytes": 6442450944,
       "average_bytes": 3865470566,
+      "ram_bytes": 0,
       "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/web.log"
      },
      {
@@ -625,6 +628,7 @@
       "placement": null,
       "placement_reason": null,
       "peak_bytes": null,
+      "ram_bytes": null,
       "log": null
      }
     ],
@@ -632,12 +636,14 @@
      {
       "target": "vector",
       "origin": "20261201T094512-3e90",
-      "saved_ms": 104000
+      "saved_ms": 104000,
+      "saved_bytes": 3000000000
      },
      {
       "target": "types",
       "origin": "20261130T081500-11aa",
-      "saved_ms": null
+      "saved_ms": null,
+      "saved_bytes": null
      }
     ],
     "failures": [
@@ -779,6 +785,10 @@
     "saved_unknown": 0,
     "write_bytes": 8600000000,
     "write_unknown": 1,
+    "ram_bytes": 4300000000,
+    "ram_unknown": 1,
+    "saved_bytes": 0,
+    "saved_bytes_unknown": 0,
     "cpu_ms": 2700000,
     "cpu_unknown": 0,
     "build_ms": 90000,
@@ -809,6 +819,10 @@
     "saved_unknown": 0,
     "write_bytes": 9600000000,
     "write_unknown": 0,
+    "ram_bytes": 0,
+    "ram_unknown": 0,
+    "saved_bytes": 0,
+    "saved_bytes_unknown": 0,
     "cpu_ms": 1584000,
     "cpu_wall_ms": 176000,
     "cpu_unknown": 0,
@@ -834,6 +848,10 @@
     "saved_unknown": 0,
     "write_bytes": 0,
     "write_unknown": 1,
+    "ram_bytes": 0,
+    "ram_unknown": 0,
+    "saved_bytes": 0,
+    "saved_bytes_unknown": 0,
     "cpu_ms": 846000,
     "cpu_unknown": 0,
     "build_ms": 56400,
@@ -863,6 +881,10 @@
     "saved_unknown": 0,
     "write_bytes": 0,
     "write_unknown": 0,
+    "ram_bytes": 0,
+    "ram_unknown": 0,
+    "saved_bytes": 3000000000,
+    "saved_bytes_unknown": 0,
     "cpu_ms": 0,
     "cpu_unknown": 0,
     "build_ms": 0,
@@ -870,6 +892,118 @@
     "phases_unknown": 0,
     "first_commit": null,
     "full": []
+   }
+  ],
+  "written": [
+   {
+    "project": null,
+    "from_age": 6,
+    "to_age": 0,
+    "written_bytes": 22500000000,
+    "ssd_bytes": 18200000000,
+    "ram_bytes": 4300000000,
+    "reused_bytes": 3000000000,
+    "off_ssd_bytes": 7300000000,
+    "cached": 0.286,
+    "unknown": {
+     "ssd": 2,
+     "ram": 1,
+     "reused": 0
+    }
+   },
+   {
+    "project": null,
+    "from_age": 1,
+    "to_age": 1,
+    "written_bytes": 12900000000,
+    "ssd_bytes": 8600000000,
+    "ram_bytes": 4300000000,
+    "reused_bytes": 0,
+    "off_ssd_bytes": 4300000000,
+    "cached": 0.333,
+    "unknown": {
+     "ssd": 1,
+     "ram": 1,
+     "reused": 0
+    }
+   },
+   {
+    "project": null,
+    "from_age": 0,
+    "to_age": 0,
+    "written_bytes": 9600000000,
+    "ssd_bytes": 9600000000,
+    "ram_bytes": 0,
+    "reused_bytes": 3000000000,
+    "off_ssd_bytes": 3000000000,
+    "cached": 0.238,
+    "unknown": {
+     "ssd": 1,
+     "ram": 0,
+     "reused": 0
+    }
+   },
+   {
+    "project": "harbor-3c1d2e4f5a6b",
+    "from_age": 6,
+    "to_age": 0,
+    "written_bytes": 22500000000,
+    "ssd_bytes": 18200000000,
+    "ram_bytes": 4300000000,
+    "reused_bytes": 3000000000,
+    "off_ssd_bytes": 7300000000,
+    "cached": 0.286,
+    "unknown": {
+     "ssd": 2,
+     "ram": 1,
+     "reused": 0
+    }
+   },
+   {
+    "project": "harbor-3c1d2e4f5a6b",
+    "from_age": 1,
+    "to_age": 1,
+    "written_bytes": 12900000000,
+    "ssd_bytes": 8600000000,
+    "ram_bytes": 4300000000,
+    "reused_bytes": 0,
+    "off_ssd_bytes": 4300000000,
+    "cached": 0.333,
+    "unknown": {
+     "ssd": 1,
+     "ram": 1,
+     "reused": 0
+    }
+   },
+   {
+    "project": "harbor-3c1d2e4f5a6b",
+    "from_age": 0,
+    "to_age": 0,
+    "written_bytes": 9600000000,
+    "ssd_bytes": 9600000000,
+    "ram_bytes": 0,
+    "reused_bytes": 3000000000,
+    "off_ssd_bytes": 3000000000,
+    "cached": 0.238,
+    "unknown": {
+     "ssd": 1,
+     "ram": 0,
+     "reused": 0
+    }
+   }
+  ],
+  "builds": [
+   {
+    "age": 1,
+    "project": "harbor-3c1d2e4f5a6b",
+    "ram_skipped": null,
+    "builds": 2
+   },
+   {
+    "age": 0,
+    "project": "harbor-3c1d2e4f5a6b",
+    "ram_skipped": "no RAM budget is set",
+    "builds": 1
    }
   ],
   "read_at_ms": 1764590398000

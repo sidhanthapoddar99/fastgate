@@ -2,6 +2,7 @@
 
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::model::time::Time;
+use fastgate_base::written::Written;
 use fastgate_status::{CommandDay, CommandParts, Commands, Spread, TargetDay};
 use std::collections::BTreeMap;
 
@@ -156,7 +157,10 @@ pub(crate) struct Totals {
     pub(crate) failed: u64,
     pub(crate) wall_ms: u64,
     pub(crate) reused: u64,
+    /// To the SSD.
     pub(crate) written: Sum,
+    /// To the SSD and to RAM, and what the reused passes would have written.
+    pub(crate) bytes: Written,
     pub(crate) cpu_ms: Sum,
     /// The wall time of the runs in `cpu_ms`, missing for days that did not keep it.
     pub(crate) cpu_wall_ms: Sum,
@@ -210,6 +214,7 @@ impl Totals {
         self.reused += day.reused;
         self.written
             .add(day.write_bytes, day.write_unknown, day.runs);
+        self.bytes.add(&day.written());
         self.cpu_ms.add(day.cpu_ms, day.cpu_unknown, day.runs);
         self.cpu_wall_ms.add_all(day.cpu_wall_ms, day.runs);
         self.saved_ms

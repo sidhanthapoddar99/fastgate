@@ -45,6 +45,7 @@ pub struct Read {
     pub causes: Vec<Seen>,
     pub command_days: Vec<CommandDayRow>,
     pub days: Vec<DayRow>,
+    pub builds: Vec<BuildDay>,
     pub disks: Vec<DiskDay>,
     /// Each disk's newest reading.
     pub disk_last: Vec<Last>,
@@ -170,6 +171,12 @@ pub struct DayRow {
     pub saved_unknown: u64,
     pub write_bytes: u64,
     pub write_unknown: u64,
+    /// What its compilers wrote to memory, which no counter of a disk holds.
+    pub ram_bytes: u64,
+    pub ram_unknown: u64,
+    /// What its reused passes would have written: an estimate from the passes before them.
+    pub saved_bytes: u64,
+    pub saved_bytes_unknown: u64,
     pub cpu: Duration,
     pub cpu_unknown: u64,
     /// The wall time of the runs whose processor time is in `cpu`.
@@ -184,6 +191,16 @@ pub struct DayRow {
     /// How long the passes of the whole target took, in milliseconds, as counts per bucket of
     /// [`crate::commands::spread`], ascending.
     pub full: Vec<(i64, u64)>,
+}
+
+/// The Cargo builds of one project on one day that had one reason to keep out of RAM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildDay {
+    pub age: u32,
+    pub project: String,
+    /// `None` for those whose files were in RAM.
+    pub skipped: Option<String>,
+    pub builds: u64,
 }
 
 /// What one disk took on one day.
@@ -239,7 +256,7 @@ fn read_rows(
         |row| Ok((unsigned(row.get(0)?), row.get(1)?, unsigned(row.get(2)?))),
     )?;
     let (source, stored) = match written >= SUMMARIES_SCHEMA {
-        true => (Source::Queued, true),
+        true => (Source::Queued(written), true),
         false => (Source::Every(written), false),
     };
     let added = sums::fold_all(conn, source)?;
@@ -260,7 +277,8 @@ fn read_rows(
             causes,
         )?,
         command_days: days::commands(conn, &mut ages, summed)?,
-        days: targets::days(conn, &mut ages, summed)?,
+        days: targets::days(conn, &mut ages, (written, &added))?,
+        builds: targets::builds(conn, &mut ages, (written, &added))?,
         disks: days::disks(conn, &today.day)?,
         disk_last: days::last(conn)?,
         today,

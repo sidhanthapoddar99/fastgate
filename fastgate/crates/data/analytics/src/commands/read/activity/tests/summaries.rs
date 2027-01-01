@@ -402,7 +402,7 @@ fn the_queued_fold_walks_the_queue_and_never_every_kept_command() {
     for c in &varied() {
         keep(&mut ours, c);
     }
-    let source = crate::commands::sums::Source::Queued;
+    let source = crate::commands::sums::Source::Queued(crate::store::WRITTEN_SCHEMA);
     for sql in [
         crate::commands::sums::command::sql(source),
         crate::commands::sums::targets::targets_sql(source),

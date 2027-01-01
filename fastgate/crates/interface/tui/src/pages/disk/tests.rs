@@ -3,6 +3,7 @@
 mod floor;
 mod honest;
 mod more;
+mod saved;
 
 use crate::testing::{Stage, blank, busy, committed, fresh, sample, story};
 use fastgate_status::{Builds, DiskView, Disks, Part, Status};
@@ -44,8 +45,14 @@ fn line<'a>(screen: &'a str, with: &str) -> &'a str {
 /// edge.
 const WIDE: (u16, u16) = (240, 50);
 
-/// The cells of a row of the table, without its name.
+/// The cells of a row of the table from what it wrote to the SSD on: without its name and the sum
+/// of both places.
 fn numbers(screen: &str, name: &str) -> Vec<String> {
+    cells(screen, name).split_off(1)
+}
+
+/// The cells of a row of the table, without its name.
+fn cells(screen: &str, name: &str) -> Vec<String> {
     let table = screen.lines().skip_while(|l| !l.contains("WHO WROTE"));
     let rest = table.flat_map(|l| row_rest(l, name)).next();
     let rest = rest.unwrap_or_else(|| panic!("no row {name:?} in\n{screen}"));
@@ -149,7 +156,9 @@ fn with_two_disks_no_share_is_worked_out() {
     let else_ = numbers(&screen, "everything else");
     assert!(else_[..2].iter().all(|n| n == "unknown"), "{else_:?}");
     // The fixture of the status document names its project so.
-    assert!(!numbers(&screen, "harbor").join(" ").contains('%'));
+    let harbor = numbers(&screen, "harbor");
+    let shares = harbor.iter().filter(|cell| cell.contains('%'));
+    assert_eq!(shares.count(), 1, "only what was cached: {harbor:?}");
     assert!(line(&screen, "the whole of nvme0n1").contains("1,313 GB+"));
     let says = at(&sample(), "6 ?", (120, 40));
     assert!(

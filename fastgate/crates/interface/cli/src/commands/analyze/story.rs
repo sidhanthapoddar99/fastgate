@@ -5,7 +5,7 @@ mod targets;
 use super::kept::Kept;
 use super::page::{Column, Page, count, maybe, moment};
 use super::source::{Kind, Told};
-use super::summary::{STAGES, id, stage_rows, three_numbers};
+use super::summary::{STAGES, id, stage_rows, three_numbers, written};
 use fastgate_analyze::{Behind, End, Failure, Holder, Later, RunRow, Step, Story, Usual};
 use fastgate_base::format::{bytes, duration};
 use fastgate_status::wait::for_what;
@@ -86,6 +86,7 @@ fn went(page: &mut Page, story: &Story) {
     }
     page.line("");
     three_numbers(page, &story.cost);
+    written(page, &story.written);
     page.line(format!(
         "threads: {} used on average of {} granted; memory: {} at most in one check{}, {} granted",
         maybe(grant.threads_used, |n| format!("{n:.1}")),

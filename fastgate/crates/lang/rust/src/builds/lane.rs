@@ -256,6 +256,7 @@ impl Lanes {
                 id: checkout.id.clone(),
                 lock: id,
                 ram: None,
+                no_ram: None,
             },
             _lock: lock,
         }))
@@ -523,6 +524,7 @@ mod tests {
             id,
             lock,
             ram: None,
+            no_ram: None,
         };
         assert!(still_there(&lane).is_ok() && locked(&dir).is_none());
         fs::rename(&dir, home.path().join("aside")).expect("a prune");

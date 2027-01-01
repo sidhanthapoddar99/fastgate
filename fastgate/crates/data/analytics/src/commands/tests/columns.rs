@@ -5,7 +5,7 @@ use super::*;
 use crate::store::{
     ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, REBUILT_SCHEMA, RERUN_CAUSE_SCHEMA,
     SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
-    WIDTHS_SCHEMA,
+    WIDTHS_SCHEMA, WRITTEN_SCHEMA,
 };
 use fastgate_base::rerun_cause::{RecipeCause, RerunCause};
 use fastgate_base::widths::{Cores, Kind, Saw, Width, Widths};
@@ -52,6 +52,8 @@ pub(super) fn told() -> Command {
     c.widths = Some(widths());
     let mut t = cost("t", Ok(5));
     t.average_bytes = Some(7);
+    t.ram_bytes = Some(9);
+    t.ram_skipped = Some("ram.budget is full".into());
     t.rebuilt.push(fastgate_base::rebuilt::Rebuilt {
         edited_package: Some("core".into()),
         programs: [("api::orders".into(), 123)].into(),
@@ -135,6 +137,9 @@ pub(super) fn known_at(step: u32) -> Command {
     }
     if lacks(REBUILT_SCHEMA) {
         t.rebuilt.clear();
+    }
+    if lacks(WRITTEN_SCHEMA) {
+        (t.ram_bytes, t.ram_skipped) = (None, None);
     }
     if lacks(RERUN_CAUSE_SCHEMA) {
         t.rerun_cause = None;

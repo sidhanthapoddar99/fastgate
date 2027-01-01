@@ -39,7 +39,7 @@ impl Bucket {
     }
 
     pub(super) fn allocated(&self) -> io::Result<u64> {
-        allocated(&self.dir, &mut BTreeSet::new())
+        allocated(&self.dir, &mut Walked::default())
     }
 
     pub(super) fn rename(&mut self, name: &OsStr) -> io::Result<()> {
@@ -88,7 +88,7 @@ impl Target {
     }
 
     pub(super) fn allocated(&self) -> io::Result<u64> {
-        allocated(&self.dir, &mut BTreeSet::new())
+        allocated(&self.dir, &mut Walked::default())
     }
 
     pub(super) fn lock_cargo(&self) -> io::Result<CargoLocks> {
@@ -179,8 +179,42 @@ pub(super) fn node_stat(parent: &OwnedFd, name: &OsStr) -> rustix::io::Result<St
     fs::fstat(&node)
 }
 
-pub(super) fn allocated(directory: &OwnedFd, seen: &mut BTreeSet<u64>) -> io::Result<u64> {
-    let mut bytes = blocks(&fs::fstat(directory)?, seen);
+/// What one walk has counted so far.
+#[derive(Default)]
+pub(super) struct Walked {
+    /// A file with two names counts once.
+    seen: BTreeSet<u64>,
+    /// Files changed before this time, in milliseconds since 1970, are not in `fresh`.
+    since_ms: u64,
+    /// The bytes of the files that were written since then.
+    pub(super) fresh: u64,
+}
+
+impl Walked {
+    pub(super) fn since(since_ms: u64) -> Self {
+        Self {
+            since_ms,
+            ..Self::default()
+        }
+    }
+
+    fn blocks(&mut self, stat: &Stat) -> u64 {
+        if !self.seen.insert(stat.st_ino) {
+            return 0;
+        }
+        let bytes = u64::try_from(stat.st_blocks)
+            .unwrap_or(0)
+            .saturating_mul(512);
+        let changed = i128::from(stat.st_mtime) * 1000 + i128::from(stat.st_mtime_nsec) / 1_000_000;
+        if changed >= i128::from(self.since_ms) {
+            self.fresh = self.fresh.saturating_add(bytes);
+        }
+        bytes
+    }
+}
+
+pub(super) fn allocated(directory: &OwnedFd, walked: &mut Walked) -> io::Result<u64> {
+    let mut bytes = walked.blocks(&fs::fstat(directory)?);
     for entry in Dir::read_from(directory)? {
         super::check_deadline()?;
         let entry = entry?;
@@ -194,23 +228,13 @@ pub(super) fn allocated(directory: &OwnedFd, seen: &mut BTreeSet<u64>) -> io::Re
             if identity(&fs::fstat(&subdir)?) != identity(&stat) {
                 return Err(Errno::STALE.into());
             }
-            allocated(&subdir, seen)?
+            allocated(&subdir, walked)?
         } else {
-            blocks(&stat, seen)
+            walked.blocks(&stat)
         };
         bytes = super::sum(bytes, amount)?;
     }
     Ok(bytes)
-}
-
-fn blocks(stat: &Stat, seen: &mut BTreeSet<u64>) -> u64 {
-    if seen.insert(stat.st_ino) {
-        u64::try_from(stat.st_blocks)
-            .unwrap_or(0)
-            .saturating_mul(512)
-    } else {
-        0
-    }
 }
 
 fn clear(directory: &OwnedFd) -> io::Result<()> {

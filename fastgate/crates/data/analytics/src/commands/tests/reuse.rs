@@ -22,6 +22,7 @@ fn reusing(id: &str, at: i64) -> Command {
         target: "t".into(),
         origin: "a run the history no longer holds".into(),
         saved: None,
+        saved_bytes: None,
     }];
     c
 }

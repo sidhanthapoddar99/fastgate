@@ -44,6 +44,7 @@ fn busy(n: i64, started_ms: i64) -> Command {
             target: "t1".into(),
             origin: "o".into(),
             saved: Some(Duration::from_secs(4)),
+            saved_bytes: None,
         }];
     }
     if c.exit == 1 {

@@ -1,6 +1,7 @@
 //! The steps of a gate beside its tests: lint, typecheck and check, each counted as one target. And
 //! each thing that a run or such a step worked on, as its report lists it.
 
+use super::targets::to_ram;
 use super::{Stages, rows};
 use fastgate_analytics::commands::{Held, Measured, Phases, TargetCost, Waits};
 use serde_json::Value;
@@ -52,6 +53,9 @@ fn cost(rung: &Rung<'_>, stages: &Stages) -> TargetCost {
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        // The commands that the test runner ran for it can have a folder in RAM, its checkers none.
+        ram_bytes: rows(&rung.details["commands"], "targets").map(to_ram).sum(),
+        ram_skipped: None,
         rebuilt: Vec::new(),
         rerun_cause: None,
         placement: None,

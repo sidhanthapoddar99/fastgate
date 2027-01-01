@@ -9,6 +9,7 @@ use super::page::{
 use super::source::{Kind, Told};
 use fastgate_analyze::{Cost, Filter, OfTarget, Read, RunRow, Stage, Summary};
 use fastgate_base::format::{bytes, duration};
+use fastgate_base::written::Written;
 use fastgate_status::wait::for_what;
 
 pub(super) fn text(many: &Many<Summary>, findings: &findings::Told) -> String {
@@ -21,6 +22,7 @@ pub(super) fn text(many: &Many<Summary>, findings: &findings::Told) -> String {
     }
     page.line("");
     three_numbers(&mut page, &summary.cost);
+    written(&mut page, &summary.written);
     page.table("Where the time went", &STAGES, &stage_rows(&summary.stages));
     results(&mut page, summary);
     waits(&mut page, summary);
@@ -106,6 +108,11 @@ pub(super) fn three_numbers(page: &mut Page, cost: &Cost) {
     if cost.container_service {
         page.line("Core time excludes containers outside the run's process tree.");
     }
+}
+
+/// Where the bytes of the checks went, and what caching kept off the SSD.
+pub(super) fn written(page: &mut Page, written: &Written) {
+    page.line(format!("written {}", written.shown(bytes).line()));
 }
 
 pub(super) const STAGES: [Column; 3] = [

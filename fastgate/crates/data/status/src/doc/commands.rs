@@ -1,6 +1,6 @@
 //! Every command the store keeps: what each cost, what failed, and the totals of each day.
 
-use super::{Part, RunGraph, ShownBy};
+use super::{BuildDay, Part, RunGraph, ShownBy, WrittenIn};
 use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,10 @@ pub struct Commands {
     pub days: Vec<CommandDay>,
     /// Per day, what each target cost in each worktree.
     pub targets: Vec<TargetDay>,
+    /// What those of the last days wrote, added up.
+    pub written: Vec<WrittenIn>,
+    /// Per day and project, the Cargo builds with their files in RAM, and why the others were not.
+    pub builds: Vec<BuildDay>,
     pub read_at_ms: u64,
 }
 
@@ -134,6 +138,13 @@ pub struct TargetCost {
     /// The memory it held on average while it ran, when it was measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub average_bytes: Option<u64>,
+    /// What its compilers wrote to the RAM build cache, which `writes` does not hold. `None`: not
+    /// measured.
+    pub ram_bytes: Option<u64>,
+    /// Why its Cargo build kept its files out of RAM. `None` for a build in RAM, and for a target
+    /// that Cargo does not build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_skipped: Option<String>,
     pub log: Option<String>,
     /// Why it ran though an earlier pass could have answered for it, in a few words. `None`: not
     /// recorded, or it never started.
@@ -224,6 +235,9 @@ pub struct ReusedPass {
     pub origin: String,
     /// How long that run took, or `None` when no such run is kept any more.
     pub saved_ms: Option<u64>,
+    /// What the target would have written, to the SSD and to RAM: the middle of its last ten
+    /// passes, or of as many as there are. `None` when none is known.
+    pub saved_bytes: Option<u64>,
 }
 
 /// One failing test of a command, or a whole target or command that could not work.
@@ -349,6 +363,12 @@ pub struct TargetDay {
     pub saved_unknown: u64,
     pub write_bytes: u64,
     pub write_unknown: u64,
+    /// What its compilers wrote to the RAM build cache, which `write_bytes` does not hold.
+    pub ram_bytes: u64,
+    pub ram_unknown: u64,
+    /// What its reused passes would have written, an estimate, and how many of them it lacks.
+    pub saved_bytes: u64,
+    pub saved_bytes_unknown: u64,
     pub cpu_ms: u64,
     pub cpu_unknown: u64,
     /// The wall time of the runs whose processor time is in `cpu_ms`. `None`: not recorded.

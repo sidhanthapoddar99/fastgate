@@ -99,6 +99,7 @@ fn each_compiler_reserves_only_its_unit_with_the_old_generation_already_counted(
         temp.path(),
         400_000_000,
         Kind::Notes("app".into()),
+        "",
     )
     .unwrap();
     let b = borrow(
@@ -106,6 +107,7 @@ fn each_compiler_reserves_only_its_unit_with_the_old_generation_already_counted(
         temp.path(),
         434_580_480,
         Kind::Notes("app".into()),
+        "",
     )
     .unwrap();
     let entry = disk::entry(bucket, &cache.boot).unwrap();
@@ -155,6 +157,7 @@ fn notes_first_protects_unclaimed_notes_and_counts_a_promotion_only_once() {
         120_000,
         0,
         Kind::Notes("app".into()),
+        "",
     )
     .unwrap();
     disk::save(bucket, &entry).unwrap();
@@ -234,4 +237,37 @@ fn unit_counts_track_notes_retries_fallbacks_and_reset_each_run() {
     let summary = next.placement_summary();
     assert_eq!((summary.units, summary.units_in_ram), (0, 0));
     assert!(summary.disk_reasons.is_empty());
+}
+
+/// A compiler of the check `writer` that replaces or adds the file `name` of `unit`.
+fn compile(unit: &Path, source: &Path, (writer, name, bytes): (&str, &str, usize)) {
+    let kind = Kind::Notes("app".into());
+    let pin = borrow(unit, source, 8192, kind, writer).unwrap();
+    fs::create_dir_all(unit).unwrap();
+    fs::write(unit.join(name), vec![1; bytes]).unwrap();
+    finish_compiler(pin);
+}
+
+#[test]
+fn each_check_is_told_what_its_own_compilers_wrote_to_memory() {
+    let (temp, cache, dir) = fixture();
+    let bucket = parent(&cache.dir).unwrap();
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    compile(&a, temp.path(), ("rust.a", "old", 4096));
+    compile(&b, temp.path(), ("rust.b", "part", 8192));
+    assert_eq!(cache.placement_summary().written, None, "not measured yet");
+    usage(bucket, &cache.boot).unwrap();
+    let written = |cache: &Cache| cache.placement_summary().written.unwrap();
+    let first = [("rust.a".to_owned(), 4096), ("rust.b".to_owned(), 8192)];
+    assert_eq!(written(&cache), first.clone().into());
+
+    // rustc keeps an unchanged file of its last session, which writes nothing.
+    let hour = std::time::Duration::from_secs(3600);
+    let old = File::options().write(true).open(a.join("old")).unwrap();
+    old.set_modified(std::time::SystemTime::now() - hour)
+        .unwrap();
+    compile(&a, temp.path(), ("rust.b", "new", 12288));
+    usage(bucket, &cache.boot).unwrap();
+    let again = [first[0].clone(), ("rust.b".to_owned(), 8192 + 12288)];
+    assert_eq!(written(&cache), again.into());
 }

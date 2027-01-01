@@ -51,6 +51,14 @@ const GRAPHED: u16 = 60;
 const ROOMY: u16 = 30;
 /// Under the boxes that span the page, the list and the detail keep at least this many rows.
 const LOWER: u16 = 10;
+/// The rows of the graph where another box stands over it and the page is not very tall.
+const SMALL_GRAPH: u16 = 4;
+/// From so many rows under that box on, the graph has all it wants.
+const TALL: u16 = 40;
+/// What that box leaves to the list and a detail under it, beside the rows of the graph.
+const UNDER: u16 = 18;
+/// The part of the list there, which still has to hold the same rows.
+const CROWDED_LIST: u16 = 65;
 
 /// Whether the rows of the window go to the page's list first.
 pub(crate) fn short((_, height): (u16, u16)) -> bool {
@@ -197,6 +205,8 @@ pub(crate) enum Piece {
 #[derive(Default)]
 pub(crate) struct Body {
     pub(crate) tiles: Rect,
+    /// The box right under them: what Disk says was written and saved.
+    pub(crate) over: Rect,
     /// The sections that have rows, in their order. The last one of the list takes the rows
     /// that the others leave.
     pub(crate) boxes: Vec<Boxed>,
@@ -233,11 +243,20 @@ impl Body {
         // The graph takes at most half of what the tiles leave, and gives way so that the list
         // keeps rows to select and, under it, the detail its rows.
         let side = beside(page.width, app.page, app.scope.opened());
+        let over = Rect {
+            height: over_rows(shown.model.over_rows(&cx), rest.height, side),
+            ..rest
+        };
+        let rest = down(rest, over.height);
         let under = match side {
             true => LOWER,
             false => LOWER.max(rest.height * GRAPHED / 100),
         };
-        let wanted = shown.model.graph_rows(&cx);
+        let most = match over.height > 0 && rest.height < TALL {
+            true => SMALL_GRAPH,
+            false => u16::MAX,
+        };
+        let wanted = shown.model.graph_rows(&cx).min(most);
         let height = wanted
             .min(rest.height / 2)
             .min(rest.height.saturating_sub(under));
@@ -254,11 +273,12 @@ impl Body {
                 ..rest
             }
         };
-        let rest = down(page, tiles.height + graph.height);
+        let rest = down(page, tiles.height + over.height + graph.height);
         let groups = groups(shown);
         let beside = side && !groups.is_empty();
         let mut body = Self {
             tiles,
+            over,
             graph,
             ..Self::default()
         };
@@ -270,7 +290,11 @@ impl Body {
                 0 => STACKED_DETAIL,
                 _ => CROWDED_DETAIL,
             };
-            let deep = (rest.height - (rest.height * LIST).div_ceil(100))
+            let part = match body.over.height {
+                0 => LIST,
+                _ => CROWDED_LIST,
+            };
+            let deep = (rest.height - (rest.height * part).div_ceil(100))
                 .max(EDGES + least)
                 .min(rest.height.saturating_sub(STACKED_LIST));
             // A short window can fit the whole ranking. Enter opens the detail over it.
@@ -375,6 +399,14 @@ impl Body {
     pub(crate) fn detail_room(&self) -> Room {
         inner_room(self.detail)
     }
+}
+
+/// The rows of the box under the key numbers, of `rest` rows: the most of `wanted` that leaves the
+/// boxes after it theirs, or none.
+fn over_rows(wanted: [u16; 2], rest: u16, side: bool) -> u16 {
+    let under = SMALL_GRAPH + if side { LOWER } else { UNDER };
+    let fits = |rows: &u16| rest >= rows + under;
+    wanted.into_iter().find(fits).unwrap_or(0)
 }
 
 /// The marked part of a scroll bar of `room` cells beside `whole` lines: its length, and its

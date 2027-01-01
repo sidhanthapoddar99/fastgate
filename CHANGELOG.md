@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Disk shows how much your checks wrote, to the SSD and to RAM, and how much caching saved, per project, day and run. It also says how many builds used RAM, and why the others did not. `fastgate status --machine --disk --json` and `fastgate analyze` give the same numbers.
 - Windows: a run no longer throws away a project's saved passes when it meets a file that another run is just removing.
 - Rust doctests: a script or web page that a library brings in with `include_str!` no longer gives the warning FG4022.
 - A check that was stopped because another one failed no longer loses its older passes, and `fastgate why` says that it was stopped.

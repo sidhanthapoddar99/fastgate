@@ -238,6 +238,7 @@ exit: Some(0)
               "placement": "disk",
               "placement_reason": "this runner has no managed native Cargo entry",
               "peak_bytes": <live>,
+              "ram_bytes": 0,
               "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.pass.log",
               "why_ran": "the first run in this checkout",
               "held": {
@@ -307,6 +308,10 @@ exit: Some(0)
           "saved_unknown": 0,
           "write_bytes": 0,
           "write_unknown": 0,
+          "ram_bytes": 0,
+          "ram_unknown": 0,
+          "saved_bytes": 0,
+          "saved_bytes_unknown": 0,
           "cpu_ms": <live>,
           "cpu_unknown": 0,
           "cpu_wall_ms": <live>,
@@ -317,6 +322,73 @@ exit: Some(0)
           "full": <live>
         }
       ],
+      "written": [
+        {
+          "project": null,
+          "from_age": 6,
+          "to_age": 0,
+          "written_bytes": 0,
+          "ssd_bytes": 0,
+          "ram_bytes": 0,
+          "reused_bytes": 0,
+          "off_ssd_bytes": 0,
+          "cached": null,
+          "unknown": {
+            "ssd": 0,
+            "ram": 0,
+            "reused": 0
+          }
+        },
+        {
+          "project": null,
+          "from_age": 0,
+          "to_age": 0,
+          "written_bytes": 0,
+          "ssd_bytes": 0,
+          "ram_bytes": 0,
+          "reused_bytes": 0,
+          "off_ssd_bytes": 0,
+          "cached": null,
+          "unknown": {
+            "ssd": 0,
+            "ram": 0,
+            "reused": 0
+          }
+        },
+        {
+          "project": "<project-name>-<hex>",
+          "from_age": 6,
+          "to_age": 0,
+          "written_bytes": 0,
+          "ssd_bytes": 0,
+          "ram_bytes": 0,
+          "reused_bytes": 0,
+          "off_ssd_bytes": 0,
+          "cached": null,
+          "unknown": {
+            "ssd": 0,
+            "ram": 0,
+            "reused": 0
+          }
+        },
+        {
+          "project": "<project-name>-<hex>",
+          "from_age": 0,
+          "to_age": 0,
+          "written_bytes": 0,
+          "ssd_bytes": 0,
+          "ram_bytes": 0,
+          "reused_bytes": 0,
+          "off_ssd_bytes": 0,
+          "cached": null,
+          "unknown": {
+            "ssd": 0,
+            "ram": 0,
+            "reused": 0
+          }
+        }
+      ],
+      "builds": [],
       "read_at_ms": <live>
     },
     "disks": {

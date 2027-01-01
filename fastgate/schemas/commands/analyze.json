@@ -25,6 +25,7 @@
           "type": "object",
           "required": [
             "cost",
+            "written",
             "stages",
             "waits",
             "results",
@@ -36,6 +37,9 @@
           "properties": {
             "cost": {
               "$ref": "envelope.json#/$defs/analyzed_cost"
+            },
+            "written": {
+              "$ref": "envelope.json#/$defs/written"
             },
             "stages": {
               "$ref": "envelope.json#/$defs/analyzed_stages"

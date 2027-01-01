@@ -1054,6 +1054,93 @@
         }
       }
     },
+    "written": {
+      "type": "object",
+      "description": "What some checks wrote, and what caching kept off the SSD. A number is null when nobody measured any of it. While `unknown` counts some checks for it, it is a least amount.",
+      "required": [
+        "written_bytes",
+        "ssd_bytes",
+        "ram_bytes",
+        "reused_bytes",
+        "off_ssd_bytes",
+        "cached",
+        "unknown"
+      ],
+      "properties": {
+        "written_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "To the SSD and to RAM together."
+        },
+        "ssd_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "ram_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "What compilers wrote to the RAM build cache."
+        },
+        "reused_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "What the checks whose earlier pass was reused would have written. An estimate, from the middle of each one's last ten passes."
+        },
+        "off_ssd_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "ram_bytes and reused_bytes together."
+        },
+        "cached": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "off_ssd_bytes as a part of off_ssd_bytes and ssd_bytes together. With unknown.ssd over 0 it stands for the measured checks. Else, with unknown.ram or unknown.reused over 0, it is at least so much. Null when nothing was written, or when too little is known."
+        },
+        "unknown": {
+          "type": "object",
+          "required": [
+            "ssd",
+            "ram",
+            "reused"
+          ],
+          "additionalProperties": false,
+          "description": "How many checks each number lacks.",
+          "properties": {
+            "ssd": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ram": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reused": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
     "analyzed_cost": {
       "type": "object",
       "description": "What some runs cost.",

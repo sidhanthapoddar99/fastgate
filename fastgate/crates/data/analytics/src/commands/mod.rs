@@ -19,7 +19,9 @@ pub(crate) mod tests;
 mod units;
 mod waits;
 mod why_ran;
+mod would_write;
 mod write;
+mod wrote;
 
 pub use cause::{Cause, cause_key};
 pub use clear::{Cleared, clear, would_clear};
@@ -27,8 +29,8 @@ pub use disk::{DiskReading, Last, so_far};
 pub use parts::{LANE_WAIT, Parts, Span, extent, spent_in, split};
 pub(crate) use read::duration;
 pub use read::{
-    Activity, Anchor, Bucket, By, CommandDayRow, DayRow, DiskDay, Find, Listing, MOST_BUCKETS,
-    Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity,
+    Activity, Anchor, Bucket, BuildDay, By, CommandDayRow, DayRow, DiskDay, Find, Listing,
+    MOST_BUCKETS, Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity,
     first_of_version, newest, newest_end, newest_of_checkouts, project_of, projects, read,
     started_in, versions, window,
 };
@@ -182,8 +184,13 @@ pub struct TargetCost {
     /// Zero for a target that never started.
     pub wall: Duration,
     pub cases: Option<Cases>,
-    /// The bytes it wrote and the counter that says so.
+    /// The bytes it wrote and the counter that says so. What went to memory is not in them.
     pub writes: Measured<(u64, String)>,
+    /// What its compilers wrote to the RAM build cache. `None`: not measured.
+    pub ram_bytes: Option<u64>,
+    /// Why its Cargo build kept its files out of RAM. `None` for a build in RAM and for a target that
+    /// Cargo does not build.
+    pub ram_skipped: Option<String>,
     pub cpu: Measured<Busy>,
     pub phases: Measured<Phases>,
     /// What it waited for others inside its wall time.
@@ -263,6 +270,9 @@ pub struct Reused {
     /// How long that run took. The store works it out as it writes the command, so it is ignored
     /// in a command to write. `None` when no such run is kept any more.
     pub saved: Option<Duration>,
+    /// What the target would have written, to the disk and to memory: an estimate from its last
+    /// passes, which the store works out too. `None` when it knows no such pass.
+    pub saved_bytes: Option<u64>,
 }
 
 /// One failing case, or a whole command that could not work.

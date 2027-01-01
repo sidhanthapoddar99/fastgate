@@ -67,10 +67,11 @@ fn a_disk_with_a_part_of_a_day_missing_has_no_average() {
 #[test]
 fn the_average_of_a_floor_is_a_floor() {
     let screen = at(&story(), "6 home", WIDE);
-    let says = "harbor wrote at least 902 GB in 7 days, at least 128 GB a day";
+    let says = "harbor wrote at least 902 GB to the SSD in 7 days, at least 128 GB a day";
     assert!(title(&screen).contains(says), "{screen}");
     let exact = at(&story(), "6 home down", WIDE);
-    assert!(title(&exact).contains("fastgate wrote 411 GB in 7 days, 58.7 GB a day"));
+    let says = "fastgate wrote 411 GB to the SSD in 7 days, 58.7 GB a day";
+    assert!(title(&exact).contains(says), "{exact}");
 }
 
 /// The story on a Saturday whose last run before it was on Wednesday evening.

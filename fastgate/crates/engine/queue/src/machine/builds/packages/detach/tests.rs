@@ -86,7 +86,7 @@ fn idle(cache: &Cache, root: &Path, threshold: Option<&str>) -> PathBuf {
         policy: policy::parse(threshold, None).unwrap(),
         ..Pool::default()
     };
-    pool.claim(key, root, OLD, 0, Kind::Notes("app".into()))
+    pool.claim(key, root, OLD, 0, Kind::Notes("app".into()), "")
         .unwrap();
     let slot = pool.slots.get_mut(key).unwrap();
     slot.bytes = OLD;
@@ -375,7 +375,7 @@ fn siblings() -> Pair {
     let pool = entry.packages.as_mut().unwrap();
     let key = Path::new("workspace/test");
     fs::create_dir(pair.old.join("target").join(key)).unwrap();
-    pool.claim(key, pair.root.path(), OLD, 0, Kind::Notes("app".into()))
+    pool.claim(key, pair.root.path(), OLD, 0, Kind::Notes("app".into()), "")
         .unwrap();
     let slot = pool.slots.get_mut(key).unwrap();
     slot.bytes = OLD;

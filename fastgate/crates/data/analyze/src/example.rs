@@ -60,6 +60,8 @@ fn target((kind, name, (start, end), built, busy): Ran<'_>) -> TargetCost {
         },
         held: Held::default(),
         why_ran: None,
+        ram_bytes: Some(0),
+        ram_skipped: None,
         rebuilt: Vec::new(),
         rerun_cause: None,
         placement: None,
@@ -205,6 +207,7 @@ impl Example {
                 target: "rust".into(),
                 origin: of_day[3].id.clone(),
                 saved: Some(of_day[3].targets[0].wall),
+                saved_bytes: Some(300_000_000),
             };
             of_day[6].reused.push(earned);
             if day % 4 == 1 {
