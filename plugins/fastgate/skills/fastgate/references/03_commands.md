@@ -103,7 +103,7 @@ The four rungs run in order under one share of the machine.
 |---|---|---|
 | `passed` | everything passed | goes on |
 | `no-work` | the changes reached nothing here, or the project has no such check | goes on |
-| `failed` | a check failed | stops with exit 1 |
+| `failed` | a check failed | stops with exit 1. With `--no-fail-fast` it runs the later rungs first |
 | `could-not-run` | a check has no result | runs the later rungs, then exits 3 |
 | `interrupted` | you stopped it | stops with exit 130 |
 | `not-run` | an earlier rung stopped the gate | |
@@ -115,6 +115,7 @@ The four rungs run in order under one share of the machine.
 - For a `custom` check, fastgate knows only the command's exit code, so it can't say which files the command read.
 - **All parts must read the same files.** When a file that a part read changes before the end, the gate exits 3 with FG9013, and names the file, the part and the time. Stop the edits and run it again: what still holds is reused. A file that no part reads may change. What to do when a test writes the file: `04_reuse.md` § Files that a run writes.
 - `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than the queue would. Leave them out, because the queue already divides the machine between all runs. They are for a user who asks for a smaller gate.
+- **`--no-fail-fast` shows every failure in one gate.** Without it, a red test stops the tests that have not started, and a red lint or type check leaves the tests out. With it every check of every rung runs to its end, and the gate still exits 1. Use it to repair several things in one go. Leave it out when the first failure is enough, because a gate that is red early costs seconds. `checks.fail-fast: false` in `.fastgate/fastgate.yaml` holds inside one rung only: a red rung still stops the gate.
 - `--no-cache` runs everything fresh and saves no pass, so the gate after it runs it all again.
 - `--exact <commit>` gates only while HEAD is that full commit ID and nothing is uncommitted. A script that lands what the gate passed uses it.
 - **`not run: web.browser (when: asked)`** names what the change reaches and the gate did not start, because such a check can be slow or reach a real service. The gate can be green without it. So read its command, run it by name when the change needs it, or tell the user that it did not run. `gate --all` and `merge` name every such check.

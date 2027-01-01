@@ -51,8 +51,8 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Check the whole project within these limits. What did not change answers from its last pass",
             },
             Example {
-                run: "fastgate gate --test-target api.unit --no-cache",
-                does: "Run only the tests of `api.unit`, all of them fresh",
+                run: "fastgate gate --test-target api.unit --no-cache --no-fail-fast",
+                does: "Run only the tests of `api.unit`, all of them fresh, and show every failure",
             },
         ],
         failing: &[
@@ -122,6 +122,9 @@ fn command() -> Command {
             )
             .conflicts_with("cache"),
         )
+        .arg(super::run::fail_fast::arg(
+            "Go on after a failure: every check of every step runs to its end, also the tests after a red lint or type check. The gate still exits 1",
+        ))
         .arg(
             Arg::new("git")
                 .long("git")
@@ -158,6 +161,7 @@ fn toggle(name: &'static str, help: &'static str) -> Arg {
 fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     let mode = plan::Mode::from(args);
     let mut report = Report::new(&mode);
+    report.goes_on = super::run::fail_fast::off(args);
     let worker = ctx.run_worker.is_some();
     // The starter entered the checkout before looking up its project. A worker
     // verifies the inherited location before running the admitted gate.

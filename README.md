@@ -360,6 +360,7 @@ The commands you and your agents use most:
 | `fastgate run web api.unit` | Runs only the tests of the part `web`, and the group `unit` of `api` |
 | `fastgate run --changed main` | Runs only what your branch can affect |
 | `fastgate gate` | Lint, format, type checks, tests and your own commands, for your uncommitted changes |
+| `fastgate gate --no-fail-fast` | The same, but goes on after a failure and shows every one. `fastgate run` has the flag too |
 | `fastgate inspect` | Checks the project's file and folder rules and reports how many places each rule checked |
 | `fastgate inspect --rules <path>` | Shows which rules apply to a path before you write the file |
 | `fastgate run --dir <folder>` | Runs in another folder, as if you had gone there first. `--worktree <name>` does the same for a worktree. Both work on every command |
@@ -475,14 +476,14 @@ cd fastgate/fastgate && cargo build --release --locked
 
 ```powershell
 # a certain version, or another folder (Windows PowerShell 5.1 or 7)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.10.13 -To "$HOME\bin"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.11.0 -To "$HOME\bin"
 ```
 
 With [mise](https://mise.jdx.dev), pin a release in `mise.toml` using its `github:` backend (the older `ubi:` backend was removed from mise):
 
 ```toml
 [tools]
-"github:sidhanthapoddar99/fastgate" = "0.10.13"
+"github:sidhanthapoddar99/fastgate" = "0.11.0"
 ```
 
 When mise installed fastgate, update it with `mise upgrade`; `fastgate update` refuses to replace it behind mise's back.

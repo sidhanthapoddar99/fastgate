@@ -48,7 +48,7 @@ Your own limits, such as `--max-threads`, `reserve` or `parallel: false`, anothe
 
 With `--json` the same stands in `fault`: `note` says how often the kind was seen and whether it was reported or declined, `ask` holds the question and the commands, and `others` the other faults of the same run. The line names the gravest fault that still wants an answer. No line comes in CI or in a run inside another run. The user turns the lines off with `ask-to-report: false` in `~/.fastgate/fastgate.yaml`.
 
-## Ask the user once, with a question of one word
+## Ask the user, with a question of one word
 
 Most users never report a fault, because nobody asks them. So ask, when you meet one of the cases above and the user did not ask for a report:
 
@@ -64,7 +64,7 @@ Most users never report a fault, because nobody asks them. So ask, when you meet
    ```
 4. **Yes:** send it (step 2), then show the issue's URL. **No, or no answer:** send nothing and go on.
 
-Ask about the same problem once. Don't ask again in this session, and not in a later one when `reports/` in fastgate's home already holds a draft of it, unless a newer fastgate shows it again. Two problems at once make one question. Never ask in CI or where nobody can answer: name the draft's path in your reply.
+You decide how often you ask. Ask again when the problem comes back and costs the user time, and say that it is not reported yet. Stop when the user said no to this problem or when it is reported. Before you ask, look into `reports/` in fastgate's home: a draft of the same problem is there when somebody met it before, so use it and add what is new. Two problems at once make one question. Never ask in CI or where nobody can answer: name the draft's path in your reply.
 
 ## Keep private things out, and write it general
 
