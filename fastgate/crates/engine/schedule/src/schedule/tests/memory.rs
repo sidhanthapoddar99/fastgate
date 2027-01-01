@@ -5,6 +5,45 @@ use super::*;
 
 const CG: &str = "/sys/fs/cgroup/user.slice/capped.slice";
 
+#[test]
+fn a_memory_wait_names_the_shortfall_when_both_sizes_round_alike() {
+    let need = 12 * GIB;
+    let free = need - (7 << 20);
+    let floor = 3 * GIB / 2;
+    let charged = GIB;
+    let reasons = [
+        Reason::Floor {
+            available: free - charged,
+            machine_available: free,
+            reserve: 3 * GIB,
+            floor,
+            charged,
+            need: need - floor - charged,
+        },
+        Reason::Memory { need, free },
+        Reason::ShareMemory {
+            need,
+            free,
+            checkout: true,
+        },
+        Reason::Cgroup {
+            dir: CG.into(),
+            need,
+            room: free,
+        },
+    ];
+    for reason in reasons {
+        let why = crate::reason::waiting_text(&reason, 3 * GIB);
+        assert!(why.contains("7.0 MiB short"), "{why}");
+        assert!(why.contains("12.0 GiB"), "{why}");
+    }
+    let tiny = Reason::Memory {
+        need,
+        free: need - 1,
+    };
+    assert!(crate::reason::reason_text(&tiny).contains("1 B short"));
+}
+
 /// A waiter under the cgroup [`CG`], which allows `max` GiB and holds `used` GiB now.
 pub(super) fn under(t: Ticket, max: u64, used: u64) -> Waiter {
     let mut ticket = t;

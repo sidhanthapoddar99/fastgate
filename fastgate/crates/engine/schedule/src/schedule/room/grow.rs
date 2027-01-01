@@ -104,7 +104,7 @@ pub(super) fn least(t: &Ticket, free: i64) -> u64 {
         return asked;
     };
     // A shared service must always fit in full beside its runner.
-    // Only a pool with an explicit process floor proves that at a lower grant.
+    // Only an explicit runner floor proves that at a lower grant.
     if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
         return asked;
     }

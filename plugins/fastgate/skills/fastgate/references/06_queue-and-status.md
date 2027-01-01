@@ -34,6 +34,8 @@ If a stopped run leaves copies behind, use `fastgate queue why <run>` to see the
 
 With services, the queue sizes the runner from the remaining memory and the widest recent measured run of the same selection. A width that already fit can run again on that much memory. Without measurements it uses the planned bytes per thread.
 
+On Linux a run with a kept service can start with less than it first asked for when the queue knows what one useful runner needs. The grant must still cover the full kept service, the other services that must run together, and that runner. For example, a 12 GiB request can start on 10.5 GiB with an 8 GiB service and a 2 GiB compiler job. If the displayed amounts round to the same number, the wait message gives the shortfall.
+
 When a wait shows `4.0 GiB for the run and 9.0 GiB for its services`, the runner can spend only the first part. A shared service already paid for can make the extra memory needed smaller. On a memory stop, compare the limit with the grant and the named services. Use `--memory` on `fastgate queue exec` only.
 
 On Linux the queue measures load on the CPUs the caller can use. For example, a build restricted to CPUs 0–3 leaves all four CPUs of a test run restricted to 4–7 available. A partial overlap counts the estimated share of the grant on the common CPUs. Memory, project limits and locks still apply across both runs. `fastgate queue` shows the whole computer. The number of threads a single run can use also depends on its CPU quota.
