@@ -16,7 +16,7 @@ use fastgate_lang_rust::builds::{locked_folder, native, turn};
 use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache, PlacementSummary};
 use fastgate_run::contract::BUILT;
-use fastgate_run::placement::{Lane, NO_RAM};
+use fastgate_run::placement::Lane;
 use fastgate_schedule::model::Builds;
 use fastgate_schedule::request::Request;
 use fastgate_schedule::run_table::Allowance;
