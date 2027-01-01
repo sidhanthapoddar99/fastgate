@@ -344,17 +344,17 @@
  │ Project          · │ │ Thu 17:05  ✓ passed    gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │
  │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Export           · │ ╭ Details ──────────────────────────────────────────────────────────────── 1m 52s of ~2m 20s ─╮
- │                    │ │ Cores        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸─  9.6 busy now                         │
- │ Help             ? │ │ Share        10 threads at once, of the 24 for all runs. Started on 10 of the 24 requested. │
- │ Integrations     · │ │ Memory       ━━━━━━━━━━━━━━━━━━╸─────────────────────  11.2 of the 24.0 GiB it holds        │
- │                    │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                       │
- │                    │ │ Last runs    4 passed, in 2m 15s to 2m 34s, the newest at 14:27                             │
- │ Machine            │ │                                                                                             │
- │ Processor      72% │ │ Started      14:30, by Antigravity           Ran on       this machine, dev-desktop         │
- │ Memory         65% │ │ Fastgate     0.1.230                         Project ID   harbor-3c1d2e4f5a6b               │
- │ Writes    212 MB/s │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                    │
- │                    │ │ Folder       ~/projects/harbor/.worktrees/slot-3                                            │
- │ fastgate slot-3    │ │                                                                                             │
+ │                    │ │ Threads      9.6 busy, 10 allowed now, 24 maximum, 93% used                                 │
+ │ Help             ? │ │              ━━━━━━━━━━━━━━━━━━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈                   │
+ │ Integrations     · │ │ Held back by memory: more threads need more than is free                                    │
+ │                    │ │ Memory       11.2 GiB in use, 24.0 allowed now, 48.0 maximum                                │
+ │                    │ │              ━━━━━━━━━━━━━━────────────────┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈                   │
+ │ Machine            │ │ At start     Started on 10 of the 24 requested.                                             │
+ │ Processor      72% │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                       │
+ │ Memory         65% │ │ Last runs    4 passed, in 2m 15s to 2m 34s, the newest at 14:27                             │
+ │ Writes    212 MB/s │ │ Started      14:30, by Antigravity           Ran on       this machine, dev-desktop         │
+ │                    │ │ Fastgate     0.1.230                         Project ID   harbor-3c1d2e4f5a6b               │
+ │ fastgate slot-3    │ │ Folder       ~/projects/harbor/.worktrees/slot-3                                            │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  Tab graph  t days  Esc projects                   ? explain  q quit

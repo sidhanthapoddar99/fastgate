@@ -2,7 +2,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 check · cases unknown · time unknown
-fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, <share>% used · idle <share>% · in .<project-name> (main)
+fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, <share>% used · idle <share>% of the time · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -225,7 +225,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.fail --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 1 check · cases unknown · time unknown
-fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · threads <allowed> of 12, <share>% used · idle <share>% · in .<project-name> (main)
+fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · threads <allowed> of 12, <share>% used · idle <share>% of the time · in .<project-name> (main)
 ✗ app.fail app.fail the command exited 1
   out
   err
@@ -522,7 +522,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 2 checks · about 2 cases · about <dur>
-fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · threads <allowed> of 12, <share>% used · idle <share>% · in .<project-name> (main)
+fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · threads <allowed> of 2, <share>% used · idle <share>% of the time · in .<project-name> (main)
 ✗ app.fail app.fail the command exited 1
   out
   err
@@ -857,7 +857,7 @@ exit: Some(1)
   },
   "threads_used": <live>,
   "threads_allowed": <live>,
-  "threads_maximum": 12,
+  "threads_maximum": 2,
   "warnings": [],
   "warnings_ignored": 0
 }

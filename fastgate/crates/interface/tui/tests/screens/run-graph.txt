@@ -280,32 +280,32 @@
  │ Disk             6 │ │▌⠦  ● harbor     parser and 12…  slot-3    ● Agy       20s, no usual time yet              — │
  │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Remote CI        · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
- │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        9.6 busy now                 ▐
- │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
- │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        10 threads at once, of the   ▐
- │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. Started on  ▐
- │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              10 of the 24 requested.      ▐
- │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 of the 24.0 GiB it      ▐
- │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        ▐
- │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━─────────────── ▐
- │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │                                           ▐
- │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ Started      14:31, by Antigravity        ▐
- │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Ran on       this machine, dev-desktop    ▐
- │ Project          · │ ╰───────────────────────────────────────────────╯ │ Fastgate     0.1.230                      ▐
- │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Project ID   harbor-3c1d2e4f5a6b          ▐
- │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │ Project      harbor                       ▐
- │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Folder       ~/projects/harbor/           ▐
- │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              .worktrees/slot-3            ▐
- │                    │ │            ██████████▆▇▃▄▇████████          0 │ │ ───────────────────────────────────────── ▐
- │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │  What runs now  [Graph] v                 │
- │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  ✓ gen-types                 3s           │
- │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ├ ▶ parser         16s of ~28s           │
- │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ▶ api            16s of ~28s           │
- │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▷ clients        16s of ~28s           │
- │                    │ │            10 minutes ago      now            │ │  ├ = queue          reused                │
- │ fastgate slot-3    │ │                                               │ │  ├ = status         reused                │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 9 below, J or the wheel ─╯
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Threads      9.6 busy, 10 allowed now,    ▐
+ │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              24 maximum, 93% used         ▐
+ │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              ━━━━━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Held back by memory: more threads need    ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              more than is free            ▐
+ │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 GiB in use,             ▐
+ │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              24.0 allowed now,            ▐
+ │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              48.0 maximum                 ▐
+ │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              ━━━━━━━───────┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ▐
+ │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ At start     Started on 10 of the 24      ▐
+ │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │              requested.                   ▐
+ │ Project          · │ ╰───────────────────────────────────────────────╯ │ All runs     18.8 busy, 20 allowed now,   ▐
+ │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │              24 maximum, 92% used         ▐
+ │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ ───────────────────────────────────────── │
+ │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │  What runs now  [Graph] v                 │
+ │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │  ✓ gen-types                 3s           │
+ │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │  ├ ▶ parser         16s of ~28s           │
+ │                    │ │            ██████████▆▇▃▄▇████████          0 │ │  ├ ▶ api            16s of ~28s           │
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │  ├ ▷ clients        16s of ~28s           │
+ │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  ├ = queue          reused                │
+ │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ├ = status         reused                │
+ │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ = store          reused                │
+ │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  └ = web            reused                │
+ │                    │ │            10 minutes ago      now            │ │  ▶ ui-bundle                16s           │
+ │ fastgate slot-3    │ │                                               │ │  ├ … contract              ~28s           │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 21 below, J or the wheel ─╯
  The details of a run end with its graph. v shows its time line.
  ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line                               ? explain  q quit
 === 13 at work, one red, 80 by 20 ===
@@ -342,32 +342,32 @@
  │ Disk             6 │ │▌⠦  ● harbor     parser and 12…  slot-3    ● Agy       20s, no usual time yet              — │
  │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Remote CI        · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
- │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        9.6 busy now                 ▐
- │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
- │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        10 threads at once, of the   ▐
- │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. Started on  ▐
- │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              10 of the 24 requested.      ▐
- │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 of the 24.0 GiB it      ▐
- │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        ▐
- │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━─────────────── ▐
- │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │                                           ▐
- │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ Started      14:31, by Antigravity        ▐
- │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Ran on       this machine, dev-desktop    ▐
- │ Project          · │ ╰───────────────────────────────────────────────╯ │ Fastgate     0.1.230                      ▐
- │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Project ID   harbor-3c1d2e4f5a6b          ▐
- │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │ Project      harbor                       ▐
- │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Folder       ~/projects/harbor/           ▐
- │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              .worktrees/slot-3            ▐
- │                    │ │            ██████████▆▇▃▄▇████████          0 │ │ ───────────────────────────────────────── ▐
- │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │  What runs now  [Graph] v                 │
- │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  ✓ gen-types                 3s           │
- │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ├ ✗ parser                  6s           │
- │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ▶ api            16s of ~28s           │
- │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▷ clients        16s of ~28s           │
- │                    │ │            10 minutes ago      now            │ │  ├ = queue          reused                │
- │ fastgate slot-3    │ │                                               │ │  ├ = status         reused                │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 9 below, J or the wheel ─╯
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Threads      9.6 busy, 10 allowed now,    ▐
+ │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              24 maximum, 93% used         ▐
+ │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              ━━━━━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Held back by memory: more threads need    ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              more than is free            ▐
+ │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 GiB in use,             ▐
+ │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              24.0 allowed now,            ▐
+ │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              48.0 maximum                 ▐
+ │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              ━━━━━━━───────┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ▐
+ │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ At start     Started on 10 of the 24      ▐
+ │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │              requested.                   ▐
+ │ Project          · │ ╰───────────────────────────────────────────────╯ │ All runs     18.8 busy, 20 allowed now,   ▐
+ │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │              24 maximum, 92% used         ▐
+ │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ ───────────────────────────────────────── │
+ │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │  What runs now  [Graph] v                 │
+ │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │  ✓ gen-types                 3s           │
+ │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │  ├ ✗ parser                  6s           │
+ │                    │ │            ██████████▆▇▃▄▇████████          0 │ │  ├ ▶ api            16s of ~28s           │
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │  ├ ▷ clients        16s of ~28s           │
+ │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  ├ = queue          reused                │
+ │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ├ = status         reused                │
+ │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ = store          reused                │
+ │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  └ = web            reused                │
+ │                    │ │            10 minutes ago      now            │ │  ▶ ui-bundle                16s           │
+ │ fastgate slot-3    │ │                                               │ │  ├ … contract              ~28s           │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 21 below, J or the wheel ─╯
  The details of a run end with its graph. v shows its time line.
  ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line                               ? explain  q quit
 === 100 at work, 80 by 20 ===
@@ -404,32 +404,32 @@
  │ Disk             6 │ │▌⠦  ● harbor     crate-00 and …  slot-3    ● Agy       20s, no usual time yet              — │
  │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Remote CI        · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
- │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        9.6 busy now                 ▐
- │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
- │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        10 threads at once, of the   ▐
- │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. Started on  ▐
- │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              10 of the 24 requested.      ▐
- │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 of the 24.0 GiB it      ▐
- │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        ▐
- │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━─────────────── ▐
- │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │                                           ▐
- │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ Started      14:31, by Antigravity        ▐
- │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Ran on       this machine, dev-desktop    ▐
- │ Project          · │ ╰───────────────────────────────────────────────╯ │ Fastgate     0.1.230                      ▐
- │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Project ID   harbor-3c1d2e4f5a6b          ▐
- │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │ Project      harbor                       │
- │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Folder       ~/projects/harbor/           │
- │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              .worktrees/slot-3            │
- │                    │ │            ██████████▆▇▃▄▇████████          0 │ │ ───────────────────────────────────────── │
- │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │  What runs now  [Graph] v                 │
- │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  ✓ gen-types                     2s       │
- │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ├ ▶ crate-31           11s of ~28s       │
- │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ▶ crate-32           11s of ~28s       │
- │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ▶ crate-34           11s of ~28s       │
- │                    │ │            10 minutes ago      now            │ │  ├ ▶ crate-35           11s of ~28s       │
- │ fastgate slot-3    │ │                                               │ │  ├ ▷ crate-37           10s of ~28s       │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 18 below, J or the wheel ─╯
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Threads      9.6 busy, 10 allowed now,    ▐
+ │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              24 maximum, 93% used         ▐
+ │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              ━━━━━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Held back by memory: more threads need    ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              more than is free            ▐
+ │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 GiB in use,             ▐
+ │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              24.0 allowed now,            ▐
+ │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              48.0 maximum                 ▐
+ │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              ━━━━━━━───────┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ▐
+ │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ At start     Started on 10 of the 24      ▐
+ │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │              requested.                   ▐
+ │ Project          · │ ╰───────────────────────────────────────────────╯ │ All runs     18.8 busy, 20 allowed now,   │
+ │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │              24 maximum, 92% used         │
+ │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ ───────────────────────────────────────── │
+ │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │  What runs now  [Graph] v                 │
+ │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │  ✓ gen-types                     2s       │
+ │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │  ├ ▶ crate-31           11s of ~28s       │
+ │                    │ │            ██████████▆▇▃▄▇████████          0 │ │  ├ ▶ crate-32           11s of ~28s       │
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │  ├ ▶ crate-34           11s of ~28s       │
+ │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  ├ ▶ crate-35           11s of ~28s       │
+ │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ├ ▷ crate-37           10s of ~28s       │
+ │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ▷ crate-38           10s of ~28s       │
+ │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ · crate-40   ready          ~28s       │
+ │                    │ │            10 minutes ago      now            │ │  ├ · crate-41   ready          ~28s       │
+ │ fastgate slot-3    │ │                                               │ │  ├ · crate-43   ready          ~28s       │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 30 below, J or the wheel ─╯
  The details of a run end with its graph. v shows its time line.
  ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line                               ? explain  q quit
 === 100 at work, one red, 80 by 20 ===
@@ -466,32 +466,32 @@
  │ Disk             6 │ │▌⠦  ● harbor     crate-00 and …  slot-3    ● Agy       20s, no usual time yet              — │
  │ Activity         7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Remote CI        · │ ╭ Last finished ────────────────────────────────╮ ╭ Details ──────────────────── running 20s ─╮
- │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        9.6 busy now                 ▐
- │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
- │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        10 threads at once, of the   ▐
- │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. Started on  ▐
- │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              10 of the 24 requested.      ▐
- │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 of the 24.0 GiB it      ▐
- │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        ▐
- │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━─────────────── ▐
- │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │                                           ▐
- │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ Started      14:31, by Antigravity        ▐
- │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ Ran on       this machine, dev-desktop    ▐
- │ Project          · │ ╰───────────────────────────────────────────────╯ │ Fastgate     0.1.230                      ▐
- │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Project ID   harbor-3c1d2e4f5a6b          ▐
- │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │ Project      harbor                       │
- │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │ Folder       ~/projects/harbor/           │
- │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │              .worktrees/slot-3            │
- │                    │ │            ██████████▆▇▃▄▇████████          0 │ │ ───────────────────────────────────────── │
- │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │  What runs now  [Graph] v                 │
- │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  ✓ gen-types                         2s   │
- │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ├ ✓ crate-01                      5.1s   │
- │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ✓ crate-02                      5.2s   │
- │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ✓ crate-04                      5.4s   │
- │                    │ │            10 minutes ago      now            │ │  ├ ✓ crate-05                      5.5s   │
- │ fastgate slot-3    │ │                                               │ │  ├ ✗ crate-07   60 not st…           5s   │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 18 below, J or the wheel ─╯
+ │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Threads      9.6 busy, 10 allowed now,    ▐
+ │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              24 maximum, 93% used         ▐
+ │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              ━━━━━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Held back by memory: more threads need    ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              more than is free            ▐
+ │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 GiB in use,             ▐
+ │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              24.0 allowed now,            ▐
+ │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              48.0 maximum                 ▐
+ │ Settings           │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              ━━━━━━━───────┈┈┈┈┈┈┈┈┈┈┈┈┈┈ ▐
+ │ In force         9 │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ At start     Started on 10 of the 24      ▐
+ │ Global        !1 · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │              requested.                   ▐
+ │ Project          · │ ╰───────────────────────────────────────────────╯ │ All runs     18.8 busy, 20 allowed now,   │
+ │ Project local    · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │              24 maximum, 92% used         │
+ │ Export           · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ ───────────────────────────────────────── │
+ │                    │ │ 72% now        ▃▃▂          ▁▃▃▂              │ │  What runs now  [Graph] v                 │
+ │ Help             ? │ │           ┈┈┈▅▃▆▆▅▇▂┈┈┈┈┈┈▁▄▄▆▆▅▆▄ 16 threads │ │  ✓ gen-types                         2s   │
+ │ Integrations     · │ │            ▅▃██████▆▇▃  ▁▄▃██████▇            │ │  ├ ✓ crate-01                      5.1s   │
+ │                    │ │            ██████████▆▇▃▄▇████████          0 │ │  ├ ✓ crate-02                      5.2s   │
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │  ├ ✓ crate-04                      5.4s   │
+ │ Machine            │ │ 65% now    ▁               ▁▁▁▁               │ │  ├ ✓ crate-05                      5.5s   │
+ │ Processor      72% │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ├ ✗ crate-07   60 not st…           5s   │
+ │ Memory         65% │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ✓ crate-08                      5.8s   │
+ │ Writes    212 MB/s │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ✓ crate-10                        6s   │
+ │                    │ │            10 minutes ago      now            │ │  ├ ▶ crate-31               11s of ~28s   │
+ │ fastgate slot-3    │ │                                               │ │  ├ ▶ crate-32               11s of ~28s   │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 30 below, J or the wheel ─╯
  The details of a run end with its graph. v shows its time line.
  ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line                               ? explain  q quit
 === a run without a record, 80 by 20 ===

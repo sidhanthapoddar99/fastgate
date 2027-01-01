@@ -2,7 +2,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache --write-cap 10737
 exit: Some(0)
 --- stdout
 fastgate run: 1 check · about 1 case · about <dur>
-fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, <share>% used · idle <share>% · in .<project-name> (main)
+fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, <share>% used · idle <share>% of the time · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 

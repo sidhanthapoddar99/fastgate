@@ -233,24 +233,24 @@
  │                    │ ╭ Details ─────────────────────────────────────────────── ! 41s, 11s over the usual 30s ─╮
  │                    │ │ Threads      2.9 busy, 3 allowed now, 24 maximum, 95% used                             │
  │                    │ │              ━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈              │
- │                    │ │ Over time    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 24 │
- │                    │ │ █ busy                                                                                 │
- │                    │ │ ░ allowed    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 12 │
- │                    │ │ · not read                                                                             │
- │                    │ │                                                              ▃▃▃▃▃▃▃▄▅▅▅▅▅▅▅▅▅▅▅▅▅▅  0 │
- │                    │ │                                                              41s ago            now    │
  │                    │ │ Memory       1.4 GiB in use, 3.9 allowed now, 48.0 maximum                             │
  │                    │ │              ━━───┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈              │
  │                    │ │ At start     Started on 3 of the 24 requested.                                         │
  │                    │ │ All runs     18.8 busy, 20 allowed now, 24 maximum, 92% used                           │
  │                    │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                  │
  │                    │ │ Last runs    one passed, in 20s, at 13:55                                              │
- │ Machine            │ │                                                                                        │
- │ Processor      72% │ │ Started      14:31, by you                 Ran on       this machine, dev-desktop      │
- │ ━━━━━━━━━━╸━━╸──── │ │ Fastgate     0.1.230                       Project ID   notebook-5e6f7a8b9c0d          │
- │ 18.8/23.1/32       │ │ System       Ubuntu 24.04.1 LTS · x86_64   Project      notebook                       │
- │                    │ │ Folder       ~/projects/notebook                                                       │
- │ Memory         65% │ │                                                                                        │
+ │                    │ │                                                                                        │
+ │                    │ │ Over time    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 24 │
+ │                    │ │ █ busy                                                                                 │
+ │                    │ │ ░ allowed    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 12 │
+ │                    │ │ · not read                                                                             │
+ │                    │ │                                                              ▃▃▃▃▃▃▃▄▅▅▅▅▅▅▅▅▅▅▅▅▅▅  0 │
+ │ Machine            │ │                                                              41s ago            now    │
+ │ Processor      72% │ │                                                                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │ Started      14:31, by you                 Ran on       this machine, dev-desktop      │
+ │ 18.8/23.1/32       │ │ Fastgate     0.1.230                       Project ID   notebook-5e6f7a8b9c0d          │
+ │                    │ │ System       Ubuntu 24.04.1 LTS · x86_64   Project      notebook                       │
+ │ Memory         65% │ │ Folder       ~/projects/notebook                                                       │
  │ ━━━━━━━━━━━╸────── │ │                                                                                        │
  │ 18.6/41.3/64.0 GiB │ │                                                                                        │
  │                    │ │                                                                                        │
@@ -285,20 +285,20 @@
  │ In force         9 │ │ 13:31      ✓ passed    ● harbor     gate      slot-3    ● Agy           14s                 │
  │ Global        !1 · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Project          · │ ╭ Details ──────────────────────────────────────────────────── ! 41s, 11s over the usual 30s ─╮
- │ Project local    · │ │ Cores        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸─  2.9 busy now                         │
- │ Export           · │ │ Share        3 threads at once, of the 24 for all runs. Started on 3 of the 24 requested.   │
- │                    │ │ Memory       ━━━━━━━━━━━━━━╸─────────────────────────  1.4 of the 3.9 GiB it holds          │
- │ Help             ? │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                       │
- │ Integrations     · │ │ Last runs    one passed, in 20s, at 13:55                                                   │
- │                    │ │                                                                                             │
- │                    │ │ Started      14:31, by you                   Ran on       this machine, dev-desktop         │
- │ Machine            │ │ Fastgate     0.1.230                         Project ID   notebook-5e6f7a8b9c0d             │
- │ Processor      72% │ │ System       Ubuntu 24.04.1 LTS · x86_64     Project      notebook                          │
- │ Memory         65% │ │ Folder       ~/projects/notebook                                                            │
- │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │                                                                                             │
- │ fastgate slot-3    │ │                                                                                             │
- ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Project local    · │ │ Threads      2.9 busy, 3 allowed now, 24 maximum, 95% used                                  ▐
+ │ Export           · │ │              ━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈                   ▐
+ │                    │ │ Memory       1.4 GiB in use, 3.9 allowed now, 48.0 maximum                                  ▐
+ │ Help             ? │ │              ━━───┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈                   ▐
+ │ Integrations     · │ │ At start     Started on 3 of the 24 requested.                                              ▐
+ │                    │ │ All runs     18.8 busy, 20 allowed now, 24 maximum, 92% used                                ▐
+ │                    │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                       ▐
+ │ Machine            │ │ Last runs    one passed, in 20s, at 13:55                                                   ▐
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │ Over time    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 24 │
+ │ Writes    212 MB/s │ │ █ busy                                                                                      │
+ │                    │ │ ░ allowed    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 12 │
+ │ fastgate slot-3    │ │ · not read                                                                                  │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 7 below, J or the wheel ─╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  Tab graph                                         ? explain  q quit
 === Recent, 160 x 48 ===
@@ -330,24 +330,24 @@
  │ Export           · │ │ Fri 15:21  ✗ failed    ● fastgate   lint      slot-1    ● Codex         21s  unused variable: `grant`                               │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Help             ? │ ╭ Details ──────────────────────────────────────────────────────────────────────────────────────────── ! 41s, 11s over the usual 30s ─╮
- │ Integrations     · │ │ Cores        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸─  2.9 busy now                                                                 │
- │                    │ │ Share        3 threads at once, of the 24 for all runs. Started on 3 of the 24 requested.                                           │
- │                    │ │ Memory       ━━━━━━━━━━━━━━╸─────────────────────────  1.4 of the 3.9 GiB it holds                                                  │
- │                    │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                                                               │
- │                    │ │ Last runs    one passed, in 20s, at 13:55                                                                                           │
- │ Machine            │ │                                                                                                                                     │
- │ Processor      72% │ │ Started      14:31, by you                                       Ran on       this machine, dev-desktop                             │
- │ ━━━━━━━━━━╸━━╸──── │ │ Fastgate     0.1.230                                             Project ID   notebook-5e6f7a8b9c0d                                 │
- │ 18.8/23.1/32       │ │ System       Ubuntu 24.04.1 LTS · x86_64                         Project      notebook                                              │
- │                    │ │ Folder       ~/projects/notebook                                                                                                    │
- │ Memory         65% │ │                                                                                                                                     │
- │ ━━━━━━━━━━━╸────── │ │                                                                                                                                     │
- │ 18.6/41.3/64.0 GiB │ │                                                                                                                                     │
+ │ Integrations     · │ │ Threads      2.9 busy, 3 allowed now, 24 maximum, 95% used                                                                          ▐
+ │                    │ │              ━━━━━━━─┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈                                                           ▐
+ │                    │ │ Memory       1.4 GiB in use, 3.9 allowed now, 48.0 maximum                                                                          ▐
+ │                    │ │              ━━───┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈                                                           ▐
+ │                    │ │ At start     Started on 3 of the 24 requested.                                                                                      ▐
+ │ Machine            │ │ All runs     18.8 busy, 20 allowed now, 24 maximum, 92% used                                                                        ▐
+ │ Processor      72% │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                                                               ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ Last runs    one passed, in 20s, at 13:55                                                                                           ▐
+ │ 18.8/23.1/32       │ │                                                                                                                                     ▐
+ │                    │ │ Over time    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 24 ▐
+ │ Memory         65% │ │ █ busy                                                                                                                              ▐
+ │ ━━━━━━━━━━━╸────── │ │ ░ allowed    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 12 ▐
+ │ 18.6/41.3/64.0 GiB │ │ · not read                                                                                                                          ▐
+ │                    │ │                                                                                                           ▃▃▃▃▃▃▃▄▅▅▅▅▅▅▅▅▅▅▅▅▅▅  0 ▐
+ │ Writes    212 MB/s │ │                                                                                                           41s ago            now    │
  │                    │ │                                                                                                                                     │
- │ Writes    212 MB/s │ │                                                                                                                                     │
- │                    │ │                                                                                                                                     │
- │ fastgate slot-3    │ │                                                                                                                                     │
- ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ fastgate slot-3    │ │ Started      14:31, by you                                       Ran on       this machine, dev-desktop                             │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 3 below, J or the wheel ─╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  Tab graph                                                                                 ? explain  q quit
 === the projects of Runs, 80 x 24 ===
