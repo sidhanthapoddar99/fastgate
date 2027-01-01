@@ -226,7 +226,11 @@ fn the_three_machine_bars_name_both_limits_at_eighty_columns() {
     for (key, keys, max) in [
         ("reserve.cpu", "enter down down down", "32 cores"),
         ("reserve.memory", "enter down", "100%"),
-        ("ram.budget", "enter end", "64 GiB"),
+        (
+            "ram.budget",
+            "enter end pgup pgup pgup pgup pgup pgup pgup",
+            "64 GiB",
+        ),
     ] {
         let screen = at_row(story(), &format!("choice:{key}"), keys, (80, 24)).screen(80, 24);
         assert!(
