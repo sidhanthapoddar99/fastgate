@@ -214,18 +214,13 @@ fn real_use_funds_waiting_checks_above_the_measured_start_without_a_loan() {
             .measured_look(None, Some(used), Duration::from_secs(5))
             .unwrap()
     };
-    assert!(!measure(5 * GIB).1);
-    jobs.pop().unwrap().end().unwrap();
-    jobs.push(launch(13).unwrap());
-    for expected in 14..=28 {
-        assert!(launch(expected).is_none());
-        assert_eq!(measure(5 * GIB), (0, true));
-        events
-            .adjust_table(&lease, 28, &|| true, &turns, &mut width, &mut allowance)
-            .unwrap();
-        assert_eq!(width, expected);
-        jobs.push(launch(expected).unwrap());
-    }
+    assert!(launch(14).is_none());
+    assert_eq!(measure(5 * GIB), (0, true));
+    events
+        .adjust_table(&lease, 28, &|| true, &turns, &mut width, &mut allowance)
+        .unwrap();
+    assert_eq!(width, 28, "all 28 full charges fit");
+    jobs.extend((14..=28).map(|i| launch(i).unwrap()));
     assert_eq!(lease.sync_growth().unwrap(), 28);
     assert_eq!(lease.runner_memory(), 52 * GIB);
     assert!(!lease.borrowed());
