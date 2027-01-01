@@ -129,16 +129,12 @@ impl Plan<'_> {
             memory: scratch.memory(),
         };
         // The coordinator of a target's worker looks for the whole run.
-        let mut growing = || {
-            machine.growing((&run.work, self.role.plan()), place, |most| {
-                targets(&run, most, self.guard, &mut progress, diags)
-            })
-        };
-        let (mut report, mut timing, verdicts) = if job.is_some() {
-            growing()?
-        } else {
-            machine.looking((&run.work, self.role.plan()), place, growing)?
-        };
+        let (mut report, mut timing, verdicts) = machine.growing(
+            (&run.work, self.role.plan()),
+            place,
+            job.is_none(),
+            |most| targets(&run, most, self.guard, &mut progress, diags),
+        )?;
         if report.width > 0 {
             let peak = report.width.max(machine.peak_width());
             report.width = peak;

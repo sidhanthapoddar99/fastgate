@@ -262,6 +262,40 @@ impl Turns {
         self.loan(Ask::Look { busy, until })
     }
 
+    /// A look at the runner and its cores under one table lock. The
+    /// reading lasts two intervals so ordinary scheduling jitter is harmless.
+    pub fn measured_look(
+        &self,
+        busy: Option<Busy>,
+        used: Option<u64>,
+        interval: Duration,
+    ) -> Result<(u64, bool), String> {
+        let now = boot_ms();
+        let until = Some(now.saturating_add(millis(interval)));
+        let mut wake = false;
+        let changed = self.change(|table| {
+            let (mut table, answer) = table.next("", Ask::Look { busy, until })?;
+            if let Some(used) = used {
+                wake = table
+                    .sample(used, now.saturating_add(millis(2 * interval)))
+                    .is_some();
+            } else {
+                table.forget_sample();
+            }
+            Ok((table, answer))
+        })?;
+        match changed.answer {
+            Answer::Granted(room) => Ok((room.bytes, wake)),
+            Answer::Wait(_) => Err("the run's table did not say what loan the run uses".into()),
+        }
+    }
+
+    pub(crate) fn sampled_width(&self) -> Option<u32> {
+        let mut table = read(&self.store.lock().ok()?).ok()?;
+        table.expire(boot_ms());
+        table.sampled_width()
+    }
+
     /// The run may borrow `bytes` beside its own memory from now on. Gives how much of a loan its cases
     /// use, which can be more until enough of them ended.
     pub fn lend(&self, bytes: u64) -> Result<u64, String> {

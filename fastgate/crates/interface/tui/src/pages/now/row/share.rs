@@ -1,5 +1,5 @@
 //! The share of the machine that a running run has, in words: how many threads, such as tests, it
-//! may start at once, and why it may start no more.
+//! may start at once, and what set the initial width.
 
 use crate::fmt;
 use fastgate_status::{QueueView, Running};
@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 
 /// `8 threads at once, of the 24 for all runs. Other runs hold the rest.`
 pub(super) fn says(q: &QueueView, r: &Running) -> String {
-    let more = [why_no_more(q, r), passes(r)];
+    let more = [reason(q, r), passes(r)];
     let mut said = of_all(q, r);
     for text in more.into_iter().flatten() {
         said.push(' ');
@@ -32,21 +32,20 @@ fn of_all(q: &QueueView, r: &Running) -> String {
     }
 }
 
-/// `None` for a run that has all there is, or that does not say how many it asked for while more
-/// are free.
-fn why_no_more(q: &QueueView, r: &Running) -> Option<&'static str> {
-    if !r.charged || r.threads >= q.budget.threads {
+/// An older run records no reason. Say only what can be seen now.
+fn reason<'a>(q: &QueueView, r: &'a Running) -> Option<&'a str> {
+    if !r.charged {
         return None;
+    }
+    if r.start_reason.is_some() || r.threads >= q.budget.threads {
+        return r.start_reason.as_deref();
     }
     if r.threads_max.is_some_and(|most| r.threads >= most) {
         return Some("It asked for no more.");
     }
     let others = q.running.iter().filter(|o| o.charged && o.run != r.run);
     let held: u32 = others.map(|o| o.threads).sum();
-    if held.saturating_add(r.threads) >= q.budget.threads {
-        return Some("Other runs hold the rest.");
-    }
-    r.threads_max.map(|_| "No more were free when it started.")
+    (held.saturating_add(r.threads) >= q.budget.threads).then_some("Other runs hold the rest.")
 }
 
 /// Why it keeps more cores busy than its share, as the two numbers are shown.
@@ -70,9 +69,26 @@ mod tests {
         q.budget.threads = 24;
         q.running.truncate(2);
         (q.running[0].threads, q.running[0].threads_max) = (threads, most);
+        q.running[0].start_reason = None;
         q.running[0].cpu_threads = Some(1.0);
         q.running[1].threads = beside;
         q
+    }
+
+    #[test]
+    fn start_reason_survives_growth_and_an_older_grant_does_not_guess() {
+        let q = queue(8, Some(24), 4);
+        let row = &q.running[0];
+        let mut data = serde_json::to_value(row).unwrap();
+        let reason = "Started on 3 threads with 6.0 GiB for its tests, 2.0 GiB per thread.";
+        data["start_reason"] = reason.into();
+        let grown = serde_json::from_value(data).unwrap();
+        let text = says(&q, &grown);
+        assert!(
+            text.contains("8 threads at once") && text.contains(reason),
+            "{text}"
+        );
+        assert_eq!(says(&q, row), of_all(&q, row));
     }
 
     #[test]
@@ -87,10 +103,7 @@ mod tests {
             format!("{of} Other runs hold the rest.")
         );
         assert_eq!(says(8, Some(8), 16), format!("{of} It asked for no more."));
-        assert_eq!(
-            says(8, Some(24), 4),
-            format!("{of} No more were free when it started.")
-        );
+        assert_eq!(says(8, Some(24), 4), of);
         assert_eq!(says(8, None, 4), of, "nothing says why");
     }
 

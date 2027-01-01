@@ -98,6 +98,13 @@ fn cores(pid: u32) -> String {
     }
 }
 
+fn start_reason(r: &Running) -> String {
+    r.start_reason
+        .as_ref()
+        .map(|why| format!(" {why}"))
+        .unwrap_or_default()
+}
+
 fn running_line(r: &Running) -> String {
     let allowed = cores(r.pid);
     let used = r
@@ -116,7 +123,7 @@ fn running_line(r: &Running) -> String {
         .collect();
     let holds: String = holds(r).map(|why| format!(", {why}")).collect();
     format!(
-        "  {}  {}  {}  {} ({})  {} threads, {}{used}{allowed}  for {}, started by {}{orphan}{uncertainty}{holds}\n",
+        "  {}  {}  {}  {} ({})  {} threads, {}{used}{allowed}  for {}, started by {}{orphan}{uncertainty}{holds}{}\n",
         r.run,
         r.project,
         folder(&r.worktree),
@@ -126,6 +133,7 @@ fn running_line(r: &Running) -> String {
         bytes(r.memory),
         duration(r.running_ms),
         r.started_by.label(),
+        start_reason(r),
     )
 }
 
@@ -322,6 +330,7 @@ fn why_text(w: &Why) -> String {
         if let Some(why) = &r.launch_uncertainty {
             let _ = write!(text, "; {why}");
         }
+        text.push_str(&start_reason(r));
         text.push('\n');
         return text;
     }
@@ -370,6 +379,7 @@ mod tests {
             fastgate: None,
             threads: 4,
             threads_max: 4,
+            start_reason: None,
             memory: 3 << 29,
             memory_now: None,
             cpu_threads: None,
@@ -412,6 +422,23 @@ mod tests {
             holding: Vec::new(),
             estimate_ms,
         }
+    }
+
+    #[test]
+    fn start_reason_reaches_both_queue_commands() {
+        let mut r = running(100);
+        let reason = "Started on 3 of the 8 requested.";
+        r.start_reason = Some(reason.into());
+        let why = Why {
+            run: &r.run,
+            state: "running",
+            ahead: vec![],
+            waiting: None,
+            running: Some(&r),
+            memory_start_block: None,
+        };
+        assert!(running_line(&r).contains(reason));
+        assert!(why_text(&why).contains(reason));
     }
 
     /// A run with a test that hangs names it on its own line, however many targets it has.

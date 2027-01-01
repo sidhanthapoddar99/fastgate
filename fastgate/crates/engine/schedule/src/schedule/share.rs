@@ -10,7 +10,7 @@
 
 use super::walk::{Pass, Walk};
 use super::{Live, Reason, Waiter};
-use crate::model::{Budget, Class, Pace, Ticket};
+use crate::model::{Ask, Budget, Class, Pace, Start, Ticket};
 
 /// A suite that ends within this on the threads it is offered starts at once: waiting costs it more
 /// than a poor width. One that is short on many threads can still take long on a few.
@@ -53,6 +53,33 @@ pub(super) struct Width {
     offered: u32,
     pub threads: u32,
     pub memory: u64,
+}
+
+impl Width {
+    /// Only the planner sees both the offer before charging for threads
+    /// and the width the first tools can use.
+    pub(super) fn start(&self, ask: &Ask) -> Option<Start> {
+        let threads = self.threads;
+        if threads == 0 {
+            return None;
+        }
+        if threads < self.offered {
+            return Some(Start::Memory {
+                threads,
+                runner: self.memory.saturating_sub(ask.service_bytes),
+                each: ask.grow?.runner_cost(),
+            });
+        }
+        let asked = ask.threads_max;
+        Some(if threads < asked {
+            Start::Threads {
+                available: threads,
+                asked,
+            }
+        } else {
+            Start::Tools { threads }
+        })
+    }
 }
 
 /// An earlier offer counts against the bounds it requested. A live slice may

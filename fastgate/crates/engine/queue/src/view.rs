@@ -77,6 +77,9 @@ pub struct Running {
     /// The most it asked for. It is not in the queue's JSON.
     #[serde(skip)]
     pub threads_max: u32,
+    /// What set the initial width, before this run or its neighbours changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_reason: Option<String>,
     pub memory: u64,
     /// What its cgroup measures now, when it names one.
     pub memory_now: Option<u64>,
@@ -132,6 +135,11 @@ impl Running {
             fastgate: ticket.who.fastgate.clone(),
             threads: live.charged_threads(),
             threads_max: ticket.ask.threads_max,
+            start_reason: live
+                .lease
+                .grant
+                .start
+                .map(fastgate_schedule::reason::start_text),
             memory: live.lease.grant.memory,
             memory_now: live.memory_now,
             cpu_threads: live.cpu_threads,

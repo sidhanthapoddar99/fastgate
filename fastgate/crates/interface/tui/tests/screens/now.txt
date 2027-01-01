@@ -136,8 +136,8 @@
  │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        2.9 busy now                 ▐
  │ Settings           │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
  │ In force         9 │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        3 threads at once, of the 24 ▐
- │ Global        !1 · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              for all runs. No more were   ▐
- │ Project          · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              free when it started.        ▐
+ │ Global        !1 · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              for all runs. Started on 3   ▐
+ │ Project          · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              of the 24 requested.         ▐
  │ Project local    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       1.4 of the 3.9 GiB it holds  ▐
  │ Export           · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              ━━━━━━━━━━────────────────── ▐
  │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │ Holds up     harbor · web in slot-2 and   ▐

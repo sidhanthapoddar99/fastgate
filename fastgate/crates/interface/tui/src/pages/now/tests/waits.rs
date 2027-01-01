@@ -137,6 +137,7 @@ fn the_cores_and_the_share_are_two_numbers_and_the_details_say_what_they_are() {
         for (run, (threads, cores, most)) in q.running.iter_mut().zip(numbers) {
             (run.threads, run.cpu_threads) = (threads, Some(cores));
             run.threads_max = Some(most);
+            run.start_reason = None;
         }
     });
     let mut stage = Stage::new(doc);

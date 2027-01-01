@@ -116,8 +116,7 @@ impl WorkloadHistory {
     }
 
     /// Records a complete run that did all of its work fresh. It ends an earlier stop when its own
-    /// peak shows what the workload needs. `threads` are those it could use the whole time, when
-    /// that is known.
+    /// peak shows what the workload needs. `threads` are the width that the run proved, when known.
     pub fn record_whole(
         &self,
         mut measured: MeasuredRun,

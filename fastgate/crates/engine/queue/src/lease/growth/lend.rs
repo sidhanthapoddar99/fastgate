@@ -89,13 +89,14 @@ impl CapacityEvents {
         let fault = |why: String| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why));
         let settle = |slots| turns.width(Some(slots)).map_err(fault);
         let before = lease.runner_memory();
-        let adjusted = self.adjust_while(
+        let adjusted = self.adjust_for(
             lease,
             Use {
                 width: *width,
                 wanted,
             },
             runs,
+            Some(turns),
             settle,
         );
         if let Ok(next) = &adjusted {
@@ -120,9 +121,22 @@ impl CapacityEvents {
         runs: &dyn Fn() -> bool,
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
     ) -> std::result::Result<u32, E> {
+        self.adjust_for(lease, now, runs, None, settle)
+    }
+
+    fn adjust_for<E: From<Box<Diagnostic>>>(
+        &self,
+        lease: &Lease,
+        now: Use,
+        runs: &dyn Fn() -> bool,
+        table: Option<&Turns>,
+        settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
+    ) -> std::result::Result<u32, E> {
         let width = match self.borrows() || now.width >= self.usual {
             true => now.width,
-            false => self.within_usual(lease, now, runs).unwrap_or(now.width),
+            false => self
+                .within_usual(lease, now, runs, table)
+                .unwrap_or(now.width),
         };
         if !self.lends() {
             return Ok(width);

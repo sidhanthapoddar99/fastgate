@@ -248,6 +248,14 @@ pub(super) fn record(
         let Some(history) = history else { return };
         let sample = sample.without_loan(lease).started_on(lease.threads());
         let _ = if judged.fresh(picked) {
+            // A complete red run still teaches its memory use, but cannot prove a wider start.
+            let threads = threads.map(|held| {
+                if judged.exit == 0 {
+                    held
+                } else {
+                    lease.threads()
+                }
+            });
             history.record_whole(sample, threads.filter(|_| !judged.cached))
         } else {
             history.record_pass(sample)

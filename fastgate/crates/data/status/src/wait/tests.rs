@@ -37,6 +37,7 @@ pub(crate) fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Runnin
         filter: None,
         threads: 4,
         threads_max: Some(4),
+        start_reason: None,
         memory: 2 << 30,
         memory_now: None,
         cpu_threads: None,

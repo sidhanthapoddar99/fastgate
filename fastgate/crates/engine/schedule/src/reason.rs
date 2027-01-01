@@ -3,6 +3,35 @@
 use crate::schedule::{Outside, Reason};
 use fastgate_base::format::{bytes, duration};
 
+/// The initial grant, which need no longer match the running width or memory.
+pub fn start_text(start: crate::model::Start) -> String {
+    use crate::model::Start;
+    match start {
+        Start::Memory {
+            threads: n,
+            runner,
+            each,
+        } => {
+            // A proven width or the minimum can exceed the estimate.
+            let margin = if u64::from(n).saturating_mul(each) > runner {
+                "below the usual "
+            } else {
+                ""
+            };
+            format!(
+                "Started on {} with {} for its tests, {margin}{} per thread.",
+                threads(n),
+                bytes(runner),
+                bytes(each)
+            )
+        }
+        Start::Threads { available, asked } => {
+            format!("Started on {available} of the {asked} requested.")
+        }
+        Start::Tools { threads: n } => format!("At start, its tools asked for {}.", threads(n)),
+    }
+}
+
 fn threads(n: u32) -> String {
     format!("{n} thread{}", if n == 1 { "" } else { "s" })
 }

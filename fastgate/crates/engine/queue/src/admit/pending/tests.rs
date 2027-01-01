@@ -104,6 +104,47 @@ fn eight_threads(dir: &std::path::Path) -> Queue {
     queue
 }
 
+/// The same three threads can have three different causes. Read the grant back after
+/// any rival has left, so a guess from current availability cannot pass.
+#[test]
+fn start_reason_survives_a_change_in_the_queue() {
+    for (tools, busy, expected) in [
+        (8, 0, "6.0 GiB for its tests, 2.0 GiB per thread"),
+        (8, 5, "Started on 3 of the 8 requested"),
+        (3, 0, "its tools asked for 3 threads"),
+    ] {
+        let dir = tempfile::tempdir().expect("temp");
+        let queue = eight_threads(dir.path());
+        let request = |name, width| {
+            let id = RunId::new(name).unwrap();
+            crate::ticket::fixture(id, dir.path(), "p", "t", width, 4 * GIB)
+        };
+        let admit = |req| queue.admit(req, Wait::No, &mut |_| {}).expect("a lease");
+        let other = (busy > 0).then(|| admit(request("other", busy)));
+        let mut run = request("run", tools);
+        run.ask.threads_min = 1;
+        run.ask.service_bytes = 3 * GIB;
+        run.ask.grow = Some(fastgate_schedule::model::Growth {
+            base: 3 * GIB,
+            per_thread: 2 * GIB,
+            most: 9 * GIB,
+            ..Default::default()
+        });
+        let lease = admit(run);
+        assert_eq!(lease.threads(), 3);
+        drop(other);
+        let view = serde_json::to_value(queue.snapshot().unwrap()).unwrap();
+        let row = view["running"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["run"] == "run")
+            .unwrap();
+        let reason = row["start_reason"].as_str().unwrap_or_default();
+        assert!(reason.contains(expected), "{expected} in {row}");
+    }
+}
+
 #[test]
 fn only_the_first_of_the_long_suites_waits_for_others_to_register() {
     let dir = tempfile::tempdir().expect("temp");

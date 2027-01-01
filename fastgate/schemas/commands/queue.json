@@ -228,6 +228,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "start_reason": {
+          "type": "string",
+          "description": "The initial thread grant and what set it, before any change in width. Absent for older grants."
+        },
         "memory_now": {
           "oneOf": [
             {

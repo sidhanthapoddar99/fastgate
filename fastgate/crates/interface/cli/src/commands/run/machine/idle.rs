@@ -21,6 +21,7 @@ use std::time::Instant;
 /// The looks of one run at its cores, and the memory that it borrows for the cases they let start.
 pub(super) struct Looks<'a> {
     cores: Cores,
+    measure: bool,
     turns: Turns,
     /// Confirmation can borrow memory for ordinary slots, but must never add a slot.
     confirming: bool,
@@ -31,17 +32,16 @@ pub(super) struct Looks<'a> {
 impl Reserved {
     /// Does the `work` of a run at `place` that has no coordinator, with the looks at its cores
     /// when it has a Rust target.
-    pub(in crate::commands::run) fn looking<T>(
+    pub(super) fn looks(
         &self,
         (work, plan): (&Work<'_>, Option<&WorkerPlan>),
         place: Place<'_>,
-        does: impl FnOnce() -> T,
-    ) -> T {
+    ) -> Option<Looks<'_>> {
         let targets = work.picked.targets.iter().map(String::as_str);
         let turns = || turn::open(place, self.allowance?, self.width).ok();
         let growth = growth_limits(&self.lease, plan, self.limits);
         let limits = owns_grant(&self.lease, plan, work.run_id).then_some(&growth);
-        Looks::new((&self.lease, limits), work, targets, turns).during(does)
+        Looks::new((&self.lease, limits), work, targets, turns)
     }
 }
 
@@ -57,11 +57,19 @@ impl<'a> Looks<'a> {
         if !targets.any(|target| is_rust(&work.loaded.config.runs[target].kind)) {
             return None;
         }
+        let confirming = work.answered.is_some_and(|a| a.confirming);
+        let ask = &lease.record().ticket.ask;
+        let measure = cfg!(target_os = "linux")
+            && limits.is_some()
+            && ask.service_bytes > 0
+            && !ask.no_loan
+            && !confirming;
         let events = limits.and_then(|limits| lease.loans(limits));
         Some(Self {
             turns: turns()?,
             cores: lease.cores()?,
-            confirming: work.answered.is_some_and(|a| a.confirming),
+            confirming,
+            measure,
             loan: events.map(|events| Loan {
                 lease,
                 events,
@@ -81,7 +89,7 @@ impl<'a> Looks<'a> {
     }
 
     /// Tells the run's table what each look finds, which counts until the next one, until `ended`.
-    fn until(mut self, ended: &mpsc::Receiver<()>) {
+    fn until(mut self, ended: &mpsc::Receiver<()>, wake: impl Fn()) {
         let runs = || ended.try_recv() == Err(mpsc::TryRecvError::Empty);
         let extra = (!self.confirming).then_some(Cores::EVERY);
         // The first one only begins the first interval.
@@ -89,9 +97,16 @@ impl<'a> Looks<'a> {
         while ended.recv_timeout(Cores::EVERY) == Err(RecvTimeoutError::Timeout) {
             let busy = self.look();
             // A table that cannot be written stops the run at its next launch.
-            let Ok(uses) = self.turns.look(busy, extra) else {
-                break;
+            let result = if self.measure {
+                self.turns
+                    .measured_look(busy, self.cores.held(), Cores::EVERY)
+            } else {
+                self.turns.look(busy, extra).map(|uses| (uses, false))
             };
+            let Ok((uses, wider)) = result else { break };
+            if wider {
+                wake();
+            }
             if let Some(loan) = &mut self.loan {
                 loan.follow(&self.turns, uses, &runs);
             }
@@ -106,11 +121,11 @@ impl<'a> Looks<'a> {
 
 /// Looks at the cores while work goes on.
 pub(super) trait During {
-    fn during<T>(self, work: impl FnOnce() -> T) -> T;
+    fn during<T>(self, wake: impl Fn() + Send, work: impl FnOnce() -> T) -> T;
 }
 
 impl During for Option<Looks<'_>> {
-    fn during<T>(self, work: impl FnOnce() -> T) -> T {
+    fn during<T>(self, wake: impl Fn() + Send, work: impl FnOnce() -> T) -> T {
         let Some(looks) = self else {
             return work();
         };
@@ -118,7 +133,7 @@ impl During for Option<Looks<'_>> {
             let (ends, ended) = mpsc::channel();
             let named = std::thread::Builder::new().name("idle-cores".into());
             // Without a thread for it no case starts beyond the slots.
-            let _ = named.spawn_scoped(scope, move || looks.until(&ended));
+            let _ = named.spawn_scoped(scope, move || looks.until(&ended, wake));
             let _ends = ends;
             work()
         })

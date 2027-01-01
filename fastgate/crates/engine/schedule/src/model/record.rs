@@ -186,6 +186,10 @@ pub struct Growth {
     /// says how many threads a run may borrow on the memory it has, never what memory it gets.
     #[serde(default, skip_serializing_if = "unmeasured")]
     pub measured: u64,
+    /// Original runner cost when the granted plan encodes a lower cost for live samples.
+    /// A reader without samples must still fund ordinary growth at this rate.
+    #[serde(default, skip_serializing_if = "unmeasured")]
+    pub start_cost: u64,
     /// A complete runner beside services that fit this many threads in this many bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proven: Option<(u32, u64)>,
@@ -445,9 +449,31 @@ impl Ticket {
     }
 }
 
+/// Why the run started at this width. The live grant can change both its
+/// threads and its memory, so the original numbers stay here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Start {
+    Memory {
+        threads: u32,
+        runner: u64,
+        each: u64,
+    },
+    Threads {
+        available: u32,
+        asked: u32,
+    },
+    Tools {
+        threads: u32,
+    },
+}
+
 /// What a run was granted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
+    /// Absent on older grants and on claims without threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Start>,
     /// The binding reserve at admission, including peers. Only Lease::kept is
     /// published as protection for future admissions and retirements.
     #[serde(default, skip_serializing_if = "Option::is_none")]

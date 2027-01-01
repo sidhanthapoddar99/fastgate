@@ -75,6 +75,9 @@ pub struct Running {
     /// The most it asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads_max: Option<u32>,
+    /// The original grant, absent when the run did not say why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_reason: Option<String>,
     pub memory: u64,
     /// What its slice uses now, when it has one that could be read.
     pub memory_now: Option<u64>,

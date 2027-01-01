@@ -63,6 +63,15 @@ impl Cores {
     /// The time from one look to the next.
     pub const EVERY: Duration = SHORT_WINDOW;
 
+    /// Only Linux has a runner slice. Elsewhere, including macOS, growth
+    /// continues to use the original charges alone.
+    pub fn held(&self) -> Option<u64> {
+        let Reads::Live(slice, _) = &self.reads else {
+            return None;
+        };
+        crate::machine::cgroup::held(slice)
+    }
+
     /// The cores kept busy since the look before this one. `None` when there was none, when it is too
     /// long ago to speak for now, or when a counter is missing or did not run on.
     pub fn look(&mut self) -> Option<Busy> {

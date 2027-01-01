@@ -137,6 +137,7 @@ impl Lease {
         ticket.needs.clear();
         let owner = ticket.registration();
         let grant = model::Grant {
+            start: None,
             reserve: None,
             threads: 0,
             memory: cost,

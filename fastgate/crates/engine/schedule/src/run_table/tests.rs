@@ -804,3 +804,5 @@ fn a_held_target_builds_and_lists_but_runs_no_test() {
     granted(&mut table, "later", Ask::Holds(false));
     assert!(starts(&mut table, "later", case(0)));
 }
+
+mod memory;
