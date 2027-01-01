@@ -1,7 +1,7 @@
 //! The settings this computer decides and how a wrong value is reported.
 
 use super::{Project, texts};
-use fastgate_workspace::config::{Loaded, check_updates, load_global};
+use fastgate_workspace::config::{Loaded, asks_to_report, check_updates, load_global};
 
 const HOME: &str = "fastgate.yaml";
 
@@ -42,6 +42,22 @@ fn the_look_for_a_newer_version_is_on_until_the_file_turns_it_off_or_does_not_lo
 }
 
 #[test]
+fn the_question_about_a_fault_is_on_until_the_file_turns_it_off_or_does_not_load() {
+    assert!(asks_to_report(project().home.path()), "no file");
+    for (text, asks) in [
+        ("", true),
+        ("check-updates: false\n", true),
+        ("ask-to-report: true\n", true),
+        ("ask-to-report: false\n", false),
+        ("ask-to-report: \"no\"\n", false),
+        ("ask-to-report: [\n", false),
+    ] {
+        let asked = asks_to_report(with_home(text).home.path());
+        assert_eq!(asked, asks, "{text:?}");
+    }
+}
+
+#[test]
 fn the_retired_run_graph_setting_says_how_to_upgrade() {
     for mode in ["off", "beside", "decide", "unknown"] {
         let project = project();
@@ -63,6 +79,7 @@ fn the_retired_run_graph_setting_says_how_to_upgrade() {
 fn a_project_is_told_where_a_key_of_the_computer_goes() {
     for (key, line) in [
         ("check-updates", "check-updates: false\n"),
+        ("ask-to-report", "ask-to-report: false\n"),
         ("retention", "retention: { max-pass-bytes: 1 }\n"),
     ] {
         for file in ["fastgate.yaml", "local/fastgate.yaml"] {

@@ -47,6 +47,13 @@ pub fn check_updates(home: &Path) -> bool {
     set.is_ok_and(|set| set.is_none_or(|set| set.value))
 }
 
+/// Whether a run may tell of a fault of fastgate itself, as `ask-to-report` says. A file that does
+/// not load is a no, because it may hold the key that turns this off.
+pub fn asks_to_report(home: &Path) -> bool {
+    let set = load_global(home).map(|loaded| loaded.global.ask_to_report);
+    set.is_ok_and(|set| set.is_none_or(|set| set.value))
+}
+
 /// An explicit fallback cannot silently turn into graph reuse.
 pub(super) fn retired_graph(setting: &str, value: Option<&str>) -> Diagnostic {
     let why = format!("the run graph always decides reuse now, remove {setting}");

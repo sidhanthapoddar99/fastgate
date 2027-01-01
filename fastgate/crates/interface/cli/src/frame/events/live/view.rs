@@ -243,6 +243,7 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
         tail.push(("next".to_owned(), text.to_owned()));
     }
     tail.extend(log.map(|path| ("log".to_owned(), path.to_owned())));
+    tail.extend(crate::fault::for_person(doc).map(|line| ("fault".to_owned(), line)));
     Summary {
         targets: ended,
         warnings: crate::warnings::of_document(doc),

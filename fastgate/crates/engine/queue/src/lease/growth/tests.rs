@@ -642,7 +642,14 @@ fn a_gate_with_services_never_grows_past_the_machines_budget() {
     let admission = store.admission().unwrap();
     let offer = |sample| {
         events
-            .offer(&store, &admission, (1, 8), (4 * GIB, 2 * GIB, true), sample)
+            .offer(
+                &store,
+                &admission,
+                (1, 8),
+                (4 * GIB, 2 * GIB, true),
+                sample,
+                None,
+            )
             .expect("offer")
     };
     let ordinary = offer(None);

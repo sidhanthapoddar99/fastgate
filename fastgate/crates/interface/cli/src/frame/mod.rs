@@ -186,6 +186,7 @@ pub(crate) fn main() -> std::process::ExitCode {
         stopped_worker::report_on_stop(plan);
     }
     let (stream, after_answer) = (OnceCell::new(), OnceLock::new());
+    let asks = !is_worker && is_gate(&args);
     panic::set_json(wants_json(&args));
     panic::install();
     let (printed, panics) = panic::guard(AssertUnwindSafe(|| {
@@ -197,15 +198,8 @@ pub(crate) fn main() -> std::process::ExitCode {
             Some(cli_parse),
         )
     }));
-    let printed = match printed {
-        Some(p) if panics.is_empty() => p,
-        _ => emit::failed(
-            panic::json(),
-            if stream.get().is_some() { "run" } else { "" },
-            &panics,
-            exits::PANIC_EXIT,
-        ),
-    };
+    let printed = printed.filter(|_| panics.is_empty());
+    let printed = printed.unwrap_or_else(|| crash::told(&panics, stream.get().is_some(), asks));
     crash::late();
     let exit = match stream.into_inner() {
         Some(stream) => stream.finish(printed),
@@ -246,6 +240,14 @@ fn worker_channel(args: &mut Vec<OsString>) -> Option<fastgate_link::events::End
         .and_then(|text| serde_json::from_str(text).ok());
     args.drain(1..3);
     address
+}
+
+/// Whether the first word that is no flag is `gate`, read from the raw arguments, because a crash can
+/// come before the parser knows it.
+fn is_gate(args: &[OsString]) -> bool {
+    let words = args.iter().skip(1);
+    let mut words = words.skip_while(|arg| arg.to_string_lossy().starts_with('-'));
+    words.next().is_some_and(|word| word == "gate")
 }
 
 /// `--json` before `--`, read from the raw arguments. Only a command line the parser refuses, and a
@@ -431,6 +433,7 @@ fn dispatch(
         admission: &admission,
     };
     let command = ctx.path.join(" ");
+    crash::for_test(&ctx);
     let result = (spec.run)(&ctx, sub);
     if ctx
         .run_worker

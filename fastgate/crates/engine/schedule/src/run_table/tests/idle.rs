@@ -42,6 +42,31 @@ fn in_use(table: &mut Table) -> u32 {
 }
 
 #[test]
+fn a_run_is_short_of_threads_while_all_are_in_use_and_more_work_waits() {
+    let mut cases = full(64 * CASE, 2);
+    assert_eq!(cases.short_of_threads(false), Some(2));
+    assert!(starts(&mut cases, "a", CASE_ENDED));
+    assert_eq!(cases.short_of_threads(false), None, "one is free");
+    assert!(starts(&mut cases, "b", case(2)));
+    assert_eq!(cases.short_of_threads(false), None, "nothing waits");
+    let ready = cases.short_of_threads(true);
+    assert_eq!(ready, Some(2), "a check has not started");
+
+    let mut suites = table(64 * CASE, 2);
+    assert!(starts(&mut suites, "a", suite(1, 2, CASE)));
+    assert_eq!(suites.short_of_threads(false), None);
+    assert!(!starts(&mut suites, "b", suite(2, 1, CASE)));
+    assert_eq!(suites.short_of_threads(false), Some(2));
+    // A build needs no thread of its own.
+    let mut builds = table(64 * CASE, 1);
+    assert!(starts(&mut builds, "a", suite(1, 1, CASE)));
+    let asks = [("b", 2), ("c", 3)];
+    let started = asks.map(|(member, place)| starts(&mut builds, member, soon(place, 1)));
+    assert!(!started[1], "one builds at a time");
+    assert_eq!(builds.short_of_threads(false), None);
+}
+
+#[test]
 fn one_more_case_starts_for_each_look_that_finds_a_core_idle() {
     let mut table = full(64 * CASE, 2);
     look(&mut table, (100, 100, 2));

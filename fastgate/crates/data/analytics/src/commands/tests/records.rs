@@ -428,3 +428,83 @@ fn a_previous_pass_requires_the_same_work_evidence_and_an_executed_case() {
         assert!(proved(&different, NOON + 10).is_empty());
     }
 }
+
+/// One test that ran on this work, and one that an earlier pass answered.
+fn did(work: i64, other: i64) -> Records {
+    let proof = |target: &str, work, checked: &str| Proof {
+        kind: Proof::TEST.into(),
+        target: target.into(),
+        work: Some(work),
+        evidence: Some(work + 1),
+        checked: Some(checked.into()),
+        ..Proof::default()
+    };
+    Records {
+        proofs: vec![
+            proof("t", work, Proof::STORED),
+            proof("u", other, Proof::REUSED),
+        ],
+        ..Records::default()
+    }
+}
+
+#[test]
+fn only_green_commands_whose_tests_did_the_very_same_work_are_found_the_newest_first() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let now = did(1, 2);
+    type Change = fn(&mut Command, &mut Records);
+    let others: [(&str, Change); 10] = [
+        ("first", |_, _| ()),
+        ("second", |_, records| {
+            // Another step of the gate says nothing of the tests.
+            records.proofs.push(Proof {
+                kind: "lint".into(),
+                target: "t".into(),
+                ..Proof::default()
+            });
+        }),
+        ("edited a file", |_, records| *records = did(7, 2)),
+        ("another test changed", |_, records| *records = did(1, 7)),
+        ("other evidence", |_, records| {
+            records.proofs[0].evidence = None;
+        }),
+        ("one test more", |_, records| {
+            records
+                .proofs
+                .extend(did(1, 2).proofs.into_iter().map(|proof| Proof {
+                    target: format!("{}-more", proof.target),
+                    ..proof
+                }));
+        }),
+        ("both ran", |_, records| {
+            records.proofs[1].checked = Some(Proof::STORED.into());
+        }),
+        ("red", |command, _| command.exit = 1),
+        ("a gate", |command, _| command.command = "gate".into()),
+        ("another project", |command, _| command.project = "q".into()),
+    ];
+    for (at, (id, change)) in (0..).zip(others) {
+        let (mut command, mut records) = (command(id, NOON + at), did(1, 2));
+        command.targets.push(cost("t", Ok(5)));
+        change(&mut command, &mut records);
+        write(&mut store, &command, &records, &[]);
+    }
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    let same = |at_ms, records: &Records| {
+        let of = command("now", at_ms);
+        crate::commands::same_work(&reader, &of, &records.proofs).expect("read")
+    };
+    let found = same(NOON + 20, &now);
+    let ids: Vec<_> = found.iter().map(|command| command.id.as_str()).collect();
+    assert_eq!(ids, ["second", "first"]);
+    assert_eq!(found[0].targets.len(), 1, "each is whole");
+    assert_eq!(same(NOON + 1, &now).len(), 1, "only earlier ones");
+
+    let mut always = did(1, 2);
+    always.proofs[1].work = None;
+    assert!(same(NOON + 20, &always).is_empty(), "nobody knows its work");
+    let mut reused = did(1, 2);
+    reused.proofs.remove(0);
+    assert!(same(NOON + 20, &reused).is_empty(), "nothing ran");
+}

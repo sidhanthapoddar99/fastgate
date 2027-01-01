@@ -49,6 +49,55 @@
         }
       }
     },
+    "fault": {
+      "type": "object",
+      "description": "A fault of fastgate itself that a run or a gate shows by its own measurements. Of several it is the gravest one that the user has not answered for yet, and `others` holds the rest. Absent when there is none, and when a measurement is missing or another cause is possible. It holds no name, path or output of the project.",
+      "required": ["kind", "title", "happened", "note", "ask", "others"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "$ref": "#/$defs/fault_kind" },
+        "title": { "type": "string", "description": "The fault in one line, which is also the title of its report." },
+        "happened": { "type": "string", "description": "What happened, with the numbers of the run. Its report starts with these words." },
+        "note": { "$ref": "#/$defs/fault_note" },
+        "others": {
+          "type": "array",
+          "description": "The other faults of the same run, the gravest first.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "title", "happened", "note"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "$ref": "#/$defs/fault_kind" },
+              "title": { "type": "string" },
+              "happened": { "type": "string" },
+              "note": { "$ref": "#/$defs/fault_note" }
+            }
+          }
+        },
+        "ask": {
+          "description": "The question for the user, which the reader of the report may put whenever it suits them, as yes or no. null unless the state in `note` is `open`, and when no report of the run was kept, which a report about it needs. Only a crash needs none.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["question", "yes", "no"],
+              "additionalProperties": false,
+              "properties": {
+                "question": { "type": "string", "description": "The question itself." },
+                "yes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": { "type": "string" },
+                  "description": "The two commands after a yes, in their order. The first one writes the report and prints its file, which takes the place of `<file>` in the second one."
+                },
+                "no": { "type": "string", "description": "The command after a no. No run on this computer tells of this kind again." }
+              }
+            }
+          ]
+        }
+      }
+    },
     "diagnostics": {
       "type": "array",
       "items": {
@@ -228,6 +277,65 @@
         }
       }
     },
+    "fault_kind": {
+      "enum": ["internal-error", "stopped-with-room", "waits-alone", "few-threads", "slow-itself", "slower-with-update"],
+      "description": "`internal-error`: fastgate crashed or hit an internal error. `stopped-with-room`: fastgate's own memory limit stopped the tests while the computer had room for more. `waits-alone`: it waited a minute or more for memory or threads while no other run was live. `few-threads`: for a minute or more, and for most of the time its tests ran, it kept a run on a quarter or less of the threads the run may have, while work waited for one and the cores and memory for more were free. `slow-itself`: its own work took more than 30 s and more than a quarter of the whole time. `slower-with-update`: tests on the same files take at least half as long again, and 10 s longer, as with the version before."
+    },
+    "fault_note": {
+      "description": "What this computer noted of a kind of fault. null when nobody is to be told: `ask-to-report` is false, or the run was in CI, inside another run or read by nobody. Always null in a kept report, because it is old by the next look.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["state", "said", "seen", "reported", "declined"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": ["open", "reported", "declined"],
+              "description": "`open`: this version has no report of it, also when an older one has. `reported`: it is reported. `declined`: the user said no, so no line tells of it."
+            },
+            "said": { "type": "string", "description": "The same in words, such as `not reported yet (seen 4 times since 1 January)`." },
+            "seen": {
+              "type": "object",
+              "required": ["times", "first_ms", "last_ms", "version"],
+              "additionalProperties": false,
+              "properties": {
+                "times": { "type": "integer", "minimum": 0, "description": "How many runs showed it, with this one. Runs that end at the same moment can count as one." },
+                "first_ms": { "type": "integer", "minimum": 0, "description": "In milliseconds since the Unix epoch, as every time here." },
+                "last_ms": { "type": "integer", "minimum": 0 },
+                "version": { "type": ["string", "null"], "description": "The fastgate that saw it last." }
+              }
+            },
+            "reported": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["at_ms", "version", "url"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "at_ms": { "type": ["integer", "null"], "minimum": 0 },
+                    "version": { "type": ["string", "null"], "description": "The fastgate that the report is about." },
+                    "url": { "type": ["string", "null"], "description": "The issue on GitHub." }
+                  }
+                }
+              ]
+            },
+            "declined": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["at_ms"],
+                  "additionalProperties": false,
+                  "properties": { "at_ms": { "type": ["integer", "null"], "minimum": 0 } }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
     "short_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{12}$",
@@ -263,7 +371,25 @@
           "items": { "$ref": "#/$defs/width" }
         },
         "container_service": { "type": "boolean", "description": "A service used a container engine whose CPU use may be outside the run." },
-        "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
+        "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." },
+        "few_threads": {
+          "type": "array",
+          "description": "The times in which checks or tests waited for a thread, the run had a quarter or less of the threads it may have, and nothing but fastgate's own count kept it from more: no limit of the user, no other run and no busy program. Absent when there was none.",
+          "items": {
+            "type": "object",
+            "required": ["from_ms", "until_ms", "threads", "most", "idle", "free_bytes", "test_bytes"],
+            "additionalProperties": false,
+            "properties": {
+              "from_ms": { "type": "integer", "minimum": 0, "description": "The first look that found it so, since the command began." },
+              "until_ms": { "type": "integer", "minimum": 0, "description": "The last look that did." },
+              "threads": { "type": "integer", "minimum": 1, "description": "The threads that it had." },
+              "most": { "type": "integer", "minimum": 1, "description": "The most that it may ever have." },
+              "idle": { "type": "number", "minimum": 0, "description": "The cores that nobody used at the last look." },
+              "free_bytes": { "type": "integer", "minimum": 0, "description": "The memory that was free then." },
+              "test_bytes": { "type": "integer", "minimum": 0, "description": "What one of its tests used." }
+            }
+          }
+        }
       }
     },
     "threads_used": {

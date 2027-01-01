@@ -66,6 +66,9 @@ impl Charge {
             return Ok(());
         }
         self.settled = Some(settled);
+        if let Some(events) = &self.events {
+            events.checks_wait(waits(batch, ready));
+        }
         let needed = demand(config, batch);
         if needed == 0 {
             return Ok(());
@@ -199,6 +202,13 @@ fn settled(batch: &Batch) -> (usize, bool, usize) {
 /// Whether the run's width follows the queue: every run or gate rung that owns its grant.
 fn follows_queue(driver: &Driver<'_, '_>) -> bool {
     driver.owns_grant()
+}
+
+/// Whether one of the `ready` checks could start at once if it had a thread. One whose build folder
+/// another check uses could not.
+fn waits(batch: &Batch, ready: &[JobId]) -> bool {
+    let taken = batch.turns.taken(batch.active.keys());
+    ready.iter().any(|id| batch.turns.free(id, &taken))
 }
 
 /// What can use more threads now. A fixed suite keeps just its slots. A running pool

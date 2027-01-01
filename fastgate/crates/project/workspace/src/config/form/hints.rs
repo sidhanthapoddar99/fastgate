@@ -105,9 +105,10 @@ const QUIET: &str = "`quiet` is gone: remove it, and ignore each kind of warning
                      `runtime-watch`";
 
 /// The keys of the home's file that a project's file has not.
-const OF_THE_COMPUTER: [&str; 6] = [
+const OF_THE_COMPUTER: [&str; 7] = [
     "check-updates",
     "show-insights",
+    "ask-to-report",
     "reserve",
     "ram",
     "retention",

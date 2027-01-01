@@ -98,7 +98,7 @@ mod tests {
             (line.contains(':') && key.chars().all(word)).then(|| format!("{line}\n"))
         };
         let used: String = STARTER.lines().filter_map(setting).collect();
-        assert_eq!(used.lines().count(), 8, "{used}");
+        assert_eq!(used.lines().count(), 9, "{used}");
         for text in [STARTER, &used] {
             let faults = faults(text, MAIN.as_ref());
             assert!(faults.is_empty(), "{text}: {faults:#?}");

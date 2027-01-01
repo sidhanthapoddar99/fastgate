@@ -14,11 +14,13 @@ use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+mod few;
 mod grow;
 pub(super) use grow::{minimum, reducible};
 mod held_back;
 mod lend;
 mod shares;
+pub use few::{Spare, spare};
 pub use grow::{live_growth, live_loan, live_width};
 pub use held_back::{Reach, reach};
 pub use lend::{beside, even_part, lent_width, outside_threads};

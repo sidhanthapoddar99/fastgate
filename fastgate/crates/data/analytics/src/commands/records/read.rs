@@ -116,14 +116,7 @@ fn read(conn: &Connection, written: u32, id: &str) -> rusqlite::Result<Option<Ke
         id,
         |row| step(row, 0),
     )?;
-    records.proofs = all(
-        conn,
-        "SELECT target, part, work, build, filtered, packages, doctests, evidence, checked,
-           checked_why, first_red_ns, needs, kind
-         FROM command_proof WHERE command_id = ?1 ORDER BY kind, target, part",
-        id,
-        proof,
-    )?;
+    records.proofs = all(conn, PROOFS, id, proof)?;
     records.builds = super::builds::of_command(conn, written, id)?;
     let cases = all(
         conn,
@@ -149,7 +142,7 @@ pub(super) fn step(row: &Row<'_>, at: usize) -> rusqlite::Result<StepCost> {
     })
 }
 
-fn all<T>(
+pub(super) fn all<T>(
     conn: &Connection,
     sql: &str,
     id: &str,
@@ -165,7 +158,12 @@ fn part(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<String>> {
     Ok(Some(part).filter(|part| !part.is_empty()))
 }
 
-fn proof(row: &Row<'_>) -> rusqlite::Result<Proof> {
+/// What [`proof`] reads of one command.
+pub(super) const PROOFS: &str = "SELECT target, part, work, build, filtered, packages, doctests,
+    evidence, checked, checked_why, first_red_ns, needs, kind
+  FROM command_proof WHERE command_id = ?1 ORDER BY kind, target, part";
+
+pub(super) fn proof(row: &Row<'_>) -> rusqlite::Result<Proof> {
     let list = |at| -> rusqlite::Result<Option<Vec<String>>> {
         let text: Option<String> = row.get(at)?;
         Ok(text.map(|text| lines(Some(&text))))

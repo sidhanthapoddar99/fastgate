@@ -63,9 +63,9 @@ pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
     ConfigFile, Find, IGNORED, LOCAL_FOLDER, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal,
-    MachineFolder, OLDEST_CONFIG, PROJECT_FOLDER, check_updates, find, folder_is_home,
-    in_project_folder, is_config_file, is_private_file, load, load_global, project_id_hint,
-    root_of,
+    MachineFolder, OLDEST_CONFIG, PROJECT_FOLDER, asks_to_report, check_updates, find,
+    folder_is_home, in_project_folder, is_config_file, is_private_file, load, load_global,
+    project_id_hint, root_of,
 };
 pub use tree::source::Source;
 pub use view::show;

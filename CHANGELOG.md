@@ -2,12 +2,12 @@
 
 ## Unreleased
 
-- Changing the computer’s reserve updates the queue and the width of running suites. Work already in progress keeps its memory limit.
-- Settings and Setup show the recommended and full limits for cores, test memory and Rust builds. Doctor explains how to enlarge a memory disk that cannot hold the configured budget.
-
-- CI uses all CPUs and memory by default, with 1.5 GiB kept available for safety. Explicit settings still win.
-
-- `fastgate queue why` and the Now page show who holds memory, how much a waiting run can reuse and what prevents a smaller start. The same numbers are in `--json`.
+- **fastgate says at the end of a run when the problem was its own,** and whether that was reported already: a crash, a stop for memory while the computer had room, a wait beside nobody, few threads, its own slow steps, or a slower run after an update. `ask-to-report: false` turns the line off. Nothing goes out without a yes.
+- `fastgate queue why` and the page Now name who holds the memory, how much a waiting run can use again and what keeps a smaller start back. The same numbers are in `--json`.
+- **On Linux, a gate without a database uses all its threads for Rust tests** when the measured memory allows it. Until now it counted 1.5 GiB for each test. The next gate with the same checks starts as wide as the last one got.
+- **In CI, fastgate uses all threads and all memory by default,** but for 1.5 GiB that stay available. What you set yourself still counts.
+- **A changed reserve counts at once,** for the queue and for the runs that go on. Work that has begun keeps its memory limit.
+- Settings and `fastgate setup` offer the whole computer, for threads, for memory and for Rust builds in RAM. The bar shows the recommended maximum and the real one. `fastgate doctor` says when the memory disk is smaller than what you set, and how to enlarge it.
 
 ## 0.11.0
 
