@@ -318,6 +318,11 @@ pub(crate) trait PageModel {
     fn lead(&self) -> usize {
         0
     }
+    /// The box whose first listed row is selected until a person picks one, however the rows are
+    /// sorted and whichever are found. `None`: the row of [`lead`](Self::lead).
+    fn lead_box(&self) -> Option<usize> {
+        None
+    }
     /// Whether there are [`tiles`](Self::tiles), which the layout asks without making them.
     fn tiled(&self) -> bool {
         true
@@ -336,8 +341,8 @@ pub(crate) trait PageModel {
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>>;
     /// In place of the table when there is no row: what would fill it and the command that does.
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>>;
-    /// The page's items are a window of a longer list that the store found and ordered, so they
-    /// are listed as they are. `None` when the items are the whole list.
+    /// The page's last items are a window of a longer list that the store found and ordered, so
+    /// they are listed as they are. `None` when the items are the whole list.
     fn paged(&self) -> Option<Paged> {
         None
     }
@@ -356,8 +361,8 @@ pub(crate) trait PageModel {
     }
     /// At most `room.rows` lines, most important first. The title is not counted.
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail;
-    /// A box in place of a list that could not be read, with why. Only Now has one: its runs that
-    /// ended come from the store, and what runs from the queue.
+    /// A box in place of a list that has no row while another has, with why. Now, Recent and Runs
+    /// have one: their runs that ended come from the store, and what runs from the queue.
     fn instead(&self, _cx: &Cx<'_>) -> Option<Detail> {
         None
     }
@@ -534,11 +539,14 @@ pub(crate) struct Item {
 /// Where a page's items stand in the longer list they are a window of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Paged {
+    /// The page's item that the window starts at. Those before it are no part of the list: what
+    /// runs and waits over the runs that ended.
+    pub(crate) from: usize,
     /// How many rows the whole list has.
     pub(crate) total: usize,
     /// How many it would have without the words to find.
     pub(crate) all: usize,
-    /// The place of the first item in it.
+    /// The place of the window's first item in it.
     pub(crate) offset: usize,
 }
 

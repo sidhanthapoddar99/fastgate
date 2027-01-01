@@ -73,20 +73,33 @@ impl App {
         let paged = self
             .shown
             .as_ref()
-            .and_then(|s| Some((s.paged()?, s.rows.len())));
+            .and_then(|s| Some((s.paged()?, s.rows.len() - s.before_window())));
         // End past the runs read asks for the bottom of the list; its last row is selected then.
         self.runs_end = by == By::Last && paged.is_some_and(|(p, rows)| p.offset + rows < p.total);
         if by == By::First {
-            self.state_mut().choice = Choice::Lead;
-            self.state_mut().top = 0;
+            self.to_lead();
             return;
         }
         let screen = layout::Body::of(self).map_or(1, |body| body.screen(Some(at)));
         let Some(shown) = &self.shown else {
             return;
         };
-        let at = moved(at, shown.rows.len(), screen, by);
-        self.select_seen(at);
+        let to = moved(at, shown.rows.len(), screen, by);
+        // End goes to the last row read, and from there to the bottom.
+        let to = match by {
+            By::Last => Some(to),
+            _ => shown.step(at, to),
+        };
+        match to {
+            Some(to) => self.select_seen(to),
+            None => self.to_lead(),
+        }
+    }
+
+    /// Back to the page's own first row, which the page follows from then on.
+    fn to_lead(&mut self) {
+        self.state_mut().choice = Choice::Lead;
+        self.state_mut().top = 0;
     }
 
     /// Selects the row, and brings it into view with what belongs to it.

@@ -3,7 +3,7 @@
 
 use crate::pages::opened::tests::stopped;
 use crate::pages::{Page, Room};
-use crate::testing::{Stage, story};
+use crate::testing::{Stage, quiet, story};
 use fastgate_status::{Part, Status};
 use std::collections::BTreeSet;
 
@@ -218,8 +218,10 @@ fn from_80_cells_on_two_short_facts_share_a_row_and_no_word_is_cut() {
         ("Project ID", "System"),
     ];
     for width in 80..=140 {
-        let rows = whole(&doc(), "3 >harbor", (width, Room::ALL));
-        let narrow = whole(&doc(), "3 >harbor", (79, Room::ALL));
+        // Only a run that ended has all six.
+        let ended = quiet(doc());
+        let rows = whole(&ended, "3 >harbor", (width, Room::ALL));
+        let narrow = whole(&ended, "3 >harbor", (79, Room::ALL));
         for (rows, narrow) in rows.iter().zip(&narrow) {
             assert!(rows.iter().all(|l| crate::fmt::cells(l) <= width.into()));
             for (left, right) in pairs {

@@ -2,12 +2,12 @@
 
 use super::{listed, said};
 use crate::pages::{Item, Page};
-use crate::testing::{Stage, story};
+use crate::testing::{Stage, quiet, story};
 use fastgate_status::Part;
 
 #[test]
 fn every_word_must_match_and_the_count_says_how_many_do() {
-    let mut s = Stage::new(story());
+    let mut s = Stage::new(quiet(story()));
     s.press("3 >harbor / FAILED space har");
     let screen = s.screen(120, 40);
     let rows = listed(&mut s).len();
@@ -74,7 +74,7 @@ fn t_says_why_where_it_changes_nothing() {
         assert!(said(s.app()).starts_with(why), "{page}");
         assert!(!s.screen(120, 40).contains("t range"));
     }
-    let mut s = Stage::new(story());
+    let mut s = Stage::new(quiet(story()));
     s.press("3 >harbor t");
     assert!(
         s.screen(120, 40).contains("counting since 29 Nov"),

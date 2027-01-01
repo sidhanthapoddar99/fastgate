@@ -1,13 +1,13 @@
 //! The Recent page: what runs and waits now, and under it the newest runs of every project, so a
 //! person sees what happened last without going into each.
 
-mod cells;
+pub(super) mod cells;
 
 use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::pages::now::{self, Now, Row};
 use crate::pages::{
-    Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Sort, Tile, Val,
+    Column, Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Sort, Tile, Val,
 };
 use crate::say;
 use crate::theme::Role;
@@ -20,6 +20,15 @@ const ENDED: usize = 1;
 /// What runs and waits has at most this part of the list, in percent, while the runs that ended
 /// need the rows, because those are what a person comes for.
 const LIVE_SHARE: u16 = 40;
+
+/// The box of what runs and waits, over the runs that ended, here and on Runs.
+pub(super) fn live_box(columns: Vec<Column>) -> Section {
+    Section {
+        share: Some(LIVE_SHARE),
+        ..Section::new(Some("Running and waiting".into()), true, columns)
+    }
+}
+
 /// How many of the runs that ended are listed. Older ones are on the page of their project.
 const MOST: usize = 100;
 
@@ -90,10 +99,7 @@ impl PageModel for Recent {
         });
         let columns = |live| self.columns.columns(cx, live);
         vec![
-            Section {
-                share: Some(LIVE_SHARE),
-                ..Section::new(Some("Running and waiting".into()), true, columns(true))
-            },
+            live_box(columns(true)),
             Section {
                 left_out,
                 ..Section::new(Some(title), true, columns(false))
@@ -117,7 +123,7 @@ impl PageModel for Recent {
         let gap = cx.commands().err().filter(|gap| *gap != Gap::Reading)?;
         Some(Detail {
             title: Line::raw("Last runs"),
-            lines: say::unread(cx, &gap),
+            lines: say::unread_in(cx, &gap, cx.list),
             ..Detail::default()
         })
     }

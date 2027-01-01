@@ -16,7 +16,7 @@ use crate::cx::{Cx, Gap};
 use crate::pages::{
     Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile,
 };
-use crate::say::unread;
+use crate::say::{unread, unread_in};
 use crate::theme::Role;
 pub(super) use cells::{broke as what_broke, run::how_far, wait::why_waits};
 use columns::{ENDED, RUNNING, UNREAD, WAITING};
@@ -70,7 +70,8 @@ impl Row<'_> {
     }
 }
 
-/// The rows of Now, which Recent lists in its own columns and more of them.
+/// The rows of Now, which Recent and Runs list in their own columns: Recent with more runs that
+/// ended, Runs without any.
 pub(super) struct Now {
     /// Only a selected live row needs the Runs page to find its destination. A new document
     /// or filter replaces this model, so its item indices stay valid while the clock ticks.
@@ -103,13 +104,33 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
 impl Now {
     /// What runs and waits, and the newest runs that ended, at most `most`.
     pub(super) fn with(cx: &Cx<'_>, most: usize) -> Self {
-        let (mut places, gap) = match cx.queue() {
+        let mut now = Self::queued(cx);
+        now.places.extend(list::finished(cx, most));
+        now
+    }
+
+    /// What runs and waits alone. A run that `ended` lists stands there already: the queue can
+    /// hold it for a moment longer.
+    pub(super) fn live(cx: &Cx<'_>, ended: &[CommandRun]) -> Self {
+        let mut now = Self::queued(cx);
+        let over = |id: &str| ended.iter().any(|run| run.id == id);
+        if let Ok(q) = cx.queue() {
+            now.places.retain(|place| match *place {
+                Place::Run(at) => !over(&q.running[at].run),
+                Place::Wait(at) => !over(&q.waiting[at].run),
+                Place::Unread | Place::Ended(_) => true,
+            });
+        }
+        now
+    }
+
+    fn queued(cx: &Cx<'_>) -> Self {
+        let (places, gap) = match cx.queue() {
             Ok(q) => (list::live(cx, q), None),
             Err(Gap::Nothing(_)) => (Vec::new(), None),
             Err(Gap::Reading) => (Vec::new(), Some(Gap::Reading)),
             Err(gap) => (vec![Place::Unread], Some(gap)),
         };
-        places.extend(list::finished(cx, most));
         Self {
             destinations: RefCell::default(),
             lead: 0,
@@ -221,7 +242,7 @@ impl PageModel for Now {
         Some(Detail {
             title: Line::raw("Last finished"),
             right: Line::default(),
-            lines: unread(cx, &gap),
+            lines: unread_in(cx, &gap, cx.list),
             ..Detail::default()
         })
     }

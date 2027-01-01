@@ -4,7 +4,7 @@ mod ended;
 mod gaps;
 mod waits;
 
-use crate::testing::{Stage, blank, committed, fits, fresh, story};
+use crate::testing::{Stage, blank, committed, fits, fresh, quiet, story};
 use fastgate_status::{Part, QueueView, Status};
 
 /// The story with another queue.
@@ -18,10 +18,7 @@ fn with(change: impl Fn(&mut QueueView)) -> Status {
 
 /// The story with nothing that runs or waits.
 fn idle() -> Status {
-    with(|q| {
-        q.running.clear();
-        q.waiting.clear();
-    })
+    quiet(story())
 }
 
 /// The first line of the screen that holds the text.

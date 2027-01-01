@@ -57,6 +57,13 @@ pub(crate) fn current<'a>(cx: &Cx<'a>) -> Option<&'a RunWindow> {
     same_list(&window.asked, asked).then_some(window)
 }
 
+/// Whether the list on the screen is the one of this project and these words.
+pub(super) fn lists(cx: &Cx<'_>, project: Option<&str>, find: &str) -> bool {
+    let list =
+        |asked: &RunsAsk| asked.project.as_deref() == project && asked.find == words(cx, find);
+    cx.runs_asked.is_some_and(list)
+}
+
 /// Each word to find, with the worktrees it names by a word the store does not keep: `main` for
 /// a project's main checkout, and `here` for the one the view was opened in.
 fn words(cx: &Cx<'_>, find: &str) -> Vec<(String, Vec<String>)> {

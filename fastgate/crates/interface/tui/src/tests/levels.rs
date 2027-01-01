@@ -6,7 +6,7 @@ use crate::pages::Page;
 use crate::shell::bars::filter::{Chip, chips};
 use crate::shell::layout::{Body, Frame};
 use crate::testing::projects::with_trials;
-use crate::testing::{HARBOR, Stage, committed, long, story};
+use crate::testing::{HARBOR, Stage, committed, long, quiet, story};
 use fastgate_status::{Part, RunsWanted, Status};
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
@@ -216,11 +216,11 @@ fn a_long_list_has_55_of_a_hundred_rows_and_a_short_one_leaves_its_rest_to_the_d
         let list = body.boxes.last().expect("a list").area.height;
         (list, body.detail.height)
     };
-    let (list, detail) = parts(long());
+    let (list, detail) = parts(quiet(long()));
     let all = f32::from(list + detail);
     let share = f32::from(list) / all;
     assert!((0.50..=0.60).contains(&share), "{list} of {all}");
-    let (short, rest) = parts(story());
+    let (short, rest) = parts(quiet(story()));
     assert!(short < list && rest > detail, "{short} and {rest}");
 }
 
@@ -325,7 +325,7 @@ fn a_high_window_fills_the_details_of_a_project_with_its_newest_runs() {
 #[test]
 fn the_head_over_the_bars_says_their_colours_in_words_or_not_at_all() {
     for width in 80..=220 {
-        let mut s = Stage::new(story());
+        let mut s = Stage::new(quiet(story()));
         s.styled(width, 40);
         s.press("3 >harbor");
         let screen = s.screen(width, 40);

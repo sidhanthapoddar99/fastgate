@@ -1,5 +1,6 @@
 //! The columns of both boxes, which stand under each other, and the cells of a row: a run that
-//! goes on, one that waits and one that ended say the same things in the same places.
+//! goes on, one that waits and one that ended say the same things in the same places. Runs draws
+//! what runs and waits with these cells too, under its own columns.
 
 use super::WAITS;
 use crate::cx::Cx;
@@ -11,7 +12,7 @@ use crate::say::{self, starter};
 use crate::shell::layout::needs;
 use crate::theme::Role;
 use fastgate_base::starter::Starter;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 /// The cells of the three names, each as wide as its longest text.
 pub(super) struct Names {
@@ -28,11 +29,21 @@ const RAN: &str = "What ran";
 const TREE: &str = "Worktree";
 const BY: &str = "By";
 const TIME: &str = "Time";
+/// The time on Runs, with a cell after it for the mark of a slow run, and the same with a cell
+/// between the two.
+pub(in crate::pages) const TIME_AND_MARK: &str = "Time ";
+pub(in crate::pages) const WHOLE: &str = "Whole time";
 /// How far it is, why it waits or what broke.
 const MORE: &str = "More";
 
 /// The fewest cells in which the last column says something.
 const LEAST_MORE: u16 = 14;
+
+/// The last column: how a live row stands, or what broke in a run that ended.
+pub(in crate::pages) fn last(live: bool) -> Column {
+    let head = if live { "How it stands" } else { "What broke" };
+    Column::rest(MORE).headed(head)
+}
 
 impl Names {
     pub(super) fn of<'a>(cx: &Cx<'_>, rows: impl Iterator<Item = Row<'a>>) -> Self {
@@ -55,7 +66,6 @@ impl Names {
     /// As many columns as fit, each name whole where the window has room for it.
     pub(super) fn columns(&self, cx: &Cx<'_>, live: bool) -> Vec<Column> {
         let most = |cells: u16, most: u16| cells.min(most);
-        let more = if live { "How it stands" } else { "What broke" };
         let whole = |project: u16, ran: u16, tree: u16| {
             vec![
                 Column::left(STARTED, 9),
@@ -65,7 +75,7 @@ impl Names {
                 Column::left(TREE, tree),
                 Column::left(BY, starter::CELLS),
                 Column::right(TIME, 7),
-                Column::rest(MORE).headed(more),
+                last(live),
             ]
         };
         let sets = [
@@ -167,7 +177,12 @@ impl<'a> Said<'a> {
     }
 }
 
-pub(super) fn cells(cx: &Cx<'_>, row: Row<'_>, drawn: Drawn<'_>) -> Vec<Line<'static>> {
+/// When the run began, as far as the queue says it, and how long it has run or waited.
+pub(in crate::pages) fn times(cx: &Cx<'_>, row: Row<'_>) -> Option<(i64, u64)> {
+    Said::of(cx, row).map(|said| (said.started_ms, said.took_ms))
+}
+
+pub(in crate::pages) fn cells(cx: &Cx<'_>, row: Row<'_>, drawn: Drawn<'_>) -> Vec<Line<'static>> {
     let (t, time) = (cx.theme, &cx.facts.time);
     let Some(said) = Said::of(cx, row) else {
         let Row::Unread(why) = row else {
@@ -182,6 +197,7 @@ pub(super) fn cells(cx: &Cx<'_>, row: Row<'_>, drawn: Drawn<'_>) -> Vec<Line<'st
         });
     };
     let (sign, word, role) = said.state;
+    let took = |after: &str| Line::raw(format!("{}{after}", fmt::took(said.took_ms)));
     drawn.row(|name, cells| match name {
         STARTED if cells < 9 => Line::raw(time.short(said.started_ms)),
         STARTED => Line::raw(time.when(said.started_ms)),
@@ -191,7 +207,10 @@ pub(super) fn cells(cx: &Cx<'_>, row: Row<'_>, drawn: Drawn<'_>) -> Vec<Line<'st
         RAN => Line::raw(said.ran.clone()),
         TREE => Line::raw(said.tree.clone()),
         BY => starter::cell(t, said.by),
-        TIME => Line::from(Span::raw(fmt::took(said.took_ms))),
+        TIME => took(""),
+        // The digits stand over those of the runs that ended, which have a mark after them.
+        TIME_AND_MARK => took(" "),
+        WHOLE => took("  "),
         _ => Line::from(t.span(Role::Dim, more(cx, row, usize::from(cells)))),
     })
 }

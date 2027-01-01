@@ -120,8 +120,16 @@ pub(crate) fn sum(
     }
 }
 
+/// The most cells of a line that stands in place of a table.
+pub(crate) const LINE: u16 = 76;
+
 /// What stands in place of a table whose part was not read.
 pub(crate) fn unread(cx: &Cx<'_>, gap: &Gap) -> Vec<Line<'static>> {
+    unread_in(cx, gap, LINE)
+}
+
+/// The same in lines of at most `width` cells, for a box no wider than the list.
+pub(crate) fn unread_in(cx: &Cx<'_>, gap: &Gap, width: u16) -> Vec<Line<'static>> {
     let (role, text) = match gap {
         Gap::Reading => (Role::Dim, "Reading…".to_owned()),
         Gap::Nothing(why) => {
@@ -130,7 +138,7 @@ pub(crate) fn unread(cx: &Cx<'_>, gap: &Gap) -> Vec<Line<'static>> {
         }
         Gap::Unknown(why) => (Role::Text, format!("The kept runs are unknown: {why}.")),
     };
-    wrapped(cx.theme, role, &text, 76)
+    wrapped(cx.theme, role, &text, width.min(LINE))
 }
 
 #[cfg(test)]

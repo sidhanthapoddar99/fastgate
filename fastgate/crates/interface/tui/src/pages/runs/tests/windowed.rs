@@ -3,14 +3,15 @@
 
 use super::commands;
 use crate::pages::runs::window::AROUND;
-use crate::testing::{Stage, story};
+use crate::testing::{Stage, quiet, story};
 use fastgate_status::{RunsAnchor, Status};
 
-const RUNS: usize = 500;
+pub(super) const RUNS: usize = 500;
 
-/// The story with `RUNS` runs, ten seconds apart, newest first: `w0` is the newest.
-fn many() -> Status {
-    let mut doc = story();
+/// The story with nothing in line and `RUNS` runs, ten seconds apart, newest first: `w0` is the
+/// newest.
+pub(super) fn many() -> Status {
+    let mut doc = quiet(story());
     let c = commands(&mut doc);
     let first = c.runs.first().expect("a run").clone();
     c.runs = (0..RUNS)
@@ -25,7 +26,7 @@ fn many() -> Status {
     doc
 }
 
-fn selected(s: &mut Stage) -> String {
+pub(super) fn selected(s: &mut Stage) -> String {
     let app = s.app();
     let shown = app.shown.as_ref().expect("a page");
     let at = app.position().expect("a selected row");
@@ -33,7 +34,7 @@ fn selected(s: &mut Stage) -> String {
 }
 
 /// What the page holds: how many rows, where they start and how many the list has.
-fn holds(s: &mut Stage) -> (usize, usize, usize) {
+pub(super) fn holds(s: &mut Stage) -> (usize, usize, usize) {
     let shown = s.app().shown.as_ref().expect("a page");
     let paged = shown.paged().expect("a list read in windows");
     (shown.rows.len(), paged.offset, paged.total)

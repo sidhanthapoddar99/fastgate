@@ -1,8 +1,9 @@
+mod live;
 mod truth;
 mod waited;
 mod windowed;
 
-use crate::testing::{HARBOR, Stage, blank, committed, fits, fresh, story};
+use crate::testing::{HARBOR, Stage, blank, committed, fits, fresh, quiet, story};
 use fastgate_status::{CommandParts, CommandRun, Commands, Part, Status};
 
 const SMALL: (u16, u16) = (80, 24);
@@ -38,7 +39,13 @@ fn open(stage: &mut Stage) {
     stage.press(&format!(">{id}"));
 }
 
+/// The page with the runs that ended alone. What runs and waits over them has its own tests.
 fn screen(doc: Status, size: (u16, u16), keys: &str) -> String {
+    whole_screen(quiet(doc), size, keys)
+}
+
+/// The page with its two boxes.
+fn whole_screen(doc: Status, size: (u16, u16), keys: &str) -> String {
     let mut stage = Stage::new(doc);
     stage.styled(size.0, size.1);
     open(&mut stage);
@@ -48,7 +55,7 @@ fn screen(doc: Status, size: (u16, u16), keys: &str) -> String {
 
 /// The same, and under it the screen with the details scrolled to their end.
 fn screens(doc: Status, size: (u16, u16), keys: &str) -> String {
-    let mut stage = Stage::new(doc);
+    let mut stage = Stage::new(quiet(doc));
     stage.styled(size.0, size.1);
     open(&mut stage);
     stage.press(keys);
@@ -102,9 +109,12 @@ fn says(screen: &str, words: &[&str]) {
 #[test]
 fn the_screens_are_the_committed_ones() {
     let failed = "down ".repeat(6);
+    let named = |name: &str, size: (u16, u16)| format!("{name} at {} by {}", size.0, size.1);
     let of = |name: &str, doc: Status, size: (u16, u16), keys: &str| {
-        let name = format!("{name} at {} by {}", size.0, size.1);
-        (name, screen(doc, size, keys))
+        (named(name, size), screen(doc, size, keys))
+    };
+    let live = |name: &str, size: (u16, u16), keys: &str| {
+        (named(name, size), whole_screen(story(), size, keys))
     };
     // Its date takes the room of two columns at this width, so the detail says them.
     let old = only(
@@ -122,6 +132,10 @@ fn the_screens_are_the_committed_ones() {
         of("nothing read", blank(), SMALL, ""),
         of("nothing yet", fresh(), SMALL, ""),
         of("a stopped run of last week", old, (136, 40), "t"),
+        live("what runs and waits over them", SMALL, ""),
+        live("what runs and waits over them", FULL, ""),
+        live("the run that goes on", FULL, "up up"),
+        live("the run that waits", WIDE, "up"),
     ];
     committed("runs", &screens);
 }
