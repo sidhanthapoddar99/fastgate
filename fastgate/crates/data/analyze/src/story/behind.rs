@@ -1,7 +1,7 @@
 //! Behind which runs a run waited in line: those that had their threads while it waited. The records
 //! say when each run got its threads and when it ended, so no run has to note who was before it.
 
-use crate::numbers::{millis, past_wait};
+use crate::numbers::millis;
 use crate::summary::RunRow;
 use fastgate_analytics::commands::Command;
 use serde::Serialize;
@@ -65,7 +65,7 @@ pub(super) fn behind(run: &Command, beside: &[Command]) -> Option<Behind> {
 
 /// From when to when it was in line, to some milliseconds.
 fn waiting(run: &Command) -> Option<(i64, i64)> {
-    let waited = run.whole.saturating_sub(past_wait(run)?);
+    let waited = run.whole.saturating_sub(run.past_wait()?);
     Some((run.started_ms, after(run, millis(waited))))
 }
 

@@ -730,6 +730,57 @@ fn after_queue(command: &str, ms: u64, kind: &str) -> Value {
     report
 }
 
+/// 100 s, of them 10 in line, and then 4 threads for 30 s and 12 for 60 s: 840 thread-seconds, which
+/// are 9.3 threads on average. The entries come on the boot clock, as the lease notes them.
+#[test]
+fn a_report_says_how_many_threads_the_run_used_and_was_allowed_on_average() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut api = target("api", "passed");
+    (api["wall_ms"], api["cpu_ms"]) = (json!(80_000.0), json!(160_000));
+    let doc = json!({"run_id": "r1", "targets": [api]});
+    let spans = stages(
+        100_000,
+        &[
+            ("queue_admission", None, 10.0, 10_010.0),
+            ("test_run", Some("api"), 15_010.0, 95_010.0),
+        ],
+    );
+    let whole = Duration::from_secs(100);
+    let describe = |widths: Option<Widths>| {
+        let origin = Origin {
+            widths,
+            ..origin(dir.path())
+        };
+        let mut report = json!({});
+        let costs = of("run", origin, &doc, &[], (&spans, whole, 0));
+        costs.expect("kept").describe(&mut report);
+        report
+    };
+    let began = fastgate_base::time::boot_ms().saturating_sub(100_000);
+    let entry = |kind: &str, after: u64, threads: u32| {
+        json!({
+            "kind": kind, "at_ms": began + after, "threads": threads,
+            "memory_bytes": 1, "queue_saw": null,
+        })
+    };
+    let entries = [
+        entry("waited", 0, 0),
+        entry("started", 10_000, 4),
+        entry("changed", 40_000, 12),
+    ];
+    let widths = json!({"entries": entries, "left_out": 0});
+    let widths = serde_json::from_value(widths).expect("its widths");
+    let grown = describe(Some(widths));
+    assert_eq!(grown["threads_used"], 1.78, "{grown}");
+    let allowed = grown["threads_allowed"].as_f64().expect("known");
+    // The command's begin is worked out again, some milliseconds later.
+    assert!((allowed - 840.0 / 90.0).abs() < 0.1, "{grown}");
+
+    let untold = describe(None);
+    assert_eq!(untold["threads_used"], 1.78, "{untold}");
+    assert_eq!(untold["threads_allowed"], Value::Null, "{untold}");
+}
+
 #[test]
 fn long_admission_waits_reach_the_gate_summary_agent_and_run_log() {
     use crate::frame::events::{agent_result, report_text};

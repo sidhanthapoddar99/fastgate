@@ -1,4 +1,6 @@
-use super::{failed, never_started, older, reused, run, secs, target, unit, unmeasured, waited};
+use super::{
+    failed, grown, never_started, older, reused, run, secs, target, unit, unmeasured, waited,
+};
 use crate::{Story, held_up_in, story};
 use fastgate_analytics::commands::{Command, Phases, WhyRan};
 
@@ -198,7 +200,9 @@ fn a_number_that_nobody_measured_is_unknown_in_a_targets_row_and_in_the_grant() 
         (None, None, None)
     );
     assert_eq!((api.start_ms, api.threads_used), (None, None));
-    assert_eq!((told.grant.threads, told.grant.threads_used), (None, None));
+    let grant = &told.grant;
+    assert_eq!((grant.threads, grant.threads_used), (None, None));
+    assert_eq!(grant.threads_allowed, None);
 
     let mut measured = run("a", 0);
     measured.targets.push(never_started("web"));
@@ -207,6 +211,22 @@ fn a_number_that_nobody_measured_is_unknown_in_a_targets_row_and_in_the_grant() 
     assert_eq!(told.targets[1].threads_used, None, "of no time");
     let used = told.grant.threads_used.expect("known");
     assert!((used - 160.0 / 90.0).abs() < 1e-9, "{used}");
+}
+
+/// 4 for 30 s and 12 for 60 s. One that an older fastgate kept says only on how many it started.
+#[test]
+fn the_grant_says_how_many_threads_the_run_was_allowed_on_average() {
+    let threads = |run: Command| {
+        let grant = of("a", &[run]).grant;
+        (grant.threads, grant.threads_allowed)
+    };
+    assert_eq!(threads(run("a", 0)), (Some(4), Some(4.0)));
+    assert_eq!(threads(grown("a", 0)), (Some(4), Some(840.0 / 90.0)));
+    let older = Command {
+        widths: None,
+        ..run("a", 0)
+    };
+    assert_eq!(threads(older), (Some(4), None));
 }
 
 #[test]

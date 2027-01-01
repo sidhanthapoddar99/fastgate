@@ -534,6 +534,11 @@
     "edited": "2 files changed while it ran, so this result is for older code.",
     "grant_bytes": 12884901888,
     "grant_threads": 24,
+    "allowed_threads": {
+     "least": 8,
+     "most": 24,
+     "thread_ms": 3616000
+    },
     "targets": [
      {
       "kind": "test",

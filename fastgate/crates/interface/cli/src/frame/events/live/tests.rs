@@ -206,6 +206,8 @@ fn settled(state: &str, failed: bool) -> Value {
         "cases": {"selected": 1003, "failed": usize::from(failed)},
         "failures": failures,
         "effective_width": 1.4,
+        "threads_used": 1.4,
+        "threads_allowed": 32.0,
         "waiting_share": 0.35,
         "width": 32,
     })

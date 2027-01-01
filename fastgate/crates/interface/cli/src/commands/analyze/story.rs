@@ -6,8 +6,8 @@ use super::kept::Kept;
 use super::page::{Column, Page, count, maybe, moment};
 use super::source::{Kind, Told};
 use super::summary::{STAGES, id, stage_rows, three_numbers, written};
-use fastgate_analyze::{Behind, End, Failure, Holder, Later, RunRow, Step, Story, Usual};
-use fastgate_base::format::{bytes, duration};
+use fastgate_analyze::{Behind, End, Failure, Grant, Holder, Later, RunRow, Step, Story, Usual};
+use fastgate_base::format::{self, bytes, duration};
 use fastgate_status::wait::for_what;
 
 pub(super) fn text(told: &Told, story: &Story, kept: &Kept) -> String {
@@ -87,14 +87,24 @@ fn went(page: &mut Page, story: &Story) {
     page.line("");
     three_numbers(page, &story.cost);
     written(page, &story.written);
+    let (threads, when) = granted(grant);
     page.line(format!(
-        "threads: {} used on average of {} granted; memory: {} at most in one check{}, {} granted",
+        "threads: {} used on average of {threads} granted{when}; memory: {} at most in one check{}, {} granted",
         maybe(grant.threads_used, |n| format!("{n:.1}")),
-        maybe(grant.threads, |n| n.to_string()),
         maybe(grant.peak_bytes, bytes),
         (grant.peak_target.as_ref()).map_or_else(String::new, |t| format!(" ({t})")),
         maybe(grant.memory_bytes, bytes),
     ));
+}
+
+/// How many threads the run had, and when. A run whose threads can have changed unseen says only on
+/// how many it started.
+pub(super) fn granted(grant: &Grant) -> (String, &'static str) {
+    match (grant.threads_allowed, grant.threads) {
+        (Some(allowed), _) => (format::threads(allowed), ""),
+        (None, Some(start)) => (start.to_string(), " at its start"),
+        (None, None) => ("unknown".to_owned(), ""),
+    }
 }
 
 fn waited_behind(page: &mut Page, behind: &Behind) {

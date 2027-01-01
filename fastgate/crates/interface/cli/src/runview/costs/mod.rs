@@ -30,6 +30,7 @@ use super::rows;
 use fastgate_analytics::commands::{
     self, Command, LANE_WAIT, Listed, Measured, Records, Span, spent_in, split,
 };
+use fastgate_analyze::Threads;
 use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
 use fastgate_base::widths::Widths;
@@ -50,7 +51,7 @@ pub(crate) struct Origin {
     pub args: Option<Vec<String>>,
     /// The memory it was granted, once it was.
     pub grant_bytes: Option<u64>,
-    /// The threads it was granted, once it was.
+    /// The threads it started on, once it was granted some.
     pub grant_threads: Option<u32>,
     /// What each grant of its own held until it ended, on the boot clock.
     pub widths: Option<Widths>,
@@ -138,12 +139,16 @@ pub(crate) struct Costs {
 }
 
 impl Costs {
-    /// Adds to the report of the command what names it for later ones, what it held and what set
-    /// its end.
+    /// Adds to the report of the command what names it for later ones, what it held and used, and
+    /// what set its end.
     pub(crate) fn describe(&self, doc: &mut Value) {
         doc["short_id"] = json!(self.command.short_id);
         doc["fastgate"] = json!(self.command.fastgate);
         doc["widths"] = json!(self.command.widths);
+        let threads = Threads::of(&self.command);
+        let round = |n: f64| (n * 100.0).round() / 100.0;
+        doc["threads_used"] = json!(threads.used.map(round));
+        doc["threads_allowed"] = json!(threads.allowed.map(round));
         if let Some(wait) = self.queue_wait() {
             doc["queue_wait"] = wait;
         }

@@ -10,6 +10,7 @@ use fastgate_analytics::insights::Most;
 use fastgate_analytics::local_time::Day;
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
+use fastgate_base::widths::{Kind, Width, Widths};
 use std::time::Duration;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -112,7 +113,28 @@ fn run(project: &str, at_ms: i64, (words, waited): (&str, u64), ran: &[Ran<'_>])
         units: Vec::new(),
         failures: Vec::new(),
         graph: None,
-        widths: None,
+        widths: Some(held(&[(waited, 12)])),
+    }
+}
+
+/// What a run held that had these numbers of threads, each from this second after its command on.
+pub fn held(threads: &[(u64, u32)]) -> Widths {
+    let entry = |(at, &(second, threads)): (usize, &(u64, u32))| Width {
+        kind: if at == 0 {
+            Kind::Started
+        } else {
+            Kind::Changed
+        },
+        at_ms: second * 1000,
+        threads,
+        memory_bytes: 8 << 30,
+        runner_memory_bytes: None,
+        service_memory_bytes: None,
+        queue_saw: None,
+    };
+    Widths {
+        entries: threads.iter().enumerate().map(entry).collect(),
+        ..Widths::default()
     }
 }
 

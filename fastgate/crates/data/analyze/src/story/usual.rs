@@ -1,7 +1,7 @@
 //! How a run compares with the last green runs of the same command.
 
 use super::same_command;
-use crate::numbers::{middle, millis, past_wait};
+use crate::numbers::{middle, millis};
 use fastgate_analytics::commands::Command;
 use fastgate_analytics::outcome;
 use serde::Serialize;
@@ -41,10 +41,10 @@ impl Difference {
 pub(super) fn of(run: &Command, earlier: &[&Command]) -> Option<Usual> {
     let like: Vec<&Command> = (earlier.iter().rev().copied())
         .filter(|other| same_command(run, other) && other.result() == outcome::PASSED)
-        .filter(|other| past_wait(other).is_some())
+        .filter(|other| other.past_wait().is_some())
         .take(LAST)
         .collect();
-    let time = middle(like.iter().filter_map(|other| past_wait(other)).collect())?;
+    let time = middle(like.iter().filter_map(|other| other.past_wait()).collect())?;
     let mut targets: Vec<Difference> = (run.targets.iter())
         .filter_map(|target| {
             let times = like
@@ -61,7 +61,7 @@ pub(super) fn of(run: &Command, earlier: &[&Command]) -> Option<Usual> {
     Some(Usual {
         runs: like.len(),
         time_ms: millis(time),
-        this_ms: past_wait(run).map(millis),
+        this_ms: run.past_wait().map(millis),
         targets,
     })
 }

@@ -160,6 +160,9 @@ fn timed(run: &mut CommandRun, seconds: [u64; 5]) {
         tested_ms: tested,
         finished_ms: finished,
     });
+    if let Some(threads) = &mut run.allowed_threads {
+        threads.thread_ms = u64::from(threads.most) * (run.whole_ms - waited);
+    }
 }
 
 fn reused(c: &Commands, r: &Reused) -> CommandRun {
@@ -183,6 +186,7 @@ fn reused(c: &Commands, r: &Reused) -> CommandRun {
         finished_ms: r.took - r.took * 4 / 5,
     });
     (run.grant_bytes, run.grant_threads) = (None, None);
+    run.allowed_threads = None;
     run.targets.clear();
     run.reused = vec![ReusedPass {
         target: r.target.into(),

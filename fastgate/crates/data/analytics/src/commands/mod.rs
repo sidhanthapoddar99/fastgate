@@ -111,7 +111,7 @@ pub struct Command {
     pub edited: Option<String>,
     /// The memory it was granted, which its targets share.
     pub grant_bytes: Option<u64>,
-    /// The threads it was granted, which its targets share.
+    /// The threads it started on, which its targets share. [`Self::widths`] has what it got later.
     pub grant_threads: Option<u32>,
     /// What it held from its wait in the queue to its end, with the times since it began. `None` for
     /// one without a grant of its own, and when nobody recorded it.
@@ -135,6 +135,30 @@ impl Command {
             1 => outcome::FAILED,
             130 => outcome::INTERRUPTED,
             _ => outcome::NOT_RUN,
+        }
+    }
+
+    /// How long it was past its wait in line. `None` when it did not say where its time went.
+    pub fn past_wait(&self) -> Option<Duration> {
+        let parts = self.parts.as_ref().ok()?;
+        Some(self.whole.saturating_sub(parts.waited))
+    }
+
+    /// Whether nobody knows how many threads it was allowed from its start to its end. So it is for a
+    /// run inside another one, whose threads are that one's, and for a run of a fastgate before 0.8.0.
+    pub fn lacks_threads(&self) -> bool {
+        !self.targets.is_empty() && !self.widths.as_ref().is_some_and(Widths::is_whole)
+    }
+
+    /// The threads it was allowed times how long it was allowed them, without its wait in line. Its
+    /// processor time is a share of this. Zero for one that ran no target and asked for none, and
+    /// `None` when nobody knows.
+    pub fn thread_time(&self) -> Option<Duration> {
+        match &self.widths {
+            Some(widths) => widths.thread_time(self.past_wait()?, self.whole),
+            None => {
+                (self.grant_threads.is_none() && self.targets.is_empty()).then_some(Duration::ZERO)
+            }
         }
     }
 

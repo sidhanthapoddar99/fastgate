@@ -3,8 +3,8 @@
 use super::super::{GIB, SECOND, starter, tree};
 use super::log_of;
 use fastgate_status::{
-    CaseCounts, CommandFailure, CommandParts, CommandRun, Cpu, Held, Part, ReusedPass, ShownBy,
-    TargetCost, TargetPhases, Writes,
+    AllowedThreads, CaseCounts, CommandFailure, CommandParts, CommandRun, Cpu, Held, Part,
+    ReusedPass, ShownBy, TargetCost, TargetPhases, Writes,
 };
 
 /// One target that ran: kind, name, start, seconds built and tested, tenths of a GB, threads
@@ -119,6 +119,11 @@ pub(super) fn run(
         edited: None,
         grant_bytes: Some(24 * GIB),
         grant_threads: Some(24),
+        allowed_threads: Some(AllowedThreads {
+            least: 24,
+            most: 24,
+            thread_ms: 24 * (ready + built + tested + finished),
+        }),
         targets,
         reused: Vec::new(),
         failures: Vec::new(),

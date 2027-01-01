@@ -1,6 +1,7 @@
 //! Sums that know what they lack, and the three numbers that every answer gives: the processor
 //! time the targets used, the time from command to verdict, and how much of the granted threads
-//! was used.
+//! was used. A run can get more threads while it goes, or give some back, so its processor time is
+//! held against the threads that it had at each moment.
 
 use fastgate_analytics::commands::{Command, Phases, TargetCost};
 use serde::ser::SerializeStruct;
@@ -121,7 +122,7 @@ pub struct Cost {
     pub core: Time,
     /// From each command to its verdict. Runs side by side each count.
     pub wall: Time,
-    /// The threads each run was granted, for as long as it held them.
+    /// The threads each run was granted, each number for as long as the run had it.
     pub held: Time,
     /// How much of the held threads the targets used, of the runs that know both numbers.
     pub utilisation: Option<f64>,
@@ -134,7 +135,7 @@ impl Cost {
         let mut cost = Self::default();
         let (mut used, mut of) = (Duration::ZERO, Duration::ZERO);
         for run in runs {
-            let (core, held) = (core_of(run), held(run));
+            let (core, held) = (core_of(run), run.thread_time());
             cost.container_service |= run.widths.as_ref().is_some_and(|w| w.container_service);
             cost.wall.add(Some(run.whole));
             cost.held.add(held);
@@ -174,17 +175,26 @@ pub(crate) fn core_of(run: &Command) -> Time {
     Time::of(run.targets.iter().map(core_time))
 }
 
-/// How long the run was past its wait in line. `None` when it did not say where its time went.
-pub(crate) fn past_wait(run: &Command) -> Option<Duration> {
-    let parts = run.parts.as_ref().ok()?;
-    Some(run.whole.saturating_sub(parts.waited))
+/// The threads of one run, on average over its time past the wait in line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Threads {
+    /// Those that its targets kept busy.
+    pub used: Option<f64>,
+    /// Those that it was allowed. `None` too when it did not say how many it had at each moment.
+    pub allowed: Option<f64>,
 }
 
-/// The granted threads times the time the run held them. A run that ran no target asked for none.
-fn held(run: &Command) -> Option<Duration> {
-    match run.grant_threads {
-        Some(threads) => past_wait(run).map(|time| time.saturating_mul(threads)),
-        None => run.targets.is_empty().then_some(Duration::ZERO),
+impl Threads {
+    pub fn of(run: &Command) -> Self {
+        let granted = run.grant_threads.is_some();
+        let average = |time: Option<Duration>| {
+            let (time, past_wait) = time.filter(|_| granted).zip(run.past_wait())?;
+            share(time, past_wait)
+        };
+        Self {
+            used: average(core_of(run).whole()),
+            allowed: average(run.thread_time()),
+        }
     }
 }
 

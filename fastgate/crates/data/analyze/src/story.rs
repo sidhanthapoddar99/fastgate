@@ -16,7 +16,7 @@ pub(crate) use failure::known_key;
 pub(crate) use usual::LAST;
 pub use usual::{Difference, Usual};
 
-use crate::numbers::{self, Cost, Stage, core_of, core_time, millis, past_wait, stages};
+use crate::numbers::{self, Cost, Stage, Threads, core_time, millis, stages};
 use crate::summary::RunRow;
 use fastgate_analytics::commands::{Cases, Command, TargetCost, UnitCost, WhyRan};
 use fastgate_analytics::outcome;
@@ -74,9 +74,13 @@ pub struct About {
 /// What it was given, and what its targets took of it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Grant {
+    /// Those that it started on.
     pub threads: Option<u32>,
     /// How many threads were busy on average from its grant to its end.
     pub threads_used: Option<f64>,
+    /// How many it was allowed on average over the same time. `None` when nobody knows how they
+    /// changed.
+    pub threads_allowed: Option<f64>,
     pub memory_bytes: Option<u64>,
     /// The most that one target took at once. What they took together is not measured.
     pub peak_bytes: Option<u64>,
@@ -196,10 +200,11 @@ pub(crate) fn grant(run: &Command) -> Grant {
         .iter()
         .filter_map(|t| Some((t.peak_bytes?, &t.target)));
     let peak = peak.max();
-    let core = core_of(run).whole().filter(|_| run.grant_threads.is_some());
+    let threads = Threads::of(run);
     Grant {
         threads: run.grant_threads,
-        threads_used: (core.zip(past_wait(run))).and_then(|(core, of)| numbers::share(core, of)),
+        threads_used: threads.used,
+        threads_allowed: threads.allowed,
         memory_bytes: run.grant_bytes,
         peak_bytes: peak.map(|(bytes, _)| bytes),
         peak_target: peak.map(|(_, target)| target.clone()),

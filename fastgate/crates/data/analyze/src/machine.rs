@@ -2,7 +2,7 @@
 //! once, and how much of the memory they were granted their targets held.
 
 use crate::compare::Side;
-use crate::numbers::{Cost, Stage, past_wait, share, stages};
+use crate::numbers::{Cost, Stage, share, stages};
 use crate::story::from_first_to_last;
 use crate::summary::{RunRow, Wait, in_line, waits};
 use fastgate_analytics::commands::Command;
@@ -109,25 +109,33 @@ fn ran_a_target(run: &Command) -> bool {
     run.targets.iter().any(|target| !target.wall.is_zero())
 }
 
-/// When the run was at work, in milliseconds of the clock, and its threads.
-fn at_work(run: &Command) -> Option<(i64, i64, u32)> {
+/// The moments at which the run changed what was at work, in milliseconds of the clock, each with how
+/// many runs and how many threads it added. `None` when it does not say when its targets ran or how
+/// many threads it had at each moment.
+fn turns(run: &Command) -> Option<Vec<(i64, i64, i64)>> {
     let (start, end) = from_first_to_last(run)?;
+    let widths = run.widths.as_ref().filter(|widths| widths.is_whole())?;
     let at = |after: Duration| {
         let after = i64::try_from(after.as_millis()).ok()?;
         run.started_ms.checked_add(after)
     };
-    Some((at(start)?, at(end)?, run.grant_threads?))
+    let mut turns = vec![(at(start)?, 1, 0), (at(end)?, -1, 0)];
+    for (from, until, threads) in widths.allowed(run.whole) {
+        let (from, until) = (from.max(start), until.min(end));
+        if from < until {
+            let threads = i64::from(threads);
+            turns.extend([(at(from)?, 0, threads), (at(until)?, 0, -threads)]);
+        }
+    }
+    Some(turns)
 }
 
 fn beside(runs: &[&Command]) -> Beside {
     let ran = runs.iter().filter(|run| ran_a_target(run));
-    let known: Vec<Option<(i64, i64, u32)>> = ran.map(|run| at_work(run)).collect();
+    let known: Vec<Option<Vec<_>>> = ran.map(|run| turns(run)).collect();
+    let in_all = known.len();
     let unknown = known.iter().filter(|run| run.is_none()).count();
-    let mut turns: Vec<(i64, i64, i64)> = Vec::new();
-    for (start, end, threads) in known.iter().flatten() {
-        let threads = i64::from(*threads);
-        turns.extend([(*start, 1, threads), (*end, -1, -threads)]);
-    }
+    let mut turns: Vec<(i64, i64, i64)> = known.into_iter().flatten().flatten().collect();
     turns.sort_unstable();
     // The time with so many runs at once, and that time times their threads.
     let mut found = [(0_i64, 0_i64); MANY + 1];
@@ -155,7 +163,7 @@ fn beside(runs: &[&Command]) -> Beside {
             .filter(|(_, (time, _))| *time > 0)
             .map(row)
             .collect(),
-        runs: known.len() - unknown,
+        runs: in_all - unknown,
         unknown,
     }
 }
@@ -175,7 +183,7 @@ impl Held {
             .sum::<Option<u64>>()?;
         Some(Self {
             granted: bytes(run.grant_bytes.filter(|bytes| *bytes > 0)?),
-            seconds: past_wait(run)?.as_secs_f64(),
+            seconds: run.past_wait()?.as_secs_f64(),
             held: bytes(held),
         })
     }

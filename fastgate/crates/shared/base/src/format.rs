@@ -17,6 +17,12 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
+/// A number of threads on average: `12`, or `9.3` for one that is not whole.
+pub fn threads(n: f64) -> String {
+    let text = format!("{n:.1}");
+    text.strip_suffix(".0").unwrap_or(&text).to_owned()
+}
+
 /// What a warning costs, such as `2.0 GiB`, `4.2s` or `1 file`.
 pub fn cost(cost: fastgate_diag::Cost) -> String {
     use fastgate_diag::Cost;
@@ -51,6 +57,12 @@ mod tests {
         assert_eq!(super::bytes(384 << 20), "384.0 MiB");
         assert_eq!(super::bytes(3 << 29), "1.5 GiB");
         assert_eq!(super::bytes(16 << 30), "16.0 GiB");
+    }
+
+    #[test]
+    fn threads_have_a_decimal_only_when_they_need_one() {
+        let told = [12.0, 9.333, 11.98].map(super::threads);
+        assert_eq!(told, ["12", "9.3", "12"]);
     }
 
     #[test]

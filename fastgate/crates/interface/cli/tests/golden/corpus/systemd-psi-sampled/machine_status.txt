@@ -204,6 +204,11 @@ exit: Some(0)
           "started_by": "<starter>",
           "grant_bytes": 536870912,
           "grant_threads": 12,
+          "allowed_threads": {
+            "least": <live>,
+            "most": <live>,
+            "thread_ms": <live>
+          },
           "targets": [
             {
               "kind": "test",

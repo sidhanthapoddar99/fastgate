@@ -3,7 +3,6 @@
 
 use super::{About, Claim, Found, Next, Part, Rule, Sure, count, id};
 use crate::compare::FEW;
-use crate::numbers::past_wait;
 use crate::story::known_key;
 use fastgate_analytics::commands::{Command, Failed};
 use std::cmp::Reverse;
@@ -53,7 +52,7 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     let mut found = Vec::new();
     for met in met.iter().take_while(|met| met.runs.len() >= FEW) {
         let claim = |run: &&'a Command| {
-            let time = past_wait(run)?;
+            let time = run.past_wait()?;
             counted.insert(run.id.as_str()).then_some(Claim {
                 run,
                 part: Part::PastTheWait,

@@ -10,7 +10,6 @@
 
 use super::{About, Claim, Found, Next, Part, Rule, Sure, count, id};
 use crate::compare::{FEW, is_whole_and_green};
-use crate::numbers::past_wait;
 use crate::story::alone_at_the_end;
 use fastgate_analytics::commands::{Command, TargetCost, WhyRan};
 use fastgate_analytics::outcome;
@@ -130,7 +129,7 @@ fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
     let again = after_green(known).into_iter();
     let again = again.filter(|run| run.result() == outcome::PASSED);
     let claim = |run: &'a Command| {
-        past_wait(run).map(|time| Claim {
+        run.past_wait().map(|time| Claim {
             run,
             part: Part::PastTheWait,
             time,

@@ -94,15 +94,28 @@ pub struct CommandRun {
     /// The memory the command was granted, which its targets share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_bytes: Option<u64>,
-    /// The threads the command was granted, which its targets share.
+    /// The threads the command started on, which its targets share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_threads: Option<u32>,
+    /// The threads it had from then to its end. `None`: nobody knows how they changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_threads: Option<AllowedThreads>,
     pub targets: Vec<TargetCost>,
     pub reused: Vec<ReusedPass>,
     pub failures: Vec<CommandFailure>,
     /// What its targets needed. `None`: the fastgate that ran it did not keep that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<RunGraph>,
+}
+
+/// The threads that a command was allowed while it ran, which can change at any moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllowedThreads {
+    pub least: u32,
+    pub most: u32,
+    /// Each number of them times how long it had them, without its wait in line, added up. Its
+    /// processor time is a share of this.
+    pub thread_ms: u64,
 }
 
 /// A command's whole time, each moment counted once: as building while anything builds, as

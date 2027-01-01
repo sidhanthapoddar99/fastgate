@@ -58,8 +58,8 @@
  │ Machine            │ │ fastgate gate  ⧉ c                                                                          │
  │ Processor      72% │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
  │ Memory         65% │ │ What it used                                                                                │
- │ Writes    212 MB/s │ │ Threads      ━━━━━━━━━━━━────────────  12.2 of 24 busy on average                           │
- │                    │ │ Idle         49% of the thread time it held, 34m 33s in all                                 │
+ │ Writes    212 MB/s │ │ Threads      ━━━━━━━━━━━╸────────────  12.2 of 24 busy on average                           │
+ │                    │ │ Idle         52% of the thread time it held, 39m 21s in all                                 │
  │ fastgate slot-3    │ │ Memory       ━━━━━━━━━━━━━───────────  8.9 GiB on average, 13.1 GiB at most of 24.0 GiB     │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 30 below, J or the wheel ─╯
 
@@ -91,8 +91,8 @@
  │ Project          · │ │                                                                        │ │ fastgate gate  ⧉ c                                       ▐
  │ Project local    · │ │                                                                        │ │ ──────────────────────────────────────────────────────── ▐
  │ Export           · │ │                                                                        │ │ What it used                                             ▐
- │                    │ │                                                                        │ │ Threads      ━━━━━━━╸───────  12.2 of 24 busy on average ▐
- │ Help             ? │ │                                                                        │ │ Idle         49% of the thread time it held, 34m 33s in  ▐
+ │                    │ │                                                                        │ │ Threads      ━━━━━━━────────  12.2 of 24 busy on average ▐
+ │ Help             ? │ │                                                                        │ │ Idle         52% of the thread time it held, 39m 21s in  ▐
  │ Integrations     · │ │                                                                        │ │              all                                         ▐
  │                    │ │                                                                        │ │ Memory       8.9 GiB on average, 13.1 GiB at most of     ▐
  │                    │ │                                                                        │ │              24.0 GiB                                    ▐
@@ -139,8 +139,8 @@
  │ Global        !1 · │ │                                                                                              │ │ fastgate gate  ⧉ c                                                         ▐
  │ Project          · │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── ▐
  │ Project local    · │ │                                                                                              │ │ What it used                                                               ▐
- │ Export           · │ │                                                                                              │ │ Threads      ━━━━━━━━━━━━────────────  12.2 of 24 busy on average          ▐
- │                    │ │                                                                                              │ │ Idle         49% of the thread time it held, 34m 33s in all                ▐
+ │ Export           · │ │                                                                                              │ │ Threads      ━━━━━━━━━━━╸────────────  12.2 of 24 busy on average          ▐
+ │                    │ │                                                                                              │ │ Idle         52% of the thread time it held, 39m 21s in all                ▐
  │ Help             ? │ │                                                                                              │ │ Memory       ━━━━━━─────  8.9 GiB on average, 13.1 GiB at most of 24.0 GiB ▐
  │ Integrations     · │ │                                                                                              │ │ Written      11.4 GB: 11.4 GB to the SSD, 0 GB to RAM · ~6.1 GB+ saved by  ▐
  │                    │ │                                                                                              │ │              reuse · ~6.1 GB+ kept off the SSD, ~34%+ cached               ▐

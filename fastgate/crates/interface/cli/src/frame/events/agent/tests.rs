@@ -1,3 +1,5 @@
+mod busy;
+
 use super::*;
 use crate::runview::model::{Model, Planned};
 use serde_json::json;
@@ -43,9 +45,11 @@ fn doc(state: &str, failures: Vec<Value>) -> Value {
         "cases": {"selected": 1203, "passed": 1203 - failed, "failed": failed},
         "failures": failures,
         "targets": [{"name": "portal-access"}],
-        "effective_width": 3.8,
+        "effective_width": 3.5,
+        "threads_used": 3.8,
+        "threads_allowed": 32.0,
         "waiting_share": 0.35,
-        "width": 32,
+        "width": 16,
     })
 }
 
@@ -152,7 +156,7 @@ fn an_unmeasured_run_says_its_width_is_unknown_never_zero() {
         "fastgate run: green · 14 checks · 1,203 cases · 1m42s · width unknown\n"
     );
     assert_eq!(
-        busy_text(&json!({"effective_width": 0.0, "waiting_share": 1.0}), None),
+        busy_text(&json!({"effective_width": 0.0, "waiting_share": 1.0})),
         "width 0.0 · idle 100%",
         "a measured idle target is 0, shown as measured"
     );
@@ -376,12 +380,12 @@ fn observed_file_lock_names_verified_processes_and_never_guesses_a_duration() {
         "device_inode": "08:03:144", "waiter_pid": 93, "holder_pid": 99, "holder_target": "api"
     }});
     assert_eq!(
-        busy_text(&target, None),
+        busy_text(&target),
         "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, check api)"
     );
     target["file_lock"]["holder_target"] = Value::Null;
     assert_eq!(
-        busy_text(&target, None),
+        busy_text(&target),
         "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, check unknown)"
     );
 }

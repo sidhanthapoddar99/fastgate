@@ -2,6 +2,7 @@
 
 use super::super::page::{Column, Page, maybe, moment, percent};
 use super::super::source::Told;
+use super::super::story::granted;
 use super::super::summary::{id, place};
 use super::{Unit, WAITS, rule_of_two, runs};
 use fastgate_analyze::{Did, Judged, Numbers, One, TwoRuns, Unlike};
@@ -37,9 +38,9 @@ fn one(page: &mut Page, name: &str, one: &One) {
         run.project
     ));
     page.line(format!("  fastgate {}", run.command()));
+    let (threads, when) = granted(grant);
     page.line(format!(
-        "  granted {} threads, of which {} was used, and {} of memory",
-        maybe(grant.threads, |threads| threads.to_string()),
+        "  granted {threads} threads{when}, of which {} was used, and {} of memory",
         maybe(one.cost.utilisation, percent),
         maybe(grant.memory_bytes, bytes)
     ));

@@ -19,9 +19,9 @@ mod written;
 
 pub use activity::{Activity, Bucket, StarterSums};
 pub use commands::{
-    CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Held, Listed, ReusedPass, Spread, SpreadBucket, TargetCost,
-    TargetDay, TargetPhases, Writes,
+    AllowedThreads, CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts,
+    CommandRun, Commands, Cpu, FailureCause, Held, Listed, ReusedPass, Spread, SpreadBucket,
+    TargetCost, TargetDay, TargetPhases, Writes,
 };
 pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks, SpaceLevel};
 pub use graph::{BuildUser, RunGraph, ScriptCost, SharedBuild, TargetNeeds, UnitCost};

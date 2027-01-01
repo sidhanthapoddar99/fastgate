@@ -1,11 +1,11 @@
 //! The views of many runs as a person runs them: `fastgate analyze time`, `machine` and
 //! `failures`. Their numbers are tested in `fastgate-analyze`.
 
-use super::{analyze, failed, project, run, same_project};
+use super::{analyze, failed, held, project, run, same_project};
 use crate::common::{Sample, code, stderr, stdout};
 use fastgate_analytics::commands::Reused;
 use fastgate_base::starter::Starter;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// Runs of two worktrees by an agent and a person, three of them red.
 fn busy(sample: &Sample) {
@@ -125,6 +125,73 @@ fn the_core_time_that_nobody_measured_is_one_number_of_targets() {
     let read = analyze(&sample, &[])["read"].take();
     let lacking = json!({"stages": 0, "core": 1, "core_targets": 2, "threads": 0});
     assert_eq!(read["lacking"], lacking);
+}
+
+/// 48 s of processor time in the 27 s past the line. With 4 threads for 9 s and 12 for 18 s it was
+/// allowed 252 thread-seconds, which are 9.3 threads on average. The 4 at its start make 108.
+#[test]
+fn a_run_that_grew_has_one_share_of_its_threads_in_every_view() {
+    let sample = Sample::new();
+    let (project, root) = (project(&sample), sample.dir.path().display().to_string());
+    let mut grown = run(&project, &root, "aaaa00000001", 9);
+    grown.widths = Some(held(&[(3, 4), (12, 12)]));
+    // As one that an older fastgate kept: it says only on how many threads it started.
+    let mut older = run(&project, &root, "bbbb00000002", 8);
+    older.widths = None;
+    sample.keep(&[grown, older]);
+
+    let percent = |cost: &Value| (cost["utilisation"].as_f64().unwrap() * 100.0).round() as u64;
+    let all = analyze(&sample, &[]);
+    assert_eq!(percent(&all["summary"]["cost"]), 19);
+    assert_eq!(
+        all["summary"]["cost"]["held"],
+        json!({"ms": 252_000, "recorded": 1, "unknown": 1})
+    );
+    assert_eq!(all["read"]["lacking"]["threads"], 1);
+    let by_day = analyze(&sample, &["time"])["time"].take();
+    assert_eq!(percent(&by_day["cost"]), 19);
+    let one = analyze(&sample, &["run", "aaaa00"])["run"].take();
+    assert_eq!(percent(&one["cost"]), 19);
+    assert_eq!(one["grant"]["threads"], 4);
+
+    let text = |words: &[&str]| stdout(&sample.run(&[&["analyze"], words].concat()));
+    let of_both = [
+        "granted threads used 19%",
+        "of these runs, 1 do not say how many threads they had",
+    ];
+    for said in of_both {
+        assert!(text(&[]).contains(said), "{said}: {}", text(&[]));
+    }
+    let said = text(&["run", "aaaa00"]);
+    assert!(
+        said.contains("threads: 1.8 used on average of 9.3 granted;"),
+        "{said}"
+    );
+    let said = text(&["run", "bbbb00"]);
+    for part in [
+        "threads: 1.8 used on average of 4 granted at its start;",
+        "granted threads used unknown",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let said = text(&["compare", "aaaa00", "bbbb00"]);
+    for part in [
+        "granted 9.3 threads, of which 19% was used",
+        "granted 4 threads at its start, of which unknown was used",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+
+    let (doc, out) = sample.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let runs = &doc["status"]["commands"]["runs"];
+    let [older, grown] = [&runs[0], &runs[1]];
+    assert_eq!(
+        grown["allowed_threads"],
+        json!({"least": 4, "most": 12, "thread_ms": 252_000})
+    );
+    assert_eq!(grown["grant_threads"], 4);
+    assert_eq!(older.get("allowed_threads"), None, "{older}");
 }
 
 #[test]

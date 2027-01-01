@@ -296,7 +296,17 @@
         "args": {"type": "array", "items": {"type": "string"}},
         "edited": {"type": "string"},
         "grant_bytes": {"type": "integer", "minimum": 0},
-        "grant_threads": {"type": "integer", "minimum": 0},
+        "grant_threads": {"type": "integer", "minimum": 0, "description": "The threads it started on."},
+        "allowed_threads": {
+          "type": "object",
+          "description": "The threads it was allowed from its start to its end, which can change at any moment. Absent when nobody knows how they changed: in a run inside another run, whose threads are that one's, in a run of a fastgate before 0.8.0, and after so many changes that not all were kept.",
+          "required": ["least", "most", "thread_ms"],
+          "properties": {
+            "least": {"type": "integer", "minimum": 0},
+            "most": {"type": "integer", "minimum": 0},
+            "thread_ms": {"type": "integer", "minimum": 0, "description": "Each number of threads times how long it had them, added up, without its wait in line. Its processor time is a share of this."}
+          }
+        },
         "targets": {"type": "array", "items": {"$ref": "#/$defs/command_target"}},
         "reused": {
           "type": "array",

@@ -13,6 +13,7 @@ use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::model::{Snapshot, TargetSnapshot};
 use crate::runview::{rows, verdict::single_line};
 use crate::warnings;
+use fastgate_base::format::threads;
 use fastgate_base::progress::{Late, State, longest_late, waits_for_room};
 use fastgate_base::wait_for::WaitFor;
 use fastgate_workspace::git::Place;
@@ -541,7 +542,7 @@ fn verdict_line(doc: &Value, limits: RunLimits) -> String {
         parts.push(format!("{} not run", count(n("not_run"))));
     }
     if ran && doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
-        parts.push(busy_text(doc, doc["width"].as_u64()));
+        parts.push(busy_text(doc));
     }
     parts.extend(limits.notes());
     if let Ok(checkout) = serde_json::from_value::<Place>(doc["checkout"].clone()) {
@@ -556,10 +557,14 @@ pub(crate) fn skipped(tally: &Value) -> Option<String> {
     Some(format!("{} skipped", count(skipped as usize)))
 }
 
-/// The CPU-idle share is a lower bound. Cargo lock time can overlap active work.
-pub(super) fn busy_text(measured: &Value, of: Option<u64>) -> String {
-    let mut text = match (measured["effective_width"].as_f64(), of.filter(|w| *w > 0)) {
-        (Some(width), Some(of)) => format!("width {width:.1} of {of}"),
+/// The threads that a run or a target kept busy on average. Of a run also how many it was allowed
+/// meanwhile, when it says so, and then without its wait in line. The CPU-idle share is a lower
+/// bound. Cargo lock time can overlap active work.
+pub(super) fn busy_text(measured: &Value) -> String {
+    let number = |key: &str| measured[key].as_f64();
+    let of_run = number("threads_used").zip(number("threads_allowed"));
+    let mut text = match (number("effective_width"), of_run) {
+        (Some(_), Some((used, allowed))) => format!("width {used:.1} of {}", threads(allowed)),
         (Some(width), None) => format!("width {width:.1}"),
         (None, _) => "width unknown".to_owned(),
     };

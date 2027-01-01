@@ -3,7 +3,7 @@
 
 use crate::findings::repeats;
 use crate::findings::unopened::{self, UnopenedCause};
-use crate::numbers::{Time, core_time, own_time, past_wait};
+use crate::numbers::{Time, core_time, own_time};
 use fastgate_analytics::commands::{Command, TargetCost, UnitCost, WhyRan};
 use serde::Serialize;
 use std::cmp::Reverse;
@@ -184,7 +184,7 @@ fn hides_its_units(run: &Command) -> bool {
 fn chosen(runs: &[&Command]) -> Chosen {
     let chose = |run: &&&Command| run.filter.is_some() && !run.targets.is_empty();
     let runs: Vec<&Command> = runs.iter().filter(chose).copied().collect();
-    let time = |runs: &[&Command]| Time::of(runs.iter().map(|run| past_wait(run)));
+    let time = |runs: &[&Command]| Time::of(runs.iter().map(|run| run.past_wait()));
     let (again, unstated) = repeats(&runs);
     Chosen {
         runs: runs.len(),

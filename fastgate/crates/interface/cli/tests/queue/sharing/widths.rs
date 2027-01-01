@@ -54,6 +54,10 @@ fn a_run_that_waits_starts_and_grows_says_so_in_its_report_and_in_the_history() 
     let whole = doc["verdict"]["elapsed_ms"].as_u64().expect("elapsed");
     assert!(at(0) < at(1) && at(1) < at(2) && at(2) <= whole, "{doc:#}");
 
+    // It was allowed 1 thread and then 16, so the average is neither.
+    let allowed = doc["threads_allowed"].as_f64().expect("its threads");
+    assert!(1.0 < allowed && allowed < 16.0, "{doc:#}");
+
     // The queue and the grant say the same.
     let of = |field: &str| entries[1][field].clone();
     assert_eq!(doc["admission"]["threads"], of("threads"));
@@ -143,5 +147,7 @@ fn a_run_inside_another_run_has_no_widths_of_its_own() {
     let doc = std::fs::read_to_string(s.dir.path().join("inner.json")).expect("its report");
     let doc: Value = serde_json::from_str(&doc).expect("a document");
     assert_eq!(doc["verdict"]["state"], "green", "{doc}");
-    assert_eq!(doc.get("widths"), Some(&Value::Null), "{doc}");
+    for field in ["widths", "threads_allowed"] {
+        assert_eq!(doc.get(field), Some(&Value::Null), "{field}: {doc}");
+    }
 }

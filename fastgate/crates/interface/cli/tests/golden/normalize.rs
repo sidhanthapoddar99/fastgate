@@ -36,6 +36,12 @@ const LIVE_KEYS: &[&str] = &[
     // Whether the host's load or pressure crossed the over-full line while the run lasted.
     "over_full",
     "effective_width",
+    "threads_used",
+    // A run gives threads back as its targets end.
+    "threads_allowed",
+    "least",
+    "most",
+    "thread_ms",
     "waiting_share",
     "pid",
     "millis",
@@ -169,8 +175,11 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             ),
             // systemd unit names, which carry a hash of the run's process and clock.
             (r"\b[A-Za-z0-9_-]+\.(slice|scope)\b", "<unit>.$1"),
-            // A run's measured width and idle share in its verdict line.
-            (r"\bwidth [0-9]+\.[0-9]+ of", "width <share> of"),
+            // A run's measured width, its threads on average and its idle share in its verdict line.
+            (
+                r"\bwidth [0-9]+\.[0-9]+ of [0-9]+(\.[0-9])?",
+                "width <share> of <threads>",
+            ),
             (r"\bidle [0-9]+%", "idle <share>%"),
             // How the guard proved there is no swap, which only the host decides: a machine with no
             // swap, or the swap limit of the cgroup the run sits in.

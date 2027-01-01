@@ -2,7 +2,7 @@
 //! state.
 
 use crate::findings::{both_ways, met, red_cases};
-use crate::numbers::{Time, past_wait};
+use crate::numbers::Time;
 use crate::summary::{RunRow, groups};
 use fastgate_analytics::commands::Command;
 use fastgate_analytics::outcome;
@@ -109,7 +109,7 @@ pub fn failures(runs: &[&Command], only: Option<&str>, top: usize) -> Failures {
     Failures {
         failed: ended(outcome::FAILED),
         not_run: ended(outcome::NOT_RUN),
-        time: Time::of(red().map(|run| past_wait(run))),
+        time: Time::of(red().map(|run| run.past_wait())),
         without_cause: red().filter(|run| !names_a_cause(run)).count(),
         causes: most(causes, top),
         causes_in_all,
@@ -152,7 +152,7 @@ impl Met {
             project: first.project.clone(),
             target: met.failed.cause.target.clone(),
             runs: met.runs.len(),
-            time: Time::of(met.runs.iter().map(|run| past_wait(run))),
+            time: Time::of(met.runs.iter().map(|run| run.past_wait())),
             cases: met.cases.len(),
             case: met.cases.first().map(|case| (*case).to_owned()),
             worktrees: (!worktrees.contains("")).then_some(worktrees.len()),
