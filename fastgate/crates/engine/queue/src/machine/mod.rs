@@ -42,6 +42,12 @@ pub use linux::*;
 #[cfg(not(target_os = "linux"))]
 pub use other::*;
 
+/// Only Linux can measure memory in a runner slice. A missing slice or
+/// unreadable counters still leave the runner on ordinary charges.
+pub const fn measures_runner_slice() -> bool {
+    cfg!(target_os = "linux")
+}
+
 fn test_owner_from_env() -> Option<(u32, u64)> {
     std::env::var_os("FG_TEST_RUNTIME")?;
     let raw = std::env::var("FG_TEST_OWNER").ok()?;
