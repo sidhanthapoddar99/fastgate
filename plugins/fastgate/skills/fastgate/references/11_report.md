@@ -34,6 +34,22 @@ Most users never report a fault, because nobody asks them. So ask, when you meet
 
 Ask about the same problem once. Don't ask again in this session, and not in a later one when `reports/` in fastgate's home already holds a draft of it, unless a newer fastgate shows it again. Two problems at once make one question. Never ask in CI or where nobody can answer: name the draft's path in your reply.
 
+## Keep private things out, and write it general
+
+The issue is public, so write `--title` and `--what` for a stranger who knows fastgate and has never heard of this project. `draft` takes out what it knows, but it can't know a name that only people know. So you take these out first:
+
+| Never in the report | Write instead |
+|---|---|
+| a path, such as `/home/ana/work/shop/api/src/main.rs` | "a source file", "the build folder in the checkout" |
+| the name of a project, package, check, branch, service or database | "a Rust package", "a check with a database", "service A" |
+| the name of a person, company, client, computer or account, an e-mail address | "one computer", "the user" |
+| a password, token, key, address with an IP or a host, a variable's value | nothing. Say only which kind of value it was |
+| code, a test's output, a commit message, a link to a private page | what happened, in your own words |
+
+Keep what helps to repeat the fault, because it is not private: fastgate's version, the system, the number of threads, the memory, the times, FG codes, fastgate's own words, and the kind of tool, such as Cargo or pytest. Describe the general case: "a gate with two databases waits although nothing else runs", and not what this project was doing.
+
+Before you ask the user, read the whole draft once against this table. Find something? Edit the file and read it again. Not sure about a word? Take it out.
+
 ## Step 1: draft
 
 ```sh
@@ -83,7 +99,7 @@ Read a zip that someone sent you with `fastgate analyze --from <zip>` (`19_analy
 
 ## Hard limits
 
-- Never write a secret, a token, a client's name or a file's contents into `--what`. Describe what happened instead.
+- Never ask for a yes, and never send, before you have read the whole draft against § Keep private things out. No rule of `draft` replaces that.
 - Never send a report you decided on alone: without the user's request or yes, draft it and ask.
 - Never send a report through any other way, such as `gh` called by hand or a pasted API call, because only `send` checks the file first.
 
