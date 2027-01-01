@@ -40,9 +40,11 @@ pub(crate) fn set(
         None => IgnoreList::default(),
     };
     let all = entries(home.root(), project, &list)?;
+    let keys: Vec<_> = all.iter().map(|one| one.key.clone()).collect();
     let entry = find(named, all)?;
     choice.fits(&entry)?;
     let saved = Saved {
+        is_followed: keys.contains(&entry.key),
         home,
         project,
         root,
@@ -129,6 +131,8 @@ fn name(entry: &Tracked) -> &str {
 }
 
 struct Saved<'a> {
+    /// The home's store has the entry.
+    is_followed: bool,
     home: &'a Home,
     project: &'a ProjectId,
     root: Option<&'a Path>,
@@ -154,7 +158,12 @@ impl Saved<'_> {
             ignored,
         };
         self.list.put(name(entry), about);
-        self.write()
+        self.write()?;
+        // The file only says how an entry of the store stands. A whole kind needs none.
+        match self.is_followed || entry.is_kind() {
+            true => Ok(()),
+            false => self.store(entry, Status::NotStarted, None),
+        }
     }
 
     fn ignored(&self, entry: &Tracked, reason: &str) -> fastgate_diag::Result<Ignored> {

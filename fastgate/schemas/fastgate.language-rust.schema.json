@@ -250,7 +250,7 @@
           "$ref": "#/$defs/ProfileValue_SplitDebuginfo"
         }
       },
-      "description": "How crates that are not named one by one, or one named crate, are compiled. It has no\n`incremental`, which Cargo takes only for all crates together."
+      "description": "How crates that are not named one by one, or one named crate, are compiled. It has no\n`incremental`: for one crate, write it in `Cargo.toml` under `[profile.dev.package.<name>]`."
     },
     "LintOrOff": {
       "anyOf": [

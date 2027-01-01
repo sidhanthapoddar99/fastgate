@@ -5,9 +5,9 @@
 pub(crate) struct Worth {
     /// What that list leaves out is shown too.
     pub(crate) all: bool,
-    /// The way that a person chose last: its row and its suggestion, each by its key. It stays the
-    /// same one when its status moves it to another place.
-    pub(crate) way: Option<(String, String)>,
+    /// The way that a person chose last. It stays the same one when its status moves it to another
+    /// place of its row, or to another row.
+    pub(crate) way: Option<Way>,
     pub(crate) shows: Shows,
 }
 
@@ -38,31 +38,47 @@ impl Shows {
     }
 }
 
+/// One way to change something: an entry of a project. It stands in one row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Way {
+    pub(crate) project: String,
+    pub(crate) key: String,
+}
+
 impl Worth {
-    /// Which of its ways a person chose in this row.
+    /// Which of these entries of `project` a person chose.
     pub(crate) fn chosen<'a>(
         &self,
-        row: &str,
-        mut ways: impl Iterator<Item = &'a str>,
+        project: &str,
+        mut keys: impl Iterator<Item = &'a str>,
     ) -> Option<usize> {
-        let (of, chosen) = self.way.as_ref()?;
-        ways.position(|way| of == row && way == chosen)
+        let way = self.way.as_ref().filter(|way| way.project == project)?;
+        keys.position(|key| key == way.key)
     }
 }
 
 /// The ways to change what a row of Improve names, by their keys, and the one that is chosen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Ways {
+    pub(crate) project: String,
     pub(crate) keys: Vec<String>,
     pub(crate) chosen: usize,
 }
 
 impl Ways {
     /// The one `by` places on from the chosen one, round the end.
-    pub(crate) fn turned(&self, by: i8) -> Option<&String> {
+    pub(crate) fn turned(&self, by: i8) -> Option<Way> {
         let all = i64::try_from(self.keys.len().max(1)).unwrap_or(1);
         let next = i64::try_from(self.chosen).unwrap_or(0) + i64::from(by);
-        self.keys.get(usize::try_from(next.rem_euclid(all)).ok()?)
+        let key = self.keys.get(usize::try_from(next.rem_euclid(all)).ok()?)?;
+        Some(Way {
+            project: self.project.clone(),
+            key: key.clone(),
+        })
+    }
+
+    pub(crate) fn hold(&self, way: &Way) -> bool {
+        self.project == way.project && self.keys.contains(&way.key)
     }
 }
 
@@ -71,26 +87,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_way_is_chosen_in_one_row_wherever_it_stands_there() {
+    fn a_way_of_one_project_is_chosen_wherever_it_stands() {
         let worth = Worth {
-            way: Some(("row".into(), "b".into())),
+            way: Some(Way {
+                project: "one".into(),
+                key: "b".into(),
+            }),
             ..Worth::default()
         };
-        assert_eq!(worth.chosen("row", ["a", "b"].into_iter()), Some(1));
-        assert_eq!(worth.chosen("row", ["b", "a"].into_iter()), Some(0));
+        assert_eq!(worth.chosen("one", ["a", "b"].into_iter()), Some(1));
+        assert_eq!(worth.chosen("one", ["b", "a"].into_iter()), Some(0));
         assert_eq!(worth.chosen("other", ["a", "b"].into_iter()), None);
-        assert_eq!(worth.chosen("row", ["a"].into_iter()), None);
+        assert_eq!(worth.chosen("one", ["a"].into_iter()), None);
     }
 
     #[test]
     fn the_ways_go_round() {
         let mut ways = Ways {
+            project: "one".into(),
             keys: ["a", "b", "c"].map(str::to_owned).to_vec(),
             chosen: 0,
         };
-        assert_eq!(ways.turned(-1).map(String::as_str), Some("c"));
+        let turned = |ways: &Ways, by| ways.turned(by).map(|way| way.key);
+        assert_eq!(turned(&ways, -1).as_deref(), Some("c"));
         ways.chosen = 2;
-        assert_eq!(ways.turned(1).map(String::as_str), Some("a"));
+        assert_eq!(turned(&ways, 1).as_deref(), Some("a"));
         assert_eq!(Ways::default().turned(1), None);
     }
 }

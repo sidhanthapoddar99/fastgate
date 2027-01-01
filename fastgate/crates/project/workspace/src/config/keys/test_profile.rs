@@ -127,7 +127,7 @@ pub(in crate::config) const PACKAGE_PROFILE_FIELDS: &[&str] =
     &["opt-level", "debug", "codegen-units", "split-debuginfo"];
 
 /// How crates that are not named one by one, or one named crate, are compiled. It has no
-/// `incremental`, which Cargo takes only for all crates together.
+/// `incremental`: for one crate, write it in `Cargo.toml` under `[profile.dev.package.<name>]`.
 // Resolved, `"project"` stays only where it undoes a wider override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

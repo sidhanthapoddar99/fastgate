@@ -252,9 +252,12 @@ fn ignoring_a_warning_costs_no_pass_and_starts_no_check() {
         ("boundaries/server.yaml", &whole),
     ]);
     commit(sample.dir.path(), "a check that counts the whole checkout");
-    let kept = |args: &[&str]| {
+    let ask = |args: &[&str]| {
         let out = sample.kept_command().args(args).output().unwrap();
-        let (doc, exit) = crate::common::document(&out);
+        crate::common::document(&out)
+    };
+    let kept = |args: &[&str]| {
+        let (doc, exit) = ask(args);
         assert_eq!(exit, 0, "{args:?}: {doc}");
         doc
     };
@@ -274,8 +277,13 @@ fn ignoring_a_warning_costs_no_pass_and_starts_no_check() {
     assert_eq!(after["warnings_ignored"], 1, "{after}");
     let mut stages = after["stages"].as_array().expect("its stages").iter();
     assert!(stages.any(|one| one["name"] == "warnings"), "{after}");
-    let changed = kept(&["run", "--changed", "HEAD", "--json"]);
-    assert_eq!(changed["width"], 0, "the list is no change: {changed}");
+    // Git finds the new file, and the run says that no path changed.
+    let (changed, exit) = ask(&["run", "--changed", "HEAD", "--json"]);
+    assert_eq!((exit, changed["width"].as_u64()), (3, Some(0)), "{changed}");
+    let said = changed["diagnostics"].as_array().expect("diagnostics");
+    let errors = said.iter().filter(|one| one["severity"] == "error");
+    let errors: Vec<_> = errors.map(|one| &one["code"]).collect();
+    assert_eq!(errors, ["FG6026"], "the list is no change: {changed}");
 }
 
 /// An ignored warning stays in the document with its mark, and its line in the output goes.
