@@ -8,6 +8,7 @@ threads of all runs: 16 maximum, 0 allowed now, 0.0 busy
 memory of all runs: 128.0 GiB maximum, 0 B allowed now, <bytes> in use
 
 nothing runs or waits
+Reserve  CPU from settings file, memory from settings file
 --- stderr
 
 $ fastgate queue --json
@@ -18,6 +19,12 @@ exit: Some(0)
   "command": "queue",
   "ok": true,
   "exit_code": 0,
+  "reserve": {
+    "cpu": "0",
+    "memory": "0%",
+    "memory_floor": "1MiB",
+    "source": "CPU from settings file, memory from settings file"
+  },
   "queue": {
     "containment": "systemd",
     "machine": {
@@ -137,6 +144,7 @@ running (1):
 
 waiting (1):
   1. next  <project-name>-<hex>  .<project-name>  exec (edit)  waited <dur> for threads, started by <starter>: it needs 2 threads and 0 are free
+Reserve  CPU from settings file, memory from settings file
 next: fastgate queue why
 --- stderr
 
@@ -148,6 +156,12 @@ exit: Some(0)
   "command": "queue",
   "ok": true,
   "exit_code": 0,
+  "reserve": {
+    "cpu": "0",
+    "memory": "0%",
+    "memory_floor": "1MiB",
+    "source": "CPU from settings file, memory from settings file"
+  },
   "queue": {
     "containment": "systemd",
     "machine": {
@@ -450,6 +464,7 @@ threads of all runs: 16 maximum, 0 allowed now, 0.0 busy
 memory of all runs: 128.0 GiB maximum, 0 B allowed now, <bytes> in use
 
 nothing runs or waits
+Reserve  CPU from settings file, memory from settings file
 --- stderr
 
 $ fastgate queue --json
@@ -460,6 +475,12 @@ exit: Some(0)
   "command": "queue",
   "ok": true,
   "exit_code": 0,
+  "reserve": {
+    "cpu": "0",
+    "memory": "0%",
+    "memory_floor": "1MiB",
+    "source": "CPU from settings file, memory from settings file"
+  },
   "queue": {
     "containment": "systemd",
     "machine": {
