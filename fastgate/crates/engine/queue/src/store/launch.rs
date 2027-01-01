@@ -86,6 +86,9 @@ pub struct LaunchRecord {
     /// Only new child grants may return their reservation before exec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reservation: Option<Reservation>,
+    /// Ordinary cases observed sharing this runner's own grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cases: Option<u32>,
     /// Width published under admission, without replacing the locked original lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) expanded_threads: Option<u32>,
@@ -161,6 +164,7 @@ impl LaunchRecord {
             group: None,
             unit: None,
             reservation: None,
+            cases: None,
             expanded_threads: None,
             expanded_memory: None,
             promised_memory: None,
@@ -204,6 +208,7 @@ impl LaunchRecord {
             group,
             unit,
             reservation: _,
+            cases: _,
             expanded_threads: _,
             expanded_memory: _,
             promised_memory: _,
@@ -234,6 +239,7 @@ impl LaunchRecord {
             group,
             unit,
             reservation: None,
+            cases: None,
             expanded_threads: None,
             expanded_memory: None,
             promised_memory: None,

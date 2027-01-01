@@ -193,6 +193,9 @@ pub struct Growth {
     /// A complete runner beside services that fit this many threads in this many bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proven: Option<(u32, u64)>,
+    /// Concurrent cases and peak bytes of a previous whole run, separate from its grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cases: Option<(u32, u64)>,
     /// What the run is worth giving on any number of threads, once that much is free: more than a
     /// thread's part. The run never waits for it. 0 when nothing says so.
     #[serde(default)]
