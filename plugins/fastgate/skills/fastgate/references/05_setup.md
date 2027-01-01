@@ -99,6 +99,16 @@ A test that fails for now goes in `.fastgate/skip.yaml`, with the user's yes. Un
 
 Report the setup as working only when `fastgate gate --all` exits 0, and name the command.
 
+10. Put the daily rules into the project's `AGENTS.md`, with its own check names, because an agent reads that file in every session and this skill only sometimes. Look for older lines there that say something else, such as "run one check at a time", and take them out:
+
+```markdown
+## Tests
+
+- Run all checks that you work on in one command: `fastgate run api.unit web.unit --agent`. Add `--filter <text>` for some tests, and repeat it for more texts. Every text holds for all named checks.
+- You are not the scheduler. Don't run checks one after another and don't split them, because fastgate knows the free cores and memory and decides what runs when.
+- Before you hand over: `fastgate gate --delta main`. Exit 3 is no pass.
+```
+
 ## 5. Decide, record and ask
 
 `SKILL.md` § What you decide says what to decide alone, what to name and what to ask. A setup adds these.

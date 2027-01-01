@@ -89,13 +89,16 @@ When this skill and the installed program disagree, follow the program:
 Shared settings in `.fastgate/` count as soon as you write them. Commit each `.fastignore` before you rely on reuse. Run fastgate on the checkout that you edited: from another folder add `--dir <folder>` or `--worktree <branch>`. The verdict line ends with the checkout that it tested, so read it before you report.
 
 ```sh
-fastgate run api.unit --filter TEXT --agent  # some tests, while you edit; repeat --filter for several
+fastgate run api.unit web.unit --agent       # the checks that you work on, all in one command
+fastgate run api.unit web.unit --filter login --filter invoice --agent   # only the tests with one of these texts in their name
 fastgate run --changed main --agent          # the tests that the branch reaches, while you work
 fastgate gate --delta main                   # before you hand over: lint, type checks, tests, own commands
 fastgate drift --base main                   # did the branch weaken a test? (exit 1 if so)
 fastgate gate --all                          # the whole project
 ```
 
+- **You are not the scheduler.** Name every check in one command: ten checks are one `fastgate run` with ten names, never ten runs one after another. fastgate alone decides what runs when and on how many threads, because only it sees the free cores and memory. Each further command pays its own start, build check and wait, and leaves cores idle meanwhile. Don't split the checks for memory, threads or a database either: when they only pass one by one, something has a limit that is too small, so find and repair that (`references/07_flaky-and-slow.md`).
+- **`--filter` holds for all named checks.** A test runs when its name has one of the texts. A check without such a test runs nothing and only warns. A text that no test of any check has ends the run with exit 2 (FG6030), so take the text from a test's name.
 - **Name the changes every time**, because a bare `fastgate gate` checks only uncommitted ones, and so passes on a clean tree having tested nothing. On `run`, `--changed HEAD` means your uncommitted work and `--changed <branch>` all work since that branch. On `gate` it is `--delta <branch>`.
 - **Prove a change with `fastgate gate`**, not with `lint` and `typecheck`, because only the gate runs the project's own commands. When it exits 3 with FG9016, read `references/03_commands.md` § `fastgate gate`.
 - **Answer each `fastgate drift` finding** in your reply: say why a test changed, or undo the change.

@@ -60,13 +60,14 @@ Runs tests, and judges each one against its time limit. A test with no result is
 | run every test of the project, also `change` and `asked` | `fastgate run --all`, or `fastgate --all` |
 | run the tests whose name holds a text | `--filter <text>` |
 | run a folder or file with Bun, Vitest, Jest or pytest | `fastgate run web.unit --filter player/pack` or `fastgate run api.unit --filter test_parser.py` |
-| run those of several texts in one run | `--filter <a> --filter <b>` |
+| run several groups | `fastgate run api.unit web.unit db.unit`, in one command |
+| run those of several texts, also over several groups | `fastgate run api.unit web.unit --filter <a> --filter <b>` |
 | run one test by its whole name | `--case <name>` |
 | go on after a failure | `--no-fail-fast` |
 | run again what did not change, such as to look for a flaky test | `--no-cache` |
 | see Go's build-cache settings | `--why` |
 
-- Put several texts into one run and not into one run each, because each run pays its own start, build check and wait. Repeat the flag. A comma list does not work, because a comma can be part of a test's name.
+- Put all groups and all texts into one run and not into one run each, because each run pays its own start, build check and wait, and fastgate can only fill the cores with what it knows about. Every text holds for every named group: a group without a matching test runs nothing and warns. Repeat the flag. A comma list does not work, because a comma can be part of a test's name.
 - A path matches whole path components inside the group. Use `pack/` for a single folder, `pack` for a name and `./src/pack/a.test.ts` to start at the project root. A matching folder takes every test that the tool itself finds there — linked files and folders, unusual filenames, doctests and collection hooks too — while leaving files outside it unloaded; with Bun a linked folder ends the run with exit 3, because Bun reports its tests under another path. Adding a name filter can make the tool search the whole group. Other language runners keep their usual name filters.
 - On a name miss, check the suggested command for matching test paths. A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran. A check that runs as one command takes a filter only when it fits the check's name, such as `api.smoke`. When no chosen check can take it, the run stops before it waits or makes anything.
 - `9 cases, 6 overlap` says that an earlier group of the run had already judged six of the nine. `fastgate check` names two groups that run the same tests (FG4023). Keep them apart with `only` and `except`.
