@@ -55,24 +55,16 @@ pub(crate) const SPEC: Spec = Spec {
             path: "improve set",
             examples: &[
                 Example {
-                    run: "fastgate improve set --help",
-                    does: "The statuses a person can set, and what fastgate sets by itself",
-                },
-                Example {
                     run: "fastgate improve set e9e8e150 in-progress",
                     does: "Say that someone is working on the entry with that id",
                 },
                 Example {
                     run: "fastgate improve set e9e8e150 ignored --reason generated",
-                    does: "Hide that entry, and a warning from every run too, until it costs twice as much",
+                    does: "Hide that entry, and a warning from every run too, until it costs twice as much. `not-started` shows it again",
                 },
                 Example {
                     run: "fastgate improve set FG2046 ignored --reason scripts",
                     does: "Hide every warning with that code in this project",
-                },
-                Example {
-                    run: "fastgate improve set e9e8e150 not-started",
-                    does: "Show it again",
                 },
             ],
             failing: &[Example {

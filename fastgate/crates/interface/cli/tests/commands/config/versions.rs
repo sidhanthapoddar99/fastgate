@@ -34,10 +34,12 @@ fn check_shows_what_the_config_was_written_for_and_what_this_fastgate_reads() {
         assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
         let text = String::from_utf8_lossy(&out.stdout);
         let written_for = written.map_or("no min-version".to_owned(), |v| format!("fastgate {v}"));
-        let line = format!(
-            "config written for {written_for}; this is fastgate {this}, which reads configs from \
-             {OLDEST_CONFIG} on"
-        );
+        // One that is written for the oldest config needs no word of it.
+        let reads = match written == Some(OLDEST_CONFIG) {
+            true => String::new(),
+            false => format!(", which reads configs from {OLDEST_CONFIG} on"),
+        };
+        let line = format!("config written for {written_for}; this is fastgate {this}{reads}\n");
         assert!(text.contains(&line), "{text}");
         let (doc, _) = p.json(&["check", "--json"], &[]);
         let versions = &doc["versions"];

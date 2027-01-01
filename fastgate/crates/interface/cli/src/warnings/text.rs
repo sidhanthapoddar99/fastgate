@@ -3,6 +3,7 @@
 use super::Warning;
 use crate::frame::folder;
 use crate::runview::{rows, verdict::single_line};
+use fastgate_analytics::insights::track::{self, Source};
 use fastgate_base::format;
 use fastgate_diag::level;
 use fastgate_status::Tracked;
@@ -50,19 +51,25 @@ fn of_one(one: &Warning) -> [String; 3] {
 
 /// An ignored entry: what it is about, and who ignores it, since when and why.
 pub(crate) fn ignored(entry: &Tracked) -> Option<String> {
-    let ignored = entry.ignored.as_ref().filter(|_| entry.is_ignored())?;
-    let about = match entry.is_kind() {
-        true => "every warning with this code",
-        false => entry.subject().unwrap_or_default(),
+    let entry = Some(entry).filter(|entry| entry.is_ignored())?;
+    let subject = entry.subject().unwrap_or_default();
+    let about = match track::source(&entry.key) {
+        Some(Source::Code) => "every warning with this code".to_owned(),
+        Some(Source::Insight) => format!("{subject}, {}", fastgate_analyze::to_do(&entry.key)),
+        _ => subject.to_owned(),
     };
-    let by = ignored.by.as_deref().map(|by| format!("by {by} "));
+    let why = match &entry.ignored {
+        Some(ignored) => {
+            let by = ignored.by.as_deref().map(|by| format!("by {by} "));
+            let by = by.unwrap_or_default();
+            format!("{} ({by}on {})", ignored.reason, ignored.on)
+        }
+        // An older fastgate asked for no reason.
+        None => "no reason was kept".to_owned(),
+    };
+    let (code, id) = (entry.code(), &entry.id);
     Some(single_line(&format!(
-        "ignored {}  {}  {about}: {} ({}on {})",
-        entry.code(),
-        entry.id,
-        ignored.reason,
-        by.unwrap_or_default(),
-        ignored.on
+        "ignored {code}  {id}  {about}: {why}"
     )))
 }
 

@@ -98,7 +98,11 @@ fn the_text_calls_nothing_reused_that_ran_before_the_last_round() {
         assert_eq!(out.status.code(), Some(0), "{said}");
         assert_eq!((project.ran(), written(&project)), (t + 1, writer + 1));
         assert!(said.contains("green"), "{said}");
-        assert!(!said.contains("reused"), "{said}");
+        // The warning names the pass that answered at first. No other line calls anything reused.
+        let warns = |line: &&str| line.starts_with("warning FG6036  ");
+        assert_eq!(said.lines().filter(warns).count(), 1, "{said}");
+        let mut others = said.lines().filter(|line| !warns(line));
+        assert!(!others.any(|line| line.contains("reused")), "{said}");
     }
 }
 

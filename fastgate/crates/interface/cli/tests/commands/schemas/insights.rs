@@ -102,6 +102,11 @@ fn home_of(sample: &Sample) -> Home {
     Home::open(&located).unwrap()
 }
 
+/// A look at the recorded runs forgets an entry that nobody saw or set for three months.
+fn minutes_ago(minutes: u64) -> u64 {
+    fastgate_base::time::now_ms() - minutes * 60_000
+}
+
 /// The id of the one suggestion `tracked_sample` stores, which the `improve set` example names.
 pub(super) const SPLIT_ID: &str = "e9e8e150";
 
@@ -141,8 +146,8 @@ pub(super) fn tracked_sample() -> (Sample, String) {
         .batch(|tx| {
             tx.execute(
                 "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status)
-                 VALUES (?1, 'FG6918:test:cli-tests:', 1, 5, 3, 0, 'not-started')",
-                [&project],
+                 VALUES (?1, 'FG6918:test:cli-tests:', 1, ?2, 3, 0, 'not-started')",
+                (&project, minutes_ago(9)),
             )
         })
         .unwrap();
@@ -289,8 +294,8 @@ fn a_suggestion_says_what_it_can_win_and_the_most_comes_first() {
         .batch(|tx| {
             tx.execute(
                 "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status)
-                 VALUES (?1, 'FG6911:test:docs:', 1, 9, 3, 0, 'not-started')",
-                [&project],
+                 VALUES (?1, 'FG6911:test:docs:', 1, ?2, 3, 0, 'not-started')",
+                (&project, minutes_ago(5)),
             )
         })
         .unwrap();
@@ -346,8 +351,8 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
             for (key, status) in kept {
                 tx.execute(
                     "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status)
-                     VALUES (?1, ?2, 1, 5, 3, 0, ?3)",
-                    [project.as_str(), key, status],
+                     VALUES (?1, ?2, 1, ?4, 3, 0, ?3)",
+                    (&project, key, status, minutes_ago(9)),
                 )?;
             }
             Ok(())
@@ -366,10 +371,12 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
     assert_eq!(why("FG6916:test:cli-tests:"), (true, json!("unknown")));
     assert_eq!(why("FG6910:test:cli-tests:"), (true, json!("closed")));
     let text = crate::common::stdout(&sample.run(&["improve", "--all"]));
+    let id = track::id("FG6910:test:cli-tests:");
     for said in [
         " unknown  cli-tests: write less output",
         "  in-progress    write less output",
-        "  ignored        split the case that it waits for",
+        // An older fastgate kept this one, without a reason.
+        &format!("\nignored FG6910  {id}  cli-tests, split the case that it waits for: no reason"),
     ] {
         assert!(text.contains(said), "{said}: {text}");
     }
@@ -402,6 +409,11 @@ fn an_ignored_entry_is_counted_and_keeps_who_and_why() {
         file.contains(SPLIT_ID) && file.contains("one day"),
         "{file}"
     );
+    let text = crate::common::stdout(&sample.run(&["improve", "--all"]));
+    let line = format!(
+        "ignored FG6918  {SPLIT_ID}  cli-tests, split it into smaller checks: one day (by Ada on "
+    );
+    assert!(text.contains(&line), "{text}");
 
     let (doc, _) = sample.json(&["status", "--machine"]);
     check(&validator(&bundled("status.json")), &doc, "ignored");

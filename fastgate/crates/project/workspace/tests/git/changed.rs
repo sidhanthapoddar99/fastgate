@@ -55,7 +55,7 @@ child_tests! {
             assert_eq!(r.files().unwrap(), ["a.txt"], "{what}");
         };
         none_of_it("untracked");
-        git(&root, &["add", "-A"]);
+        git(tmp.path(), &["add", "-A"]);
         none_of_it("staged");
     }
 

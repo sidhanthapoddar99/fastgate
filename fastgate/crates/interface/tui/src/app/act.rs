@@ -339,12 +339,9 @@ impl App {
     /// The next way to change what the selected row of Improve names.
     fn turn_way(&mut self, by: i8) {
         let shown = self.selected().zip(self.shown.as_ref());
-        let row = shown.and_then(|(at, shown)| {
-            let key = &shown.fixed.items.get(at)?.key.0;
-            Some((key.clone(), shown.model.ways(at)))
-        });
-        let row = row.filter(|(_, ways)| ways.keys.len() > 1);
-        let next = row.and_then(|(key, ways)| Some((key, ways.turned(by)?.clone())));
+        let ways = shown.map(|(at, shown)| shown.model.ways(at));
+        let ways = ways.filter(|ways| ways.keys.len() > 1);
+        let next = ways.and_then(|ways| ways.turned(by));
         if next.is_none() {
             return self.say("This row has no other way to choose.");
         }

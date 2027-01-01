@@ -84,6 +84,7 @@ fn alone(status: &str) -> fastgate_status::Status {
     for project in &mut stored(&mut doc).projects {
         project.suggestions.retain(|s| s.target == "api");
         project.tracked.retain(|t| t.key.contains(":api:"));
+        project.tracked.truncate(1);
         for tracked in &mut project.tracked {
             tracked.key = "FG6911:test:web:".into();
             tracked.status = status.into();
@@ -97,23 +98,41 @@ fn alone(status: &str) -> fastgate_status::Status {
 
 #[test]
 fn one_that_a_person_closed_stays_at_the_end_until_no_gate_finds_it() {
-    for closed in ["fixed", "ignored"] {
-        let mut doc = alone(closed);
+    let mut doc = alone("fixed");
+    let screen = at(&doc, ">harbor");
+    let rows = signed(&screen);
+    let last = rows.last().expect("rows");
+    assert!(last.contains("web: review its slowest cases"), "{screen}");
+    assert!(last.ends_with('—'), "{screen}");
+    assert!(screen.contains("open and 1 closed"), "{screen}");
+    // Nobody's analysis finds it any more, so it is only counted.
+    for project in &mut stored(&mut doc).projects {
+        project.suggestions.clear();
+    }
+    let screen = at(&doc, ">harbor end");
+    assert!(!screen.contains("web: review"), "{screen}");
+    let why = "1 that the last gate did not find any more";
+    assert!(said(&screen).contains(why), "{screen}");
+    assert!(said(&at(&doc, ">harbor ?")).contains(why), "{screen}");
+}
+
+/// Somebody can look up what is ignored here and take it back, also once no gate finds it.
+#[test]
+fn one_that_a_person_ignores_stays_at_the_end_with_its_word() {
+    let mut doc = alone("ignored");
+    for is_found in [true, false] {
+        if !is_found {
+            for project in &mut stored(&mut doc).projects {
+                project.suggestions.clear();
+            }
+        }
         let screen = at(&doc, ">harbor");
         let rows = signed(&screen);
         let last = rows.last().expect("rows");
+        assert!(last.starts_with("ignored "), "{screen}");
         assert!(last.contains("web: review its slowest cases"), "{screen}");
         assert!(last.ends_with('—'), "{screen}");
-        assert!(screen.contains("open and 1 closed"), "{screen}");
-        // Nobody's analysis finds it any more, so it is only counted.
-        for project in &mut stored(&mut doc).projects {
-            project.suggestions.clear();
-        }
-        let screen = at(&doc, ">harbor end");
-        assert!(!screen.contains("web: review"), "{screen}");
-        let why = "1 that the last gate did not find any more";
-        assert!(said(&screen).contains(why), "{screen}");
-        assert!(said(&at(&doc, ">harbor ?")).contains(why), "{screen}");
+        assert!(screen.contains("open and 1 ignored"), "{screen}");
     }
 }
 

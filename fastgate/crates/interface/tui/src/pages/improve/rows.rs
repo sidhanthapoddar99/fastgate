@@ -278,7 +278,8 @@ fn row(
         }
     };
     let keys = || ways.iter().map(|way| way.tracked.key.as_str());
-    let chosen = cx.scope.worth.chosen(&key, keys()).unwrap_or(0);
+    let chosen = cx.scope.worth.chosen(&one.project, keys());
+    let chosen = chosen.unwrap_or(0);
     let way = ways.get(chosen).copied();
     let details = told::details(
         cx,
@@ -305,6 +306,7 @@ fn row(
         aside: one.aside.is_some(),
         followed: way.map(|way| Followed::of(way.of, way.tracked)),
         ways: Ways {
+            project: one.project.clone(),
             keys: keys().map(str::to_owned).collect(),
             chosen,
         },

@@ -4,6 +4,7 @@
 use crate::app::mode::{Mode, Reason, Step};
 use crate::app::{App, Need};
 use crate::app::{Ask, Effect, Notice, Work};
+use crate::model::worth::Way;
 use crate::pages::improve::shows_words;
 use crate::pages::{IGNORED, Page};
 
@@ -19,9 +20,14 @@ impl App {
                 Vec::new()
             }
             Ok(mark) => {
-                // The next `x` moves the same one, wherever its new status puts it in its row.
-                let row = shown.fixed.items.get(at).map(|item| item.key.0.clone());
-                self.scope.worth.way = row.map(|row| (row, mark.key.clone()));
+                // The next `x` moves the same one, wherever its new status puts it.
+                self.scope.worth.way = Some(Way {
+                    project: mark.project.clone(),
+                    key: mark.key.clone(),
+                });
+                if let Some(row) = self.position() {
+                    self.select(row);
+                }
                 if mark.status == IGNORED {
                     self.step(Step::Reason(Reason {
                         project: mark.project,

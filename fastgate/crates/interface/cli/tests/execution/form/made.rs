@@ -183,8 +183,13 @@ fn a_recipe_whose_record_is_too_large_says_so_once() {
     ]);
     let (report, exit) = project.ask(&["gate", "--all"]);
     assert_eq!((exit, project.noted().len()), (0, 1), "{report:#}");
+    // The step says it where it happened, and the list of open warnings names it with its ID.
+    let mut steps = report.clone();
+    let open = steps.as_object_mut().unwrap().remove("warnings");
+    let times = |doc: &str| doc.matches("\"FG6049\"").count();
+    assert_eq!(times(&steps.to_string()), 1, "{report:#}");
+    assert_eq!(times(&open.unwrap().to_string()), 1, "{report:#}");
     let told = report.to_string();
-    assert_eq!(told.matches("\"FG6049\"").count(), 1, "{report:#}");
     let named = "the record of the recipe `large` could not be kept: it takes 17.";
     assert!(told.contains(named), "{report:#}");
 }

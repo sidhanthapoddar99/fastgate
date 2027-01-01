@@ -3,6 +3,7 @@
 use super::trail::Choice;
 use super::{App, Ask, Effect, Need, Work, listing};
 use crate::cx::Gap;
+use crate::model::worth::Way;
 use crate::pages::runs::window::{self as runs_window, NEAR};
 use crate::pages::{Enter, Fixed, Item, Page, PageModel, Paged, RowKey, Section};
 use fastgate_status::{RunsAnchor, RunsAsk, RunsWanted};
@@ -35,6 +36,14 @@ impl Shown {
         self.model.paged()
     }
 
+    /// The listed row that holds this way now.
+    fn row_of(&self, way: &Way) -> Option<Choice> {
+        let holds = |at: &usize| self.model.ways(*at).hold(way);
+        let at = self.rows.iter().position(holds)?;
+        let key = self.item(at)?.key.clone();
+        Some(Choice::Row { key, at })
+    }
+
     /// The identity of every listed row.
     pub(in crate::app) fn keys(&self) -> Vec<&RowKey> {
         self.rows
@@ -65,6 +74,15 @@ impl App {
     pub(crate) fn selected(&self) -> Option<usize> {
         let row = self.position()?;
         self.shown.as_ref()?.rows.get(row).copied()
+    }
+
+    /// The way that a person chose last, while the row that they selected holds it.
+    fn held_way(&self) -> Option<&Way> {
+        let way = self.scope.worth.way.as_ref()?;
+        let at = self.selected()?;
+        let chose = matches!(self.state().choice, Choice::Row { .. });
+        let holds = chose && self.shown.as_ref()?.model.ways(at).hold(way);
+        holds.then_some(way)
     }
 
     /// The column the rows are sorted by, and whether the largest stands first.
@@ -232,7 +250,9 @@ impl App {
         };
         let unread = runs_unread || analysis_unread();
         let need = if self.unread { Need::Person } else { need };
-        let mut choice = state.choice.clone();
+        // A new status can put an entry into another row.
+        let held = self.held_way().and_then(|way| shown.row_of(way));
+        let mut choice = held.unwrap_or_else(|| state.choice.clone());
         let bottom = self.runs_end
             && self
                 .runs_asked

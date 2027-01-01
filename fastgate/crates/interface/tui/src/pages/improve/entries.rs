@@ -166,6 +166,7 @@ fn stands(cx: &Cx<'_>, mut row: Suggestion, (of, tracked): Entry<'_>) -> Suggest
     row.state = Some(state).filter(|state| *state != State::NotStarted);
     row.followed = Some(Followed::of(of, tracked));
     row.ways = Ways {
+        project: of.project.clone(),
         keys: vec![tracked.key.clone()],
         chosen: 0,
     };
