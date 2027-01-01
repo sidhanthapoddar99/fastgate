@@ -127,10 +127,10 @@ fn the_core_time_that_nobody_measured_is_one_number_of_targets() {
     assert_eq!(read["lacking"], lacking);
 }
 
-/// 48 s of processor time in the 27 s past the line. With 4 threads for 9 s and 12 for 18 s it was
-/// allowed 252 thread-seconds, which are 9.3 threads on average. The 4 at its start make 108.
-#[test]
-fn a_run_that_grew_has_one_share_of_its_threads_in_every_view() {
+/// Two runs with 48 s of processor time in the 27 s past the line. With 4 threads for 9 s and 12 for
+/// 18 s the newer one was allowed 252 thread-seconds, which are 9.3 threads on average. The 4 at its
+/// start make 108.
+fn grown_and_older() -> Sample {
     let sample = Sample::new();
     let (project, root) = (project(&sample), sample.dir.path().display().to_string());
     let mut grown = run(&project, &root, "aaaa00000001", 9);
@@ -139,7 +139,12 @@ fn a_run_that_grew_has_one_share_of_its_threads_in_every_view() {
     let mut older = run(&project, &root, "bbbb00000002", 8);
     older.widths = None;
     sample.keep(&[grown, older]);
+    sample
+}
 
+#[test]
+fn a_run_that_grew_has_one_share_of_its_threads_in_every_view() {
+    let sample = grown_and_older();
     let percent = |cost: &Value| (cost["utilisation"].as_f64().unwrap() * 100.0).round() as u64;
     let all = analyze(&sample, &[]);
     assert_eq!(percent(&all["summary"]["cost"]), 19);
@@ -154,6 +159,21 @@ fn a_run_that_grew_has_one_share_of_its_threads_in_every_view() {
     assert_eq!(percent(&one["cost"]), 19);
     assert_eq!(one["grant"]["threads"], 4);
 
+    let (doc, out) = sample.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let runs = &doc["status"]["commands"]["runs"];
+    let [older, grown] = [&runs[0], &runs[1]];
+    assert_eq!(
+        grown["allowed_threads"],
+        json!({"least": 4, "most": 12, "thread_ms": 252_000})
+    );
+    assert_eq!(grown["grant_threads"], 4);
+    assert_eq!(older.get("allowed_threads"), None, "{older}");
+}
+
+#[test]
+fn a_run_that_grew_says_its_share_of_its_threads_in_words() {
+    let sample = grown_and_older();
     let text = |words: &[&str]| stdout(&sample.run(&[&["analyze"], words].concat()));
     let of_both = [
         "granted threads used 19%",
@@ -181,17 +201,6 @@ fn a_run_that_grew_has_one_share_of_its_threads_in_every_view() {
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }
-
-    let (doc, out) = sample.json(&["status", "--machine"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    let runs = &doc["status"]["commands"]["runs"];
-    let [older, grown] = [&runs[0], &runs[1]];
-    assert_eq!(
-        grown["allowed_threads"],
-        json!({"least": 4, "most": 12, "thread_ms": 252_000})
-    );
-    assert_eq!(grown["grant_threads"], 4);
-    assert_eq!(older.get("allowed_threads"), None, "{older}");
 }
 
 #[test]

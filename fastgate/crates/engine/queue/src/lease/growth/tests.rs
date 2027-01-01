@@ -614,6 +614,7 @@ fn a_gate_with_services_never_grows_past_the_machines_budget() {
     q.probe = Probe::Fixed(Machine::fixed(16, 16 * GIB, 16 * GIB));
     let mut ticket = Ticket::fixture("gate", 8, 6 * GIB);
     ticket.ask.threads_min = 1;
+    ticket.ask.service_bytes = 2 * GIB;
     ticket.ask.shared_memory.insert("pg".into(), 2 * GIB);
     ticket.ask.grow = Some(model::Growth {
         base: 2 * GIB,
@@ -637,9 +638,18 @@ fn a_gate_with_services_never_grows_past_the_machines_budget() {
     lease.external_memory = 2 * GIB;
     let events = lease.subscribe(q, 8, || {}).unwrap();
     let admission = store.admission().unwrap();
-    let offer = events
-        .offer(&store, &admission, (1, 8), (4 * GIB, 2 * GIB, true), None)
-        .expect("offer");
+    let offer = |sample| {
+        events
+            .offer(&store, &admission, (1, 8), (4 * GIB, 2 * GIB, true), sample)
+            .expect("offer")
+    };
+    let ordinary = offer(None);
+    let offer = offer(Some(2));
+    assert_eq!(
+        (offer.width, offer.memory),
+        (ordinary.width, ordinary.memory),
+        "a measured step cannot displace a larger ordinary grant"
+    );
     assert!(
         offer.memory > 6 * GIB && offer.memory <= 12 * GIB,
         "total charge (runner + service) grows within 12 GiB budget: {offer:?}"

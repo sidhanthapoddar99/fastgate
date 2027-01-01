@@ -9,7 +9,8 @@ use std::fs;
 
 /// The words of the check `api.unit`.
 const GREEN: &str = "['true']";
-const WAITS: &str = "[sh, -c, touch .git/ready; sleep 5]";
+/// Longer than the looks at it take on a busy machine. Each test ends it.
+const WAITS: &str = "[sh, -c, touch .git/ready; sleep 60]";
 
 /// Gives the sample one check, which runs these words.
 fn running(sample: &Sample, words: &str) {

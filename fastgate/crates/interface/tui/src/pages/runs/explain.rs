@@ -17,7 +17,7 @@ pub(super) const ABOUT: &str = "One row is one command, such as one `fastgate ga
 
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
-        "Running and waiting",
+        "The box on top",
         "What goes on now, and what waits in line. A run that ends goes to the list under it. \
          The key numbers count only runs that ended, and the days and `n` change only their list.",
     ),

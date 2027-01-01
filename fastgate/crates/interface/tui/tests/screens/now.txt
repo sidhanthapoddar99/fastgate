@@ -297,15 +297,15 @@
  │ 6     │ ╭ What runs now is unknown ────────────────────────────────────────╮
  │ 7     │ │▌? the store is locked                                            │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8     │ ╭ Details ───────────────────────── ! the queue could not be read ─╮
- │ · ?   │ │ Why          the store is locked                                 │
- │ ·     │ │ Ask it                                                           │
- │ 9     │ │ fastgate queue  ⧉ c                                              │
+ │ 8     │ ╭ Last finished ───────────────────────────────────────────────────╮
+ │ · ?   │ │ The kept runs are unknown: the store is locked.                  │
  │ ·     │ │                                                                  │
+ │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ───────────────────────── ! the queue could not be read ─╮
+ │ ·     │ │ Why          the store is locked                                 │
+ │       │ │ Ask it  fastgate queue  ⧉ c                                      │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯

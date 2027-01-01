@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 /// The machine of the view's story.
 const STORY: Machine = Machine {
     cleans_builds: true,
+    ram_builds: true,
     ram_gib: Some(8),
+    ram_most_gib: Some(16),
     threads: Some(32),
     room_gib: Some(32),
     memory_gib: Some(64),

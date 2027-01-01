@@ -69,9 +69,9 @@ impl Offer {
     fn record(&self, order: u64) -> model::Lease {
         let mut ticket = self.ticket.clone();
         ticket.ask = ticket.ask.granted(self.memory);
-        // Only Linux can measure a runner slice while its tests are running.
-        #[cfg(target_os = "linux")]
-        ticket.ask.allow_samples(self.memory);
+        if crate::machine::measures_runner_slice() {
+            ticket.ask.allow_samples(self.memory);
+        }
         model::Lease {
             kept: self.ticket.parent.is_none().then_some(self.kept),
             ticket,

@@ -46,13 +46,26 @@ impl Table {
             return None;
         }
         let held = self.held(true);
-        let waiting = self
+        let each = self
             .waiting
             .values()
-            .any(|(_, next, each)| self.measured(held, *next, *each) == Some(true));
-        // An idle core can already have an extra case. Ask for only
-        // one real slot, even if several such cases are running.
-        waiting.then_some(self.slots + 1)
+            .filter(|(_, next, each)| self.measured(held, *next, *each) == Some(true))
+            .map(|(_, _, each)| *each)
+            .max()?;
+        // All current charges stay in the table. Offer as many whole new
+        // cases as fit. Only one additional slot may depend on measured use.
+        let whole = self.allowance.memory.checked_div(each)?;
+        let after = self
+            .allowance
+            .memory
+            .saturating_sub(held.bytes)
+            .checked_div(each)?;
+        let funded = whole.min(u64::from(held.slots).saturating_add(after));
+        Some(
+            u32::try_from(funded)
+                .unwrap_or(u32::MAX)
+                .max(self.slots + 1),
+        )
     }
 
     /// None keeps the ordinary accounting. Always leave room for a whole new
@@ -66,8 +79,7 @@ impl Table {
         if left < each {
             return Some(false);
         }
-        if !sample.completed
-            || self.turn.is_some()
+        if self.turn.is_some()
             || !self.suites.is_empty()
             || held.jobs > 0
             || held.again > 0
@@ -76,6 +88,12 @@ impl Table {
         {
             return None;
         }
-        Some(held.slots < sample.limit && left - each >= sample.used / 4)
+        // A larger ordinary grant can arrive after the reading. Do not
+        // ration cases that fit in full, but still respect memory pressure.
+        let funded = self.allowance.memory.saturating_sub(held.bytes) >= each;
+        if !funded && !sample.completed {
+            return None;
+        }
+        Some((funded || held.slots < sample.limit) && left - each >= sample.used / 4)
     }
 }

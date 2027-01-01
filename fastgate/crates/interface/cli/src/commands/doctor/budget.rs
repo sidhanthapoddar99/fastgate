@@ -108,7 +108,9 @@ impl Report {
         let room = builds::memory_room(store.as_ref(), limits, &seen).map_err(|d| d.cause)?;
         let (total, room) = usable_memory(seen.memory_total, room)?;
         if proposal_limit(total) == 0 {
-            return Err("RAM builds are not recommended below 32 GB of usable memory".into());
+            return Err(format!(
+                "fastgate recommends no RAM builds below 32 GB of usable memory. {YOURS}"
+            ));
         }
         let reused = if source == "recent guarded runs" {
             inventory.occupied_bytes
@@ -125,7 +127,7 @@ impl Report {
             room,
         )
         .ok_or_else(|| format!(
-            "the cache and one active build exceed the {} recommendation or available tmpfs and RAM",
+            "the cache and one active build exceed the {} recommendation or available tmpfs and RAM. {YOURS}",
             bytes(proposal_limit(total))
         ))?;
         self.proposed_checkouts = count;
@@ -228,8 +230,13 @@ fn usable_memory(mut total: u64, mut room: u64) -> Result<(u64, u64), String> {
     Ok((total, room))
 }
 
-/// A quarter of the machine's memory, and nothing below 32 GB. Explicit settings still win.
-fn proposal_limit(total: u64) -> u64 {
+/// What every recommendation leaves to the person.
+const YOURS: &str = "It is only advice: a `ram.budget` that you set in `~/.fastgate/fastgate.yaml`, \
+such as `2GiB`, counts at any size";
+
+/// The most recommended for Rust builds in RAM: a quarter of the machine's memory, and nothing
+/// below 32 GB. Explicit settings still win.
+pub(in crate::commands) fn proposal_limit(total: u64) -> u64 {
     if total < 32_000_000_000 { 0 } else { total / 4 }
 }
 
