@@ -19,6 +19,7 @@ const EVERYTHING: Machine = Machine {
     room_gib: Some(32),
     memory_gib: Some(64),
     used_gib: Some(20),
+    ci: false,
     reserve_cpu: None,
 };
 
@@ -54,6 +55,7 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
         [
             "theme",
             "reserve.cpu",
+            "reserve.memory",
             "reserve.idle-cores",
             "reserve.priority",
             "show-insights",
@@ -173,6 +175,7 @@ fn a_system_without_the_feature_is_not_offered_it() {
         room_gib: None,
         memory_gib: None,
         used_gib: None,
+        ci: false,
         reserve_cpu: None,
     })
     .iter()
@@ -254,6 +257,9 @@ fn a_changed_pick_writes_only_that_key_keeping_comments_and_the_theme_goes_to_tu
         "reserve.priority",
         "show-insights",
     ] {
+        if key == "reserve.idle-cores" {
+            form.step(Move::Next);
+        }
         assert_eq!(
             form.page(),
             fastgate_tui::setup::Page::Choice(at(&form, key))
@@ -354,7 +360,7 @@ fn a_count_of_cores_is_picked_on_the_manual_row_and_its_arrows_change_it() {
     );
     assert_eq!(
         form.choices[cpu].options.len(),
-        3 + 16,
+        4 + 16,
         "1 to 16 of 16 cores"
     );
     form.step(Move::Next);
@@ -368,7 +374,7 @@ fn a_count_of_cores_is_picked_on_the_manual_row_and_its_arrows_change_it() {
     form.step(Move::Up);
     assert_eq!(
         form.choices[cpu].picked_label(),
-        "14 cores (90%)",
+        "All of this computer",
         "up leaves the row"
     );
     form.step(Move::Down);
@@ -512,4 +518,34 @@ fn the_live_view_saves_one_choice_and_writes_only_its_key() {
     assert_eq!(read.choices[at(&read, "show-insights")].picked, off);
     assert!(save("show-insights", 99).is_err(), "no such option");
     assert!(save("no.such-key", 0).is_err(), "no such choice");
+}
+
+#[test]
+fn all_of_this_computer_sets_both_reserves_to_zero() {
+    for ci in [false, true] {
+        let machine = Machine { ci, ..EVERYTHING };
+        let dir = tempfile::tempdir().unwrap();
+        let home = located(dir.path());
+        let (defs, now, form, set) = read(&home, &machine);
+        let mut picks: Vec<_> = form.choices.iter().map(|c| c.picked).collect();
+        for key in ["reserve.cpu", "reserve.memory"] {
+            let i = at(&form, key);
+            let all = defs[i]
+                .options
+                .iter()
+                .position(|o| o.label == "All of this computer")
+                .unwrap();
+            assert_eq!(picks[i] == all, ci);
+            picks[i] = all;
+        }
+        let changes = changes(&defs, &picks, &set);
+        if ci {
+            assert!(changes.is_empty());
+            continue;
+        }
+        write(&home, &now, &changes).unwrap();
+        let config = fastgate_workspace::config::load_global(&home.path).unwrap();
+        assert_eq!(config.global.reserve.cpu.value, "0%");
+        assert_eq!(config.global.reserve.memory.unwrap().value, "0%");
+    }
 }

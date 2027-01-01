@@ -62,6 +62,7 @@ pub(super) struct Offer {
 /// What this machine can offer and what it has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Machine {
+    pub(super) ci: bool,
     /// Whether old Rust builds can be cleaned here: Linux and macOS.
     pub(super) cleans_builds: bool,
     /// Whether Rust builds can keep files in memory here: Linux.
@@ -88,6 +89,7 @@ pub(super) fn defs(machine: &Machine) -> Vec<Def> {
     let mut defs = vec![
         each::theme(),
         each::reserve(machine),
+        each::memory_share(machine),
         each::idle_cores(machine),
         each::priority(),
         each::insights(),

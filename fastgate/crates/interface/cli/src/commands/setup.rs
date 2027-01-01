@@ -239,6 +239,7 @@ fn machine() -> Machine {
             .and_then(|n| u64::try_from(n.get()).ok()),
         room_gib: free.map(|bytes| bytes >> 30),
         memory_gib: memory.as_ref().map(|seen| seen.memory_total >> 30),
+        ci: fastgate_base::starter::in_ci(),
         reserve_cpu: None,
         used_gib: memory
             .as_ref()

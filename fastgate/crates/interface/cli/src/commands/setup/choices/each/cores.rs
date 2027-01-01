@@ -37,14 +37,20 @@ pub(in crate::commands::setup) fn reserve(machine: &Machine) -> Def {
             share(
                 cores,
                 90,
-                "The fastest tests.",
+                "More cores for tests.",
                 "the editor can lag during a large build.",
+            ),
+            offer(
+                "All of this computer",
+                text("0%"),
+                "Use every core. Other programs can slow down.",
+                cores.and_then(|n| cores_meter("0%", n)),
             ),
         ]
         .into_iter()
         .chain(cores.map(manual).into_iter().flatten())
         .collect(),
-        recommended: 0,
+        recommended: if machine.ci { 3 } else { 0 },
         names: |value, machine| {
             let used = written(value)
                 .zip(machine.threads)
@@ -123,4 +129,33 @@ fn cores_meter(value: &str, cores: u64) -> Option<Sketch> {
         taken_is: String::new(),
         rest_is: format!("{kept} kept free"),
     }))
+}
+
+pub(in crate::commands::setup) fn memory_share(machine: &Machine) -> Def {
+    let normal = if machine.ci {
+        offer(
+            "Leave 20% free",
+            text("20%"),
+            "Keep a fifth of memory for other programs.",
+            None,
+        )
+    } else {
+        offer(
+            "Balanced",
+            None,
+            "Keep 20% free, up to 8 GiB, and always leave the minimum free.",
+            None,
+        )
+    };
+    Def {
+        spot:Spot::Home("reserve.memory"),
+        title:"Memory tests may use",
+        short:"Test memory",
+        helps:"All projects share this memory. A test can use more when others finish. The minimum free memory still applies.".into(),
+        shows:"Memory available to tests".into(),
+        options:vec![normal,offer("All of this computer",text("0%"),"Let tests use all memory above the minimum free amount.",None)],
+        recommended:usize::from(machine.ci),
+        names:crate::commands::setup::choices::plain,
+        own:super::no_sketch,
+    }
 }

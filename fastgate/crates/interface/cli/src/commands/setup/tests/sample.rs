@@ -16,6 +16,7 @@ const STORY: Machine = Machine {
     room_gib: Some(32),
     memory_gib: Some(64),
     used_gib: Some(20),
+    ci: false,
     reserve_cpu: None,
 };
 

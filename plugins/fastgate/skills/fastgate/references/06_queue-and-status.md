@@ -133,6 +133,8 @@ reserve: {cpu: 0%, memory: 0%}
 
 This still leaves 1.5 GiB available before starting new work. Set `memory-floor: 0%` under `reserve` only if the user also wants to remove that protection. Other programs can slow down or run out of memory. To leave just one CPU free, use `cpu: 1`. Check `fastgate queue` or `fastgate doctor` for the source of the settings. The run log and `reserve.source` in JSON also show it.
 
+To use the whole workstation, choose **All of this computer** for both **Cores tests may use** and **Memory tests may use** in `fastgate setup` or in the live settings. The two choices are independent.
+
 On a workstation, fastgate normally leaves a quarter of the threads free, and the smaller of 8 GiB and a fifth of the memory. `reserve` in `~/.fastgate/fastgate.yaml` sets it. It changes the runs of every project, so the user chooses. A project can't set it (FG2038).
 
 ```yaml
