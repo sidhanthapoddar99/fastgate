@@ -87,11 +87,16 @@ impl Probe {
     }
 }
 
+/// Why each resource of an ended run could not be ended, by its own name, for one run that waits.
+/// That run need not try the same one again and again.
+pub type NotEnded = std::collections::BTreeMap<String, Diagnostic>;
+
 type Reclaim = fn(
     &Store,
     &fastgate_store::Home,
     &Ticket,
     &fastgate_schedule::schedule::Reason,
+    &mut NotEnded,
     &dyn Fn() -> fastgate_diag::Result<()>,
 ) -> fastgate_diag::Result<bool>;
 

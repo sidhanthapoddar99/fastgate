@@ -7,7 +7,7 @@ const RUN: &[&str] = &["run", "api.own", "--no-cache", "--json"];
 
 /// Asks the queue for this much memory, now or never. The fixed machine has 128 GiB, and 8 GiB of
 /// them stay free.
-fn asks(p: &Project, size: &str, env: Env) -> Value {
+pub(super) fn asks(p: &Project, size: &str, env: Env) -> Value {
     let words = [
         "queue",
         "exec",
@@ -29,7 +29,7 @@ fn asks(p: &Project, size: &str, env: Env) -> Value {
     doc
 }
 
-fn refused(doc: &Value) -> bool {
+pub(super) fn refused(doc: &Value) -> bool {
     doc.to_string().contains("FG8004")
 }
 

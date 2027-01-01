@@ -1,5 +1,5 @@
-//! What a run that was stopped at its own memory limit means for the next one, and for the gate that
-//! runs in its place. Both follow one rule: more memory as long as there is more to have, and fewer
+//! What a run that was stopped at its own memory limit means for the next one, and for the run or the
+//! gate that runs in its place. Both follow one rule: more memory as long as there is more to have, and fewer
 //! threads only once the run had about all that its limits allow.
 
 use crate::commands::open_ends::Extras;
@@ -11,7 +11,7 @@ use fastgate_queue::{Finished, Lease, Queue, known_for, worth_waiting};
 use fastgate_schedule::Request;
 use std::time::Duration;
 
-/// A run that was stopped at its own memory limit.
+/// A run that was stopped at its own memory limit, or one that could have been.
 pub(in crate::commands) struct Stopped<'a> {
     pub queue: &'a Queue,
     pub asked: &'a Request,
@@ -22,15 +22,15 @@ pub(in crate::commands) struct Stopped<'a> {
     pub width: u32,
 }
 
-/// What a gate asks for that runs in the place of the stopped one. All of the memory is the runner's
+/// What a run or a gate asks for that runs in the place of the stopped one. All of the memory is the runner's
 /// own, without the services beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::commands) struct Raise {
-    /// The memory that the stopped gate had.
+    /// The memory that the stopped one had.
     pub had: u64,
     pub least: u64,
     pub split: bool,
-    /// The threads that the stopped gate had, and the most that this one gets. `None` when it can
+    /// The threads that the stopped one had, and the most that this one gets. `None` when it can
     /// have more memory instead.
     pub fewer: Option<(u32, u32)>,
 }
@@ -49,6 +49,18 @@ impl Stopped<'_> {
         // Services beside the runner take their part of what the run may get.
         let least = self.least().saturating_add(self.lease.external_memory());
         Some((most, worth_waiting(least, most)))
+    }
+
+    /// Whether extra tests would fit into what its limits allow, after a green run that used `peak`
+    /// without them. They can double the tests at once.
+    pub(in crate::commands) fn extras_fit(&self, peak: Option<u64>) -> bool {
+        let Some(peak) = peak.filter(|_| self.queue.child_memory_budget().is_none()) else {
+            return true;
+        };
+        let doubled = peak.saturating_mul(2);
+        let needs = doubled.saturating_add(self.lease.external_memory());
+        let most = self.queue.most_memory(self.asked);
+        most.map_or(true, |most| worth_waiting(needs, most))
     }
 
     /// The threads that it used, of those that it had.
@@ -175,6 +187,23 @@ impl Stopped<'_> {
 }
 
 impl Raise {
+    /// The line that says so in the report of what runs in its place. `who` was stopped, such as
+    /// `the gate`.
+    pub(in crate::commands) fn said(&self, who: &str) -> Diagnostic {
+        let once_more = match self.fewer {
+            Some((had, most)) => format!(
+                "about the most its limits allow, so it ran once more on at most {most} of its {had} \
+                 threads"
+            ),
+            None => format!("so it asked once more, for at least {}", bytes(self.least)),
+        };
+        let had = bytes(self.had);
+        Diagnostic::warning(
+            &code::ASKED_ONCE_MORE,
+            format!("{who} was stopped at its memory limit of {had}, {once_more}"),
+        )
+    }
+
     pub(in crate::commands) fn allowed(clean: bool, red: bool, interrupted: bool) -> bool {
         clean && !red && !interrupted
     }

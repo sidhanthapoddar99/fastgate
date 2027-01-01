@@ -35,6 +35,7 @@ pub(super) struct Pending {
     tried_slice_cache: bool,
     saving_ram: std::sync::Weak<()>,
     tried: Option<(u64, Instant)>,
+    not_ended: super::NotEnded,
     settling: settling::Settling,
     counted: counted::Counted,
 }
@@ -92,10 +93,33 @@ impl Queue {
     ) -> fastgate_diag::Result<Lease> {
         let mut pending = self.publish(req, parent, waiting_for)?;
         self.let_others_register(&pending.ticket, waiting_for)?;
+        let taken = self.wait_for_turn(&mut pending, waiting_for, waiting);
+        let left = std::mem::take(&mut pending.not_ended).into_values();
+        match taken {
+            Ok(mut lease) => {
+                lease.not_ended = left.collect();
+                Ok(lease)
+            }
+            Err(mut refusal) => {
+                for left in left {
+                    refusal.notes.push(left.cause);
+                    refusal.notes.extend(left.notes);
+                }
+                Err(refusal)
+            }
+        }
+    }
+
+    fn wait_for_turn(
+        &self,
+        pending: &mut Pending,
+        waiting_for: WaitFor<'_>,
+        waiting: &mut dyn FnMut(&Verdict),
+    ) -> Result<Lease> {
         loop {
-            match self.attempt(&mut pending, waiting_for)? {
+            match self.attempt(pending, waiting_for)? {
                 Step::Granted(lease) => return Ok(*lease),
-                Step::Recover(reason) => self.reclaim(&mut pending, waiting_for, &reason)?,
+                Step::Recover(reason) => self.reclaim(pending, waiting_for, &reason)?,
                 Step::Waits(reason, poll) => {
                     waiting(&reason);
                     fastgate_base::trace::record_poll_wakeup();
@@ -218,6 +242,7 @@ impl Queue {
             tried_slice_cache: false,
             saving_ram: std::sync::Weak::new(),
             tried: None,
+            not_ended: super::NotEnded::new(),
             settling: settling::Settling::default(),
             counted: counted::Counted::default(),
         })

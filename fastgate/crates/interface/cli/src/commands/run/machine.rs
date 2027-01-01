@@ -637,6 +637,9 @@ fn round(
         tracked.as_deref(),
     )?;
     drop(tracked);
+    if let Turn::Repeat(raise) = &turn {
+        warnings.push(raise.said("the run"));
+    }
     let rust = super::other_rust::find(work.loaded, &work.picked.targets, &answered);
     warnings.extend(rust.into_iter().map(|said| said.warning));
     let picked = look::left(work.picked, &answered);

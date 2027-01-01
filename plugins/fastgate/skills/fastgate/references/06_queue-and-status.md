@@ -30,7 +30,7 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 
 ## Threads and memory
 
-If a stopped run leaves copies behind, use `fastgate queue why <run>` to see the service charge. Check the removal failure and use `fastgate resources gc` to retry after resolving it. A cancel cannot remove a copy.
+If a stopped run leaves copies behind, use `fastgate queue why <run>` to see the service charge. A run that waits for that memory tries each copy and service once more itself. It never ends a service that a run uses. When the removal fails again, the report says why (`remains charged`): resolve that and use `fastgate resources gc`. A cancel cannot remove a copy.
 
 With services, the queue sizes the runner from the remaining memory and the widest recent measured run of the same selection. A width that already fit can run again on that much memory. Without measurements it uses the planned bytes per thread.
 
@@ -59,19 +59,19 @@ For a Rust build, fastgate budgets 1.5 GiB per compiler job when at least 15 GiB
 
 fastgate fills only its own names into a command, so read the variable in a shell: `run: [sh, -c, 'mytool --jobs "$FASTGATE_LEASE_THREADS"']`.
 
-**Memory:** the first run asks for 4 GiB, or 2 GiB for each thread. Later ones ask for what earlier runs used. Each service that is started adds its own (`18_resources.md` § Memory). When a run is stopped at its memory limit (FG8024, FG8027), read the message:
+**Memory:** the first run asks for 4 GiB, or 2 GiB for each thread. Later ones ask for what earlier runs used. Each service that is started adds its own (`18_resources.md` § Memory). A `run` or `gate` that is stopped at its memory limit runs once more by itself, with more memory or else with half the threads. The warning FG8038 says so and why. It does not when a test had failed before the stop, or when it runs inside another run. When the command still ends with FG8024 or FG8027, read the message:
 
 | The message says | Do this |
 |---|---|
-| the next run waits up to `<time>` for `<size>`, and gets `<more>` when that is free | run the same command again. A gate does this by itself (FG8038) |
-| extra tests ran, so the next run tries those groups without extra tests | run the same command again. It keeps its threads (`07_flaky-and-slow.md`). A gate repeats by itself (FG8038) |
+| the next run waits up to `<time>` for `<size>`, and gets `<more>` when that is free | run the same command again |
+| extra tests ran, so the next run tries those groups without extra tests | run the same command again. It keeps its threads (`07_flaky-and-slow.md`) |
 | the run already had about the most that it may have, so the next one gets fewer threads (FG8039) | run the same command again |
 | the same, without a number of threads | it ran on one thread. Let the tests use less memory, or tell the user about `reserve.memory` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 
 When measured suites wait together, fastgate can divide free memory and threads if that would get the last answer sooner. The tightest limit applies, including the machine’s own budget. A running suite keeps its grant.
 
-For example, four worktrees starting `fastgate run web.unit` on 16 CPUs can each get 4 threads and about 7 GiB when 28 GiB are free and the recorded minimum fits. A suite stopped at a smaller grant can repeat once with the memory it could get alone. FG8038 says when it did. A real failure, failed cleanup or interruption rules out that retry. Read the final exit code and both starts under `widths` in `fastgate run web.unit --json`.
+For example, four worktrees starting `fastgate run web.unit` on 16 CPUs can each get 4 threads and about 7 GiB when 28 GiB are free and the recorded minimum fits. A suite stopped at a smaller grant repeats once with the memory it could get alone (FG8038). A real failure, failed cleanup or interruption rules out that retry. Read the final exit code and both starts under `widths` in `fastgate run web.unit --json`.
 
 ## The reserve
 

@@ -21,6 +21,7 @@ mod room;
 mod said;
 mod service;
 mod starts;
+mod waited;
 
 pub(super) type Env<'a> = &'a [(&'a str, &'a str)];
 

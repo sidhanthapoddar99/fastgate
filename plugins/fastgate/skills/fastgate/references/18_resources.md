@@ -83,7 +83,7 @@ A service with `run` stays on between runs, so the next run does not wait for it
 - Write a `cleanup` for everything that `run` starts, else nothing ends it.
 - Find what you end by the `name` of `request`. A fixed name such as `test-db` can belong to somebody else.
 - `fastgate resources status` shows which services fastgate keeps for reuse. A service can stay up for 30 minutes after its last use. The queue can reclaim its memory sooner. Run `fastgate resources gc` to end idle services now.
-- When two checks share a service, the first can finish before a memory stop or Ctrl-C stops the second. After a memory stop in `fastgate run` (FG8024), run the same command again. A gate retries once by itself after a memory stop when it can get more memory or run fewer checks at once. The retry can reuse the first result once fastgate verifies the cleanup and the inputs. A reported memory kill in the service or an unconfirmed cleanup means another run. Check `fastgate why api.unit` for the most recent decision.
+- When two checks share a service, the first can finish before a memory stop or Ctrl-C stops the second. After a memory stop, a `run` or `gate` retries once by itself when it can get more memory or run fewer checks at once (FG8038). The retry can reuse the first result once fastgate verifies the cleanup and the inputs. A reported memory kill in the service or an unconfirmed cleanup means another run. Check `fastgate why api.unit` for the most recent decision.
 - Services work on Linux with systemd and on macOS (§ On a Mac). On Windows none does.
 - A service with `background: true` is one for the whole run and gives no fresh copies, on any system. A group that asks it for `refresh` is refused when the config is read (`FG2013`); take `refresh` off the group, or start the service with `run` and `cleanup` instead of `background: true`.
 
@@ -188,7 +188,7 @@ After a crash or `kill -9` of fastgate, the tests of that run go on for a while.
 
 What is different:
 
-- `fastgate gate` and `fastgate merge` run under the same policed hard memory budget as `fastgate run`, with no soft memory limit. A gate stopped at its memory budget retries once with more memory (`FG8038`), as on Linux.
+- `fastgate gate` and `fastgate merge` run under the same policed hard memory budget as `fastgate run`, with no soft memory limit. A run or gate stopped at its memory budget retries once (`FG8038`), as on Linux.
 - fastgate can't see how much memory a container uses, so each service keeps its full limit in the queue. Lower `resources.container-memory` when that is too much for the Mac (ask the user). Docker Desktop's own memory limit must hold the servers too.
 - A program with `background: true` can't have a `refresh` with a `cleanup`. fastgate refuses it before anything starts (`FG6024`). Start the service with `run` and `cleanup` instead.
 - `pg.sh` uses `psql` in the container when the Mac has none. That is slower. `brew install libpq` brings one, and its folder must stand on `PATH`.

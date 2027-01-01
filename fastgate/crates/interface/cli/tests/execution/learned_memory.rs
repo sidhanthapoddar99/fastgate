@@ -2,7 +2,10 @@
 
 use super::grant_pressure::{checks, grants, sample};
 use crate::common::fixture::lock;
-use crate::common::{Sample, code, document, guard_off};
+use crate::common::{Sample, code, commit, document, guard_off};
+use fastgate_lang_rust::builds::notes::SlotNote;
+use fastgate_store::{CacheShare, Home, Located, ProjectId, Source};
+use fastgate_workspace::config::{Find, LoadOptions};
 use serde_json::Value;
 use std::fs;
 
@@ -18,25 +21,33 @@ fn stop_notes(doc: &Value) -> String {
         .unwrap_or_else(|| panic!("no memory stop: {doc}"))
 }
 
+/// How often `doc` says that the run was stopped for memory and ran once more.
+fn repeats(doc: &Value) -> usize {
+    let found = doc["diagnostics"].as_array().into_iter().flatten();
+    found.filter(|item| item["code"] == "FG8038").count()
+}
+
 #[test]
-fn a_run_stopped_at_its_first_cap_gets_twice_as_much_the_next_time() {
+fn a_run_stopped_twice_ends_there_and_the_next_one_gets_twice_as_much() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     let sample = sample();
-    sample.machine("memory=2048MiB");
-    sample.write("asked", "600");
+    sample.machine("memory=4096MiB");
+    sample.write("asked", "1200");
     let (stopped, out) = sample.json(&["run", "api.work"]);
     assert_eq!(code(&out), 3, "{stopped}");
+    assert_eq!(repeats(&stopped), 1, "{stopped}");
     let notes = stop_notes(&stopped);
     assert!(
-        notes.contains(" for 512.0 MiB, and gets 1.0 GiB when that much is free"),
+        notes.contains(" for 1.0 GiB, and gets 2.0 GiB when that much is free"),
         "{notes}"
     );
     let (passed, out) = sample.json(&["run", "api.work"]);
     assert_eq!(code(&out), 0, "{passed}");
+    assert_eq!(repeats(&passed), 0, "{passed}");
     let limits: Vec<u64> = grants(&sample).iter().map(|(hard, _)| *hard).collect();
-    assert_eq!(limits, [512 * MIB, 1024 * MIB]);
+    assert_eq!(limits, [512 * MIB, 1024 * MIB, 2048 * MIB]);
 }
 
 #[test]
@@ -55,7 +66,8 @@ fn a_run_stopped_with_all_it_may_have_names_the_ways_out() {
     assert!(!notes.contains("the next run"), "{notes}");
 }
 
-/// There is no more memory for it, so the next run does less at once, and says why.
+/// There is no more memory for it, so it does less at once, and after the second stop the next run
+/// does still less and says why.
 #[test]
 fn a_run_stopped_with_all_it_may_have_gets_half_the_threads_the_next_time() {
     if guard_off() || fastgate_exec::outside::reran() {
@@ -67,21 +79,19 @@ fn a_run_stopped_with_all_it_may_have_gets_half_the_threads_the_next_time() {
     sample.write("asked", "420");
     let (stopped, out) = sample.json(&["run", "api.work"]);
     assert_eq!(code(&out), 3, "{stopped}");
+    assert_eq!(repeats(&stopped), 1, "{stopped}");
     let notes = stop_notes(&stopped);
     let says = "the run already had 384.0 MiB, about the most its limits allow, so the next run gets \
-                at most 2 of its 4 threads";
+                at most 1 of its 2 threads";
     assert!(notes.contains(says), "{notes}");
     sample.write("asked", "100");
-    for ends in ["at most 2 of 4 threads", ""] {
-        let (passed, out) = sample.json(&["run", "api.work"]);
-        assert_eq!(code(&out), 0, "{passed}");
-        let found = passed["diagnostics"].as_array().into_iter().flatten();
-        let fewer = found.filter(|item| item["code"] == "FG8039");
-        let fewer: Vec<&str> = fewer.map(|item| item["cause"].as_str().unwrap()).collect();
-        // The first one used so little that the memory holds all four.
-        assert_eq!(fewer.len(), usize::from(!ends.is_empty()), "{passed}");
-        assert!(fewer.iter().all(|why| why.contains(ends)), "{fewer:?}");
-    }
+    let (passed, out) = sample.json(&["run", "api.work"]);
+    assert_eq!(code(&out), 0, "{passed}");
+    let found = passed["diagnostics"].as_array().into_iter().flatten();
+    let fewer = found.filter(|item| item["code"] == "FG8039");
+    let fewer: Vec<&str> = fewer.map(|item| item["cause"].as_str().unwrap()).collect();
+    assert_eq!(fewer.len(), 1, "{passed}");
+    assert!(fewer[0].contains("at most 1 of 4 threads"), "{fewer:?}");
 }
 
 /// Holds 480 MiB under a first cap of 512 MiB, long enough to be sampled.
@@ -214,30 +224,79 @@ fn run_rust(sample: &Sample) -> (Value, i32, usize) {
     (doc, exit, tries.lines().count())
 }
 
+/// A stop during the build, and one during the tests.
 #[test]
-fn a_build_stopped_at_its_first_cap_passes_the_next_time() {
+fn a_rust_run_stopped_at_its_first_cap_passes_in_the_same_command() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let sample = rust_sample(true);
-    let (doc, exit, _) = run_rust(&sample);
-    assert_eq!(exit, 3, "{doc}");
-    let notes = stop_notes(&doc);
-    assert!(notes.contains("and gets 1.0 GiB when"), "{notes}");
-    let (doc, exit, _) = run_rust(&sample);
-    assert_eq!(exit, 0, "{doc}");
-    let last = grants(&sample).last().map(|(hard, _)| *hard);
-    assert_eq!(last, Some(1024 * MIB));
+    for in_build in [true, false] {
+        let sample = rust_sample(in_build);
+        let (doc, exit, tries) = run_rust(&sample);
+        assert_eq!(exit, 0, "in the build: {in_build}: {doc}");
+        assert_eq!(repeats(&doc), 1, "{doc}");
+        assert_eq!(tries, 2, "in the build: {in_build}: {doc}");
+        let last = grants(&sample).last().map(|(hard, _)| *hard);
+        assert_eq!(last, Some(1024 * MIB));
+    }
 }
 
+/// Holds its memory for long enough to be measured.
+const HOLD: &str = "\
+import time
+held = bytearray(600 << 20)
+held[::4096] = b'x' * (len(held) // 4096)
+time.sleep(4)
+";
+
+/// The note of `api.heavy` that it runs without extra tests, as a run two days ago left it.
+fn old_note(sample: &Sample) -> (SlotNote, u64) {
+    let root = sample.dir.path();
+    let file = Find::File(root.join(".fastgate/fastgate.yaml"));
+    let loaded = fastgate_workspace::config::load(&LoadOptions::files_only(file)).unwrap();
+    let located = Located {
+        path: sample.home.path().join("fastgate"),
+        source: Source::Variable,
+    };
+    let project = ProjectId::from_git_common_dir(&root.join(".git").canonicalize().unwrap());
+    let home = Home::open(&located).unwrap();
+    let (notes, _) = home.cache_dir(CacheShare::Builds, &project).unwrap();
+    let note = SlotNote::new(&notes, &loaded, "api.heavy");
+    let from = fastgate_base::time::now_ms() - 2 * 86_400_000;
+    note.save(from).unwrap();
+    let why = sample.json(&["why", "api.heavy"]).0;
+    assert!(why["own_slots"].is_string(), "the note counts: {why}");
+    (note, from)
+}
+
+/// The tests use 600 MiB, so twice as many at once fit a machine of 4 GiB and not one of 1.25 GiB.
 #[test]
-fn a_stop_during_tests_is_not_run_again_in_the_same_command() {
+fn a_group_goes_on_without_extra_tests_while_they_would_not_fit() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let sample = rust_sample(false);
-    let (doc, exit, tries) = run_rust(&sample);
-    assert_eq!((exit, tries), (3, 1), "{doc}");
-    let notes = stop_notes(&doc);
-    assert!(notes.contains("and gets 1.0 GiB when"), "{notes}");
+    let run = ["run", "api.heavy"].as_slice();
+    for (command, memory, goes_on) in [
+        (run, 1280, true),
+        (run, 4096, false),
+        (&["gate", "--all"], 1280, true),
+    ] {
+        let sample = rust_sample(false);
+        sample.write("payload.py", HOLD);
+        sample.write(".gitignore", "/target\n/tries\n");
+        commit(sample.dir.path(), "a crate");
+        sample.machine(&format!("memory={memory}MiB"));
+        let (note, old) = old_note(&sample);
+        let out = sample
+            .kept_command()
+            .args(command)
+            .args(["--no-cache", "--json"])
+            .env("FG_TEST_COLD_MEMORY_MIB", "1024")
+            .output()
+            .unwrap();
+        let (doc, exit) = document(&out);
+        assert_eq!(exit, 0, "{doc}");
+        let (from, _) = note.active(fastgate_base::time::now_ms()).expect("a note");
+        assert_eq!(from > old, goes_on, "{command:?} on {memory} MiB: {doc}");
+    }
 }

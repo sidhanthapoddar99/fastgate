@@ -35,7 +35,7 @@ mod ticket;
 pub mod tree;
 pub mod view;
 
-pub use admit::Queue;
+pub use admit::{NotEnded, Queue};
 pub use disk::DiskProbes;
 pub use launch::LAUNCHER;
 pub use launch::{Ended, Finished, Launch, Started};

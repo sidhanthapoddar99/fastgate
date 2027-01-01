@@ -55,8 +55,16 @@ impl Queue {
             pending.file.touch()
         };
         check()?;
+        let not_ended = &mut pending.not_ended;
         let released = heartbeat(&pending.file, || {
-            reclaim(&self.store, home, &pending.ticket, reason, &check)
+            reclaim(
+                &self.store,
+                home,
+                &pending.ticket,
+                reason,
+                not_ended,
+                &check,
+            )
         })?;
         if released {
             pending.tried = None;

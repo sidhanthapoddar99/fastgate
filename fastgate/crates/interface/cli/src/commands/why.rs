@@ -139,10 +139,11 @@ fn slot_note(loaded: &Loaded, name: &str) -> Option<String> {
     let project = root.join(runview::project_id(loaded).ok()?.folder_name());
     let share = project.join(CacheShare::Builds.name());
     let note = fastgate_lang_rust::builds::notes::SlotNote::new(&share, loaded, name);
-    let (from, end) = note.active(fastgate_base::time::now_ms())?;
-    let (from, end) = (minute(from as i64).ok()?, minute(end as i64).ok()?);
+    let (_, end) = note.active(fastgate_base::time::now_ms())?;
+    let end = minute(end as i64).ok()?;
     Some(format!(
-        "No extra tests since {from}. This ends on {end} or when the group settings change."
+        "No extra tests. This ends on {end} or when the group settings change. A green run that uses \
+         about half of the memory it may have puts the end off."
     ))
 }
 

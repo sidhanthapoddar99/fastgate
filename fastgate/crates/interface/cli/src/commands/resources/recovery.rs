@@ -11,13 +11,14 @@ pub(in crate::commands) use admission::for_admission;
 pub(in crate::commands) use ending::{finish, with_launch_error};
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_exec::process::capture::Session;
-use fastgate_queue::Store;
 use fastgate_queue::store::Leftover;
+use fastgate_queue::{NotEnded, Store};
 use fastgate_resources::{Entry, Journal};
 use fastgate_run::session::{ResourceFault, is_lost};
 use fastgate_schedule::model::Registration;
 use fastgate_store::Home;
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -118,6 +119,10 @@ pub(super) struct Report {
     inside: Option<Inside>,
     awaiting: Option<String>,
     pressure: bool,
+    /// What the run that waits could not end so far.
+    not_ended: NotEnded,
+    /// Whether the last stop got a grant, so its commands could start.
+    began: Cell<bool>,
     returned: bool,
     rows: Vec<Row>,
     /// Copies the supervisor itself returned, without a reported kill.
@@ -229,19 +234,7 @@ impl Report {
             });
         }
         for (registration, keys) in records {
-            if self.pressure
-                && keys.iter().all(|key| {
-                    Entry::decode(key, root, registration.run.as_str(), registration.seq)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|entry| {
-                            entry.stop.is_some_and(|stop| {
-                                stop.retried
-                                    && matches!(stop.phase, fastgate_resources::Phase::Ready { .. })
-                            })
-                        })
-                })
-            {
+            if self.gave_up(root, &registration, &keys) {
                 continue;
             }
             check()?;
@@ -313,15 +306,13 @@ impl Report {
                 "retired"
             } else if gc {
                 check()?;
-                match self.retire(root, &entry, retired) {
+                match self.stop(root, &entry, retired) {
                     Ok(clean) => {
                         self.returned(root, retired.store, &entry, clean);
                         "retired"
                     }
-                    Err(why) => {
-                        let error = why.error(&COMMAND_NOT_RUN, |why| {
-                            format!("resource {} remains charged: {why}", entry.name)
-                        });
+                    Err(error) => {
+                        let error = *error;
                         if let Err(why) = retired.confirm_after_failure(root) {
                             self.errors.push(error);
                             self.errors.push(fault(why));
@@ -333,7 +324,7 @@ impl Report {
                             self.stuck.push(stuck::Stuck {
                                 owner: owner.clone(),
                                 entry: entry.clone(),
-                                row: self.rows.len(),
+                                row: Some(self.rows.len()),
                                 error,
                             });
                         }
@@ -445,12 +436,14 @@ impl Report {
             )
             .map(|()| false);
         }
-        helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
+        let automatic = self.automatic && !self.tries_again(entry);
+        helper::with_grant(root, entry, retired, automatic, |capture, funding| {
+            self.began.set(funding.is_some());
             fastgate_run::session::recover_resource(
                 std::path::Path::new(root),
                 entry,
                 retired,
-                self.automatic,
+                automatic,
                 capture,
                 |key| {
                     let store = retired.store.clone();

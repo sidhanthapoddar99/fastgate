@@ -337,7 +337,8 @@ fn a_run_ends_as_soon_as_it_ran_out_of_memory() {
     if crate::common::guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let sample = sample_beside("touch began; sleep 90; touch ended");
+    // The run repeats once, on one thread, and only its first round has to end the long one.
+    let sample = sample_beside("test -e began || { touch began; sleep 90; touch ended; }");
     let root = sample.dir.path();
     fs::write(root.join("asked"), "420").unwrap();
     let (doc, out) = sample.json(&["run", "api.work", "api.peer"]);

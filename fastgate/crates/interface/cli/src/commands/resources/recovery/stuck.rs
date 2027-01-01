@@ -6,8 +6,8 @@ use fastgate_diag::Diagnostic;
 pub(super) struct Stuck {
     pub(super) owner: Registration,
     pub(super) entry: Entry,
-    /// Its place in the report.
-    pub(super) row: usize,
+    /// Its place in the report, when that has one for it.
+    pub(super) row: Option<usize>,
     pub(super) error: Diagnostic,
 }
 
@@ -58,7 +58,12 @@ impl Report {
         self.stuck = stuck;
         for copy in gone {
             match copy.forget(root, store) {
-                Ok(()) => self.rows[copy.row].state = "retired",
+                Ok(()) => {
+                    self.not_ended.remove(copy.entry.token.as_str());
+                    if let Some(row) = copy.row {
+                        self.rows[row].state = "retired";
+                    }
+                }
                 Err(why) => self.errors.extend([copy.error, fault(why)]),
             }
         }

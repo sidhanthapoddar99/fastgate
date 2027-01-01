@@ -325,15 +325,16 @@ pub const ASKED_ONCE_MORE: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the command was stopped for memory and ran once more",
     explain: "When suites share memory at admission, a run stopped at its smaller limit asks once \
-more for at least its original offer. A gate stopped at its own memory limit asks for at least \
-twice what it had and at most what its limits allow, and runs again. When it had about all that \
-its limits allow, it runs again on half of its threads instead, so it does less at once. The \
+more for at least its original offer. A run or a gate stopped at its own memory limit asks for at \
+least twice what it had and at most what its limits allow, and runs again. When it had about all \
+that its limits allow, it runs again on half of its threads instead, so it does less at once. The \
 message says which. The retry reuses verified passes, including finished checks whose shared \
 services were returned cleanly. A check runs again if the service reported a memory kill, its end \
-could not be verified or the inputs changed. The next gate of the same \
-tests does the same from the start. A gate that is stopped a second time ends with exit 3. A gate in \
-which a test had failed before the stop does not ask again: it ends red and names the test, because \
-a second try could hide the failure.",
+could not be verified or the inputs changed. The next run or gate of the same tests does the same \
+from the start. One that is stopped a second time ends with exit 3. Nothing runs again when a test \
+had failed before the stop, because a second try could hide the failure: a gate ends red and names \
+the test, and a run ends with exit 3. Nor does a run inside another one, because it has its limit \
+from there.",
     next: Some("fastgate queue"),
 };
 

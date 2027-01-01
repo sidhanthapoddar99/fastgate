@@ -15,8 +15,39 @@ use fastgate_schedule::Wait;
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::time::Instant;
 
+/// What may start the work of this round once more.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Again {
+    /// A recovery that has to be confirmed, or a stop at the run's own memory limit.
+    Any,
+    /// Only a stop at the smaller share that the run took beside others.
+    SmallShare,
+    Nothing,
+}
+
+impl Again {
+    fn of(turn: &Turn, audit: bool) -> Self {
+        match turn {
+            Turn::First | Turn::Reselected(_) if !audit => Self::Any,
+            Turn::Repeat(_) => Self::Nothing,
+            _ => Self::SmallShare,
+        }
+    }
+
+    /// Whether a stop at the memory limit may start the work once more. `small` says that the limit
+    /// was the smaller share beside others, and `inside` that the run has its limit from another
+    /// run, where no stop teaches it to ask for more.
+    fn after_memory_stop(self, small: bool, inside: bool) -> bool {
+        match self {
+            Self::Any => small || !inside,
+            Self::SmallShare => small,
+            Self::Nothing => false,
+        }
+    }
+}
+
 struct Starter<'a> {
-    may_confirm: bool,
+    again: Again,
     ctx: &'a Ctx<'a>,
     home: &'a Home,
     queue: &'a Queue,
@@ -57,7 +88,7 @@ pub(super) fn run(
     let graph = launch_graph(work, &mut warnings);
     let queue = scoped_queue(ctx, queue, work, graph.is_some(), &mut warnings)?;
     let starter = Starter {
-        may_confirm: !work.audit && matches!(turn, Turn::First | Turn::Reselected(_)),
+        again: Again::of(&turn, work.audit),
         ctx,
         home,
         work,
@@ -66,14 +97,14 @@ pub(super) fn run(
     if let Turn::Reselected(grant) = &turn {
         funding::inherit(work.loaded, &grant.lease);
     }
-    let (mut request, role, history) = starter.size(graph, &mut warnings)?;
-    if let Turn::Repeat(raise) = turn {
+    let raise = match &turn {
+        Turn::Repeat(raise) => Some(*raise),
+        _ => None,
+    };
+    let (mut request, role, history) = starter.size(graph, raise, &mut warnings)?;
+    // What a split grant could have been counts the services too.
+    if let Some(raise) = raise.filter(|raise| raise.split) {
         raise.apply(&queue, &mut request)?;
-        let had = fastgate_base::format::bytes(raise.had);
-        warnings.push(Diagnostic::warning(
-            &fastgate_diag::codes::queue::ASKED_ONCE_MORE,
-            format!("the run stopped at its share of {had} and repeated with more memory"),
-        ));
     }
     if let Turn::Confirm(check) = &turn {
         warnings.extend(check.warnings.iter().cloned());
@@ -143,6 +174,7 @@ impl Starter<'_> {
     fn size(
         &self,
         graph: Option<Graph<RunId>>,
+        raise: Option<forecast::Raise>,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<(Request, Role, Option<WorkloadHistory>), Failure> {
         let (work, queue) = (self.work, self.queue);
@@ -156,7 +188,13 @@ impl Starter<'_> {
             serial_width(self.home, work, &mut request.ask);
         }
         let role = launch_role(work, graph);
+        let told = warnings.len();
         let (history, why) = forecast::load(queue, self.home, work, &mut request, warnings)?;
+        if let Some(raise) = raise.filter(|raise| !raise.split) {
+            // The line about the repeat already says what it gets.
+            warnings.truncate(told);
+            raise.apply(queue, &mut request)?;
+        }
         if let Some(why) = why {
             self.ctx.admission.asks_memory_because(&request.run, why);
         }
@@ -250,8 +288,9 @@ impl Starter<'_> {
         if let Some(Err(why)) = &lane {
             warnings.extend(builds::not_shared(&work.loaded.config, why));
         }
-        let lease =
+        let mut lease =
             admitted.map_err(|fault| queue_fault(ctx.admission.not_admitted(&asked.run, fault)))?;
+        warnings.append(&mut lease.not_ended);
         Ok(Continue(Grant {
             waited,
             lease,
@@ -321,7 +360,7 @@ impl Starter<'_> {
             targets: work.selection.to_vec(),
             coordinator: None,
             peaks_only: !ctx.live.is_some_and(|live| live.observes()),
-            retryable: grant.lease.unsplit.is_some(),
+            retryable: self.repeats(&grant.lease),
             borrows: false,
             lane: grant.lane.as_ref().map(|lane| {
                 lane.as_ref()
@@ -409,20 +448,11 @@ impl Starter<'_> {
             let place = (self.home, self.work.project, self.work.loaded);
             crate::commands::open_ends::stopped_extras(place, grant.lease.run())
         });
-        if grant.lease.unsplit.is_some()
-            && finished.0.stopped_at_cap()
-            && let Some(raise) = stopped.again()
-        {
-            let place = (self.home, self.work.project);
-            let failed =
-                crate::commands::open_ends::failed::take(place, grant.lease.run().as_str());
-            let cancelled = finished.1 || grant.interrupt.requested();
-            if forecast::Raise::allowed(finished.2.is_empty(), !failed.is_empty(), cancelled) {
-                drop(grant);
-                return self.repeat(Turn::Repeat(raise));
-            }
-        }
         let clean = !finished.1 && finished.2.is_empty();
+        if let Some(raise) = self.raise(&stopped, &finished.0, &grant.interrupt, clean) {
+            drop(grant);
+            return self.repeat(Turn::Repeat(raise));
+        }
         let mut settled = finish(
             self.ctx,
             output,
@@ -436,7 +466,7 @@ impl Starter<'_> {
                 .outcome
                 .field("admission", crate::runview::output::admission(&grant.lease));
         }
-        if self.may_confirm
+        if self.again == Again::Any
             && clean
             && !grant.interrupt.requested()
             && let Some(report) = settled.outcome.supervised_output().filter(|p| p.exit == 3)
@@ -448,7 +478,49 @@ impl Starter<'_> {
             drop(grant);
             return self.repeat(Turn::Confirm(check));
         }
+        self.renew_extras(&stopped, &finished.0);
         self.report(&grant.lease, history, *finished.0, settled)
+    }
+
+    /// A green run keeps its groups without extra tests for longer, while they would not fit.
+    fn renew_extras(&self, ran: &forecast::Stopped<'_>, finished: &Finished) {
+        let green = matches!(&finished.ended, fastgate_queue::Ended::Exited(end) if end.success());
+        if green && !self.work.audit {
+            let place = (self.home, self.work.project, self.work.loaded);
+            let peak = finished.measured.map(|run| run.peak);
+            let targets = &self.work.picked.targets;
+            crate::commands::open_ends::renew_extras(place, targets, || ran.extras_fit(peak));
+        }
+    }
+
+    fn repeats(&self, lease: &Lease) -> bool {
+        let inside = self.queue.child_memory_budget().is_some();
+        self.again
+            .after_memory_stop(lease.unsplit.is_some(), inside)
+    }
+
+    /// What the work asks for that runs once more in the place of this one. `None` when its memory
+    /// limit did not stop it, when a test had failed before that, or when no more is to be had.
+    fn raise(
+        &self,
+        stopped: &forecast::Stopped<'_>,
+        finished: &Finished,
+        interrupt: &Interrupt,
+        clean: bool,
+    ) -> Option<forecast::Raise> {
+        let green = matches!(&finished.ended, fastgate_queue::Ended::Exited(end) if end.success());
+        if green || !self.repeats(stopped.lease) {
+            return None;
+        }
+        // Only this question reads the notes, so they go after every end that can have left some.
+        let place = (self.home, self.work.project);
+        let failed = crate::commands::open_ends::failed::take(place, stopped.lease.run().as_str());
+        if !finished.stopped_at_cap() {
+            return None;
+        }
+        forecast::Raise::allowed(clean, !failed.is_empty(), interrupt.requested())
+            .then(|| stopped.again())
+            .flatten()
     }
 
     /// Recheck passes under the same checkout lock after releasing the old lease and lane.
@@ -466,12 +538,19 @@ impl Starter<'_> {
         if let Turn::Confirm(check) = &turn {
             check.require_fresh(&mut answered);
         }
-        if let Turn::Repeat(_) = turn {
+        let mut why = None;
+        if let Turn::Repeat(raise) = &turn {
             answered.confirming = true;
+            why = Some(raise.said("the run"));
         }
         super::super::show_run(self.ctx, work.stream(self.home), true);
         let paired = (self.home, self.queue);
-        let next = super::round(self.ctx, paired, &work, answered, None, turn)?;
+        let next = super::round(self.ctx, paired, &work, answered, None, turn);
+        // A repeat that could not start would leave the stop before it untold.
+        let next = next.map_err(|mut failure| {
+            failure.0.extend(why);
+            failure
+        })?;
         next.continue_value().ok_or_else(super::unleased)
     }
 
@@ -523,4 +602,32 @@ fn cancelled(ctx: &Ctx<'_>, warnings: &mut Vec<Diagnostic>) -> ControlFlow<Outco
         "the run was interrupted before it started",
     ));
     Break(interrupted_outcome(ctx, warnings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Again, Turn, forecast::Raise};
+
+    /// A memory stop is followed by one more round at most, and never by a third one.
+    #[test]
+    fn only_the_first_round_of_a_run_with_its_own_limit_repeats_after_a_memory_stop() {
+        let raise = Raise {
+            had: 1,
+            least: 2,
+            split: false,
+            fewer: None,
+        };
+        // Whether it repeats on its own limit, on that of another run, and on a smaller share.
+        for (turn, audit, expected) in [
+            (Turn::First, false, [true, false, true]),
+            (Turn::First, true, [false, false, true]),
+            (Turn::Last, false, [false, false, true]),
+            (Turn::Repeat(raise), false, [false, false, false]),
+        ] {
+            let again = Again::of(&turn, audit);
+            let found = [(false, false), (false, true), (true, true)]
+                .map(|(small, inside)| again.after_memory_stop(small, inside));
+            assert_eq!(found, expected, "audit: {audit}");
+        }
+    }
 }

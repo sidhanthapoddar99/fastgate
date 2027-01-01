@@ -1,7 +1,8 @@
 //! A gate that is stopped at its own memory limit runs once more: with at least twice as much, or on
-//! half of its threads when it had all that it may have.
+//! half of its threads when it had all that it may have. A run does the same.
 
 mod borrowed;
+mod run;
 
 use crate::common::busy::{piped, until_beside};
 use crate::common::{Sample, assert_json_exit, guard_off, stdout};

@@ -265,6 +265,7 @@ fn start(
             },
         )
         .map_err(queue_fault)?;
+    warnings.append(&mut lease.not_ended);
     let mut stdout = report::Capture::new(report::LIMIT)?;
     let mut stderr = report::Capture::new(report::LIMIT)?;
     let out = stdout.writer()?;

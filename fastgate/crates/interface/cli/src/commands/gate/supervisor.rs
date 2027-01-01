@@ -469,6 +469,7 @@ impl Coordinator<'_, '_> {
             report.interrupt_worker();
             return Ok(None);
         };
+        warnings.append(&mut lease.not_ended);
         let changed = if !waited {
             None
         } else if ground.moved(self.args, self.inputs)? {

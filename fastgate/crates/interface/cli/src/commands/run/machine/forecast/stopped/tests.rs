@@ -294,6 +294,27 @@ fn a_stopped_gate_asks_for_twice_what_it_had_or_for_half_the_threads() {
     }
 }
 
+/// The limits allow 9.5 GiB, and a tenth of it counts as all.
+#[test]
+fn extra_tests_fit_while_twice_what_the_run_used_does() {
+    let runs = Runs::new();
+    let (asked, history) = runs.sized(4);
+    let lease = runs
+        .queue
+        .admit(asked.clone(), Wait::No, &mut |_| {})
+        .unwrap();
+    let ran = Stopped {
+        queue: &runs.queue,
+        asked: &asked,
+        lease: &lease,
+        history: Some(&history),
+        width: 4,
+    };
+    let fits = [Some(4 * GIB), Some(5 * GIB), None].map(|peak| ran.extras_fit(peak));
+    lease.release().unwrap();
+    assert_eq!(fits, [true, false, true]);
+}
+
 #[test]
 fn a_split_stop_restores_its_offer_instead_of_doubling_the_part() {
     let runs = Runs::new();
