@@ -286,47 +286,7 @@ impl Body {
         let top = app.state().top;
         let at = app.position();
         if !beside {
-            // On a short page the detail gives way, so the list keeps rows to select.
-            let least = match body.graph.height {
-                0 => STACKED_DETAIL,
-                _ => CROWDED_DETAIL,
-            };
-            let part = match body.over.height {
-                0 => LIST,
-                _ => CROWDED_LIST,
-            };
-            let deep = (rest.height - (rest.height * part).div_ceil(100))
-                .max(EDGES + least)
-                .min(rest.height.saturating_sub(STACKED_LIST));
-            // A short window can fit the whole ranking. Enter opens the detail over it.
-            let popup = app.page == Page::CodeQuality && cx.short && cx.scope.opened();
-            let kept = if groups.is_empty() || popup { 0 } else { deep };
-            let list = Rect {
-                height: rest.height.saturating_sub(kept),
-                ..rest
-            };
-            body.boxes = stack(shown, &groups, list, at, top);
-            // The detail has the rows that a short list leaves. While a box has no room the list
-            // keeps its share, so nothing moves as the selection goes from one box to another.
-            if !popup && body.boxes.len() == groups.len() {
-                fit_exactly(&mut body.boxes);
-            } else if let Some(last) = body.boxes.last_mut() {
-                last.area.height = list.bottom() - last.area.y;
-            }
-            let taken: u16 = body.boxes.iter().map(|b| b.area.height).sum();
-            let taken = taken.min(list.height);
-            let instead = instead(shown, &cx, down(list, taken));
-            body.empty = instead.unwrap_or(list);
-            let (start, height) = match (kept, instead) {
-                (0, _) => (list.height, 0),
-                (_, Some(_)) => (list.height, kept),
-                (_, None) => (taken, rest.height.saturating_sub(taken)),
-            };
-            body.detail = Rect {
-                height,
-                ..down(rest, start)
-            };
-            return Some(body);
+            return Some(body.stacked(app, (&cx, shown), &groups, rest));
         }
         let (wide, narrow): (Vec<_>, Vec<_>) = groups
             .into_iter()
@@ -379,6 +339,57 @@ impl Body {
             ..down(list, list.height)
         };
         Some(body)
+    }
+
+    /// Puts the list over the detail, on a page that has no room for them side by side.
+    fn stacked(
+        mut self,
+        app: &App,
+        (cx, shown): (&Cx<'_>, &Shown),
+        groups: &[(usize, Vec<usize>)],
+        rest: Rect,
+    ) -> Self {
+        // On a short page the detail gives way, so the list keeps rows to select.
+        let least = match self.graph.height {
+            0 => STACKED_DETAIL,
+            _ => CROWDED_DETAIL,
+        };
+        let part = match self.over.height {
+            0 => LIST,
+            _ => CROWDED_LIST,
+        };
+        let deep = (rest.height - (rest.height * part).div_ceil(100))
+            .max(EDGES + least)
+            .min(rest.height.saturating_sub(STACKED_LIST));
+        // A short window can fit the whole ranking. Enter opens the detail over it.
+        let popup = app.page == Page::CodeQuality && cx.short && cx.scope.opened();
+        let kept = if groups.is_empty() || popup { 0 } else { deep };
+        let list = Rect {
+            height: rest.height.saturating_sub(kept),
+            ..rest
+        };
+        self.boxes = stack(shown, groups, list, app.position(), app.state().top);
+        // The detail has the rows that a short list leaves. While a box has no room the list
+        // keeps its share, so nothing moves as the selection goes from one box to another.
+        if !popup && self.boxes.len() == groups.len() {
+            fit_exactly(&mut self.boxes);
+        } else if let Some(last) = self.boxes.last_mut() {
+            last.area.height = list.bottom() - last.area.y;
+        }
+        let taken: u16 = self.boxes.iter().map(|b| b.area.height).sum();
+        let taken = taken.min(list.height);
+        let instead = instead(shown, cx, down(list, taken));
+        self.empty = instead.unwrap_or(list);
+        let (start, height) = match (kept, instead) {
+            (0, _) => (list.height, 0),
+            (_, Some(_)) => (list.height, kept),
+            (_, None) => (taken, rest.height.saturating_sub(taken)),
+        };
+        self.detail = Rect {
+            height,
+            ..down(rest, start)
+        };
+        self
     }
 
     /// How many rows the box of the selected row shows, or a sheet's window: the step of one

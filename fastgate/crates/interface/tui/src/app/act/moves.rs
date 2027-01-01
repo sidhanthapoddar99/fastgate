@@ -77,7 +77,7 @@ impl App {
         // End past the runs read asks for the bottom of the list; its last row is selected then.
         self.runs_end = by == By::Last && paged.is_some_and(|(p, rows)| p.offset + rows < p.total);
         if by == By::First {
-            self.to_lead();
+            self.follow_lead();
             return;
         }
         let screen = layout::Body::of(self).map_or(1, |body| body.screen(Some(at)));
@@ -92,12 +92,12 @@ impl App {
         };
         match to {
             Some(to) => self.select_seen(to),
-            None => self.to_lead(),
+            None => self.follow_lead(),
         }
     }
 
     /// Back to the page's own first row, which the page follows from then on.
-    fn to_lead(&mut self) {
+    fn follow_lead(&mut self) {
         self.state_mut().choice = Choice::Lead;
         self.state_mut().top = 0;
     }
