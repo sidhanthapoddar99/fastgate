@@ -42,7 +42,7 @@ step fastgate gate --delta "$base"
 exit "$worst"
 ```
 
-`fastgate run --changed` exits 3 with FG6026 when nothing changed since the base, because a run that checked nothing cannot pass. A change outside every boundary that no `reads` names can instead run nothing and exit 0. Report that as no work. A gate script that must pass on an unchanged branch runs `fastgate run` with no `--changed` there, which runs everything but the `when: asked` groups.
+`fastgate run --changed` exits 3 with FG6026 when nothing changed since the base, because a run that checked nothing cannot pass. A change outside every boundary that no `reads` names can instead run nothing and exit 0. Report that as no work. A gate script that must pass on an unchanged branch runs `fastgate gate --all` there, which runs everything but the groups with `when: asked`. `fastgate run` without `--changed` also leaves out those with `when: change`.
 
 ## Reading the result in a script
 

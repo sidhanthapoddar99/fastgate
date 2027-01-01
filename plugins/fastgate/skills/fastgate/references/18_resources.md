@@ -166,6 +166,8 @@ An explicit `resources.container-memory` in the home file keeps the full reserva
 
 **Hold the service to it:** hand `$FASTGATE_MEMORY` on, as `docker run --memory "$FASTGATE_MEMORY"` or `mem_limit: ${FASTGATE_MEMORY}` in a Compose file. Else a server that grows takes the memory of the tests. Data in `tmpfs` counts too.
 
+**Set no second limit inside the service,** such as `size=2g` on its `tmpfs`. The smaller one of two limits fills first, and fastgate doesn't see it: the service then fails when many tests run together, although fastgate gave it more memory, and passes when they run one by one. With `$FASTGATE_MEMORY` as the only limit, a server that runs out is killed for memory, and its next start gets twice as much. An older copy of `pg.sh` has such a limit, `size=${PG_DATA_SIZE:-2g}`: compare yours with `templates/scripts/pg.sh`.
+
 When Linux kills a server for memory, a test is red for no fault of its own. A script says so with a line that holds the words `killed for memory`. fastgate knows these words, names the cause, keeps no pass, and remembers the kill so the next start of that service gets twice as much memory (up to a quarter of the machine's memory). `pg.sh` does it, and also reports `PG_DATA_SIZE` and `at-once` when its `/data` folder fills up.
 
 ## Docker and Compose
@@ -241,6 +243,6 @@ What is different:
 | a name in `export` has no value | no command wrote it to `$FASTGATE_ENV`, or with `several` it wrote to the file without a number |
 | a test sees another test's data | the group has no `refresh` |
 | "killed for memory" | the next start automatically gets twice as much memory (up to a quarter of the machine's memory). To raise it further, raise `resources.container-memory` (ask the user, because it is a setting of the computer) or let the service need less |
-| "data folder /data (...) is full" | raise `PG_DATA_SIZE` in the service's `env`, or lower `at-once` so fewer copies live at once |
+| "data folder /data (...) is full" | take `PG_DATA_SIZE` out of the service's `env`. Without it only the server's memory limits the data, and a server killed for memory gets twice as much at its next start. Lower `at-once` only when that is not enough |
 | a service starts anew in every run | `ready` fails. Run it by hand, with the values that `fastgate resources status` shows |
 | something stays on after a crash | `fastgate resources status`, then `fastgate resources gc` |

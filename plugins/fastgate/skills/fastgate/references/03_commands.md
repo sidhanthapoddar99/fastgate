@@ -60,13 +60,14 @@ Runs tests, and judges each one against its time limit. A test with no result is
 | run every test of the project, also `change` and `asked` | `fastgate run --all`, or `fastgate --all` |
 | run the tests whose name holds a text | `--filter <text>` |
 | run a folder or file with Bun, Vitest, Jest or pytest | `fastgate run web.unit --filter player/pack` or `fastgate run api.unit --filter test_parser.py` |
-| run those of several texts in one run | `--filter <a> --filter <b>` |
+| run several groups | `fastgate run api.unit web.unit db.unit`, in one command |
+| run those of several texts, also over several groups | `fastgate run api.unit web.unit --filter <a> --filter <b>` |
 | run one test by its whole name | `--case <name>` |
 | go on after a failure | `--no-fail-fast` |
 | run again what did not change, such as to look for a flaky test | `--no-cache` |
 | see Go's build-cache settings | `--why` |
 
-- Put several texts into one run and not into one run each, because each run pays its own start, build check and wait. Repeat the flag. A comma list does not work, because a comma can be part of a test's name.
+- Put all groups and all texts into one run and not into one run each, because each run pays its own start, build check and wait, and fastgate can only fill the cores with what it knows about. Every text holds for every named group: a group without a matching test runs nothing and warns. Repeat the flag. A comma list does not work, because a comma can be part of a test's name.
 - A path matches whole path components inside the group. Use `pack/` for a single folder, `pack` for a name and `./src/pack/a.test.ts` to start at the project root. A matching folder takes every test that the tool itself finds there — linked files and folders, unusual filenames, doctests and collection hooks too — while leaving files outside it unloaded; with Bun a linked folder ends the run with exit 3, because Bun reports its tests under another path. Adding a name filter can make the tool search the whole group. Other language runners keep their usual name filters.
 - On a name miss, check the suggested command for matching test paths. A text that fits no test stops the run with FG6030 and exit 2, after the tests of the other texts ran. A check that runs as one command takes a filter only when it fits the check's name, such as `api.smoke`. When no chosen check can take it, the run stops before it waits or makes anything.
 - `9 cases, 6 overlap` says that an earlier group of the run had already judged six of the nine. `fastgate check` names two groups that run the same tests (FG4023). Keep them apart with `only` and `except`.
@@ -113,7 +114,7 @@ The four rungs run in order under one share of the machine.
 - If a tool skips a file and no other check on the rung reads it, the same line names the tool, as in `lint · intentionally unchecked 1 (src/made/bad.rs via rustfmt)`. This alone leaves the check green, including on reuse. FG9016 still stops the gate when a changed file needs a pass.
 - For a `custom` check, fastgate knows only the command's exit code, so it can't say which files the command read.
 - **All parts must read the same files.** When a file that a part read changes before the end, the gate exits 3 with FG9013, and names the file, the part and the time. Stop the edits and run it again: what still holds is reused. A file that no part reads may change. What to do when a test writes the file: `04_reuse.md` § Files that a run writes.
-- `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than the queue would. Use them on a shared machine in place of `reserve`, which needs the user's yes.
+- `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than the queue would. Leave them out, because the queue already divides the machine between all runs. They are for a user who asks for a smaller gate.
 - `--no-cache` runs everything fresh and saves no pass, so the gate after it runs it all again.
 - `--exact <commit>` gates only while HEAD is that full commit ID and nothing is uncommitted. A script that lands what the gate passed uses it.
 - **`not run: web.browser (when: asked)`** names what the change reaches and the gate did not start, because such a check can be slow or reach a real service. The gate can be green without it. So read its command, run it by name when the change needs it, or tell the user that it did not run. `gate --all` and `merge` name every such check.

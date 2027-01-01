@@ -10,21 +10,21 @@ check-updates: true                 # look once a day for a newer fastgate
 show-insights: true                 # Show hints after a run, such as a check whose time varies widely.
 
 reserve:                            # what stays free for other programs
-  cpu: 4                            # cores
-  memory: 16GiB
-  memory-floor: 8GiB                # below this much free memory, nothing new starts
-  disk-floor: 10%
+  cpu: 25%                          # threads: a share, or a count such as 8
+  memory: 8GiB                      # normal: 20% of the memory, at most 8GiB
+  memory-floor: 1.5GiB              # below this much free memory, nothing new starts
+  disk-floor: 5%                    # normal: 5% of the disk, at most 40GiB
   starve-after: 10m                 # who waited this long can't be overtaken any more
-  idle-cores: lend                  # lend, keep: may runs use the reserved cores while idle?
-  priority: low                     # low, normal
+  idle-cores: keep                  # lend, keep: may runs use the reserved cores while idle?
+  priority: normal                  # low, normal
 
 ram:
-  budget: 8GiB                      # builds in memory may take this much
+  budget: 8GiB                      # builds in memory may take this much; normal: none, all on disk
   empty-after: 4h                   # release idle Rust builds after this long, or never
 
 retention:                          # how long the store keeps things
   max-pass-bytes: 536870912         # stored passes, for each project
-  max-trace-bytes: 268435456        # old history, for each project
+  max-trace-bytes: 67108864         # old history, for each project
   history-days: 90                  # runs and what failed, for `fastgate analyze`; 7 to 365
   cache-days: 30                    # what a later run makes again, when nobody used it; 1 to 30
   checkout-builds: 40GiB            # per Cargo build folder in a checkout, 0 or never turns it off
@@ -43,7 +43,7 @@ vulnerabilities:                    # the lists of known holes on this computer
 
 resources:
   container-memory: 3GiB            # kept free for each service that starts; its script gets it
-                                    # as $FASTGATE_MEMORY, in bytes
+                                    # as $FASTGATE_MEMORY, in bytes. Normal: fastgate measures it
 
 # Two options of Rust may stand here too, in ~/.fastgate/languages/rust.yaml: `target-dir` and
 # `share-builds`.

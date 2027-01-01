@@ -450,6 +450,21 @@ fn the_sql_goes_through_this_computers_psql() {
     assert_eq!(used(&own), "/usr/local/bin/psql");
 }
 
+/// Without `PG_DATA_SIZE` the data folder has no limit of its own: fastgate gives the server its
+/// memory, and a second, smaller limit would stop copies that this memory holds.
+#[test]
+fn only_pg_data_size_limits_the_data_folder() {
+    let limit = |size: Option<&str>| {
+        let server = Server::new();
+        let mut start = server.word(&["start"]);
+        run(start.envs(size.map(|size| ("PG_DATA_SIZE", size))));
+        let mounted = "{{index .HostConfig.Tmpfs \"/data\"}}";
+        docker(&["inspect", "--format", mounted, &server.name])
+    };
+    assert_eq!(limit(None), "");
+    assert_eq!(limit(Some("200m")), "size=200m");
+}
+
 /// When `/data` runs out of space, `pg.sh` names `PG_DATA_SIZE` and `at-once`, once per fill, and
 /// an unrelated error after it does not repeat it.
 #[test]

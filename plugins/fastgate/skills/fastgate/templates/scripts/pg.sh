@@ -18,7 +18,8 @@
 #                  everything, such as make extensions and databases
 # And these, if it wants:
 #   PG_IMAGE       the image. Not an -alpine one: PostgreSQL needs more processor time there
-#   PG_DATA_SIZE   the most that the data may take. It lies in memory, so PG_MEMORY holds it too
+#   PG_DATA_SIZE   a limit for the data alone, such as 4g. Normal: none. The data lies in memory, so
+#                  the server's memory holds it in any case
 #   PG_MEMORY      the server's memory, when fastgate gives no $FASTGATE_MEMORY
 #   PG_COPY_CONNECTIONS    the most connections to one copy. Normal: as many as the server has
 #   POSTGRES_INITDB_ARGS   such as --locale=C.UTF-8
@@ -79,7 +80,7 @@ start() {
   # Without --rm, so that a server that died can still be asked why.
   POSTGRES_PASSWORD=$password docker run --detach --name "$DB_NAME" \
     --memory "$memory" --memory-swap "$memory" --shm-size 256m \
-    --tmpfs "/data:size=${PG_DATA_SIZE:-2g}" --env PGDATA=/data/pg \
+    --tmpfs "/data${PG_DATA_SIZE:+:size=$PG_DATA_SIZE}" --env PGDATA=/data/pg \
     --env "POSTGRES_USER=$first" --env POSTGRES_PASSWORD --env "POSTGRES_DB=$database" \
     --env POSTGRES_INITDB_ARGS "$@" \
     -c fsync=off -c synchronous_commit=off -c full_page_writes=off > /dev/null
@@ -200,7 +201,7 @@ killed() {
 full() {
   n=$(docker logs "$DB_NAME" 2>&1 | sed -n '/No space left on device/p' | sed -n '$=')
   n=${n:-0}
-  say="pg.sh: the data folder /data (${PG_DATA_SIZE:-2g}) is full; raise PG_DATA_SIZE or lower at-once"
+  say="pg.sh: the data folder /data${PG_DATA_SIZE:+ ($PG_DATA_SIZE)} is full; leave out PG_DATA_SIZE, so that only the server's memory limits it, or lower at-once"
   case $(docker inspect --format '{{.State.Running}} {{.State.ExitCode}}' "$DB_NAME" 2> /dev/null) in
     true*)
       left=$(docker exec "$DB_NAME" sh -c 'set -- $(df -Pk /data | sed -n 2p); printf %s "${4:-1}"' 2> /dev/null || echo 1)

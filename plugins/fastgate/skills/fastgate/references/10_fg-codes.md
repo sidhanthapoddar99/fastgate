@@ -19,7 +19,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 |---|---|---|---|
 | FG2018 | 2 | a key stands in a file that may not hold it | The cause names the file where it belongs. The settings of the computer go only into `~/.fastgate/fastgate.yaml`, which is the user's: ask before you edit it (`02_config.md` § The computer's settings) |
 | FG2038 | 2 | `--set` names a key that it can't set, or a project file sets `reserve` | Of the computer's settings `--set` takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, for one command |
-| FG2041 | 2 | a line of `.fastgate/skip.yaml` is for a group whose tool can't leave one test out | Skip the test in its own code (`02_config.md` § Skip one test until a day) |
+| FG2041 | 2 | a line of `.fastgate/skip.yaml` is for a group whose tool can't leave one test out | Ask the user, then skip the test in its own code (`02_config.md` § Skip one test until a day) |
 | FG2043 | 2 | no project here | Use `--dir` to start in the right project, or run `fastgate init` in its main folder |
 | FG2047 | 2 | a boundary, a name or a link does not fit | Correct the file and line that it names (`20_boundaries.md`) |
 | FG2054 | 2 | a `.fastignore` can't be read | Correct the line. The file stands outside `.fastgate/` |
@@ -40,7 +40,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6020 | 3 | `toolchain '…' is not installed` | fastgate never installs one. Run `rustup toolchain install` in the project |
 | FG6021 | 3 | the tool wrote no report | Fix what the tool says at the end of the cause, such as a syntax error in its settings. A `custom` with `report` must write its report to `{junit}` |
 | FG6022 | 3 | the tool failed, but every test passed | Something failed outside the tests, such as a crash after the report |
-| FG6024 | 3 | a program could not start | Install the tool that the cause names. When it lies in a folder whose path holds `.env`, fastgate never opens it: rename that folder, such as a virtual environment to `.venv` |
+| FG6024 | 3 | a program could not start | Install the tool that the cause names, at the version that the project pins. When it lies in a folder whose path holds `.env`, fastgate never opens it: rename that folder, such as a virtual environment to `.venv` |
 | FG6024 | 3 | it can't start in its `root`, because the folder does not exist | Let a recipe make the folder, or correct `root` |
 | FG6024 | 3 | a service did not start, or did not become ready | `18_resources.md` § When a service fails |
 | FG6024 | 3 | on macOS: a service with `background: true` has a `refresh` with a `cleanup` | Start it with `run` and `cleanup` instead, or take `refresh` out (`18_resources.md` § On a Mac) |
@@ -91,7 +91,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG9013 | warning | `changed files now also select …; run again for them` | Edits during `fastgate run` reached checks outside the run's plan. Run `fastgate run --changed` again when ready |
 | FG9013 | 3 | `Something is writing there` names a folder whose contents may have changed during a check | Let the writer finish, then rerun the same command. Standalone lint and type checks can retry once under the same grant if only folder times changed. A build, a recipe, a declared writer or a check keeping incremental state gets no retry. |
 | FG9013 | 3 | `permission denied at <path>` | Grant read access, or name the folder in `.fastignore`, such as `/pgdata/` |
-| FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no built-in check | For a `custom` run `fastgate gate`. If `init` disabled the check because there is no `tsconfig.json` here or above, name the project with `typecheck: { project: web/src/tsconfig.json }` and remove `typecheck` from `gate.without` |
+| FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no check of its kind, built-in or `custom` | If `init` disabled the check because there is no `tsconfig.json` here or above, name the project with `typecheck: { project: web/src/tsconfig.json }` and remove `typecheck` from `gate.without` |
 | FG9016, FG9017 | 3, warning | no tool looked at a changed source file | `03_commands.md` § `fastgate gate`. Add the tool that the message names. For a gap on purpose: `lint.except` or `typecheck.except` |
 | FG9018 | 3 or a warning | bun check can't do what the `tsconfig.json` asks, or tsc ran in its place | Install Bun 1.5 or later, or write `tools: { typecheck: tsc }`. A plugin that changes the code needs ts-patch in the project |
 | FG9019 | 3 | the findings `do not fit in what is left of the run's report` | Fix the findings of the other checks first, or run one boundary |

@@ -17,7 +17,7 @@ fastgate finds both by itself: each run measures what its tests used, and the ne
 When a suite is slow, do not look for a number to raise. `fastgate analyze` says whether it waited, built or tested (`19_analyze.md`). Say these three things instead, where fastgate cannot know them:
 
 - `parallel: true` on a `custom` whose script reads `FASTGATE_LEASE_THREADS`, because fastgate sees only the command line;
-- `parallel: false` on a group whose tests share one thing, such as a port or a folder;
+- a `request` for each thing that the tests share, such as a port or a folder. Where that can't work, `parallel: false` on a small group that holds only these tests;
 - room for every worker in a service, or `at-once` in it (`18_resources.md`).
 
 ## Rules for fast verification

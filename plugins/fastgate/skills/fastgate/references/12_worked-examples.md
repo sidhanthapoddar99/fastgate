@@ -290,4 +290,4 @@ Traps:
 
 - Without `reads` a `custom` runs in every gate, because fastgate can't know what it opens.
 - A script that a command names counts by itself. A file that it opens, such as `licences.json`, does not.
-- `fastgate lint` runs only the built-in checks. `fastgate gate` runs these too, and so does `fastgate run web.eslint`.
+- `fastgate lint` runs the built-in checks and each `custom` with `type: lint` or `format`. `fastgate gate` runs every `custom`, and `fastgate run web.eslint` only that one.

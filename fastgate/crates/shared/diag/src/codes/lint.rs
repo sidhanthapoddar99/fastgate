@@ -116,8 +116,8 @@ The project's config has no such unit for this rung, so no change could select o
 plan would read as a pass. A boundary with a `language` has these checks by itself when the \
 project has the tool. Take `lint: false` or the like out where the config turns one off, name the \
 tool below `tools` in `.fastgate/languages/<language>.yaml`, or write the project's own command \
-under `custom`. `fastgate gate` runs a `custom`, a lone `fastgate lint` or `fastgate typecheck` \
-does not. Where no boundary has such a check, the gate goes on and names the code that no tool \
+under `custom`, with its `type`. A lone `fastgate lint` or `fastgate typecheck` runs the commands \
+of its own type too. Where no boundary has such a check, the gate goes on and names the code that no tool \
 looked at. When that is on purpose, write `gate: { without: [lint] }` or `[typecheck]` in \
 `.fastgate/fastgate.yaml`.",
     next: Some("fastgate config show"),
