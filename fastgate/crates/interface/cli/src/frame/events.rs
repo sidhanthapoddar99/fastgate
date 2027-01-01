@@ -297,7 +297,7 @@ impl Stream {
             ),
             Mode::Headless => agent::silent(printed, log_path.as_deref()),
         }
-        fault::asked(doc);
+        fault::told(doc);
         (costs, warned)
     }
 

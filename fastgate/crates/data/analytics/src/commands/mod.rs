@@ -26,7 +26,7 @@ mod wrote;
 pub use cause::{Cause, cause_key};
 pub use clear::{Cleared, clear, would_clear};
 pub use disk::{DiskReading, Last, so_far};
-pub use parts::{LANE_WAIT, Parts, Span, extent, spent_in, split};
+pub use parts::{LANE_WAIT, Parts, Span, extent, is_test, spent_in, split};
 pub(crate) use read::duration;
 pub use read::{
     Activity, Anchor, Bucket, BuildDay, By, CommandDayRow, DayRow, DiskDay, Find, Listing,
@@ -36,7 +36,7 @@ pub use read::{
 };
 pub use records::{
     BuildUse, Changed, Graph, Kept, Listed, Needs, Proof, Question, Records, SharedBuild, StepCost,
-    case_mark, edits_in, passed_before, records, shared_builds, started_before,
+    case_mark, edits_in, passed_before, records, same_work, shared_builds, started_before,
 };
 pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};

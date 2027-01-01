@@ -1,6 +1,6 @@
 //! A wait in the queue that nothing but fastgate's own counting caused.
 
-use super::{Found, Kind, Measured, beside_nobody};
+use super::{Found, Kind, Measured};
 use fastgate_base::format::{bytes, duration};
 use fastgate_base::widths::{self, Width, Widths};
 use serde_json::Value;
@@ -33,7 +33,7 @@ pub(super) fn alone(of: &Measured<'_>) -> Option<Found> {
     if !no_other_run(widths) {
         return None;
     }
-    let quiet = beside_nobody(widths, of.most_threads.unwrap_or(0));
+    let quiet = widths.beside_nobody(of.most_threads.unwrap_or(0));
     let mut time = Time::default();
     for ticket in of.waits.as_object()?.values() {
         time.add(ticket, quiet);

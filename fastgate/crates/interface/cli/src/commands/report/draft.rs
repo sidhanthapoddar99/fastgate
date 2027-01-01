@@ -59,8 +59,8 @@ pub(super) fn command() -> Command {
              become <file>, and the telling names of its checks, boundaries, services and steps a \
              kind and a number, such as check-1. It prints the file's path and every rule it \
              applied. Nothing is sent: when gh is logged in, only the run's FG codes go to \
-             GitHub, to list open issues that may be the same. With --fault, which the question at \
-             the end of a run or a gate gives, fastgate writes the title and what happened from the \
+             GitHub, to list open issues that may be the same. With --fault, which the line at the \
+             end of a run or a gate gives, fastgate writes the title and what happened from the \
              run's own numbers, with no name of yours in them. Then --title replaces its title, and \
              --what adds to its text.",
         )
@@ -75,7 +75,7 @@ pub(super) fn command() -> Command {
         .arg(
             super::fault_arg(FAULT)
                 .long(FAULT)
-                .help("The fault of fastgate itself that the run's end asked about; it needs no --title and no --what"),
+                .help("The fault of fastgate itself that the run's end told of; it needs no --title and no --what"),
         )
         .arg(
             Arg::new("run")
@@ -207,8 +207,7 @@ impl Checkout {
     /// one that was not `named` is told without a run, and not beside another one.
     fn fault(&mut self, kind: Kind, named: bool) -> Result<Found, Failure> {
         let report = self.saved.as_ref().map(Saved::report);
-        let told = report.and_then(Found::in_report);
-        if let Some(found) = told.filter(|found| found.kind == kind) {
+        if let Some(found) = report.and_then(|report| Found::in_report(report, kind)) {
             return Ok(found);
         }
         if kind == Kind::InternalError && !named {
@@ -220,7 +219,7 @@ impl Checkout {
             &cli_code::USAGE,
             format!(
                 "{run} has no fault `{}` in its report, so there is nothing to write; `--run` \
-                 names the run whose end asked about it",
+                 names the run whose end told of it",
                 kind.name()
             ),
         )

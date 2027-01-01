@@ -2,16 +2,44 @@
 //! telling names where a run has them, and no fault may repeat one.
 
 mod ended;
-mod questions;
+mod few_threads;
+mod lines;
+mod notes;
+mod updated;
 
 use super::*;
 use fastgate_base::trace::ProcessRole;
+use tempfile::TempDir;
 
 const GIB: u64 = 1 << 30;
 const NONE: [Kind; 0] = [];
 
 /// Names of a project that its run's own numbers stand beside.
 const PRIVATE: [&str; 3] = ["fgfixture-acme", "payroll", "/home/ana"];
+
+/// The mornings of 1 and 2 January 2027, which are these days almost everywhere.
+const DAY_1: u64 = 1_798_797_600_000;
+const DAY_2: u64 = DAY_1 + 24 * 60 * 60 * 1000;
+
+const URL: &str = "https://github.com/example/fastgate/issues/7";
+
+/// A home of its own for each test.
+struct TestHome {
+    _dir: TempDir,
+    root: PathBuf,
+}
+
+impl TestHome {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = Home::fixture(dir.path().join("home")).root().to_owned();
+        Self { _dir: dir, root }
+    }
+
+    fn path(&self) -> &Path {
+        &self.root
+    }
+}
 
 /// The times of a fixture: looks of the queue, entries of the widths, and stages.
 struct Times {

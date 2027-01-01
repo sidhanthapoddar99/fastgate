@@ -43,7 +43,7 @@ impl Side {
     }
 
     /// Whether `value` lies in the usual spread.
-    fn holds(&self, value: f64) -> bool {
+    pub(super) fn holds(&self, value: f64) -> bool {
         (self.low.zip(self.high)).is_some_and(|(low, high)| (low..=high).contains(&value))
     }
 

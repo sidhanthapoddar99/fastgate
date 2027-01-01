@@ -66,8 +66,8 @@ pub(super) fn for_test(ctx: &Ctx<'_>) {
     }
 }
 
-/// What a command prints that crashed with `panics`. The stream of a run asks about the crash at its
-/// end. A gate has no stream and leaves no report, so with `asks` its question stands here.
+/// What a command prints that crashed with `panics`. The stream of a run tells of the crash at its
+/// end. A gate has no stream and leaves no report, so with `asks` the line about it stands here.
 pub(super) fn told(panics: &[Diagnostic], streams: bool, asks: bool) -> Printed {
     let json = panic::json();
     let command = if streams { "run" } else { "" };

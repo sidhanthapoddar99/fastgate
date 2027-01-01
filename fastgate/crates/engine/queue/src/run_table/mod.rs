@@ -296,6 +296,11 @@ impl Turns {
         table.sampled_width()
     }
 
+    /// The threads in use while more work waits for one; see [`Table::short_of_threads`].
+    pub(crate) fn short_of_threads(&self, ready: bool) -> Option<u32> {
+        read(&self.store.lock().ok()?).ok()?.short_of_threads(ready)
+    }
+
     /// The run may borrow `bytes` beside its own memory from now on. Gives how much of a loan its cases
     /// use, which can be more until enough of them ended.
     pub fn lend(&self, bytes: u64) -> Result<u64, String> {

@@ -89,19 +89,19 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             format!("gh could not create the issue: {words}"),
         )
     })?;
-    no_more_questions(&report);
+    note(&report, &url);
     let text = format!("Sent: {url}\n");
     Ok(outcome(&report, reach, Some(&url), None, &text))
 }
 
-/// Ends the question about the fault that the report is about. A record that cannot be written costs
-/// at most one more question, so the sent report stays a success.
-fn no_more_questions(report: &Report) {
+/// Notes that the fault that the report is about is the issue at `url`, so the next run that shows it
+/// says so. Without the note it says that nobody reported it, and the sent report is still a success.
+fn note(report: &Report, url: &str) {
     let home = || Home::existing(&fastgate_store::locate().ok()?).ok()?;
     if let Some(kind) = super::draft::about(what_happened(&report.text))
         && let Some(home) = home()
     {
-        let _ = crate::fault::sent(home.root(), kind);
+        let _ = crate::fault::sent(home.root(), kind, url);
     }
 }
 

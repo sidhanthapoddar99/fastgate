@@ -35,9 +35,9 @@ mod writes;
 pub use advice::{Advice, Aside, Suggested, advice, left_out, to_do};
 pub use brief::{CacheAmount, CacheBrief};
 pub use compare::{
-    Alone, Change, Changes, Comparison, Counts, Did, FEW, Group, Judged, Numbers, One, OnlyIn,
-    Pair, RunKey, Side, Sides, StagePair, Table, Taken, TargetKey, TargetPair, TwoRuns, Unlike,
-    Verdict, compare, two_runs,
+    Alone, Change, Changes, Comparison, Counts, Did, FEW, Group, Judged, Numbers, OfFastgate, One,
+    OnlyIn, Pair, RunKey, Side, Sides, SlowerUpdate, StagePair, Table, Taken, TargetKey,
+    TargetPair, TwoRuns, Unlike, Verdict, compare, slower_since_update, two_runs,
 };
 pub use edits::edit_waits;
 pub use failures::{BothWays, Failures, Met, failures};

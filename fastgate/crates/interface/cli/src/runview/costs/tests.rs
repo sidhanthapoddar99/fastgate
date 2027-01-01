@@ -785,7 +785,7 @@ fn a_report_says_how_many_threads_the_run_used_and_was_allowed_on_average() {
     assert_eq!(untold["threads_maximum"], Value::Null, "{untold}");
 }
 
-/// The two faults that the times of a command can show, each from what the command itself recorded.
+/// The faults that the times of a command can show, each from what the command itself recorded.
 #[test]
 fn the_faults_of_fastgate_come_from_the_waits_the_widths_and_the_stages_of_the_command() {
     let dir = tempfile::tempdir().unwrap();
@@ -806,7 +806,13 @@ fn the_faults_of_fastgate_come_from_the_waits_the_widths_and_the_stages_of_the_c
             "queue_saw": {"granted": 0.0, "busy": 0.0, "starting": 0.0, "others": 1.0},
         })
     };
-    let widths = json!({"entries": [entry("waited", 0), entry("started", 75_000)], "left_out": 0});
+    let widths = json!({
+        "entries": [entry("waited", 0), entry("started", 75_000)], "left_out": 0,
+        "few_threads": [{
+            "from_ms": began + 136_000, "until_ms": began + 199_000, "threads": 4, "most": 16,
+            "idle": 12.0, "free_bytes": 8, "test_bytes": 1,
+        }],
+    });
     let origin = Origin {
         widths: serde_json::from_value(widths).expect("its widths"),
         ..origin(dir.path())
@@ -816,6 +822,7 @@ fn the_faults_of_fastgate_come_from_the_waits_the_widths_and_the_stages_of_the_c
         &[
             ("queue_admission", None, 10.0, 75_010.0),
             ("cache_decide_all", None, 75_010.0, 135_010.0),
+            ("test_run", Some("api"), 135_010.0, 200_010.0),
         ],
     );
     let whole = Duration::from_secs(200);
@@ -823,9 +830,65 @@ fn the_faults_of_fastgate_come_from_the_waits_the_widths_and_the_stages_of_the_c
     let titles: Vec<_> = costs.faults.iter().map(|found| &found.title).collect();
     let expected = [
         "A run waited 1m15s for memory while no other run was live",
+        "A run had 4 of 16 threads for 1m03s although cores and memory for more were free",
         "fastgate's own work took 1m00s of a run of 3m20s",
     ];
     assert_eq!(titles, expected);
+}
+
+/// The kept runs of the version before did the same tests in half a minute less.
+#[test]
+fn a_command_whose_tests_got_slower_with_the_update_shows_it_by_the_kept_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut api = target("api", "passed");
+    api["phases"]["test_ms"] = json!(60_000);
+    api["proof"] = json!({
+        "work": "0000000000000001", "evidence": "0000000000000002", "checked": "stored",
+    });
+    let doc = json!({"run_id": "r1", "targets": [api]});
+    let end = || {
+        let entry = json!({
+            "kind": "started", "at_ms": 0, "threads": 4, "memory_bytes": 1,
+            "queue_saw": {"granted": 0.0, "busy": 0.0, "starting": 0.0, "others": 0.5},
+        });
+        let widths = json!({"entries": [entry], "left_out": 0});
+        let origin = Origin {
+            widths: serde_json::from_value(widths).expect("its widths"),
+            ..origin(dir.path())
+        };
+        let spans = stages(100_000, &[("test_run", Some("api"), 20_010.0, 80_010.0)]);
+        let whole = Duration::from_secs(100);
+        of("run", origin, &doc, &[], (&spans, whole, 0)).expect("kept")
+    };
+    let now = end();
+    assert!(now.faults.is_empty(), "no run is kept yet");
+    let mut store = fastgate_analytics::Store::open(&now.origin.home).expect("a store");
+    for n in 1..=7 {
+        let mut kept = now.command.clone();
+        (kept.id, kept.short_id) = (format!("before-{n}"), None);
+        kept.started_ms -= n * 1_000;
+        if n > 2 {
+            kept.fastgate = "0.0.1".into();
+            kept.whole = Duration::from_secs(70);
+            let phases = kept.targets[0].phases.as_mut().expect("phases");
+            phases.test = Some(Duration::from_secs(30));
+        }
+        let ended = fastgate_analytics::commands::Ended {
+            command: Some(&kept),
+            records: Some(&now.records),
+            ..Default::default()
+        };
+        fastgate_analytics::commands::record_ended(&mut store, ended).expect("kept");
+    }
+    let found = end().faults;
+    let [found] = &found[..] else {
+        panic!("one fault: {found:?}")
+    };
+    let title = format!(
+        "The tests of a check took 1m00s with fastgate {} and 30s with 0.0.1 on the same files",
+        crate::version::shown()
+    );
+    assert_eq!(found.title, title);
 }
 
 #[test]

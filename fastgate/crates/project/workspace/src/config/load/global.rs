@@ -47,8 +47,8 @@ pub fn check_updates(home: &Path) -> bool {
     set.is_ok_and(|set| set.is_none_or(|set| set.value))
 }
 
-/// Whether a run may ask to report a fault of fastgate itself, as `ask-to-report` says. A file that
-/// does not load is a no, because it may hold the key that turns the question off.
+/// Whether a run may tell of a fault of fastgate itself, as `ask-to-report` says. A file that does
+/// not load is a no, because it may hold the key that turns this off.
 pub fn asks_to_report(home: &Path) -> bool {
     let set = load_global(home).map(|loaded| loaded.global.ask_to_report);
     set.is_ok_and(|set| set.is_none_or(|set| set.value))

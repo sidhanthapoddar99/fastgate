@@ -1,5 +1,5 @@
-//! The question at the end of a run or a gate that shows a fault of fastgate itself, and its two
-//! answers. The fault is a real crash, which only a test can ask for.
+//! The line at the end of a run or a gate that shows a fault of fastgate itself, and the two answers
+//! to it. The fault is a real crash, which only a test can ask for.
 
 use super::{WHAT, draft, fake_gh, gh_calls, issue_created, read, running};
 use crate::common::{Sample, code, conforms, git, stderr, stdout};
@@ -7,12 +7,13 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-const LINE: &str = "ask the user once, yes or no: report to fastgate's GitHub that fastgate crashed \
-                    (FG1900)? yes: fastgate report draft --fault internal-error, then fastgate \
-                    report send <file> --yes · no: fastgate report decline internal-error";
+const LINE: &str = "fastgate's own fault, not reported yet (seen for the first time): fastgate crashed \
+                    (FG1900). You decide when to ask the user for a yes or no. yes: fastgate report \
+                    draft --fault internal-error, then fastgate report send <file> --yes · no: \
+                    fastgate report decline internal-error";
 
-/// A day and a second before the last question, in milliseconds.
-const DAY_MS: u64 = 24 * 60 * 60 * 1000 + 1000;
+/// How each line of a fault begins.
+const START: &str = "fastgate's own fault";
 
 /// A project whose home is there, as after its first run.
 fn project() -> Sample {
@@ -22,7 +23,7 @@ fn project() -> Sample {
     s
 }
 
-/// `command` crashes in the folder `dir`, and may ask as it does for a user.
+/// `command` crashes in the folder `dir`, and may tell of it as it does for a user.
 fn crash_in(s: &Sample, dir: &Path, command: &str, more: &[(&str, &str)]) -> Output {
     let asks = [("FG_TEST_PANIC_IN", command), ("FG_TEST_ASKS", "1")];
     let out = s.run_in(dir, &[command], &[&asks, more].concat());
@@ -30,37 +31,30 @@ fn crash_in(s: &Sample, dir: &Path, command: &str, more: &[(&str, &str)]) -> Out
     out
 }
 
-/// The question at the end of a `command` that crashed.
-fn question(s: &Sample, command: &str, more: &[(&str, &str)]) -> Option<String> {
+/// The line at the end of a `command` that crashed.
+fn line(s: &Sample, command: &str, more: &[(&str, &str)]) -> Option<String> {
     let text = stdout(&crash_in(s, s.dir.path(), command, more));
-    let asked = text.matches("ask the user").count();
-    let last = text.lines().last().filter(|_| asked > 0)?;
-    assert!(asked == 1 && last.starts_with("ask the user"), "{text}");
+    let told = text.matches(START).count();
+    let last = text.lines().last().filter(|_| told > 0)?;
+    assert!(told == 1 && last.starts_with(START), "{text}");
     Some(last.to_owned())
 }
 
-fn record(s: &Sample) -> PathBuf {
-    s.home.path().join("fastgate/reports/questions.json")
+/// A file of what the home notes of its faults.
+fn record(s: &Sample, name: &str) -> PathBuf {
+    s.home.path().join(format!("fastgate/reports/{name}.json"))
 }
 
-/// Changes what the home remembers of its questions.
-fn remember(s: &Sample, change: impl FnOnce(&mut Value)) {
-    let mut doc: Value = serde_json::from_str(&read(&record(s))).expect("the record reads");
-    change(&mut doc);
-    std::fs::write(record(s), doc.to_string()).expect("the record");
-}
+const SEEN: &str = "faults-seen";
+const REPORTED: &str = "fault-internal-error-reported";
 
-fn a_day_later(s: &Sample) {
-    remember(s, |doc| {
-        let asked = doc["asked_ms"].as_u64().expect("when it asked");
-        doc["asked_ms"] = json!(asked - DAY_MS);
-    });
-}
-
-fn after_an_update(s: &Sample) {
-    remember(s, |doc| {
-        doc["kinds"]["internal-error"]["version"] = json!("0.0.1")
-    });
+/// Runs `report decline` with these words, and gives what it says stands now.
+fn decline(s: &Sample, more: &[&str]) -> Value {
+    let (doc, out) = s.json(&[&["report", "decline", "internal-error"], more].concat());
+    assert_eq!(code(&out), 0, "{doc}");
+    conforms(s, &["report", "decline"], &doc);
+    assert_eq!(doc["kind"], "internal-error");
+    doc["declined"].clone()
 }
 
 /// The title of a drafted report and its "What happened".
@@ -73,57 +67,42 @@ fn words(text: &str) -> (&str, &str) {
 }
 
 #[test]
-fn a_run_and_a_gate_that_crashed_end_with_one_question() {
-    for command in ["run", "gate"] {
-        let s = project();
-        assert_eq!(
-            question(&s, command, &[]).as_deref(),
-            Some(LINE),
-            "{command}"
-        );
-        assert_eq!(question(&s, command, &[]), None, "{command}: once");
+fn every_run_and_gate_that_crashes_ends_with_the_line_until_the_user_says_no() {
+    let s = project();
+    assert_eq!(line(&s, "run", &[]).as_deref(), Some(LINE));
+    for (times, command) in [(2, "run"), (3, "gate"), (4, "gate")] {
+        let again = line(&s, command, &[]).expect("each run has the line");
+        let told = format!("{START}, not reported yet (seen {times} times since ");
+        assert!(again.starts_with(&told), "{again}");
     }
+
+    assert_eq!(decline(&s, &[]), json!(true));
+    for command in ["run", "gate"] {
+        assert_eq!(line(&s, command, &[]), None, "the user said no");
+    }
+    for _ in 0..2 {
+        assert_eq!(decline(&s, &["--undo"]), json!(false));
+    }
+    let again = line(&s, "run", &[]).expect("the no is taken back");
+    assert!(again.contains("(seen 7 times since "), "{again}");
 }
 
 #[test]
-fn a_question_comes_once_in_a_version_once_a_day_and_never_after_a_no() {
+fn nobody_is_told_in_ci_in_a_run_inside_another_or_when_the_setting_is_off() {
     let s = project();
-    assert!(question(&s, "run", &[]).is_some());
-    a_day_later(&s);
-    assert_eq!(question(&s, "run", &[]), None, "the same version");
-    after_an_update(&s);
-    assert!(question(&s, "gate", &[]).is_some(), "a new version");
-    after_an_update(&s);
-    assert_eq!(question(&s, "gate", &[]), None, "the same day");
-
-    let (doc, out) = s.json(&["report", "decline", "internal-error"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    conforms(&s, &["report", "decline"], &doc);
-    assert_eq!(
-        (&doc["kind"], &doc["declined"]),
-        (&json!("internal-error"), &json!(true))
-    );
-    a_day_later(&s);
-    after_an_update(&s);
-    assert_eq!(question(&s, "run", &[]), None, "the user said no");
-}
-
-#[test]
-fn nobody_is_asked_in_ci_in_a_run_inside_another_or_when_the_setting_is_off() {
-    let s = project();
-    assert_eq!(question(&s, "run", &[("CI", "true")]), None, "CI");
+    assert_eq!(line(&s, "run", &[("CI", "true")]), None, "CI");
     let inside = [(fastgate_base::env::LEASE_ENV, "1-1")];
-    assert_eq!(question(&s, "gate", &inside), None, "inside another run");
+    assert_eq!(line(&s, "gate", &inside), None, "inside another run");
     let out = s.run_env(&["run"], &[("FG_TEST_PANIC_IN", "run")]);
-    assert!(!stdout(&out).contains("ask the user"), "a test of fastgate");
+    assert!(!stdout(&out).contains(START), "a test of fastgate");
 
     let config = s.home.path().join("fastgate/fastgate.yaml");
     let before = read(&config);
     std::fs::write(&config, format!("{before}\nask-to-report: false\n")).expect("the setting");
-    assert_eq!(question(&s, "run", &[]), None, "the setting");
-    assert!(!record(&s).exists(), "nothing was asked");
+    assert_eq!(line(&s, "run", &[]), None, "the setting");
+    assert!(!record(&s, SEEN).exists(), "nothing was told");
     std::fs::write(&config, before).expect("the setting");
-    assert!(question(&s, "run", &[]).is_some());
+    assert_eq!(line(&s, "run", &[]).as_deref(), Some(LINE));
 }
 
 #[test]
@@ -144,9 +123,17 @@ fn the_json_report_of_a_crash_holds_the_question_and_its_commands() {
             "no": "fastgate report decline internal-error",
         });
         assert_eq!(doc["fault"]["ask"], expected);
+        assert_eq!(doc["fault"]["note"]["state"], "open", "{doc}");
+        assert_eq!(doc["fault"]["others"], json!([]), "{doc}");
+        decline(&s, &[]);
         let (doc, _) = s.json_env(&[command], &asks);
         conforms(&s, &[command], &doc);
-        assert_eq!(doc["fault"]["ask"], Value::Null, "once");
+        assert_eq!(doc["fault"]["ask"], Value::Null, "the user said no");
+        let note = &doc["fault"]["note"];
+        assert_eq!(
+            (&note["state"], &note["seen"]["times"]),
+            (&json!("declined"), &json!(2))
+        );
     }
 }
 
@@ -209,8 +196,11 @@ fn a_draft_takes_the_numbers_from_the_report_of_its_run() {
     let mut report: Value = serde_json::from_str(&read(&kept)).expect("the report reads");
     let title = "A run waited 1m15s for memory while no other run was live";
     let happened = format!("{title}. At its last look it needed 6.4 GiB.");
-    report["fault"] =
-        json!({"kind": "waits-alone", "title": title, "happened": happened, "ask": null});
+    let waited = json!({"kind": "waits-alone", "title": title, "happened": happened, "note": null});
+    report["fault"] = json!({
+        "kind": "internal-error", "title": "fastgate crashed", "happened": "It crashed.",
+        "note": null, "ask": null, "others": [waited],
+    });
     std::fs::write(&kept, report.to_string()).expect("the kept report");
     let (doc, out) = s.json_env(&[&fault, ["--run", id].as_slice()].concat(), &env);
     assert_eq!(code(&out), 0, "{doc}");
@@ -223,7 +213,7 @@ fn a_draft_takes_the_numbers_from_the_report_of_its_run() {
 }
 
 #[test]
-fn a_sent_report_ends_the_question_for_its_kind_in_this_version() {
+fn a_sent_report_is_named_by_its_issue_until_a_newer_version_shows_the_fault() {
     let s = project();
     let path = fake_gh(&s, true);
     let env = [("PATH", path.as_str())];
@@ -235,18 +225,37 @@ fn a_sent_report_ends_the_question_for_its_kind_in_this_version() {
         assert_eq!(code(&out), 0, "{}", stderr(&out));
     };
     send(other.to_str().expect("UTF-8"));
-    assert!(!record(&s).exists(), "a report about something else");
+    assert!(
+        !record(&s, REPORTED).exists(),
+        "a report about something else"
+    );
     send(file);
     assert!(issue_created(&s));
-    assert_eq!(question(&s, "run", &[]), None);
-    after_an_update(&s);
-    assert!(question(&s, "run", &[]).is_some(), "a new version");
+    let kept: Value = serde_json::from_str(&read(&record(&s, REPORTED))).expect("it reads");
+    let url = kept["url"].as_str().expect("the issue's URL");
+    assert!(url.starts_with("https://github.com/"), "{url}");
+    let told = line(&s, "run", &[]).expect("each run has the line");
+    let start = format!("{START}: fastgate crashed (FG1900). It was reported on ");
+    assert!(
+        told.starts_with(&start) && told.ends_with(&format!(": {url}")),
+        "{told}"
+    );
+
+    let older = json!({"at_ms": kept["at_ms"], "version": "0.0.1", "url": url});
+    std::fs::write(record(&s, REPORTED), older.to_string()).expect("an older report");
+    let told = line(&s, "run", &[]).expect("a newer version");
+    let start = format!("{START}, reported for 0.0.1 on ");
+    assert!(
+        told.starts_with(&start) && told.contains(" still shows it: "),
+        "{told}"
+    );
+    assert!(told.contains("--fault internal-error"), "{told}");
 }
 
 /// The folder, the boundary and the check have names that tell whose project it is, and the message
 /// of the crash holds the folder.
 #[test]
-fn no_name_of_the_project_is_in_the_question_the_title_or_the_text() {
+fn no_name_of_the_project_is_in_the_line_the_title_or_the_text() {
     const TELLING: [&str; 3] = [
         "fgfixture-acme-shop",
         "fgfixture-payroll",

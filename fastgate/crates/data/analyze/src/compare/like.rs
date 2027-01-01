@@ -209,7 +209,7 @@ fn judged(cases: Option<&Cases>) -> Option<u64> {
     cases.map(|cases| u64::from(cases.passed) + u64::from(cases.failed))
 }
 
-fn ms(time: Duration) -> f64 {
+pub(super) fn ms(time: Duration) -> f64 {
     time.as_secs_f64() * 1000.0
 }
 

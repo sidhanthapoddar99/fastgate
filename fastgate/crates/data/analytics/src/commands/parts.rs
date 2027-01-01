@@ -52,6 +52,11 @@ fn kind(name: &str) -> Option<Kind> {
     }
 }
 
+/// Whether tests or checks run in the stage `name`.
+pub fn is_test(name: &str) -> bool {
+    matches!(kind(name), Some(Kind::Tested))
+}
+
 /// Counts each moment of `whole` once. Targets overlap, so a moment is a build while any target
 /// builds, because the build is what the run cannot end without, then a test while any tests, then
 /// a wait. The rest is getting ready up to the last of those, and finishing after it.

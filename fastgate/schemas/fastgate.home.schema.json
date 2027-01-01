@@ -18,7 +18,7 @@
     },
     "ask-to-report": {
       "type": "boolean",
-      "description": "Ask once, at the end of a run, whether to report a fault of fastgate itself. Normal: `true`.",
+      "description": "Tell, at the end of a run, of a fault of fastgate itself and how to report it. Normal: `true`.",
       "default": true
     },
     "reserve": {

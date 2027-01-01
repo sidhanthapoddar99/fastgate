@@ -3,6 +3,7 @@
 //! inside it, use it.
 //! Only a registered coordinator can publish a higher worker limit.
 
+mod few;
 mod lend;
 mod limit;
 mod loan;
@@ -42,6 +43,10 @@ pub struct CapacityEvents {
     borrowed: AtomicBool,
     /// Whether more threads bring more memory of the run's own.
     more_memory: bool,
+    /// Whether a check of the run is ready that only a thread keeps from its start.
+    checks_wait: AtomicBool,
+    /// Whether the last look found that only fastgate's own count keeps the run on few threads.
+    kept_on_few: AtomicBool,
 }
 
 impl Lease {
@@ -160,6 +165,8 @@ impl Lease {
             usual,
             borrowed: AtomicBool::new(false),
             more_memory: true,
+            checks_wait: AtomicBool::new(false),
+            kept_on_few: AtomicBool::new(false),
         })
     }
 }
@@ -215,6 +222,7 @@ impl CapacityEvents {
         table: Option<&crate::run_table::Turns>,
     ) -> Result<u32> {
         self.pending.store(false, Ordering::Release);
+        let few_before = self.kept_on_few.swap(false, Ordering::AcqRel);
         let ceiling = wanted.min(self.ceiling);
         if width >= ceiling || self.registration != lease.registration() {
             return Ok(width);
@@ -246,14 +254,20 @@ impl CapacityEvents {
                     .is_some_and(|g| g.start_cost > 0)
             })
             .and_then(crate::run_table::Turns::sampled_width);
+        let waits = self.checks_wait.load(Ordering::Acquire);
+        let full = table.and_then(|table| table.short_of_threads(waits));
         let offer = self.offer(
             store,
             &admission,
             (width, ceiling),
             (held, ext, grows),
             sampled,
+            full,
         );
+        let spare = offer.and_then(|offer| offer.spare);
         let Some(offer) = offer.filter(|offer| offer.width > width) else {
+            let found = spare.map(|spare| (spare, width));
+            self.note_spare((lease, &admission), &mut record, found, few_before)?;
             return Ok(width);
         };
         let (next, total) = (offer.width, offer.memory);

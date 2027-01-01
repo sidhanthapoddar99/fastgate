@@ -408,6 +408,9 @@ pub(crate) fn of(
         stages: stages.all(),
         whole,
     });
+    let (command, proofs) = (&costs.command, &costs.records.proofs);
+    let slower = fault::slower_with_update(command, proofs, &costs.origin.home);
+    costs.faults.extend(slower);
     Some(costs)
 }
 

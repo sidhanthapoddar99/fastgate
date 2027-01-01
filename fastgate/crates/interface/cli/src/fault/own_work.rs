@@ -1,6 +1,7 @@
 //! A run of which fastgate's own work took a large part.
 
-use super::{Found, Kind, Measured, beside_nobody};
+use super::spans::{Span, joined, length, of_stage, shared};
+use super::{Found, Kind, Measured};
 use fastgate_base::format::duration;
 use fastgate_base::trace::StageSpan;
 use std::collections::BTreeMap;
@@ -66,13 +67,10 @@ fn work(stage: &str) -> Work {
     }
 }
 
-type Span = (f64, f64);
-
 pub(super) fn slow(of: &Measured<'_>) -> Option<Found> {
     let (stages, lead_ms) = of.stages?;
     let whole_ms = of.whole.as_secs_f64() * 1000.0;
-    let at = |ms: f64| (ms - lead_ms).clamp(0.0, whole_ms);
-    let span = |stage: &StageSpan| (at(stage.start_ms), at(stage.end_ms));
+    let span = |stage: &StageSpan| of_stage(stage, (lead_ms, whole_ms));
     let mut own: BTreeMap<&str, Vec<Span>> = BTreeMap::new();
     // One that adds up many calls says when the first began and the last ended, not when it worked.
     let single = |stage: &&StageSpan| stage.total_ms.is_none();
@@ -89,7 +87,7 @@ pub(super) fn slow(of: &Measured<'_>) -> Option<Found> {
     let other = other.filter(|stage| matches!(work(&stage.name), Work::Other));
     let other = joined(other.map(span).collect());
     let alone = length(&mine) - shared(&mine, &other);
-    if !large(alone, whole_ms) || !beside_nobody(of.widths?, of.most_threads?) {
+    if !large(alone, whole_ms) || !of.widths?.beside_nobody(of.most_threads?) {
         return None;
     }
     Some(found(of.command, (alone, whole_ms), own))
@@ -125,35 +123,4 @@ fn found(command: &str, (ms, whole_ms): (f64, f64), own: BTreeMap<&str, Vec<Span
         title,
         happened,
     }
-}
-
-/// The same moments as spans in their order, none of which touches the next.
-fn joined(mut spans: Vec<Span>) -> Vec<Span> {
-    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut all: Vec<Span> = Vec::new();
-    for (from, to) in spans {
-        match all.last_mut() {
-            Some(last) if from <= last.1 => last.1 = last.1.max(to),
-            _ => all.push((from, to)),
-        }
-    }
-    all
-}
-
-fn length(spans: &[Span]) -> f64 {
-    spans.iter().map(|(from, to)| to - from).sum()
-}
-
-/// How long both went on at once. Each is [`joined`].
-fn shared(one: &[Span], two: &[Span]) -> f64 {
-    let (mut a, mut b, mut ms) = (0, 0, 0.0);
-    while let (Some(x), Some(y)) = (one.get(a), two.get(b)) {
-        ms += (x.1.min(y.1) - x.0.max(y.0)).max(0.0);
-        if x.1 < y.1 {
-            a += 1;
-        } else {
-            b += 1;
-        }
-    }
-    ms
 }

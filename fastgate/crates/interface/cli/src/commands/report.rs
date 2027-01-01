@@ -39,7 +39,7 @@ pub(crate) const SPEC: Spec = Spec {
                 },
                 Example {
                     run: "fastgate report decline --help",
-                    does: "Show how fastgate stops asking about one kind of fault",
+                    does: "Show how runs stop telling of one kind of fault",
                 },
             ],
             related: &[
@@ -68,9 +68,10 @@ fn command() -> Command {
              secret taken out, lists what it took out, and sends nothing. The person reads the \
              file; `send` then posts exactly that file as an issue on fastgate's GitHub through \
              gh, after their yes, or prints a filled-in new-issue link when gh is not logged in. \
-             At the end of a run or a gate that shows a fault of fastgate itself, fastgate asks \
-             once whether to report it. `decline` remembers the no. `ask-to-report: false` in \
-             `~/.fastgate/fastgate.yaml` turns these questions off.",
+             Every run or gate that shows a fault of fastgate itself ends with a line that says so \
+             and whether it was reported, with the commands for a yes and a no. `decline` \
+             remembers the no. `ask-to-report: false` in `~/.fastgate/fastgate.yaml` turns these \
+             lines off.",
         )
         .subcommand_required(true)
         .subcommand(draft::command())

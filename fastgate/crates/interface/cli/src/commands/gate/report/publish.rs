@@ -92,7 +92,7 @@ impl Report {
                 .unwrap_or(&Value::Null);
             let whole = self.text(exit, true, &last);
             let mut saved = document.clone();
-            fault::asked(&mut saved);
+            fault::told(&mut saved);
             kept.save(whole, saved, tests)
         });
         let mut warned = None;

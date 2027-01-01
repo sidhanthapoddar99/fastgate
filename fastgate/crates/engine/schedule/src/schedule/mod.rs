@@ -30,8 +30,8 @@ use crate::model::{Ask, Budget, CgroupMemory, Lease, Machine, Registration, Tick
 use fastgate_base::RunId;
 use room::Room;
 pub use room::{
-    CpuShares, Reach, beside, cpu_shares, even_part, lent_width, live_growth, live_loan,
-    live_width, outside_threads, reach, saw,
+    CpuShares, Reach, Spare, beside, cpu_shares, even_part, lent_width, live_growth, live_loan,
+    live_width, outside_threads, reach, saw, spare,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;

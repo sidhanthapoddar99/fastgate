@@ -12,8 +12,8 @@
           "$ref": "envelope.json#/$defs/fault_kind"
         },
         "declined": {
-          "const": true,
-          "description": "The no is remembered: no run on this computer asks about this kind again."
+          "type": "boolean",
+          "description": "Whether a no to this kind stands now. While it does, no run on this computer tells of it. false after `--undo`."
         }
       }
     }
