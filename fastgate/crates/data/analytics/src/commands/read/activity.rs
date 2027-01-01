@@ -79,7 +79,7 @@ fn read_all(
     };
     let today = super::today(conn, now_ms).map_err(failed)?;
     let (source, stored) = match written >= SUMMARIES_SCHEMA {
-        true => (Source::Queued, true),
+        true => (Source::Queued(written), true),
         false => (Source::Every(written), false),
     };
     let queued = sums::fold(conn, source).map_err(failed)?;

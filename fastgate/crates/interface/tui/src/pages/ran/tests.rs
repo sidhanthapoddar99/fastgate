@@ -293,7 +293,7 @@ fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
             "9.6 of 24 busy on average",
             "60% of the thread time it held",
             "6.9 GiB on average, 11.6 GiB at most",
-            "8.4 GB to disk",
+            "8.4 GB: 8.4 GB to the",
             "│ [Time line]  Graph  v ",
             "2 checks",
             "whole run",

@@ -14,6 +14,7 @@ mod records;
 mod short_ids;
 mod summaries;
 mod test_times;
+mod written;
 
 use super::open_error;
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
@@ -60,6 +61,7 @@ pub(crate) const BUILDS_SCHEMA: u32 = 27;
 pub(crate) const TEST_TIMES_SCHEMA: u32 = 28;
 pub(crate) const RERUN_CAUSE_SCHEMA: u32 = 29;
 pub(crate) const REBUILT_SCHEMA: u32 = 30;
+pub(crate) const WRITTEN_SCHEMA: u32 = 31;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -212,6 +214,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: REBUILT_SCHEMA,
         sql: "ALTER TABLE command_target ADD COLUMN rebuilt TEXT;",
+        oldest_usable: 4,
+    },
+    Migration {
+        version: WRITTEN_SCHEMA,
+        sql: written::WRITTEN,
         oldest_usable: 4,
     },
 ];

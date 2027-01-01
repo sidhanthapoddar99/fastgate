@@ -66,6 +66,7 @@ fn whole(id: &str, at: i64) -> Command {
             target: "web".into(),
             origin: "1-0".into(),
             saved: None,
+            saved_bytes: None,
         }],
         failures: vec![Failed {
             cause: Cause {
@@ -406,11 +407,13 @@ fn filtered_period_and_recent_reads_match_per_run_queries_across_projects_and_fa
                     target: "web".into(),
                     origin: "o1".into(),
                     saved: Some(Duration::from_millis(300)),
+                    saved_bytes: None,
                 },
                 Reused {
                     target: "api".into(),
                     origin: "o2".into(),
                     saved: None,
+                    saved_bytes: None,
                 },
             ];
         }

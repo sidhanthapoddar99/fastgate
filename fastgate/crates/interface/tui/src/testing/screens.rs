@@ -1,9 +1,11 @@
 //! Screens as committed text, and the rules that every screen keeps at every size.
 
 use super::Stage;
+use crate::pages::{Detail, Room};
 use crate::theme::{Scheme, Theme};
 use fastgate_status::{Part, Status};
 use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use std::path::PathBuf;
 
 /// The sizes that every page is drawn at.
@@ -143,7 +145,10 @@ fn room(stage: &mut Stage, at: &str) {
         return;
     };
     tiles_fit(tiles, body.tiles.width, at);
-    graph_fits(&cx, shown, &body, app.selected(), at);
+    box_fits(body.graph, at, |room| {
+        shown.model.graph(&cx, room, app.selected())
+    });
+    box_fits(body.over, at, |room| shown.model.over(&cx, room));
     if let Some(row) = app.selected()
         && body.detail.height > 0
     {
@@ -206,29 +211,22 @@ fn tiles_fit(tiles: Vec<crate::pages::Tile>, row: u16, at: &str) {
     }
 }
 
-/// The graph over the list gives no more lines than its box has, and none wider.
-fn graph_fits(
-    cx: &crate::cx::Cx<'_>,
-    shown: &crate::app::Shown,
-    body: &crate::shell::layout::Body,
-    selected: Option<usize>,
-    at: &str,
-) {
-    let room = crate::shell::layout::inner_room(body.graph);
-    if body.graph.height == 0 {
-        return;
-    }
-    let Some(graph) = shown.model.graph(cx, room, selected) else {
+/// A box over the list gives no more lines than it has, and none wider.
+fn box_fits(area: Rect, at: &str, lines: impl Fn(Room) -> Option<Detail>) {
+    let room = crate::shell::layout::inner_room(area);
+    let Some(told) = (area.height > 0).then(|| lines(room)).flatten() else {
         return;
     };
     assert!(
-        graph.lines.len() <= usize::from(room.rows),
-        "{at}: the graph's rows"
+        told.lines.len() <= usize::from(room.rows),
+        "{at}: the rows of {}",
+        told.title
     );
-    for line in &graph.lines {
+    for line in &told.lines {
         assert!(
             line.width() <= usize::from(room.width),
-            "{at}: a graph line is cut: {line}"
+            "{at}: a line of {} is cut: {line}",
+            told.title
         );
     }
 }

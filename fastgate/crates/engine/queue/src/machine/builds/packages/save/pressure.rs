@@ -14,6 +14,8 @@ fn job(tree: &str, package: &str, age: u64, bytes: u64, output: bool) -> Job {
         bytes,
         pending: 0,
         work_us: 0,
+        writer: String::new(),
+        since_ms: 0,
     };
     Job {
         bucket: tree.into(),
@@ -121,7 +123,7 @@ fn shutdown_and_pressure_share_the_package_threshold() {
         ("current", "app", 0),
     ] {
         let key = PathBuf::from("workspace").join(unit);
-        pool.claim(&key, temp.path(), 4096, 0, Kind::Notes(package.into()))
+        pool.claim(&key, temp.path(), 4096, 0, Kind::Notes(package.into()), "")
             .unwrap();
         let slot = pool.slots.get_mut(&key).unwrap();
         slot.bytes = 4096;

@@ -17,6 +17,7 @@
           "required": [
             "about",
             "cost",
+            "written",
             "stages",
             "behind",
             "grant",
@@ -35,6 +36,9 @@
             },
             "cost": {
               "$ref": "envelope.json#/$defs/analyzed_cost"
+            },
+            "written": {
+              "$ref": "envelope.json#/$defs/written"
             },
             "stages": {
               "$ref": "envelope.json#/$defs/analyzed_stages"

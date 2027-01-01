@@ -188,6 +188,7 @@ fn reused(c: &Commands, r: &Reused) -> CommandRun {
         target: r.target.into(),
         origin: format!("{:x}-{:x}", started - 3_600_000, 0x3f000 + r.at),
         saved_ms: Some(r.saved),
+        saved_bytes: None,
     }];
     run
 }
@@ -287,6 +288,10 @@ fn saved(template: TargetDay, run: &CommandRun, pass: &ReusedPass) -> TargetDay 
         saved_unknown: 0,
         write_bytes: 0,
         write_unknown: 0,
+        ram_bytes: 0,
+        ram_unknown: 0,
+        saved_bytes: pass.saved_bytes.unwrap_or(0),
+        saved_bytes_unknown: u64::from(pass.saved_bytes.is_none()),
         cpu_ms: 0,
         cpu_unknown: 0,
         cpu_wall_ms: Some(0),

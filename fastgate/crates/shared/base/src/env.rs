@@ -161,8 +161,12 @@ pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 /// stands in for Cargo.
 pub const CLIPPY_DRIVER_ENV: &str = "FASTGATE_CLIPPY_DRIVER";
 
+/// The check whose Cargo call starts the compiler, so that what the compiler writes to memory counts
+/// for that check.
+pub const RAM_WRITER_ENV: &str = "FASTGATE_RAM_WRITER";
+
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 25] = [
+pub const ALL: [&str; 26] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -188,6 +192,7 @@ pub const ALL: [&str; 25] = [
     NATIVE_CASE_ENV_PREFIX,
     DOCTEST_PACKAGES_ENV,
     CLIPPY_DRIVER_ENV,
+    RAM_WRITER_ENV,
 ];
 
 /// Whether this platform reads a variable's name without regard to case, as Windows does. Code

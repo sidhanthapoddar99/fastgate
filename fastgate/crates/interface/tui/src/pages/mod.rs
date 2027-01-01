@@ -369,6 +369,15 @@ pub(crate) trait PageModel {
     fn below_rows(&self, _cx: &Cx<'_>) -> u16 {
         0
     }
+    /// The box across the page right under the key numbers, with sums of its own: what Disk says
+    /// was written and saved.
+    fn over(&self, _cx: &Cx<'_>, _room: Room) -> Option<Detail> {
+        None
+    }
+    /// How many rows that box takes, its edges included: with all it can say, and with the least.
+    fn over_rows(&self, _cx: &Cx<'_>) -> [u16; 2] {
+        [0; 2]
+    }
     /// The box across the page over the list, which marks the selected row: Activity's graphs.
     fn graph(&self, _cx: &Cx<'_>, _room: Room, _at: Option<usize>) -> Option<Detail> {
         None

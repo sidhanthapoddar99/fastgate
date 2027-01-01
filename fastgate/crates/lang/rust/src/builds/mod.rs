@@ -15,7 +15,7 @@ pub mod outside;
 pub mod turn;
 pub(crate) mod workspace;
 
-use fastgate_run::placement::Placement;
+use fastgate_run::placement::{NOT_CARGO, Placement};
 use fastgate_workspace::config::{Run, RunKind};
 #[cfg(target_os = "linux")]
 use sha2::{Digest, Sha256};
@@ -155,7 +155,7 @@ pub fn output_env(
 /// a RAM cache the way the home makes its own entries.
 pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Placement {
     if !native(run) {
-        return Placement::Disk("this runner has no managed native Cargo entry".into());
+        return Placement::Disk(NOT_CARGO.into());
     }
     let ram = |choice, cache: &Path, lane| incremental::prepare(choice, run, cache, lane, entry);
     let placed = match cache {
@@ -168,7 +168,11 @@ pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Pla
         Placement::Lane(lane) => free_choice(root, run).map(|choice| {
             let mut placed = lane.clone();
             let cache = placed.ram.take();
-            placed.ram = cache.and_then(|cache| ram(choice, &cache, Some(lane)).ok());
+            match cache.map(|cache| ram(choice, &cache, Some(lane))) {
+                Some(Ok(dir)) => placed.ram = Some(dir),
+                Some(Err(why)) => placed.no_ram = Some(why),
+                None => {}
+            }
             Placement::Lane(placed)
         }),
         Placement::Disk(_) | Placement::Mixed => Ok(cache.clone()),

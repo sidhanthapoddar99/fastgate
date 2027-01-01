@@ -1,9 +1,9 @@
 //! The kept commands, as the document shows them.
 
 use crate::doc::{
-    CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Held, Listed, Part, ReusedPass, Shared, ShownBy, Spread,
-    TargetCost, TargetDay, TargetPhases, Writes,
+    BuildDay, CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts,
+    CommandRun, Commands, Cpu, FailureCause, Held, Listed, Part, ReusedPass, Shared, ShownBy,
+    Spread, TargetCost, TargetDay, TargetPhases, Writes, added_up,
 };
 use crate::outcome;
 use fastgate_analytics::Reader;
@@ -69,6 +69,7 @@ pub(crate) fn read(
         });
     };
     let runs = as_listed(&read.commands);
+    let targets: Vec<TargetDay> = read.days.iter().map(target_day).collect();
     Ok(Read {
         commands: Some(Shared::from(Commands {
             runs,
@@ -79,7 +80,9 @@ pub(crate) fn read(
             keep_days,
             causes: read.causes.iter().map(cause).collect(),
             days: days(&read.command_days),
-            targets: read.days.iter().map(target_day).collect(),
+            written: added_up(&targets),
+            targets,
+            builds: read.builds.into_iter().map(build_day).collect(),
             read_at_ms: now_ms,
         })),
         disks: read.disks,
@@ -149,6 +152,7 @@ pub(crate) fn run(c: &kept::Command) -> CommandRun {
                 target: r.target.clone(),
                 origin: r.origin.clone(),
                 saved_ms: r.saved.map(millis),
+                saved_bytes: r.saved_bytes,
             })
             .collect(),
         failures: c.failures.iter().map(failure).collect(),
@@ -209,6 +213,8 @@ fn target(c: &kept::Command, t: &kept::TargetCost) -> TargetCost {
         placement_reason: t.placement.as_ref().and_then(|(_, why)| why.clone()),
         peak_bytes: t.peak_bytes,
         average_bytes: t.average_bytes,
+        ram_bytes: t.ram_bytes,
+        ram_skipped: t.ram_skipped.clone(),
         log: t.log.clone(),
         why_ran: c.why_ran(t).map(|why| why.in_full()),
         held: Held {
@@ -359,6 +365,10 @@ fn target_day(d: &kept::DayRow) -> TargetDay {
         saved_unknown: d.saved_unknown,
         write_bytes: d.write_bytes,
         write_unknown: d.write_unknown,
+        ram_bytes: d.ram_bytes,
+        ram_unknown: d.ram_unknown,
+        saved_bytes: d.saved_bytes,
+        saved_bytes_unknown: d.saved_bytes_unknown,
         cpu_ms: millis(d.cpu),
         cpu_unknown: d.cpu_unknown,
         cpu_wall_ms: Some(millis(d.cpu_wall)),
@@ -368,6 +378,15 @@ fn target_day(d: &kept::DayRow) -> TargetDay {
         phases_unknown: d.phases_unknown,
         first_commit: d.first_commit.clone(),
         full: spread(&d.full),
+    }
+}
+
+fn build_day(d: kept::BuildDay) -> BuildDay {
+    BuildDay {
+        age: d.age,
+        project: d.project,
+        ram_skipped: d.skipped,
+        builds: d.builds,
     }
 }
 

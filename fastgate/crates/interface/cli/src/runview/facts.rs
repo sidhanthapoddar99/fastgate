@@ -23,6 +23,8 @@ pub(crate) struct Facts {
     /// waited for it.
     shared_builds: Vec<Value>,
     pub rebuilt: Vec<fastgate_base::rebuilt::Rebuilt>,
+    /// Why its Cargo build kept its files out of RAM.
+    pub ram_skipped: Option<String>,
     pub cpu_ms: Option<u64>,
     /// The time none of its processes used a CPU.
     pub waiting_ms: Option<u64>,
@@ -37,6 +39,13 @@ const TOLD_WAITS: [&str; 3] = ["left_running", "start_wait", FILE_LOCK];
 
 /// Seen by the run that watches a target's processes, so only it writes this one.
 const FILE_LOCK: &str = "file_lock";
+
+/// Written here for a build that had no folder in RAM, and by the account of the RAM cache for one
+/// whose folder there stayed empty.
+pub(crate) const RAM_SKIPPED: &str = "ram_skipped";
+
+/// What a target's compilers wrote to its folder in RAM, by the account of the RAM cache.
+pub(crate) const RAM_WRITE_BYTES: &str = "ram_write_bytes";
 
 impl Facts {
     /// Those of a target of this run. `ran`: it started a workload of its own.
@@ -53,6 +62,9 @@ impl Facts {
             ],
             shared_builds: shared_build(t).into_iter().collect(),
             rebuilt: t.rebuilt.clone(),
+            ram_skipped: (t.build_placement.ram_skipped())
+                .filter(|_| ran)
+                .map(str::to_owned),
             cpu_ms: t.busy.map(|busy| millis(busy.cpu)),
             waiting_ms: t.busy.map(|busy| millis(busy.waiting)),
             phases: Some(Phases::of(t)),
@@ -73,6 +85,7 @@ impl Facts {
                 .get("rebuilt")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default(),
+            ram_skipped: target[RAM_SKIPPED].as_str().map(str::to_owned),
             cpu_ms: ms("cpu_ms"),
             waiting_ms: ms("waiting_ms"),
             phases: Phases::read(&target["phases"]),
@@ -80,7 +93,8 @@ impl Facts {
         }
     }
 
-    /// What it waited for, before and while it ran. A wait it did not have is left out.
+    /// What it waited for, before and while it ran, and what its build did. What it did not have is
+    /// left out.
     pub(crate) fn write_waits(&self, target: &mut Value) {
         if let Some((ms, reason)) = &self.in_run_queue {
             target["in_run_queue_ms"] = json!(ms);
@@ -96,6 +110,9 @@ impl Facts {
         }
         if !self.rebuilt.is_empty() {
             target["rebuilt"] = json!(self.rebuilt);
+        }
+        if let Some(why) = &self.ram_skipped {
+            target[RAM_SKIPPED] = json!(why);
         }
         if !self.shared_builds.is_empty() {
             target["shared_builds"] = json!(self.shared_builds);
@@ -151,6 +168,7 @@ impl Facts {
                 .iter()
                 .flat_map(|part| part.rebuilt.iter().cloned())
                 .collect(),
+            ram_skipped: told.iter().find_map(|part| part.ram_skipped.clone()),
             cpu_ms: cpu.map(|times| times.into_iter().fold(0, u64::saturating_add)),
             waiting_ms: None,
             phases: all.then(phases).flatten(),
@@ -229,6 +247,7 @@ mod tests {
             "others_wait_ms": 7,
             "left_running": {"waited_ms": 3}, "start_wait": {"waited_ms": 2},
             "file_lock": {"holder": 1},
+            "ram_skipped": "the budget is full",
             "shared_builds": [build("one", 14)],
             "cpu_ms": 250, "idle_ms": 30, "waiting_ms": 30, "effective_width": 2.5,
             "waiting_share": 0.3,
@@ -271,6 +290,7 @@ mod tests {
             "in_run_queue_ms": 4, "in_run_queue_reason": "threads",
             "left_running": {"waited_ms": 3}, "start_wait": {"waited_ms": 8},
             "file_lock": {"holder": 1},
+            "ram_skipped": "the budget is full",
             "shared_builds": [build("one", 20), build("two", 1)],
             "cpu_ms": 500, "idle_ms": null, "waiting_ms": null, "effective_width": 5.0,
             "waiting_share": null,

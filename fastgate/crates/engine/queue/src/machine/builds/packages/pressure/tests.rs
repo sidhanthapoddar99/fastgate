@@ -30,8 +30,15 @@ fn idle(cache: &Cache, source: &Path) -> u64 {
     for (i, bytes) in groups.into_iter().enumerate() {
         let key = PathBuf::from(format!("workspace/p{i}"));
         fs::create_dir_all(b.dir.join(&key)).unwrap();
-        pool.claim(&key, source, bytes / PAGE, 0, Kind::Notes(format!("p{i}")))
-            .unwrap();
+        pool.claim(
+            &key,
+            source,
+            bytes / PAGE,
+            0,
+            Kind::Notes(format!("p{i}")),
+            "",
+        )
+        .unwrap();
         let slot = pool.slots.get_mut(&key).unwrap();
         slot.bytes = bytes / PAGE;
         slot.work_us = packages::policy::SAVE_AFTER_US;
@@ -157,7 +164,7 @@ fn half_full(cache: &Cache, source: &Path) {
     pool.initial = entry.retained;
     for i in 0..6 {
         let key = PathBuf::from(format!("workspace/p{i}"));
-        pool.claim(&key, source, UNIT, 0, Kind::Notes(format!("p{i}")))
+        pool.claim(&key, source, UNIT, 0, Kind::Notes(format!("p{i}")), "")
             .unwrap();
         if i < 3 {
             let path = cache.dir.join(&key);
@@ -181,7 +188,7 @@ fn one_tree_with_room_for_half_its_packages_admits_the_second_edit() {
     let source = temp.path();
     half_full(&cache, source);
     let started = hold_save(source);
-    let edit = || packages::borrow(&dir.join("p5"), source, UNIT, Kind::Notes("p5".into()));
+    let edit = || packages::borrow(&dir.join("p5"), source, UNIT, Kind::Notes("p5".into()), "");
     assert_eq!(edit().unwrap_err().to_string(), "ram.budget is full");
     started.recv(&mut [0]).unwrap();
     assert!(dir.join("p0").exists());
@@ -205,7 +212,13 @@ fn a_new_request_for_a_sibling_protects_the_package_during_a_slow_save() {
     half_full(&cache, source);
     let started = hold_save(source);
     let request = |key: &str, package: &str| {
-        packages::borrow(&dir.join(key), source, UNIT, Kind::Notes(package.into()))
+        packages::borrow(
+            &dir.join(key),
+            source,
+            UNIT,
+            Kind::Notes(package.into()),
+            "",
+        )
     };
     assert!(request("p5", "p5").is_err());
     started.recv(&mut [0]).unwrap();

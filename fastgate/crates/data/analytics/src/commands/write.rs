@@ -5,10 +5,10 @@ use super::cause::cause_key;
 use super::records::{self, Listed, Records};
 use super::{
     Command, DiskReading, Measured, NEWEST_FOR_A_PASS, Reused, TargetCost, columns, disk, short_id,
-    units,
+    units, would_write,
 };
 use crate::Store;
-use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA};
+use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, WRITTEN_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
@@ -83,11 +83,11 @@ pub(crate) fn insert_command(
     for t in &c.targets {
         insert_target(tx, &c.id, t, known)?;
     }
-    insert_reused(tx, c)?;
+    insert_reused(tx, c, known)?;
     units::insert(tx, c, known)?;
     insert_failures(tx, c, ended_ms)?;
     if known >= SUMMARIES_SCHEMA {
-        super::sums::add_queued(tx)?;
+        super::sums::add_queued(tx, known)?;
     }
     // The days that the clean-up counts.
     tx.prepare_cached("INSERT OR IGNORE INTO command_day (day) VALUES (?1)")?
@@ -167,15 +167,25 @@ fn reason<T>(measured: &Measured<T>) -> Option<&String> {
     measured.as_ref().err()
 }
 
-/// A reused pass saved the time of the run that earned it.
-fn insert_reused(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
+/// A reused pass saved the time of the run that earned it, and what its target writes as a rule.
+fn insert_reused(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite::Result<()> {
+    let would_write = match known >= WRITTEN_SCHEMA {
+        true => would_write::of(tx, c)?,
+        false => Default::default(),
+    };
     for r in &c.reused {
         let saved = earned(tx, c, r)?;
-        tx.prepare_cached(
-            "INSERT INTO command_reused (command_id, target, origin, saved_ns)
-             VALUES (?1, ?2, ?3, ?4)",
-        )?
-        .execute(params![c.id, r.target, r.origin, saved])?;
+        let own: &[(&str, &dyn ToSql)] = &[
+            ("command_id", &c.id),
+            ("target", &r.target),
+            ("origin", &r.origin),
+            ("saved_ns", &saved),
+        ];
+        let r = Reused {
+            saved_bytes: would_write.get(&r.target).copied(),
+            ..r.clone()
+        };
+        columns::insert(tx, ("command_reused", own), (columns::OF_REUSED, &r), known)?;
     }
     Ok(())
 }

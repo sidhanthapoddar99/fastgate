@@ -29,6 +29,7 @@ fn lane_folder() -> BuildFolder {
         name: "build lane 1".into(),
         lock: (1, 2),
         ram: Some(std::path::PathBuf::from("/ram/target")),
+        no_ram: None,
     })
 }
 
@@ -166,4 +167,35 @@ fn account_demotes_zero_in_ram_to_disk_or_lane_unless_outputs_admitted() {
             Some("0 of 62 crate builds in RAM: no earlier build of it on the disk")
         )
     );
+}
+
+#[test]
+fn each_target_is_told_what_its_own_build_wrote_to_ram() {
+    let row = |outcome: &Outcome, idx: usize| {
+        let (_, fields, _) = outcome.parts();
+        fields["targets"][idx].clone()
+    };
+    let summary = PlacementSummary {
+        units: 3,
+        units_in_ram: 3,
+        written: Some([("rust.a".to_owned(), 4096)].into()),
+        ..PlacementSummary::default()
+    };
+    let out = apply_account(ram_outcome(None), 0, summary, None);
+    assert_eq!(row(&out, 0)["ram_write_bytes"], 4096);
+    assert_eq!(row(&out, 1)["ram_write_bytes"], 0, "it built nothing");
+    assert_eq!(row(&out, 2).get("ram_write_bytes"), None, "on disk");
+    let unread = apply_account(ram_outcome(None), 0, PlacementSummary::default(), None);
+    assert!(row(&unread, 0)["ram_write_bytes"].is_null());
+    assert!(row(&unread, 0).get("ram_write_bytes").is_some());
+
+    let refused = PlacementSummary {
+        units: 2,
+        disk_reasons: vec![("ram.budget is full".into(), 2)],
+        written: Some(Default::default()),
+        ..PlacementSummary::default()
+    };
+    let out = apply_account(ram_outcome(None), 0, refused, None);
+    assert_eq!(row(&out, 0)[RAM_SKIPPED], "ram.budget is full");
+    assert_eq!(row(&out, 2).get(RAM_SKIPPED), None);
 }

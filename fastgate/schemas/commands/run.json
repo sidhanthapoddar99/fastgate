@@ -705,6 +705,15 @@
           "enum": ["disk", "ram", "lane", "mixed", null],
           "description": "Where the target kept its native build outputs."
         },
+        "ram_write_bytes": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "What the target's compilers wrote to the RAM build cache, or null when it was not measured. It is not part of write_bytes. Absent for a target whose build had no folder in RAM."
+        },
+        "ram_skipped": {
+          "type": "string",
+          "description": "Why the target's Cargo build kept its files out of RAM. Absent for a build in RAM, and for a target that Cargo does not build."
+        },
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },
         "rebuilt": {
           "type": "array",

@@ -8,6 +8,7 @@ use clap::builder::PossibleValue;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::format::bytes;
 use fastgate_base::progress::runs_long;
+use fastgate_base::written::Written;
 use fastgate_status::{Disk, Gatherer, Part, Runs, Setup, Status};
 use fastgate_workspace::config::Find;
 use std::fmt::Write;
@@ -264,16 +265,12 @@ fn text(s: &Status) -> String {
     out
 }
 
-/// What fastgate's runs wrote today, with the runs that could not say.
+/// What fastgate's runs wrote today, and what caching kept off the SSD.
 fn wrote(c: &fastgate_status::Commands) -> String {
-    let today = || c.targets.iter().filter(|t| t.age == 0);
-    let wrote: u64 = today().map(|t| t.write_bytes).sum();
-    let unknown: u64 = today().map(|t| t.write_unknown).sum();
-    let mut out = format!("{} today by fastgate's runs", bytes(wrote));
-    if unknown > 0 {
-        let _ = write!(out, ", {unknown} not measured");
-    }
-    out
+    let mut today = Written::default();
+    let days = c.targets.iter().filter(|t| t.age == 0);
+    days.for_each(|t| today.add(&t.written()));
+    format!("today {}", today.shown(bytes).line())
 }
 
 /// What everything wrote to each disk today, and how worn the disk is.
@@ -362,6 +359,15 @@ mod tests {
         let text = super::text(&status);
         let line = format!("\nruns long {id} web: a::hangs has run 2m03s, usually within 400ms\n");
         assert!(text.contains(&line), "{text}");
+    }
+
+    #[test]
+    fn what_was_written_today_says_where_it_went_and_what_it_lacks() {
+        let status: super::Status = serde_json::from_value(fixture()).expect("a status document");
+        let text = super::text(&status);
+        let line = "\nwrote     today 8.9 GiB+: 8.9 GiB+ to the SSD, 0 B to RAM · \
+                    ~2.8 GiB saved by reuse · ~2.8 GiB kept off the SSD, ~24% cached\n";
+        assert!(text.contains(line), "{text}");
     }
 
     #[test]

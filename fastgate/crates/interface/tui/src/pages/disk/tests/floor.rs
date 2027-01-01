@@ -15,6 +15,7 @@ fn one_floor(bytes: u64, missing: u64) -> Status {
     let day = &mut c.targets[0];
     (day.runs, day.reused) = (4, 0);
     (day.write_bytes, day.write_unknown) = (bytes, missing);
+    (day.ram_bytes, day.saved_bytes) = (0, 0);
     doc
 }
 
@@ -33,7 +34,8 @@ fn the_same_bytes_read_the_same_in_the_title_the_row_and_the_day() {
         assert_eq!(numbers(&screen, "harbor")[0], cell, "{screen}");
         let cells = day(&screen, "Today").split("  ").map(str::trim);
         let cells: Vec<&str> = cells.filter(|c| !c.is_empty()).collect();
-        assert_eq!(cells[1..3], [cell, cell], "{screen}");
+        // The project's own after the day, and those of every run after its split.
+        assert_eq!([cells[1], cells[5]], [cell, cell], "{screen}");
     }
 }
 
@@ -107,7 +109,8 @@ fn a_share_never_passes_its_whole() {
     ] {
         let screen = at(&doc, "6 home", WIDE);
         assert!(screen.contains(few), "{screen}");
-        assert!(!line(&screen, "▌● harbor").contains('%'), "{screen}");
+        let shares = line(&screen, "▌● harbor").matches('%').count();
+        assert_eq!(shares, 1, "only what was cached\n{screen}");
         assert_eq!(numbers(&screen, "everything else")[0], "unknown");
         let says = at(&doc, "6 home ?", WIDE);
         assert!(says.contains(why), "{says}");

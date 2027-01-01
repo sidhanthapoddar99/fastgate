@@ -52,6 +52,8 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         },
         held: Held::default(),
         why_ran: None,
+        ram_bytes: Some(8192),
+        ram_skipped: None,
         rebuilt: Vec::new(),
         rerun_cause: None,
         average_bytes: None,
@@ -187,6 +189,7 @@ fn a_store_and_its_export_give_the_same_answer() {
         target: "t".into(),
         origin: "1-1-aaaa00000001".into(),
         saved: None,
+        saved_bytes: None,
     }];
     let mut untold = made("ffff00000006", 5);
     untold.parts = Err("the run was stopped".into());

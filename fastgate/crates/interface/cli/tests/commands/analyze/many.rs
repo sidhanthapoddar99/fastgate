@@ -3,6 +3,7 @@
 
 use super::{analyze, failed, project, run, same_project};
 use crate::common::{Sample, code, stderr, stdout};
+use fastgate_analytics::commands::Reused;
 use fastgate_base::starter::Starter;
 use serde_json::json;
 
@@ -58,6 +59,44 @@ fn a_store_and_its_export_have_the_same_numbers_in_every_view() {
     }
     same(&["machine"], "machine");
     same(&["failures"], "failures");
+}
+
+/// One run has no counter of the SSD, and one reused the pass of the others.
+#[test]
+fn analyze_and_the_machine_status_give_the_same_bytes() {
+    let sample = Sample::new();
+    let (project, root) = (project(&sample), sample.dir.path().display().to_string());
+    let made = |id: &str, minutes| run(&project, &root, id, minutes);
+    let mut blind = made("bbbb00000002", 8);
+    blind.targets[0].writes = Err("not measured".into());
+    let mut reusing = made("cccc00000003", 7);
+    reusing.targets.clear();
+    reusing.reused = vec![Reused {
+        target: "t".into(),
+        origin: "1-1-aaaa00000001".into(),
+        saved: None,
+        saved_bytes: None,
+    }];
+    sample.keep(&[made("aaaa00000001", 9), blind, reusing]);
+    let told = json!({
+        "written_bytes": 4096 + 2 * 8192, "ssd_bytes": 4096, "ram_bytes": 2 * 8192,
+        "reused_bytes": 4096 + 8192, "off_ssd_bytes": 3 * 8192 + 4096, "cached": 0.875,
+        "unknown": {"ssd": 1, "ram": 0, "reused": 0},
+    });
+    let summary = analyze(&sample, &["--since", "1h"])["summary"].take();
+    assert_eq!(summary["written"], told);
+    let (doc, out) = sample.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let sums = doc["status"]["commands"]["written"].as_array();
+    let sums = sums.expect("the sums of the last days");
+    let week = sums.iter().find(|sum| sum["project"] == project.as_str());
+    let week = week.expect("the project's").as_object().expect("a sum");
+    for (name, value) in told.as_object().expect("numbers") {
+        assert_eq!(&week[name], value, "{name}");
+    }
+    let text = stdout(&sample.run(&["analyze", "run", "aaaa00"]));
+    let line = "written 12.0 KiB: 4.0 KiB to the SSD, 8.0 KiB to RAM";
+    assert!(text.contains(line), "{text}");
 }
 
 #[test]

@@ -15,6 +15,7 @@ mod secrets;
 mod shared;
 mod vulnerabilities;
 mod window;
+mod written;
 
 pub use activity::{Activity, Bucket, StarterSums};
 pub use commands::{
@@ -45,6 +46,8 @@ pub use vulnerabilities::{
     PackageVerdict, ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList, WhatToDo,
 };
 pub use window::{RunList, RunWindow, RunsAnchor, RunsAsk, RunsBy, RunsFrom, RunsWanted};
+pub(crate) use written::added_up;
+pub use written::{BuildDay, WrittenIn};
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

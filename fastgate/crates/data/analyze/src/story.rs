@@ -21,6 +21,7 @@ use crate::summary::RunRow;
 use fastgate_analytics::commands::{Cases, Command, TargetCost, UnitCost, WhyRan};
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
+use fastgate_base::written::Written;
 use serde::Serialize;
 use std::time::Duration;
 
@@ -28,6 +29,8 @@ use std::time::Duration;
 pub struct Story {
     pub about: About,
     pub cost: Cost,
+    /// What its checks wrote, and what caching kept off the SSD.
+    pub written: Written,
     pub stages: Vec<Stage>,
     /// `None` when it hardly waited in line, or nobody knows.
     pub behind: Option<Behind>,
@@ -156,6 +159,7 @@ pub fn story(run: &Command, history: &[Command], beside: &[Command]) -> Story {
     Story {
         about: about(run),
         cost: Cost::of([run]),
+        written: run.written(),
         stages: stages([run]),
         behind: behind::behind(run, beside),
         grant: grant(run),

@@ -5,10 +5,11 @@ use super::rows::{Row, What};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::sum::Sum;
-use crate::model::totals::{Range, Window, covered, days, grouped};
+use crate::model::totals::{Range, Totals, Window, covered, days, grouped};
 use crate::pages::Side;
 use crate::theme::Role;
 use crate::widgets::filled;
+use fastgate_base::written::Shown;
 use fastgate_status::TargetDay;
 use ratatui::text::{Line, Span};
 
@@ -20,123 +21,153 @@ const FEWEST: u16 = 6;
 
 /// One line per day. The disk is left out when a part of fastgate's writes went to another one.
 pub(super) fn each_day(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
-    let own_too = !matches!(row.what, What::Nobody | What::Rest | What::Whole);
     let disk = cx.disks().ok().and_then(|d| life::shared(d).ok());
     let took: [Option<Took>; DAYS] =
         std::array::from_fn(|at| disk.and_then(|v| life::took(v, &cx.facts.time, one(back(at)))));
-    let (own, all) = (each(cx, Some(&row.what)), each(cx, None));
-    let most = (0..DAYS).map(|at| took[at].map_or(0, |t| t.bytes).max(all[at].known));
+    let all = each(cx, None);
+    let most = (0..DAYS).map(|at| {
+        let took = took[at].map_or(0, |t| t.bytes);
+        took.max(all[at].written.known)
+    });
     let top = most.max().unwrap_or(0);
-    let rows: Vec<[Line<'static>; 4]> = (0..DAYS)
-        .map(|at| {
-            let [own, all] = [own[at], all[at]].map(|sum| ours(cx, &sum, back(at)));
-            [day(cx, back(at), took[at]), own, all, whole(cx, took[at])]
-        })
-        .collect();
-    let heads = |whole: &str| {
-        [
-            dim(cx, "Day"),
-            dim(cx, &row.name),
-            dim(cx, "fastgate"),
-            dim(cx, whole),
-        ]
+
+    let day = Part::of(dim(cx, "Day"), |at| day(cx, back(at), took[at]));
+    let own = match row.bytes {
+        Some(_) => of_row(cx, &row.what),
+        None => Vec::new(),
     };
-    // The numbers are never cut: the bars give way first, then the long head of the disk's.
-    let wide = Cells::of(&heads("Whole disk"), &rows, own_too, disk.is_some(), width);
-    let (head, cells) = match wide.fits(width) {
-        true => (heads("Whole disk"), wide),
-        false => {
-            let head = heads("Disk");
-            let cells = Cells::of(&head, &rows, own_too, disk.is_some(), width);
-            (head, cells)
-        }
-    };
-    let [day_head, own_head, all_head, whole_head] = head;
-    let mut lines = vec![cells.line([
-        day_head,
-        own_head,
-        all_head,
-        legend(cx, disk.is_some()),
-        whole_head,
-    ])];
-    lines.extend(
-        rows.into_iter()
-            .enumerate()
-            .map(|(at, [name, own, fastgate, whole])| {
-                let bar = stacked(cx, all[at].known, took[at], top, cells.chart);
-                cells.line([name, own, fastgate, bar, whole])
-            }),
-    );
+    let ours = Part::of(dim(cx, "fastgate"), |at| {
+        ours(cx, &all[at].written, back(at))
+    });
+    let wholes = ["Whole disk", "Disk"].map(|head| {
+        let part = || Part::of(dim(cx, head), |at| whole(cx, took[at]));
+        disk.map(|_| part())
+    });
+    let room = width.saturating_sub(day.width);
+    let set = Set::fitting(room, &own, &ours, &wholes);
+    let chart = set.chart(room);
+    let head = legend(cx, disk.is_some());
+    let mut lines = vec![set.line(&day, None, (head, chart))];
+    lines.extend((0..DAYS).map(|at| {
+        let bar = stacked(cx, all[at].written.known, took[at], top, chart);
+        set.line(&day, Some(at), (bar, chart))
+    }));
     lines
 }
 
-/// The cells of each part of a line, as wide as its widest text. A part that says nothing here
-/// has none.
-struct Cells {
-    day: u16,
-    own: u16,
-    all: u16,
-    chart: u16,
-    whole: u16,
+/// What the row wrote to the SSD and to RAM on each day, and what reuse saved it.
+fn of_row(cx: &Cx<'_>, what: &What) -> Vec<Part> {
+    let own = each(cx, Some(what));
+    let shown = own.map(|sums| sums.bytes.shown(fmt::disk));
+    let part = |head, text: fn(&Shown) -> &String| {
+        Part::of(dim(cx, head), |at| match counted(cx, back(at)) {
+            true => super::cell(cx, text(&shown[at]).clone()),
+            false => dim(cx, "—"),
+        })
+    };
+    vec![
+        part("SSD", |shown| &shown.ssd),
+        part("RAM", |shown| &shown.ram),
+        part("Reused", |shown| &shown.reused),
+        part("Cached", |shown| &shown.cached),
+    ]
 }
 
-impl Cells {
-    fn of(
-        head: &[Line<'static>; 4],
-        rows: &[[Line<'static>; 4]],
-        own_too: bool,
-        disk: bool,
-        width: u16,
-    ) -> Self {
-        let widest = |at: usize| {
-            let all = std::iter::once(&head[at]).chain(rows.iter().map(|row| &row[at]));
-            u16::try_from(all.map(Line::width).max().unwrap_or(0)).unwrap_or(u16::MAX)
-        };
-        // The row's own head gives way to its numbers, as a name may be long.
-        let own = match own_too {
-            true => rows
-                .iter()
-                .map(|row| row[1].width())
-                .max()
-                .unwrap_or(0)
-                .max(4) as u16,
-            false => 0,
-        };
-        let whole = if disk { widest(3) } else { 0 };
-        let (day, all) = (widest(0), widest(2));
-        let apart = 2 * (1 + u16::from(own_too) + u16::from(disk));
-        let left = width.saturating_sub(day + own + all + whole + apart + 2);
-        let chart = if left >= FEWEST { left } else { 0 };
+/// A column of numbers: its head and a cell for each day, as wide as the widest of them.
+struct Part {
+    head: Line<'static>,
+    cells: Vec<Line<'static>>,
+    width: u16,
+}
+
+impl Part {
+    fn of(head: Line<'static>, cell: impl Fn(usize) -> Line<'static>) -> Self {
+        let cells: Vec<Line<'static>> = (0..DAYS).map(cell).collect();
+        let widest = cells.iter().chain([&head]).map(Line::width).max();
         Self {
-            day,
-            own,
-            all,
-            chart,
-            whole,
+            width: u16::try_from(widest.unwrap_or(0)).unwrap_or(u16::MAX),
+            head,
+            cells,
         }
     }
 
-    /// Whether the numbers and their heads fit in `width`.
-    fn fits(&self, width: u16) -> bool {
-        let parts = [self.own, self.all, self.chart, self.whole];
-        let gaps: u16 = parts.iter().filter(|w| **w > 0).map(|_| 2).sum();
-        self.day + parts.iter().sum::<u16>() + gaps <= width
+    /// The cell of a day, or the head.
+    fn text(&self, at: Option<usize>) -> Line<'static> {
+        at.map_or(&self.head, |at| &self.cells[at]).clone()
     }
+}
 
-    fn line(&self, [day, own, fastgate, bar, whole]: [Line<'static>; 5]) -> Line<'static> {
-        let mut out = filled(day, self.day, Side::Left);
-        for (cell, width, side) in [
-            (own, self.own, Side::Right),
-            (fastgate, self.all, Side::Right),
-            (bar, self.chart, Side::Left),
-            (whole, self.whole, Side::Right),
-        ] {
-            if width > 0 {
-                out.push_span(Span::raw("  "));
-                out.spans.extend(filled(cell, width, side).spans);
+/// The columns beside the day.
+struct Set<'a> {
+    numbers: Vec<&'a Part>,
+    /// The bars stand before it, and are there when fastgate's numbers are.
+    whole: Option<&'a Part>,
+    bars: bool,
+}
+
+impl<'a> Set<'a> {
+    /// The most columns whose numbers fit whole in `room`. The bars give way first, then the long
+    /// head of the disk's numbers. Of a row's own numbers and those it is held against, its own
+    /// stay longer.
+    fn fitting(room: u16, own: &'a [Part], ours: &'a Part, wholes: &'a [Option<Part>; 2]) -> Self {
+        let set = |own: Vec<&'a Part>, beside: bool, whole: Option<&'a Part>| Set {
+            numbers: own.into_iter().chain(beside.then_some(ours)).collect(),
+            whole,
+            bars: beside,
+        };
+        let without = |gone: &[usize]| {
+            let kept = own.iter().enumerate();
+            let kept = kept.filter(|(at, _)| !gone.contains(at));
+            kept.map(|(_, part)| part).collect::<Vec<_>>()
+        };
+        let whole = wholes.iter().map(Option::as_ref);
+        let mut sets: Vec<Set<'a>> = whole.map(|whole| set(without(&[]), true, whole)).collect();
+        match own.is_empty() {
+            true => sets.push(set(Vec::new(), true, None)),
+            // Without the reused bytes, then without the share too.
+            false => {
+                sets.extend([&[][..], &[2], &[2, 3]].map(|gone| set(without(gone), false, None)))
             }
         }
-        out
+        let fits = sets.iter().position(|set| set.width() <= room);
+        sets.swap_remove(fits.unwrap_or(sets.len() - 1))
+    }
+
+    fn width(&self) -> u16 {
+        let parts = self.numbers.iter().copied().chain(self.whole);
+        parts.map(|part| 2 + part.width).sum()
+    }
+
+    /// The line of a day, or the heads, with the bar in its cells.
+    fn line(
+        &self,
+        day: &Part,
+        at: Option<usize>,
+        (bar, chart): (Line<'static>, u16),
+    ) -> Line<'static> {
+        let mut line = filled(day.text(at), day.width, Side::Left);
+        for part in &self.numbers {
+            push(&mut line, part.text(at), part.width, Side::Right);
+        }
+        push(&mut line, bar, chart, Side::Left);
+        if let Some(whole) = self.whole {
+            push(&mut line, whole.text(at), whole.width, Side::Right);
+        }
+        line
+    }
+
+    /// The cells of the bars in what the numbers leave of `room`.
+    fn chart(&self, room: u16) -> u16 {
+        let left = room.saturating_sub(self.width() + 2);
+        if self.bars && left >= FEWEST { left } else { 0 }
+    }
+}
+
+/// A cell after two spaces. One of no width is none.
+fn push(line: &mut Line<'static>, cell: Line<'static>, width: u16, side: Side) {
+    if width > 0 {
+        line.push_span(Span::raw("  "));
+        line.spans.extend(filled(cell, width, side).spans);
     }
 }
 
@@ -149,14 +180,14 @@ fn one(age: u32) -> Window {
     Window { from: age, to: age }
 }
 
-/// What the runs wrote on each day: all of them, or those that `row` counts.
-fn each(cx: &Cx<'_>, row: Option<&What>) -> [Sum; DAYS] {
+/// The sums of the runs on each day: all of them, or those that `row` counts.
+fn each(cx: &Cx<'_>, row: Option<&What>) -> [Totals; DAYS] {
     let week = Range::Week.window();
     let open = cx.scope.project();
     let counts = |d: &&TargetDay| row.is_none_or(|row| row.counts(open, d) == Some(true));
     let by = cx.commands().ok();
     let by = by.map(|c| grouped(days(c, None, week).filter(counts), |d| d.age));
-    let on = |at| by.as_ref()?.get(&back(at)).map(|t| t.written);
+    let on = |at| by.as_ref()?.get(&back(at)).copied();
     std::array::from_fn(|at| on(at).unwrap_or_default())
 }
 
@@ -192,12 +223,16 @@ fn day(cx: &Cx<'_>, age: u32, took: Option<Took>) -> Line<'static> {
 }
 
 /// Before fastgate began to count there is no number, which is not nothing written.
-fn ours(cx: &Cx<'_>, sum: &Sum, age: u32) -> Line<'static> {
+fn counted(cx: &Cx<'_>, age: u32) -> bool {
     let week = Range::Week.window();
     let held = cx
         .commands()
         .map_or(0, |c| covered(c, &cx.facts.time, week));
-    match age < held {
+    age < held
+}
+
+fn ours(cx: &Cx<'_>, sum: &Sum, age: u32) -> Line<'static> {
+    match counted(cx, age) {
         false => dim(cx, "—"),
         true if sum.unknown() => dim(cx, fmt::UNKNOWN),
         true => Line::raw(sum.show(fmt::disk)),

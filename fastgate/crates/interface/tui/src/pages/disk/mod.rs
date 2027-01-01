@@ -9,6 +9,7 @@ mod explain;
 pub(crate) mod folders;
 mod life;
 mod rows;
+mod saved;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -23,15 +24,18 @@ use crate::say;
 use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::filled;
-use columns::NAMES;
+use columns::SSD;
 use ratatui::text::{Line, Span};
 use rows::{Amount, Row, What, place, together};
+use saved::Saved;
 use tiles::storage;
 
 struct Disk {
     rows: Vec<Row>,
     /// Why there is no row, when that is not known to be nothing.
     gap: Option<Gap>,
+    /// `None`: nothing ran in these days, or nobody knows.
+    saved: Option<Saved>,
 }
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
@@ -50,7 +54,8 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         words: explain::WORDS,
         about: explain::ABOUT,
     };
-    (fixed, Box::new(Disk { rows, gap }))
+    let saved = Saved::of(cx);
+    (fixed, Box::new(Disk { rows, gap, saved }))
 }
 
 /// `one`: the page is in one project.
@@ -74,6 +79,7 @@ fn item(row: &Row, one: bool) -> Item {
         Some(row.places() as u64)
     };
     vals.extend([num(count), num(row.folders.bytes())]);
+    vals.extend(split(row));
     if matches!(row.what, What::Rest | What::Whole) {
         vals.fill(Val::Missing);
     }
@@ -91,6 +97,21 @@ fn item(row: &Row, one: bool) -> Item {
         find: format!("{} {}", row.name, words.join(" ")).to_lowercase(),
         vals,
     }
+}
+
+/// What the columns on where the bytes went are sorted by.
+fn split(row: &Row) -> [Val; 4] {
+    let bytes = row.bytes.unwrap_or_default();
+    let share = bytes.cached().share();
+    // Thousandths, as the share is given.
+    let share = share.map(|share| (share * 1000.0).round() as u64);
+    [
+        bytes.written().told(),
+        bytes.ram.told(),
+        bytes.reused.told(),
+        share,
+    ]
+    .map(|n| n.map_or(Val::Missing, Val::Num))
 }
 
 fn a_run(row: &Row) -> String {
@@ -115,6 +136,20 @@ fn held(cx: &Cx<'_>, row: &Row) -> Line<'static> {
     match row.held.iter().any(|(_, folder)| folder.idle.is_some()) {
         true => Line::from(cx.theme.span(Role::Warn, format!("! {size}"))),
         false => cell(cx, size),
+    }
+}
+
+/// What went to the SSD in the range of this column, `bright` for the one in view, or the other
+/// numbers on where the bytes went.
+fn ssd(cx: &Cx<'_>, row: &Row, name: &str, bright: bool) -> Line<'static> {
+    if let Some(text) = columns::split(row, name) {
+        return cell(cx, text);
+    }
+    let at = SSD.iter().position(|range| *range == name);
+    let text = at.map_or_else(String::new, |at| row.wrote[at].show());
+    match bright {
+        true => cell(cx, text),
+        false => Line::from(cx.theme.span(Role::Dim, text)),
     }
 }
 
@@ -153,6 +188,15 @@ fn share(cx: &Cx<'_>, row: &Row, width: u16) -> Line<'static> {
 impl PageModel for Disk {
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
         tiles::tiles(cx, &self.rows)
+    }
+
+    fn over_rows(&self, cx: &Cx<'_>) -> [u16; 2] {
+        let saved = self.saved.as_ref().filter(|_| !cx.short);
+        saved.map_or([0; 2], |saved| saved.rows(cx))
+    }
+
+    fn over(&self, cx: &Cx<'_>, room: Room) -> Option<Detail> {
+        Some(self.saved.as_ref()?.told(cx, room))
     }
 
     fn graph_rows(&self, cx: &Cx<'_>) -> u16 {
@@ -201,7 +245,7 @@ impl PageModel for Disk {
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         let row = &self.rows[at];
         // The range looked at stands out from the others, or the one that holds the same days.
-        let near = &NAMES[..=place(cx.range())];
+        let near = &SSD[..=place(cx.range())];
         let bright = near.iter().rfind(|name| drawn.has(name));
         // A project has its dot; the other rows keep its place, so the names stand in one line.
         let dot = match &row.what {
@@ -215,16 +259,9 @@ impl PageModel for Disk {
             columns::TREES => cell(cx, count(row.places() as u64)),
             columns::RAN => cell(cx, count(row.runs.unwrap_or(0))),
             columns::EACH => cell(cx, a_run(row)),
-            columns::REUSED => cell(cx, count(row.reused)),
+            columns::REUSES => cell(cx, count(row.reused)),
             columns::FOLDERS => held(cx, row),
-            range => {
-                let at = NAMES.iter().position(|name| *name == range);
-                let text = at.map_or_else(String::new, |at| row.wrote[at].show());
-                match bright == Some(&range) {
-                    true => cell(cx, text),
-                    false => Line::from(cx.theme.span(Role::Dim, text)),
-                }
-            }
+            name => ssd(cx, row, name, bright == Some(&name)),
         })
     }
 

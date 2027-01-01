@@ -40,6 +40,8 @@ fn target(name: &str, start_ms: u64, end_ms: u64) -> TargetCost {
         average_bytes: None,
         log: None,
         why_ran: None,
+        ram_bytes: None,
+        ram_skipped: None,
         held: Held::default(),
     }
 }

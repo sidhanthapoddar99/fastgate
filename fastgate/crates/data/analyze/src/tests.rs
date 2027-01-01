@@ -98,6 +98,8 @@ fn target(name: &str, start: u64, end: u64) -> TargetCost {
         },
         held: Held::default(),
         why_ran: None,
+        ram_bytes: None,
+        ram_skipped: None,
         rebuilt: Vec::new(),
         rerun_cause: None,
         average_bytes: None,
@@ -192,6 +194,7 @@ fn reused(target: &str, origin: &str) -> Reused {
         target: target.into(),
         origin: origin.into(),
         saved: Some(secs(80)),
+        saved_bytes: None,
     }
 }
 

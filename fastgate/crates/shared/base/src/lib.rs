@@ -4,8 +4,8 @@
 //! lookup, the search path a tool gets, the amount and duration parsers, the path glob dialect, one
 //! spelling for a resolved path, process facts from `/proc`, parsers for the kernel's text files
 //! and for rustc's `.d` files, the names and places of the Rust toolchain files, hex, the byte and duration formatters, the threads a process may use, the clock and monotonic
-//! deadlines, bounded waits for filesystem calls that can stall, the environment names, and the run
-//! ID. Nothing here knows a config section or a queue.
+//! deadlines, bounded waits for filesystem calls that can stall, the environment names, the bytes checks
+//! wrote and saved, and the run ID. Nothing here knows a config section or a queue.
 
 pub mod amount;
 pub mod bounded_io;
@@ -65,3 +65,4 @@ pub mod trace;
 pub mod version;
 pub mod wait_for;
 pub mod widths;
+pub mod written;

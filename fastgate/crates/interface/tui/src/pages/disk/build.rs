@@ -116,9 +116,11 @@ impl Build<'_> {
         // A stopped run wrote too, so its bytes are in the sum that this count divides.
         let runs = went.runs() + went.interrupted;
         let own_days = || days(self.c, Some(id), window);
+        let now = total(own_days());
         Row {
             runs: Some(runs),
-            reused: total(own_days()).reused,
+            reused: now.reused,
+            bytes: Some(now.bytes),
             a_run: ratio(&wrote[place(range)], &Sum::exactly(runs)),
             folders: match &self.gap {
                 Some(gap) => Amount::Unknown(gap.why().to_owned()),
@@ -220,6 +222,7 @@ fn plain(what: What, name: &str, wrote: [Amount; 3]) -> Row {
         stored: None,
         name: name.to_owned(),
         wrote,
+        bytes: None,
         share: Err(("", String::new())),
         runs: None,
         reused: 0,

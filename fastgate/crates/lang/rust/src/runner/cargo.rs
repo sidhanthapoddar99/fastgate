@@ -993,6 +993,7 @@ pub(super) fn run_build(
 ) -> fastgate_diag::Result<Captured> {
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
+    env.extend(super::ram_writer(ctx));
     let env = asking_only(&env);
     funded.launching();
     let run = |launcher: &Launcher| {

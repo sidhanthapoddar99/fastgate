@@ -52,6 +52,8 @@ pub struct PlacementSummary {
     pub units_in_ram: usize,
     /// Distinct reasons crate builds fell back to disk, sorted most frequent first.
     pub disk_reasons: Vec<(String, usize)>,
+    /// The bytes that the compilers of each check wrote to RAM. `None` when not all were measured.
+    pub written: Option<std::collections::BTreeMap<String, u64>>,
 }
 
 #[cfg(test)]

@@ -212,6 +212,8 @@ mod tests {
             },
             held: Held::default(),
             why_ran: None,
+            ram_bytes: None,
+            ram_skipped: None,
             rebuilt: Vec::new(),
             rerun_cause: Some(RerunCause { recipes: vec![rc] }),
             placement: None,

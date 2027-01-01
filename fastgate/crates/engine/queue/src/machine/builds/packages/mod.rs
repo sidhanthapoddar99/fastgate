@@ -11,6 +11,7 @@ mod tests;
 
 use super::{Cache, Entry, Identity, PlacementSummary, disk, journal, sum, tree};
 use crate::machine::cgroup;
+use fastgate_base::env::RAM_WRITER_ENV;
 use fastgate_base::fs::flock::{self, FileLock};
 use fastgate_base::kernel_files;
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,9 @@ pub(super) struct Pool {
     admitted: u64,
     #[serde(default)]
     spilled: u64,
+    /// The bytes that this run's compilers wrote, by the check whose Cargo call started them.
+    #[serde(default)]
+    written: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -66,6 +70,12 @@ struct Slot {
     pending: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
     work_us: u64,
+    /// The check whose Cargo call started the compilers that are pending, and when the first of
+    /// them asked for its room.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    writer: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    since_ms: u64,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -93,11 +103,12 @@ impl Cache {
         pool.policy = policy;
         pool.admitted = 0;
         pool.spilled = 0;
+        pool.written.clear();
         pool.demand = pressure::Demand::default();
         // The checkout pin and lease retirement prove that no earlier writer survives.
         for (key, slot) in &mut pool.slots {
             if slot.pending > 0 {
-                slot.bytes = measured(bucket, key)?;
+                slot.bytes = measured(bucket, key, 0)?.0;
                 slot.pending = 0;
             }
         }
@@ -122,6 +133,7 @@ impl Cache {
             .and_then(|entry| entry.packages)
             .map(|pool| {
                 let (units, units_in_ram, disk_reasons) = summarize_units(&pool.units);
+                let all = pool.slots.values().all(|slot| slot.pending == 0);
                 PlacementSummary {
                     notes: pool.notes,
                     admitted: pool.admitted,
@@ -131,6 +143,7 @@ impl Cache {
                     units,
                     units_in_ram,
                     disk_reasons,
+                    written: all.then_some(pool.written),
                 }
             })
             .unwrap_or_default()
@@ -182,15 +195,19 @@ fn pin(bucket: &Path, key: &Path) -> io::Result<File> {
     flock::open_private_lock(&path, "invalid compiler pin")
 }
 
-fn measured(bucket: &Path, key: &Path) -> io::Result<u64> {
+/// The size of one package's folder, and of the files in it that were written since `since_ms`.
+fn measured(bucket: &Path, key: &Path, since_ms: u64) -> io::Result<(u64, u64)> {
     if !valid(key) {
         return Err(io::Error::other("invalid package key"));
     }
     let bucket = tree::Bucket::open(bucket)?;
     let path = Path::new(disk::PAYLOAD).join(key);
     match tree::open_at(&bucket.dir, &path, tree::DIRECTORY) {
-        Ok(dir) => tree::allocated(&dir, &mut Default::default()),
-        Err(rustix::io::Errno::NOENT) => Ok(0),
+        Ok(dir) => {
+            let mut walked = tree::Walked::since(since_ms);
+            Ok((tree::allocated(&dir, &mut walked)?, walked.fresh))
+        }
+        Err(rustix::io::Errno::NOENT) => Ok((0, 0)),
         Err(error) => Err(error.into()),
     }
 }
@@ -209,7 +226,12 @@ pub(super) fn reap(bucket: &Path, entry: &mut Entry) -> io::Result<bool> {
         let Ok(_idle) = FileLock::try_exclusive(pin(bucket, key)?) else {
             continue;
         };
-        let actual = measured(bucket, key)?;
+        // A folder that was empty before is all new, also where a copy kept an older time.
+        let since = if slot.bytes == 0 { 0 } else { slot.since_ms };
+        let (actual, written) = measured(bucket, key, since)?;
+        let of_check = pool.written.entry(std::mem::take(&mut slot.writer));
+        let of_check = of_check.or_default();
+        *of_check = of_check.saturating_add(written);
         if slot.output && slot.bytes == 0 {
             pool.admitted = pool.admitted.saturating_add(actual);
         }
@@ -323,11 +345,16 @@ pub fn reserve(path: &Path, source: &Path, last: u64) -> io::Result<File> {
                 .to_string_lossy()
                 .into_owned()
         });
-    borrow(path, source, last, Kind::Notes(package))
+    borrow(path, source, last, Kind::Notes(package), &writer())
 }
 
 pub fn reserve_output(path: &Path, package: &Path, last: u64, program: bool) -> io::Result<File> {
-    borrow(path, package, last, Kind::Output { program })
+    borrow(path, package, last, Kind::Output { program }, &writer())
+}
+
+/// The check whose Cargo call started this compiler.
+fn writer() -> String {
+    std::env::var(RAM_WRITER_ENV).unwrap_or_default()
 }
 
 enum Kind {
@@ -335,7 +362,7 @@ enum Kind {
     Output { program: bool },
 }
 
-fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File> {
+fn borrow(path: &Path, source: &Path, last: u64, kind: Kind, writer: &str) -> io::Result<File> {
     let payload = parent(parent(path)?)?;
     let bucket = parent(payload)?;
     let key = path.strip_prefix(payload).map_err(io::Error::other)?;
@@ -382,7 +409,7 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind) -> io::Result<File>
     let held = pin(bucket, key)?;
     held.try_lock_shared()?;
     rustix::io::fcntl_setfd(&held, rustix::io::FdFlags::empty())?;
-    if let Err(why) = pool.claim(key, source, size, growth, kind) {
+    if let Err(why) = pool.claim(key, source, size, growth, kind, writer) {
         if !output {
             pool.units
                 .insert(key.to_owned(), UnitPlacement::Disk(why.to_string()));

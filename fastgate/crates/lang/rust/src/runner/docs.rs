@@ -300,6 +300,7 @@ fn invocation(
     let jobs = |jobs| crate::jobs::variable(crate::jobs::within(jobs, &ctx.run.env));
     environment.extend(turn.jobs().map(jobs));
     environment.extend(super::shared::incremental_env_pair(step.incremental_env));
+    environment.extend(super::ram_writer(ctx));
     (argv, environment)
 }
 

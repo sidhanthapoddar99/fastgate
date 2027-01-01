@@ -111,6 +111,51 @@ fn a_report_gives_each_target_its_costs_and_the_parts_fill_the_whole_time() {
     assert_eq!(command.reused[0].origin, "r0");
 }
 
+/// A target's counter of the SSD holds nothing that went to memory, so each keeps both numbers.
+#[test]
+fn a_build_in_ram_keeps_what_it_wrote_there_and_one_on_the_ssd_why_it_did_not() {
+    let placed = |name: &str, placement: &str, more: Value| {
+        let mut row = target(name, "passed");
+        row["build_placement"] = json!(placement);
+        let more = more.as_object().expect("fields").clone();
+        row.as_object_mut().expect("a target").extend(more);
+        row
+    };
+    let mut reused = target("old", "passed");
+    reused["reused"] = json!({"origin": "r0", "passed": 4});
+    let mut stopped = placed("cut", "ram", json!({"ram_write_bytes": 7}));
+    stopped["state"] = json!("stopped");
+    let why = "ram.budget is full";
+    let doc = json!({"run_id": "r", "targets": [
+        placed("api", "ram", json!({"ram_write_bytes": 8192})),
+        placed("web", "disk", json!({"ram_skipped": why})),
+        placed("blind", "ram", json!({"ram_write_bytes": null})),
+        stopped,
+        reused,
+    ]});
+    let command = run(&doc, &stages(200, &[]), 0).expect("kept");
+    let ram = command.targets.iter();
+    let ram: Vec<_> = ram
+        .map(|t| (&*t.target, t.ram_bytes, t.ram_skipped.as_deref()))
+        .collect();
+    assert_eq!(
+        ram,
+        [
+            ("api", Some(8192), None),
+            ("web", Some(0), Some(why)),
+            ("blind", None, None),
+            ("cut", None, None),
+        ]
+    );
+    let told = command.written().told();
+    assert_eq!(
+        (told.ssd_bytes, told.ram_bytes),
+        (Some(3 * 4096), Some(8192))
+    );
+    assert_eq!((told.unknown.ssd, told.unknown.ram), (1, 2));
+    assert_eq!(told.reused_bytes, None, "the store works it out");
+}
+
 #[test]
 fn what_a_report_does_not_know_stays_unknown_with_its_reason() {
     let mut blind = target("api", "passed");

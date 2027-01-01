@@ -5,6 +5,12 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Why a target that does not build with Cargo is on disk. No other folder was open to it.
+pub const NOT_CARGO: &str = "this runner has no managed native Cargo entry";
+
+/// What stands before the reason against RAM in a text that says more.
+pub const NO_RAM: &str = "No RAM folder: ";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Placement {
     /// On disk where the tool puts them, and why fastgate chose no other folder.
@@ -33,6 +39,9 @@ pub struct Lane {
     /// Optional private incremental cache. Cargo still builds in the locked lane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ram: Option<PathBuf>,
+    /// Why it has no such cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_ram: Option<String>,
 }
 
 impl Placement {
@@ -58,6 +67,58 @@ impl Placement {
             Self::Disk(reason) | Self::Read(_, reason) => Some(reason),
             Self::Lane(lane) => Some(&lane.name),
             Self::Ram(_) | Self::Mixed => None,
+        }
+    }
+
+    /// Why a Cargo build kept its files out of RAM. `None` for one that had a folder there, and for a
+    /// target that Cargo does not build.
+    pub fn ram_skipped(&self) -> Option<&str> {
+        let why = match self {
+            Self::Disk(reason) | Self::Read(_, reason) => reason,
+            Self::Lane(Lane {
+                ram: None, no_ram, ..
+            }) => no_ram.as_ref()?,
+            Self::Lane(_) | Self::Ram(_) | Self::Mixed => return None,
+        };
+        let only = why
+            .split_once(NO_RAM)
+            .map_or(why.as_str(), |(_, only)| only);
+        (why != NOT_CARGO && !only.is_empty()).then_some(only)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lane(ram: Option<&str>, no_ram: Option<&str>) -> Placement {
+        Placement::Lane(Lane {
+            dir: "/lanes/1".into(),
+            id: "one".into(),
+            name: "build lane 1".into(),
+            lock: (1, 2),
+            ram: ram.map(Into::into),
+            no_ram: no_ram.map(Into::into),
+        })
+    }
+
+    #[test]
+    fn only_a_cargo_build_without_a_ram_folder_says_why_it_has_none() {
+        let full = "the grant is full";
+        let both = format!("a gate waits for no build lane. {NO_RAM}{full}");
+        for (placement, why) in [
+            (Placement::Disk(full.into()), Some(full)),
+            (Placement::Disk(both), Some(full)),
+            (Placement::Read("/ram".into(), full.into()), Some(full)),
+            (lane(None, Some(full)), Some(full)),
+            (lane(None, None), None),
+            (lane(Some("/ram"), None), None),
+            (Placement::Ram("/ram".into()), None),
+            (Placement::Disk(NOT_CARGO.into()), None),
+            (Placement::Disk(String::new()), None),
+            (Placement::Mixed, None),
+        ] {
+            assert_eq!(placement.ram_skipped(), why, "{placement:?}");
         }
     }
 }

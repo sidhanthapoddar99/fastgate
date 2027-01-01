@@ -44,6 +44,7 @@ fn kept(sample: &Sample) {
         target: "t".into(),
         origin: "1-1-aaaa00000001".into(),
         saved: None,
+        saved_bytes: None,
     }];
     sample.keep(&[
         because(made("aaaa00000001", 9), changed()),

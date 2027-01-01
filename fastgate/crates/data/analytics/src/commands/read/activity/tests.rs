@@ -133,6 +133,8 @@ fn measured(target: &str) -> TargetCost {
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        ram_bytes: None,
+        ram_skipped: None,
         rebuilt: Vec::new(),
         rerun_cause: None,
         average_bytes: Some(300),
@@ -169,6 +171,7 @@ fn reused(targets: &[&str]) -> Vec<Reused> {
         target: (*target).into(),
         origin: "none".into(),
         saved: None,
+        saved_bytes: None,
     };
     targets.iter().map(one).collect()
 }

@@ -46,6 +46,7 @@
         "placement",
         "placement_reason",
         "peak_bytes",
+        "ram_bytes",
         "log"
       ],
       "properties": {
@@ -117,6 +118,8 @@
         "placement": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "placement_reason": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "peak_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "ram_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}], "description": "What its compilers wrote to the RAM build cache. writes does not hold it. Null when nobody measured it."},
+        "ram_skipped": {"type": "string", "description": "Why its Cargo build kept its files out of RAM. Absent for a build in RAM, and for a target that Cargo does not build."},
         "average_bytes": {"type": "integer", "minimum": 0, "description": "The memory it held on average while it ran. Absent when it was not measured."},
         "log": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "why_ran": {"type": "string", "description": "Why it ran though an earlier pass could have answered for it. Absent when it was not recorded, or it never started."},
@@ -299,11 +302,12 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["target", "origin", "saved_ms"],
+            "required": ["target", "origin", "saved_ms", "saved_bytes"],
             "properties": {
               "target": {"type": "string"},
               "origin": {"type": "string"},
-              "saved_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+              "saved_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+              "saved_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}], "description": "What the target would have written, to the SSD and to RAM: the middle of its last ten passes, or of as many as there are. An estimate. Null when none is known, or when a filter chose some of its cases."}
             }
           }
         },
@@ -427,6 +431,10 @@
         "saved_unknown",
         "write_bytes",
         "write_unknown",
+        "ram_bytes",
+        "ram_unknown",
+        "saved_bytes",
+        "saved_bytes_unknown",
         "cpu_ms",
         "cpu_unknown",
         "build_ms",
@@ -451,6 +459,10 @@
         "saved_unknown": {"type": "integer", "minimum": 0},
         "write_bytes": {"type": "integer", "minimum": 0},
         "write_unknown": {"type": "integer", "minimum": 0},
+        "ram_bytes": {"type": "integer", "minimum": 0, "description": "What its compilers wrote to the RAM build cache. write_bytes does not hold it."},
+        "ram_unknown": {"type": "integer", "minimum": 0},
+        "saved_bytes": {"type": "integer", "minimum": 0, "description": "What its reused passes would have written, to the SSD and to RAM. An estimate."},
+        "saved_bytes_unknown": {"type": "integer", "minimum": 0},
         "cpu_ms": {"type": "integer", "minimum": 0},
         "cpu_unknown": {"type": "integer", "minimum": 0},
         "cpu_wall_ms": {"type": "integer", "minimum": 0},
@@ -478,6 +490,8 @@
             "causes",
             "days",
             "targets",
+            "written",
+            "builds",
             "read_at_ms"
           ],
           "properties": {
@@ -503,6 +517,38 @@
             "causes": {"type": "array", "items": {"$ref": "#/$defs/failure_cause"}},
             "days": {"type": "array", "items": {"$ref": "#/$defs/command_day"}},
             "targets": {"type": "array", "items": {"$ref": "#/$defs/target_day"}},
+            "written": {
+              "type": "array",
+              "description": "What the checks wrote and what caching kept off the SSD: over the last 7 days, and on each of those days with a check. Every project together comes first, then each one.",
+              "items": {
+                "allOf": [
+                  {"$ref": "envelope.json#/$defs/written"},
+                  {
+                    "type": "object",
+                    "required": ["project", "from_age", "to_age"],
+                    "properties": {
+                      "project": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "Null for every project together."},
+                      "from_age": {"type": "integer", "minimum": 0, "description": "The first day, as days before today: 6 for the last 7 days."},
+                      "to_age": {"type": "integer", "minimum": 0, "description": "The last day. 0 is today."}
+                    }
+                  }
+                ]
+              }
+            },
+            "builds": {
+              "type": "array",
+              "description": "The Cargo builds of each day and project, one for each check that built, by why they kept out of RAM.",
+              "items": {
+                "type": "object",
+                "required": ["age", "project", "ram_skipped", "builds"],
+                "properties": {
+                  "age": {"type": "integer", "minimum": 0},
+                  "project": {"type": "string"},
+                  "ram_skipped": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "Null for the builds whose files were in RAM."},
+                  "builds": {"type": "integer", "minimum": 0}
+                }
+              }
+            },
             "read_at_ms": {"type": "integer", "minimum": 0}
           }
         },

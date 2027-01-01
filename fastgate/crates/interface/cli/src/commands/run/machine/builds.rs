@@ -7,6 +7,7 @@ use crate::commands::cache::old_builds::cargo_runs;
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::Outcome;
 use crate::frame::{WorkerPlan, worker::BuildFolder};
+use crate::runview::facts::{RAM_SKIPPED, RAM_WRITE_BYTES};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, CANNOT_START};
 use fastgate_lang_rust::builds::lane::{self, Held, Lanes};
@@ -14,7 +15,7 @@ use fastgate_lang_rust::builds::{locked_folder, native, turn};
 use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache, PlacementSummary};
 use fastgate_run::contract::BUILT;
-use fastgate_run::placement::Lane;
+use fastgate_run::placement::{Lane, NO_RAM};
 use fastgate_schedule::model::Builds;
 use fastgate_schedule::request::Request;
 use fastgate_schedule::run_table::Allowance;
@@ -188,18 +189,18 @@ fn placed(
                     );
                 }
                 if reader {
-                    lane.name.push_str(&format!(". No RAM folder: {reason}"));
+                    lane.name.push_str(&format!(". {NO_RAM}{reason}"));
                 }
+                lane.no_ram = Some(reason.clone());
             }
             let cache = claim.ok();
             lane.ram = cache.as_ref().map(|c| c.directory().to_owned());
             (BuildFolder::Lane(lane), cache)
         }
         (_, Ok(cache)) => (BuildFolder::Ram(cache.directory().to_owned()), Some(cache)),
-        (Some(Err(why)), Err(no_ram)) => (
-            BuildFolder::Disk(format!("{why}. No RAM folder: {no_ram}")),
-            None,
-        ),
+        (Some(Err(why)), Err(no_ram)) => {
+            (BuildFolder::Disk(format!("{why}. {NO_RAM}{no_ram}")), None)
+        }
         (None, Err(why)) => {
             if reader && let Some(path) = lease.finished_notes() {
                 return (BuildFolder::Read(path, why), None);
@@ -217,7 +218,7 @@ fn offer(
     targets: &[String],
 ) -> Result<(Budget, Option<std::time::Duration>), String> {
     if plan.is_none() || lease.is_child_allocation() || lease.is_explicit_share() {
-        return Err("checkout builds preserve memory in the enclosing grant".into());
+        return Err("a run inside another run leaves the memory to that run".into());
     }
     if !super::super::targets_use_cargo(&loaded.config, targets) {
         return Err("this run has no guarded native Cargo target".into());
@@ -364,7 +365,6 @@ fn apply_account(
     summary: PlacementSummary,
     folder: Option<&BuildFolder>,
 ) -> Outcome {
-    let update = placement_update(&summary, folder);
     let value = serde_json::json!({
         "save_bytes": save_bytes,
         "notes": summary.notes,
@@ -377,27 +377,53 @@ fn apply_account(
         && let Some(doc) = &mut output.run_document
     {
         doc["ram_builds"] = value;
-        if let Some((placement, reason)) = &update {
-            apply_placement(doc.get_mut("targets"), placement, reason);
-        }
+        account_targets(doc.get_mut("targets"), &summary, folder);
     } else {
-        if let Some((placement, reason)) = &update {
-            apply_placement(outcome.field_mut("targets"), placement, reason);
-        }
+        account_targets(outcome.field_mut("targets"), &summary, folder);
         outcome = outcome.field("ram_builds", value);
     }
     outcome
 }
 
-fn apply_placement(targets: Option<&mut serde_json::Value>, placement: &str, reason: &str) {
+/// Gives each target whose build had a folder in RAM what it wrote there, and the placement that
+/// the folder's use proves.
+fn account_targets(
+    targets: Option<&mut serde_json::Value>,
+    summary: &PlacementSummary,
+    folder: Option<&BuildFolder>,
+) {
     let Some(targets) = targets.and_then(serde_json::Value::as_array_mut) else {
         return;
     };
+    let update = placement_update(summary, folder);
     for target in targets {
-        if target["build_placement"] == "ram" {
-            target["build_placement"] = serde_json::json!(placement);
-            target["build_placement_reason"] = serde_json::json!(reason);
+        let placed = target["build_placement"].as_str();
+        if !matches!(placed, Some("ram" | "mixed")) {
+            continue;
         }
+        let in_ram = placed == Some("ram");
+        let name = target["name"].as_str().unwrap_or_default();
+        let wrote = summary.written.as_ref();
+        let wrote = wrote.map(|all| all.get(name).copied().unwrap_or(0));
+        target[RAM_WRITE_BYTES] = serde_json::json!(wrote);
+        if in_ram && let Some((placement, reason)) = &update {
+            apply_placement(target, placement, reason, &summary.disk_reasons);
+        }
+    }
+}
+
+fn apply_placement(
+    target: &mut serde_json::Value,
+    placement: &str,
+    reason: &str,
+    reasons: &[(String, usize)],
+) {
+    target["build_placement"] = serde_json::json!(placement);
+    target["build_placement_reason"] = serde_json::json!(reason);
+    if placement != "ram"
+        && let Some((most, _)) = reasons.first()
+    {
+        target[RAM_SKIPPED] = serde_json::json!(most);
     }
 }
 

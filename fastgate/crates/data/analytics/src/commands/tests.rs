@@ -11,6 +11,7 @@ mod short_ids;
 mod units;
 mod upgrade;
 mod window;
+mod written;
 use super::*;
 use crate::store::MIGRATIONS;
 use crate::{Reader, Store};
@@ -58,6 +59,8 @@ pub(crate) fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        ram_bytes: None,
+        ram_skipped: None,
         rebuilt: Vec::new(),
         rerun_cause: None,
         average_bytes: None,
@@ -144,6 +147,7 @@ fn a_reused_pass_saves_the_time_of_the_run_that_earned_it_and_is_no_run() {
             target: target.into(),
             origin: "a".into(),
             saved: None,
+            saved_bytes: None,
         })
         .into();
     keep(&mut store, &again);
@@ -193,6 +197,7 @@ fn a_pass_saves_chosen_cases_the_time_of_a_run_of_the_same_choice() {
             target: "t".into(),
             origin: origin.into(),
             saved: None,
+            saved_bytes: None,
         });
         keep(&mut store, &again);
     }

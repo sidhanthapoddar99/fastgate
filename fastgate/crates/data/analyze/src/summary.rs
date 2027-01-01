@@ -8,6 +8,7 @@ use crate::numbers::{
 };
 use fastgate_analytics::commands::{Command, Phases, TargetCost};
 use fastgate_analytics::outcome;
+use fastgate_base::written::Written;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -85,6 +86,8 @@ pub(crate) fn groups<'a, K: Ord>(
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
     pub cost: Cost,
+    /// What their checks wrote, and what caching kept off the SSD.
+    pub written: Written,
     pub stages: Vec<Stage>,
     /// What the runs waited for, the longest first.
     pub waits: Vec<Wait>,
@@ -196,8 +199,11 @@ pub fn summary(runs: &[&Command], filter: &Filter, top: usize) -> Summary {
     let (targets, targets_in_all) = targets(runs, filter.target.as_deref(), top);
     let mut longest = runs.to_vec();
     longest.sort_by_key(|run| std::cmp::Reverse(run.whole));
+    let mut wrote = Written::default();
+    runs.iter().for_each(|run| wrote.add(&run.written()));
     Summary {
         cost: Cost::of(runs.iter().copied()),
+        written: wrote,
         stages: stages(runs.iter().copied()),
         waits: waits(runs),
         results: results(runs),

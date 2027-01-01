@@ -14,7 +14,9 @@ mod hour;
 mod session;
 pub mod spread;
 pub(crate) mod targets;
+pub(crate) mod written;
 
+use crate::store::WRITTEN_SCHEMA;
 use command::Queued;
 pub(crate) use days::{DayCommand, DayKey};
 pub(crate) use hour::{Hour, HourKey};
@@ -23,12 +25,13 @@ use session::{Run, Session};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(crate) use targets::{TargetKey, TargetSum};
+pub(crate) use written::{BuildKey, Known};
 
 /// Which commands a fold takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Source {
-    /// The queued ones, of a store that keeps summaries.
-    Queued,
+    /// The queued ones, of a store at this schema, which keeps summaries.
+    Queued(u32),
     /// Every kept one, of a store at this schema from before the summaries, which has no session
     /// state either.
     Every(u32),
@@ -40,7 +43,7 @@ impl Source {
         match self {
             // CROSS JOIN keeps the queue outside: SQLite would otherwise walk every kept command
             // in start order to save a sort of the few queued, and look each up in the queue.
-            Self::Queued => "command_unsummed u CROSS JOIN command_run c ON c.id = u.id",
+            Self::Queued(_) => "command_unsummed u CROSS JOIN command_run c ON c.id = u.id",
             Self::Every(_) => "command_run c",
         }
     }
@@ -49,7 +52,7 @@ impl Source {
     /// did not record it, so it reads as unknown.
     fn column(self, column: &'static str, since: u32) -> &'static str {
         match self {
-            Self::Every(written) if written < since => "NULL",
+            Self::Queued(written) | Self::Every(written) if written < since => "NULL",
             _ => column,
         }
     }
@@ -72,6 +75,8 @@ pub(crate) struct Added {
     /// Whole times of passed and failed commands, by day key and bucket.
     pub(crate) wholes: BTreeMap<(DayKey, i64), i64>,
     pub(crate) targets: BTreeMap<TargetKey, TargetSum>,
+    /// The Cargo builds of those targets, by why they kept out of RAM.
+    pub(crate) builds: BTreeMap<BuildKey, u64>,
     /// Times of full passes, by target key and bucket.
     pub(crate) fulls: BTreeMap<(TargetKey, i64), i64>,
     /// Each session's fold, by session and whether it takes full runs only.
@@ -83,7 +88,7 @@ pub(crate) struct Added {
 /// The commands of `source` folded into what they add, oldest first, without writing it.
 pub(crate) fn fold(conn: &Connection, source: Source) -> rusqlite::Result<Added> {
     let mut added = Added {
-        kept_sessions: source == Source::Queued,
+        kept_sessions: matches!(source, Source::Queued(_)),
         ..Added::default()
     };
     let mut statement = conn.prepare_cached(&command::sql(source))?;
@@ -101,9 +106,14 @@ pub(crate) fn fold_all(conn: &Connection, source: Source) -> rusqlite::Result<Ad
     Ok(added)
 }
 
-/// Adds every queued command to the summaries and empties the queue, in `tx`.
-pub(crate) fn add_queued(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    fold_all(tx, Source::Queued)?.write(tx)?;
+/// Adds every queued command to the summaries and empties the queue, in `tx` of a store whose last
+/// step is `known`.
+pub(crate) fn add_queued(tx: &Transaction<'_>, known: u32) -> rusqlite::Result<()> {
+    let added = fold_all(tx, Source::Queued(known))?;
+    added.write(tx)?;
+    if known >= WRITTEN_SCHEMA {
+        written::write(tx, &added)?;
+    }
     tx.execute("DELETE FROM command_unsummed", [])?;
     Ok(())
 }
