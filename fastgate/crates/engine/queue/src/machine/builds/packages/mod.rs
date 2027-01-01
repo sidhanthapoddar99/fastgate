@@ -359,7 +359,41 @@ fn package(path: &Path) -> String {
 }
 
 pub fn reserve_output(path: &Path, package: &Path, last: u64, program: bool) -> io::Result<File> {
-    borrow(path, package, last, Kind::Output { program }, &writer())
+    borrow(
+        path,
+        package,
+        last,
+        Kind::Output {
+            program,
+            notes: None,
+        },
+        &writer(),
+    )
+}
+
+/// A compiler already holding its notes may borrow room for a single linked file.
+/// Cargo removes an old archive before starting rustc. Its measured compiler
+/// session includes the object files and provides a conservative first estimate.
+pub fn reserve_link(
+    path: &Path,
+    package: &Path,
+    notes: &Path,
+    last: u64,
+    program: bool,
+) -> io::Result<(File, u64)> {
+    let key = notes
+        .strip_prefix(parent(parent(path)?)?)
+        .map_err(io::Error::other)?;
+    reservation(
+        path,
+        package,
+        last,
+        Kind::Output {
+            program,
+            notes: Some(key.into()),
+        },
+        &writer(),
+    )
 }
 
 /// The check whose Cargo call started this compiler.
@@ -373,10 +407,21 @@ enum Kind {
     New(String),
     Output {
         program: bool,
+        notes: Option<PathBuf>,
     },
 }
 
 fn borrow(path: &Path, source: &Path, last: u64, kind: Kind, writer: &str) -> io::Result<File> {
+    reservation(path, source, last, kind, writer).map(|(pin, _)| pin)
+}
+
+fn reservation(
+    path: &Path,
+    source: &Path,
+    last: u64,
+    kind: Kind,
+    writer: &str,
+) -> io::Result<(File, u64)> {
     let payload = parent(parent(path)?)?;
     let bucket = parent(payload)?;
     let key = path.strip_prefix(payload).map_err(io::Error::other)?;
@@ -390,10 +435,10 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind, writer: &str) -> io
     let size = pool.expected(key, last, &kind, path.is_dir());
     let mut growth = sum(size, size.div_ceil(2))?;
     let output = matches!(kind, Kind::Output { .. });
-    if output {
+    if matches!(kind, Kind::Output { notes: None, .. }) {
         growth = sum(growth, last)?;
     }
-    let allowed = usage.admit(bucket, &entry, pool, size, growth, output);
+    let allowed = usage.admit(bucket, &entry, pool, size, growth, &kind);
     let pool = entry.packages.as_mut().expect("verified pool");
     if let Kind::Notes(package) | Kind::New(package) = &kind {
         pool.demand.touched.insert(package.clone());
@@ -436,7 +481,7 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind, writer: &str) -> io
     }
     entry.growth = sum(entry.growth, growth)?;
     detach::publish(bucket, &entry, jobs)?;
-    Ok(held)
+    Ok((held, growth))
 }
 
 /// Only links recorded for this precise package can take part in lane repair.

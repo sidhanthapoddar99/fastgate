@@ -16,6 +16,17 @@ impl Pool {
             // The notes had to leave the memory, and the disk has none. In memory again, they could
             // be lost again and again, each time for a compile from the start.
             Some(_) if !there && matches!(kind, Kind::New(_)) => 0,
+            _ if last == 0 => match kind {
+                Kind::Output {
+                    notes: Some(notes),
+                    program: false,
+                } => self
+                    .slots
+                    .get(notes)
+                    .filter(|s| !s.output && s.pending > 0)
+                    .map_or(0, |s| s.estimate),
+                _ => 0,
+            },
             _ => last,
         }
     }
@@ -62,7 +73,7 @@ impl Pool {
         let output = matches!(kind, Kind::Output { .. });
         let (package, program) = match kind {
             Kind::Notes(name) | Kind::New(name) => (name, false),
-            Kind::Output { program } => (
+            Kind::Output { program, .. } => (
                 source
                     .file_name()
                     .unwrap_or_default()

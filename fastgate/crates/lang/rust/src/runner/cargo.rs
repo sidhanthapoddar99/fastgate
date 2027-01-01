@@ -2,7 +2,7 @@
 
 pub(super) mod compile_error;
 mod loader;
-mod program;
+pub(super) mod program;
 mod rebuilt;
 pub(super) use program::Replacements;
 pub(super) use rebuilt::measure_programs;
@@ -911,7 +911,7 @@ impl BuildMessages {
                 let original = files
                     .remove(&executable)
                     .and_then(|stamp| serde_json::from_value(stamp).ok())
-                    .or_else(|| fastgate_base::fs::inspect::Identity::of_plain_file(&executable));
+                    .or_else(|| program::executable_identity(&executable));
                 Ok(Binary {
                     rebuilt,
                     original,

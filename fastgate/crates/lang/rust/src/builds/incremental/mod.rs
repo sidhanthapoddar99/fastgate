@@ -230,7 +230,13 @@ fn redirect(
     if notes.is_none() && artifact.is_none() && !ram.is_dir() {
         return None;
     }
+    let link = if notes.is_some() && own.is_none() {
+        outputs::checkout::Link::claim(words, &ram, src, output, program)
+    } else {
+        None
+    };
     Some(compiler::Session {
+        link,
         index,
         source: src.to_owned(),
         ram,

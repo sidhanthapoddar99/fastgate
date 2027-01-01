@@ -315,3 +315,23 @@ fn each_check_is_told_what_its_own_compilers_wrote_to_memory() {
     let again = [first[0].clone(), ("rust.b".to_owned(), 8192 + 12288)];
     assert_eq!(written(&cache), again.into());
 }
+
+#[test]
+fn checkout_outputs_share_the_budget_and_an_archive_needs_a_measured_seed() {
+    let (temp, cache, dir) = fixture();
+    let bucket = parent(&cache.dir).unwrap();
+    let mut entry = disk::entry(bucket, &cache.boot).unwrap();
+    entry.packages.as_mut().unwrap().budget = CONTROL + 100_000;
+    disk::save(bucket, &entry).unwrap();
+    let notes = dir.join("notes");
+    let archive = dir.join("link-a");
+    let borrow = |bytes, program| reserve_link(&archive, temp.path(), &notes, bytes, program);
+    assert!(borrow(0, false).is_err());
+    let held = reserve(&notes, temp.path(), 16_384).unwrap();
+    assert!(borrow(0, true).is_err());
+    assert!(borrow(100_000, true).is_err());
+    let (linked, available) = borrow(0, false).unwrap();
+    assert_eq!(available, 24_576);
+    finish_compiler(linked);
+    finish_compiler(held);
+}

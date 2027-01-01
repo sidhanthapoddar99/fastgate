@@ -218,6 +218,8 @@ ram:
 
 The first Rust test build runs on disk to measure its memory use. `fastgate run`, `gate` and `merge` share that measurement across compiler job counts.
 
+When the checkout has its own build folder, a Rust library or test program can be a link to the file in RAM. Cargo keeps its usual paths. The cache saves the last build to disk when it frees the space, so several edits can share one disk write. After a restart Cargo rebuilds any missing files.
+
 By default a checkout gives its RAM back four hours after its last build. Set `empty-after: never` to keep it warm longer. A run waiting for memory can still reclaim idle builds. On Linux the systemd user manager wakes fastgate to clear them. Without it the next fastgate command does the work.
 
 `fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear cache** under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy builds alone. As at shutdown, fastgate saves changed compiler files for packages with at least a minute of compiler work since the last disk copy.

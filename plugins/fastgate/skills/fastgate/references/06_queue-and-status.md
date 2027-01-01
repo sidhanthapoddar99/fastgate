@@ -163,12 +163,12 @@ Other builds stay on disk. `build_placement_reason` in `fastgate run --json` say
 | the first build keeps its incremental files on disk for recovery | run again after the next edit. When it stays so, something deletes the build folder, or incremental builds are off |
 | no earlier build of it on the disk | nothing. It counts crates that were never built in this folder, or whose files had to leave the RAM. Their next build can use it |
 
-The checks of a run and a plain `cargo` call can share the folder, as they share `target`. Finished programs stay there on disk, and nothing needs repair when the RAM is gone.
+The checks of a run and a plain `cargo` call can share the folder, as they share `target`. In the example above, Cargo still finds its programs under `target/tests`. On Linux a file there can be a link into the RAM cache. Read or copy the file through the link. Archiving just the link does not preserve the program. After RAM loss, plain Cargo rebuilds missing outputs.
 
 ### What stays in RAM
 
 - The first build without a measurement stays on disk. Rust test builds in `run`, `gate` and `merge` share measurements. The queue takes the nearest measured job count at or above the requested count, or the highest measured count if all are lower. It leaves room for the highest recent peak at that count plus 25%.
-- Later builds can keep incremental compiler files in RAM, both for a checkout’s own build folder and for a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. Outside dependencies stay on disk.
+- Later builds can keep incremental compiler files in RAM, both for a checkout’s own build folder and for a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. In a checkout's own build folder, fastgate can keep a local crate's Rust archive and test program in RAM. This needs a private user runtime directory and a known Cargo unit layout. Programs also need an executable RAM disk. Metadata, external dependencies and standalone binaries stay on disk.
 - Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. When other checks are named, Cargo can build a crate once more with other features below it. Such a new build asks by the size of the crate's largest other build of the same kind in that build folder. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
 
 ### When idle builds leave
@@ -181,7 +181,7 @@ Check `fastgate doctor --json` under `ram_builds.checkouts`. An active checkout 
 
 Before sending a compiler to disk, fastgate can free room immediately by dropping whole idle worktrees from the cache, oldest first. This works when nothing in those worktrees needs saving. Fastgate clears the files in the background.
 
-When a save is needed, one low-priority worker moves idle outputs to disk first. It compresses test programs and restores them before listing or running tests. It then takes the compiler files of one idle worktree at a time.
+When a save is needed, one low-priority worker moves idle outputs to disk first. For checkout builds it copies each current file once, keeps its time and replaces the link atomically. The saving comes from several edits before the copy. A single edit can cost as much as building on disk. For shared lanes it compresses test programs and restores them before listing or running tests. It then takes the compiler files of one idle worktree at a time.
 
 If one worktree fills the cache on its own, fastgate makes room for the next edit by releasing compiler files from packages that this run has left untouched, least recently used first. Compilers can keep working on disk without waiting for a save. If the memory disk fills mid-build, only that compiler retries on disk.
 
