@@ -108,7 +108,7 @@ fn select<'a>(
         tracked,
         filter,
         rerun: rerun_of(args),
-        fail_fast: !args.get_flag("no-fail-fast") && loaded.config.fail_fast,
+        fail_fast: super::fail_fast::on(args, &loaded.config),
         max_output: max_output(args),
         nothing,
         picked,

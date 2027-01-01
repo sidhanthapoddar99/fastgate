@@ -55,6 +55,9 @@ pub(super) struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) exact: Option<String>,
     pub(super) rungs: Rungs,
+    /// Whether `--no-fail-fast` lets the later rungs run after a red one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) goes_on: bool,
     failure: Option<u8>,
     /// The exit code of a config that did not load.
     #[serde(skip)]
@@ -144,6 +147,7 @@ impl Report {
             lease: None,
             exact: None,
             rungs: Rungs::none_ran(),
+            goes_on: false,
             failure: None,
             unread_config: None,
             diagnostics: Vec::new(),
@@ -289,17 +293,18 @@ impl Report {
             // A later refusal cannot erase a verified red rung and allow a replay.
             return if exit == 3 && self.is_red() { 1 } else { exit };
         }
-        let mut exit = 0;
-        for step in self.asked() {
-            let rung = &self.rungs[*step];
-            if rung.status.stops() {
-                return rung.status.exit().expect("a stopping rung has an exit");
-            }
-            if !matches!(rung.status, Status::Passed | Status::NoWork) {
-                exit = 3;
-            }
+        let ended =
+            |with: Status| (self.asked().iter()).any(|step| self.rungs[*step].status == with);
+        let all_pass = || (self.asked().iter()).all(|step| self.rungs[*step].status.passes());
+        if ended(Status::Interrupted) {
+            130
+        } else if ended(Status::Failed) {
+            1
+        } else if all_pass() {
+            0
+        } else {
+            3
         }
-        exit
     }
 
     /// The rungs that this gate was asked for.
@@ -313,7 +318,11 @@ impl Report {
 
     /// Whether `step` has no row yet and can have run beside those that are told.
     pub(super) fn may_tell(&self, step: Step) -> bool {
-        self.rungs[step].status == Status::NotRun && self.rungs.may_run(step, self.asked())
+        self.rungs[step].status == Status::NotRun && self.may_run(step)
+    }
+
+    fn may_run(&self, step: Step) -> bool {
+        self.rungs.may_run(step, self.asked(), self.goes_on)
     }
 
     pub(super) fn complete_worker(&mut self, worker: Self, exit: u8) -> Result<(), Failure> {
@@ -322,6 +331,7 @@ impl Report {
             || worker.root != self.root
             || worker.base != self.base
             || worker.lease != self.lease
+            || worker.goes_on != self.goes_on
             || worker.exit() != exit
             || !worker.holds_together()
         {
@@ -357,8 +367,8 @@ impl Report {
     /// run has a reason.
     fn holds_together(&self) -> bool {
         let ran = |step: Step| self.rungs[step].status != Status::NotRun;
-        let could = |step: &Step| !ran(*step) || self.rungs.may_run(*step, self.asked());
-        let stopped = self.rungs.iter().any(|row| row.status.stops());
+        let could = |step: &Step| !ran(*step) || self.may_run(*step);
+        let stopped = self.rungs.iter().any(|row| row.status.stops(self.goes_on));
         self.rungs.whole()
             && Step::ALL.iter().all(could)
             && (stopped

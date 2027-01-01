@@ -145,6 +145,33 @@ fn lint_failure_stops_before_typecheck() {
     assert!(!sample.dir.path().join(".git/tsc.checks").exists());
 }
 
+/// Lint, the types and one test are red. The other test ends well after that one.
+#[test]
+fn no_fail_fast_runs_every_check_of_every_step_after_a_failure() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    for (path, text) in [
+        ("app/lint.py", "value = 'bad'\n"),
+        ("app/a.ts", "// broken\n"),
+        ("verdict.txt", "fail\n"),
+    ] {
+        fs::write(root.join(path), text).unwrap();
+    }
+    sample.write(
+        ".fastgate/boundaries/later.yaml",
+        "paths: [verdict.txt]\ncustom:\n  ends: { type: test, run: [sleep, '2'], reads: [] }\n",
+    );
+    let doc = gate(&sample, &["--all", "--no-fail-fast"], 1);
+    assert_eq!(statuses(&doc), ["failed", "failed", "failed", "passed"]);
+    let tests = doc["rungs"][2]["details"]["targets"].as_array().unwrap();
+    let state = |name: &str| &tests.iter().find(|test| test["name"] == name).unwrap()["status"];
+    assert_eq!(state("app.tests"), "failed", "{doc:#}");
+    assert_eq!(state("later.ends"), "passed", "{doc:#}");
+}
+
 #[test]
 fn a_missing_tool_allows_later_rungs_and_never_certifies_green() {
     if guard_off() {

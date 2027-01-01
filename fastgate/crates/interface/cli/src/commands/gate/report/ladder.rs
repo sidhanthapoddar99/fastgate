@@ -75,10 +75,10 @@ impl Rungs {
 
     /// What may stand beside a red rung, and beside one that did not run: whether `step`, one of
     /// `asked`, can have started. It starts only once every rung before it has ended, and none of
-    /// them stopped the gate.
-    pub(super) fn may_run(&self, step: Step, asked: &[Step]) -> bool {
+    /// them stopped the gate, which a red one does unless the gate `goes_on` after a failure.
+    pub(super) fn may_run(&self, step: Step, asked: &[Step], goes_on: bool) -> bool {
         let mut before = asked.iter().take_while(|one| **one != step);
-        asked.contains(&step) && before.all(|one| self[*one].status.lets_the_next_run())
+        asked.contains(&step) && before.all(|one| self[*one].status.lets_the_next_run(goes_on))
     }
 }
 

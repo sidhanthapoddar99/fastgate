@@ -220,6 +220,40 @@ fn a_rung_stands_only_beside_rungs_that_let_it_start() {
     assert!(tests.may_tell(Step::Test) && !tests.may_tell(Step::Lint));
 }
 
+/// A red rung keeps its exit code whatever the later ones say, except an interrupt, which ends any
+/// gate.
+#[test]
+fn a_gate_that_goes_on_runs_every_rung_after_a_red_one_and_stays_red() {
+    use Status::{CouldNotRun, Failed, Interrupted, Passed};
+    let after_lint = |typecheck: &[Status]| {
+        let typecheck = typecheck.iter().map(|status| (Step::Typecheck, *status));
+        let ended: Vec<_> = [(Step::Lint, Failed)]
+            .into_iter()
+            .chain(typecheck)
+            .collect();
+        Report {
+            goes_on: true,
+            ..rows(&ended)
+        }
+    };
+    let red = after_lint(&[]);
+    assert!(red.may_tell(Step::Typecheck) && !red.may_tell(Step::Test));
+    assert!(!red.holds_together(), "three rungs are missing");
+    for later in [Passed, Failed, CouldNotRun] {
+        let report = after_lint(&[later]);
+        assert!(report.may_tell(Step::Test), "{later:?}");
+        assert_eq!(report.exit(), 1, "{later:?}");
+    }
+    let stopped = after_lint(&[Interrupted]);
+    assert!(stopped.holds_together() && !stopped.may_tell(Step::Test));
+    assert_eq!(stopped.exit(), 130);
+    let whole = Report {
+        goes_on: true,
+        ..rows(&Step::ALL.map(|step| (step, Failed)))
+    };
+    assert!(whole.holds_together());
+}
+
 #[test]
 fn a_report_holds_together_only_when_each_row_can_stand_beside_the_others() {
     use Status::{Failed, Passed};

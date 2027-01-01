@@ -316,6 +316,7 @@ impl Tests<'_> {
             commit: self.commit,
             worker_command: Some(&command),
             args: Some(self.args),
+            fail_fast: super::fail_fast::on(self.args, &self.loaded.config),
             reuse: super::reuse::asked(self.args, &self.loaded.config).then_some(self.args),
             ..work(self.loaded, self.project, left, &run, &opened)
         })
@@ -341,6 +342,7 @@ fn test_command(args: &ArgMatches, picked: &Picked, whole: bool) -> Vec<OsString
     if whole && !args.get_flag("no-cache") {
         words.push(format!("--{}", super::reuse::KEEPS).into());
     }
+    words.extend(super::fail_fast::given(args).map(OsString::from));
     words.extend(crate::commands::load_args::given(args));
     if let Some(base) = picked
         .base

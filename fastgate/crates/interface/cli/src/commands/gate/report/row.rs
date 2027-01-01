@@ -47,13 +47,15 @@ impl Status {
         self.exit() == Some(0)
     }
 
-    pub(in crate::commands::gate) fn stops(self) -> bool {
-        matches!(self, Self::Failed | Self::Interrupted)
+    /// Whether the gate ends with this rung. One that goes on after a failure ends only when it is
+    /// interrupted.
+    pub(in crate::commands::gate) fn stops(self, goes_on: bool) -> bool {
+        self == Self::Interrupted || (self == Self::Failed && !goes_on)
     }
 
     /// Whether the rung ended, and with nothing that stops the gate.
-    pub(super) fn lets_the_next_run(self) -> bool {
-        self != Self::NotRun && !self.stops()
+    pub(super) fn lets_the_next_run(self, goes_on: bool) -> bool {
+        self != Self::NotRun && !self.stops(goes_on)
     }
 
     /// Of two parts of one rung, the status the rung takes: one that stopped wins over one that

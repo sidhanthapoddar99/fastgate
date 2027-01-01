@@ -190,7 +190,7 @@ impl Work<'_, '_> {
             row.write_bytes = fastgate_exec::process::writes::by_ended_children()
                 .zip(written)
                 .and_then(|(after, before)| after.checked_sub(before));
-            let stop = row.status.stops();
+            let stop = row.status.stops(report.goes_on);
             green &= row.status.passes();
             report.rungs.tell(row);
             capture::checkpoint(report, step)?;

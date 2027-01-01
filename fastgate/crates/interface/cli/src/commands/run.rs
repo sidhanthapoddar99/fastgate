@@ -25,6 +25,7 @@ use fastgate_workspace::config::Loaded;
 pub(super) mod audit;
 mod disks;
 mod execute;
+pub(super) mod fail_fast;
 mod gate;
 mod machine;
 pub(super) mod other_rust;
@@ -184,12 +185,7 @@ fn command() -> Command {
         .args(reuse::args())
         .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
             .help("Add to --json how Go's own build cache is set for each Go check, and why"))
-        .arg(
-            Arg::new("no-fail-fast")
-                .long("no-fail-fast")
-                .action(ArgAction::SetTrue)
-                .help("Run the whole selection even when a case fails"),
-        )
+        .arg(fail_fast::arg("Run the whole selection even when a case fails"))
         .arg(
             Arg::new("write-cap")
                 .long("write-cap")
