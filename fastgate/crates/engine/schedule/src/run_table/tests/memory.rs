@@ -100,3 +100,22 @@ fn real_use_keeps_a_larger_grant_when_another_run_releases_memory() {
     }
     assert!(!starts(&mut run, "two", case(2)));
 }
+
+#[test]
+fn real_use_fills_only_whole_cases_at_once_then_takes_a_single_measured_step() {
+    let mut run = table(5 * CASE + CASE / 2, 2);
+    let first = granted(&mut run, "one", case(1)).unwrap();
+    assert!(starts(&mut run, "one", case(1)));
+    assert!(!starts(&mut run, "one", case(1)));
+    assert_eq!(run.sample(MIB, 100), Some(5));
+    assert!(starts(&mut run, "", Ask::Width { slots: Some(5) }));
+    for _ in 2..5 {
+        assert!(starts(&mut run, "one", case(1)));
+    }
+    assert!(!starts(&mut run, "one", case(1)));
+    assert_eq!(run.sample(MIB, 200), None, "no case finished");
+    assert!(starts(&mut run, "one", Ask::CaseEnded { room: first }));
+    assert!(starts(&mut run, "one", case(1)));
+    assert!(!starts(&mut run, "one", case(1)));
+    assert_eq!(run.sample(MIB, 300), Some(6));
+}
