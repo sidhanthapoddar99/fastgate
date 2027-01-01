@@ -36,10 +36,14 @@ pub(super) fn wake(name: &str, amount: u64) {
 
 impl Saver {
     pub(super) fn start(bucket: &Path, boot: &str, queue: &Path, stage: Stage) -> io::Result<Self> {
+        // The previous saver may still own its socket while it finishes
+        // publishing. A new claim never waits for it, even in the same process.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
-            "fastgate-{}-{}",
+            "fastgate-{}-{}-{}",
             std::process::id(),
-            rustix::fs::stat(bucket)?.st_ino
+            rustix::fs::stat(bucket)?.st_ino,
+            NEXT.fetch_add(1, Ordering::Relaxed)
         );
         let socket = UnixDatagram::bind_addr(&address(&name)?)?;
         let written = Arc::new(AtomicU64::new(0));
