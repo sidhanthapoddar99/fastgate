@@ -14,6 +14,7 @@ pub(super) mod builds;
 mod ends;
 pub(super) mod forecast;
 mod growth;
+pub(in crate::commands) use growth::WidthWatch;
 mod idle;
 mod jobs;
 pub(super) mod last_round;

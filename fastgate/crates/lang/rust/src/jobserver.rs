@@ -7,6 +7,8 @@
 //! that it cannot reach. Whatever goes wrong with it, Cargo starts with the job count it was to
 //! start with.
 
+pub mod exec;
+
 use crate::jobs::JOBS;
 use fastgate_run::process::Opening;
 use std::collections::BTreeMap;
@@ -17,6 +19,7 @@ use std::process::{Command, ExitCode};
 /// The word that makes fastgate's own program open the pipe. The pipe, the jobs that the build starts
 /// with and the command come after it.
 const COMMAND: &str = "__fastgate-jobs";
+const AVAILABLE: bool = cfg!(target_os = "linux");
 /// Cargo reads its own variable before make's, and gives it to its compilers and build scripts alone.
 const FLAGS: [&str; 3] = ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"];
 
@@ -34,20 +37,29 @@ pub(crate) fn opening(pipe: &Path, start: u32) -> Option<Opening> {
 /// Turns this process into the Cargo call of a growing build, when it was started for one.
 pub fn stand_in_for_cargo() -> Option<ExitCode> {
     let mut words = std::env::args_os().skip(1);
-    if words.next()? != COMMAND {
+    let name = words.next()?;
+    let mut command = if name == exec::COMMAND {
+        let Some(command) = exec::prepare(&mut words) else {
+            eprintln!("fastgate: the command could not open its jobserver");
+            return Some(ExitCode::from(3));
+        };
+        command
+    } else if name == COMMAND {
+        let (Some(pipe), Some(start), Some(program)) = (words.next(), words.next(), words.next())
+        else {
+            return Some(ExitCode::FAILURE);
+        };
+        let mut cargo = Command::new(program);
+        let env = variables(start, |name| std::env::var_os(name), || open(pipe.as_ref()));
+        cargo.args(words).envs(env);
+        cargo
+    } else {
         return None;
-    }
-    let (Some(pipe), Some(start), Some(program)) = (words.next(), words.next(), words.next())
-    else {
-        return Some(ExitCode::FAILURE);
     };
-    let mut cargo = Command::new(&program);
-    let env = variables(start, |name| std::env::var_os(name), || open(pipe.as_ref()));
-    cargo.args(words).envs(env);
-    let why = crate::toolchain::become_it(&mut cargo);
+    let why = crate::toolchain::become_it(&mut command);
     eprintln!(
         "fastgate: `{}` could not start: {why}",
-        program.to_string_lossy()
+        command.get_program().to_string_lossy()
     );
     // As a shell says it.
     Some(ExitCode::from(127))
@@ -83,7 +95,7 @@ fn variables(
 /// Whether a Cargo call that starts with `env` takes the tokens of its build's pipe.
 pub(crate) fn takes_tokens(env: &BTreeMap<String, String>) -> bool {
     let sets = |name| env.get(name).is_some_and(|flags| sets_jobs(flags));
-    cfg!(target_os = "linux") && !FLAGS.into_iter().any(sets)
+    AVAILABLE && !FLAGS.into_iter().any(sets)
 }
 
 /// The place in make's `flags` of the word `--`, after which come variables and no options.

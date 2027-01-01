@@ -126,6 +126,16 @@ impl Lease {
         (cap, cases)
     }
 
+    /// Mark the command before its payload is started. A nested command
+    /// cannot change the account of its parent.
+    pub fn note_exec_width(&self, follows: bool) -> Result<()> {
+        let admission = self.store.admission()?;
+        let registration = self.registration();
+        let mut record = self.store.registered_launch(&registration)?;
+        record.exec_follows = Some(follows);
+        self.store.write_launch(&admission, self.run(), &record)
+    }
+
     /// Hand the worker's actual concurrency to the supervisor. Only a whole
     /// successful result there can teach the next selection.
     pub fn note_cases(&self, cases: u32) -> Result<()> {

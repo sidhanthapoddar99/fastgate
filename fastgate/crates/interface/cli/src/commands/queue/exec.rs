@@ -3,6 +3,7 @@
 //! lasts until every process it started has exited. The caller can name a repeatable workload
 //! whose own scope supplies resource estimates for later admissions.
 
+mod jobs;
 mod request;
 mod sizing;
 
@@ -19,7 +20,7 @@ use fastgate_base::RunId;
 use fastgate_base::format::{bytes, duration};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::history::Measured;
-use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
+use fastgate_queue::launch::{Interrupt, StartWait, retirement_code};
 use fastgate_queue::{Ended, Finished, Lease, Queue};
 use fastgate_schedule::{Ask, Class, Priority, Request, Wait};
 use fastgate_store::{Area, logs::Activity};
@@ -191,6 +192,9 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let no_wait = m.get_flag("no-wait");
     let (wait, memory_wait) =
         queue.prepare_exec(no_wait, fastgate_workspace::config::DEFAULT_TIMEOUT)?;
+    if request.ask.threads_min < request.ask.threads_max && jobs::follows(&argv) {
+        queue.follow_jobs();
+    }
     let target = request.target.clone();
     let interrupt = Interrupt::catch().map_err(|error| {
         Diagnostic::error(
@@ -204,6 +208,7 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let output = log.as_ref().map(|(_, path)| path.clone());
     let mut finished = launch(
         &mut lease,
+        &queue.limits,
         &argv,
         log,
         memory_wait,
@@ -307,6 +312,7 @@ fn retain_log(path: &Path) {
 /// waits for it; `None` when the run was cancelled before it started.
 fn launch(
     lease: &mut Lease,
+    limits: &fastgate_schedule::Limits,
     argv: &[OsString],
     log: Option<(std::fs::File, PathBuf)>,
     memory_wait: StartWait,
@@ -338,19 +344,18 @@ fn launch(
         None => (Vec::new(), None),
     };
     let mut started = false;
-    let finished = lease.run_to_end(
+    let finished = jobs::run(
+        lease,
+        limits,
         argv,
         memory_wait,
-        (Role::QueueExec, interrupt),
+        interrupt,
         |cmd| {
             if let Some((out, err)) = streams {
                 cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
             }
         },
-        |_| {
-            started = true;
-            |_: &Path| {}
-        },
+        &mut started,
     );
     // A fault from before the start carries its own note about retirement.
     let finished = finished.map_err(|fault| match started && interrupt.requested() {
