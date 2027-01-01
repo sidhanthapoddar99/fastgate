@@ -270,8 +270,20 @@ fn cargo_gets_the_pipe_and_else_what_its_wrap_gives_it() {
     let cat = folder.join("cat");
     std::os::unix::fs::symlink("/bin/cat", &cat).expect("a link");
     let pipe = dir.path().join("the pipe");
-    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    let back = pipe.with_extension("back");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .arg(&back)
+        .status();
     assert!(made.expect("mkfifo").success());
+    let hold = |path: &Path| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap()
+    };
+    let _owner = (hold(&pipe), hold(&back));
     let none = dir.path().join("none");
     let program = env!("CARGO_BIN_EXE_fastgate");
     let [cat, pipe, none] = [&cat, &pipe, &none].map(|path| path.to_str().expect("text"));
@@ -322,13 +334,16 @@ fn cargo_gets_the_pipe_and_else_what_its_wrap_gives_it() {
                 flags.starts_with(&format!("CARGO_MAKEFLAGS={own} --job")),
                 "{told}"
             );
-            let fd = auth.split(',').next().expect("a number");
-            let open = behind(
-                before,
-                &opened,
-                &["/bin/readlink", &format!("/proc/self/fd/{fd}")],
-            );
-            assert_eq!(open.trim_end(), pipe, "{before}");
+            let (read, write) = auth.split_once(',').expect("read and return");
+            assert_ne!(read, write);
+            for (fd, name) in [(read, pipe), (write, back.to_str().unwrap())] {
+                let open = behind(
+                    before,
+                    &opened,
+                    &["/bin/readlink", &format!("/proc/self/fd/{fd}")],
+                );
+                assert_eq!(open.trim_end(), name, "{before}");
+            }
         }
         wanted.sort_unstable();
         assert_eq!(found, wanted, "{before} {at}");

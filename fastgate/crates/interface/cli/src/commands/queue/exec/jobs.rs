@@ -145,7 +145,15 @@ pub(super) fn run(
             grant.keep("the command's retirement was not proved");
         }
         _ => {
-            let _ = grant.end();
+            if let Err(why) = grant.end()
+                && result.is_ok()
+            {
+                return Err(fastgate_diag::Diagnostic::error(
+                    &fastgate_diag::codes::queue::COMMAND_NOT_RUN,
+                    why,
+                )
+                .boxed());
+            }
         }
     }
     result
@@ -176,7 +184,19 @@ mod tests {
         let mut running = [0; 4];
         pipe.read_exact(&mut running).unwrap();
         assert_eq!(grant.turns.width(Some(2)), Ok(5));
-        pipe.write_all(&running).unwrap();
+        let mut back = std::fs::OpenOptions::new()
+            .write(true)
+            .open(grant.tokens().unwrap().with_extension("back"))
+            .unwrap();
+        back.write_all(&running).unwrap();
+        // One of these four jobs was still funded. It becomes available
+        // only after the table has taken the three excess jobs.
+        let mut reads = [rustix::event::PollFd::new(
+            &pipe,
+            rustix::event::PollFlags::IN,
+        )];
+        let timeout = std::time::Duration::from_secs(3).try_into().unwrap();
+        assert_eq!(rustix::event::poll(&mut reads, Some(&timeout)), Ok(1));
         assert_eq!(grant.turns.width(None), Ok(2));
         assert_eq!(grant.end_build(), Ok(8));
     }

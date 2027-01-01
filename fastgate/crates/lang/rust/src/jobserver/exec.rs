@@ -66,7 +66,7 @@ pub fn opening(argv: &[OsString], pipe: &Path) -> Option<Vec<OsString>> {
 fn flags(
     tool: Tool,
     set: impl FnOnce(&str) -> Option<OsString>,
-    open: impl FnOnce() -> Option<i32>,
+    open: impl FnOnce() -> Option<(i32, i32)>,
 ) -> Option<(&'static str, String)> {
     let name = match tool {
         Tool::Cargo => FLAGS[0],
@@ -113,7 +113,7 @@ mod tests {
                 "-kj3",
                 "--jobs",
                 "--jobs=1",
-                "--jobserver-auth=5,5",
+                "--jobserver-auth=5,6",
             ] {
                 assert!(!accepts(&[program, word], &[]), "{word}");
             }
@@ -138,10 +138,10 @@ mod tests {
             let tool = tool(OsStr::new(program)).unwrap();
             let set = |key: &str| (key == name).then(|| OsString::from("k -- V=a"));
             assert_eq!(flags(tool, set, || None), None);
-            let (key, value) = flags(tool, set, || Some(5)).unwrap();
+            let (key, value) = flags(tool, set, || Some((5, 6))).unwrap();
             assert_eq!(key, name);
             assert!(value.starts_with("k -j "));
-            assert!(value.ends_with("--jobserver-auth=5,5 -- V=a"), "{value}");
+            assert!(value.ends_with("--jobserver-auth=5,6 -- V=a"), "{value}");
         }
     }
 }

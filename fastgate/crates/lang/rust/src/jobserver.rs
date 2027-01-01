@@ -71,7 +71,7 @@ pub fn stand_in_for_cargo() -> Option<ExitCode> {
 fn variables(
     start: OsString,
     set: impl Fn(&str) -> Option<OsString>,
-    open: impl FnOnce() -> Option<i32>,
+    open: impl FnOnce() -> Option<(i32, i32)>,
 ) -> Vec<(&'static str, OsString)> {
     if set(JOBS).is_some() {
         return Vec::new();
@@ -129,29 +129,42 @@ fn sets_jobs(flags: &str) -> bool {
     })
 }
 
-/// `flags` with the jobserver on the descriptor `pipe`.
-fn with_pipe(flags: &str, pipe: i32) -> String {
+/// Advertise the read and return descriptors to old and new jobserver clients.
+fn with_pipe(flags: &str, (read, write): (i32, i32)) -> String {
     let (options, variables) = flags.split_at(options_end(flags));
-    let own = format!("-j --jobserver-fds={pipe},{pipe} --jobserver-auth={pipe},{pipe}");
+    let own = format!("-j --jobserver-fds={read},{write} --jobserver-auth={read},{write}");
     let parts = [options.trim_end(), &own, variables];
     let parts = parts.into_iter().filter(|part| !part.is_empty());
     parts.collect::<Vec<_>>().join(" ")
 }
 
-/// Opens the pipe at `path` for what this process becomes, and gives its descriptor. Opened for both
-/// ends, it never waits for another one.
+/// The child never keeps a writer for its own input. If the owner
+/// disappears the tool sees EOF instead of waiting forever.
 #[cfg(target_os = "linux")]
-fn open(path: &Path) -> Option<i32> {
-    use rustix::fs::{FileType, Mode, OFlags, fstat};
+fn open(path: &Path) -> Option<(i32, i32)> {
+    use rustix::fs::{FileType, Mode, OFlags, fcntl_setfl, fstat};
     use std::os::fd::IntoRawFd as _;
-    let pipe = rustix::fs::open(path, OFlags::RDWR | OFlags::NOFOLLOW, Mode::empty()).ok()?;
-    let kind = FileType::from_raw_mode(fstat(&pipe).ok()?.st_mode);
-    (kind == FileType::Fifo).then(|| pipe.into_raw_fd())
+    let one = |path: &Path, side| {
+        let fd = rustix::fs::open(
+            path,
+            side | OFlags::NONBLOCK | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .ok()?;
+        if FileType::from_raw_mode(fstat(&fd).ok()?.st_mode) != FileType::Fifo {
+            return None;
+        }
+        fcntl_setfl(&fd, OFlags::empty()).ok()?;
+        Some(fd)
+    };
+    let read = one(path, OFlags::RDONLY)?;
+    let write = one(&path.with_extension("back"), OFlags::WRONLY)?;
+    Some((read.into_raw_fd(), write.into_raw_fd()))
 }
 
 /// Elsewhere no build has a pipe.
 #[cfg(not(target_os = "linux"))]
-fn open(_path: &Path) -> Option<i32> {
+fn open(_path: &Path) -> Option<(i32, i32)> {
     None
 }
 
@@ -201,12 +214,12 @@ mod tests {
             let found = set.iter().find(|(own, _)| *own == name);
             found.map(|(_, value)| (*value).into())
         };
-        let env = variables("2".into(), set, || Some(5)).into_iter();
+        let env = variables("2".into(), set, || Some((5, 6))).into_iter();
         env.map(|(name, value)| (name, value.into_string().unwrap()))
             .collect()
     }
 
-    const OWN: &str = "-j --jobserver-fds=5,5 --jobserver-auth=5,5";
+    const OWN: &str = "-j --jobserver-fds=5,6 --jobserver-auth=5,6";
 
     #[test]
     fn cargo_gets_the_start_count_and_the_pipe_beside_other_flags() {
