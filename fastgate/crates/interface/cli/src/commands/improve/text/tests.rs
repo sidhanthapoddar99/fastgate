@@ -59,6 +59,7 @@ fn list(changes: Vec<Change>, rows: Vec<Row>) -> List {
         writes: Vec::new(),
         rebuilds: Vec::new(),
         misses: Vec::new(),
+        ram: Vec::new(),
         period: Period {
             since_ms: 0,
             until_ms: 1,

@@ -26,6 +26,7 @@ pub mod ignored;
 pub mod io_pool;
 pub mod kernel_files;
 pub mod launch;
+pub mod no_pass;
 pub mod os_str;
 #[cfg(target_os = "linux")]
 pub mod own_cpu;
@@ -39,6 +40,7 @@ pub mod proc;
 pub mod process;
 pub mod progress;
 pub mod questions;
+pub mod ram_builds;
 pub mod random;
 #[cfg(target_os = "linux")]
 pub mod reaper;

@@ -5,7 +5,8 @@ use super::told::folder_of;
 use crate::cx::Cx;
 use crate::pages::lists::facts::Fact;
 use crate::pages::lists::{Goes, More};
-use fastgate_analyze::{CacheAmount, CacheBrief, MissAdvice, RebuildAdvice, Sure, WriteAdvice};
+use fastgate_analyze::{CacheAmount, CacheBrief, MissAdvice, RamAdvice, RebuildAdvice};
+use fastgate_analyze::{Sure, WriteAdvice};
 use fastgate_base::format::bytes;
 
 pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice, brief: CacheBrief) -> Suggestion {
@@ -57,6 +58,17 @@ pub(super) fn miss(cx: &Cx<'_>, row: &MissAdvice, brief: CacheBrief) -> Suggesti
         (label, &row.target, Some(&row.kind)),
         brief,
         row.group_next(),
+    )
+}
+
+pub(super) fn ram(cx: &Cx<'_>, row: &RamAdvice) -> Suggestion {
+    comparison(
+        cx,
+        format!("improve:ram:{}:{}", row.code, row.project),
+        &row.project,
+        ("Builds", "Rust", None),
+        row.brief(),
+        &row.next,
     )
 }
 

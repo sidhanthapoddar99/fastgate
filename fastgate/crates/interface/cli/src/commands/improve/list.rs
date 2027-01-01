@@ -5,7 +5,11 @@ use super::live;
 use crate::frame::spec::Failure;
 use fastgate_analytics::insights::{self, track};
 use fastgate_analyze::{Advice, Aside, Finding, NoTime, Rule, Suggested, Sure};
-use fastgate_diag::{Diagnostic, codes::home::HOME_IO, codes::run::UNOPENED_INPUTS};
+use fastgate_diag::{
+    Diagnostic,
+    codes::home::HOME_IO,
+    codes::run::{NO_PASS_COUNTS, UNOPENED_INPUTS},
+};
 use fastgate_status::Tracked;
 use fastgate_store::ProjectId;
 use serde::Serialize;
@@ -61,6 +65,7 @@ pub(super) struct List {
     pub(super) writes: Vec<fastgate_analyze::WriteAdvice>,
     pub(super) rebuilds: Vec<fastgate_analyze::RebuildAdvice>,
     pub(super) misses: Vec<fastgate_analyze::MissAdvice>,
+    pub(super) ram: Vec<fastgate_analyze::RamAdvice>,
     pub(super) period: Period,
     pub(super) changes: Vec<Change>,
     /// How many of them are left out, and why.
@@ -115,7 +120,7 @@ impl List {
                 target: advice.target,
                 kind: advice.kind,
                 cause: advice.cause,
-                code: (advice.cause == Some(Rule::UnopenedRecipe)).then_some(UNOPENED_INPUTS.id),
+                code: advice.cause.and_then(code),
                 time_ms: advice.wins.and_then(Result::ok),
                 no_time: advice.wins.and_then(Result::err),
                 sure: advice.sure,
@@ -131,6 +136,7 @@ impl List {
             writes: improved.writes,
             rebuilds: improved.rebuilds,
             misses: improved.misses,
+            ram: improved.ram,
             period: Period { since_ms, until_ms },
             changes: advice.into_iter().map(change).collect(),
             left_out,
@@ -140,6 +146,15 @@ impl List {
 
     pub(super) fn row(&self, id: &str) -> Option<&Row> {
         self.rows.iter().find(|row| row.tracked.id == id)
+    }
+}
+
+/// The code that the title starts with, for a rule that has one.
+fn code(rule: Rule) -> Option<&'static str> {
+    match rule {
+        Rule::UnopenedRecipe => Some(UNOPENED_INPUTS.id),
+        Rule::NeverCounts => Some(NO_PASS_COUNTS.id),
+        _ => None,
     }
 }
 

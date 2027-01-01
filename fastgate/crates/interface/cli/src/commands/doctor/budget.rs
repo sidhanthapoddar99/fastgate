@@ -1,4 +1,5 @@
 use clap::ArgMatches;
+use fastgate_analyze::RamBudget;
 use fastgate_base::format::bytes;
 use fastgate_queue::builds::{self, Budget, Holding, Inventory};
 use fastgate_queue::{Store, machine};
@@ -11,6 +12,8 @@ use std::fmt::Write;
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 const FIRST_GRANT: u64 = 4 * GIB;
+/// A busy cache with less keeps writing its files back to disk.
+const SMALLEST_GIB: u64 = 8;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Report {
@@ -230,6 +233,41 @@ fn proposal_limit(total: u64) -> u64 {
     if total < 32_000_000_000 { 0 } else { total / 4 }
 }
 
+/// The budget to start with where nothing is measured yet. `None`: the computer is too small.
+fn first_gib(total: u64) -> Option<u64> {
+    let limit = proposal_limit(total);
+    (limit > 0).then(|| (limit / GIB).max(SMALLEST_GIB))
+}
+
+/// What this computer's config says of Rust builds in RAM, for the advice about them. `None`: its
+/// owner turned them off, the computer offers them no room, or one of both could not be read.
+pub(super) fn now() -> Option<RamBudget> {
+    if builds::NOT_OFFERED.is_some() {
+        return None;
+    }
+    let home = fastgate_store::locate().ok()?;
+    let ram = fastgate_workspace::config::load_global(&home.path)
+        .ok()?
+        .global
+        .ram;
+    let memory = fastgate_queue::machine_memory;
+    of_budget(
+        crate::commands::queue::ram_budget(&ram, memory).ok()?,
+        || Some(usable_memory(memory().ok()?, u64::MAX).ok()?.0),
+    )
+}
+
+fn of_budget(budget: Budget, usable: impl FnOnce() -> Option<u64>) -> Option<RamBudget> {
+    match budget {
+        Budget::Configured(0) => None,
+        Budget::Configured(_) => Some(RamBudget::Set),
+        Budget::Unconfigured => {
+            let suits_gib = first_gib(usable()?)?;
+            Some(RamBudget::Unset { suits_gib })
+        }
+    }
+}
+
 fn propose(
     requested: u32,
     retained: u64,
@@ -275,6 +313,19 @@ mod tests {
             propose(u32::MAX, GIB, GIB, 0, &view, 128 * GIB, 101 * GIB),
             Some((31, 32 * GIB))
         );
+    }
+
+    #[test]
+    fn the_first_budget_is_offered_only_where_nobody_chose_and_the_memory_is_enough() {
+        let of = |budget, total| of_budget(budget, || Some(total));
+        let offered = |gib| Some(RamBudget::Unset { suits_gib: gib });
+        assert_eq!(of(Budget::Unconfigured, 31_999_999_999), None);
+        assert_eq!(of(Budget::Unconfigured, 32_000_000_000), offered(8));
+        assert_eq!(of(Budget::Unconfigured, 123 * GIB), offered(30));
+        assert_eq!(of_budget(Budget::Unconfigured, || None), None);
+        // `0GiB` is a choice, and a budget is one on every computer.
+        assert_eq!(of(Budget::Configured(0), 123 * GIB), None);
+        assert_eq!(of(Budget::Configured(GIB), 8 * GIB), Some(RamBudget::Set));
     }
 
     #[test]

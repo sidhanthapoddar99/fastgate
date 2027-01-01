@@ -13,6 +13,7 @@ pub(crate) mod unit;
 
 use super::{Config, Entry, cargo_config, free_choice, lane, namespace, namespace_key, rust_build};
 use fastgate_base::fs::{atomic, memory};
+use fastgate_base::ram_builds;
 use fastgate_queue::builds::Cache;
 use fastgate_run::placement::Lane;
 use fastgate_workspace::config::Run;
@@ -93,7 +94,7 @@ fn source(
     lane: Option<&Lane>,
 ) -> Result<(PathBuf, PathBuf), String> {
     if rust_build(run).is_some_and(|build| build.profile.is_some()) || custom(&config, run) {
-        return Err("Cargo has a custom profile or compiler".into());
+        return Err(ram_builds::OWN_COMPILER.into());
     }
     let build = lane.map_or_else(
         || workspace.join("target"),
@@ -101,7 +102,7 @@ fn source(
     );
     let src = build.join("debug/incremental");
     if !directory(&src, false) || !fs::read_dir(&src).is_ok_and(|mut d| d.next().is_some()) {
-        return Err("the first build keeps its incremental files on disk for recovery".into());
+        return Err(ram_builds::FIRST_BUILD.into());
     }
     Ok((workspace, src))
 }

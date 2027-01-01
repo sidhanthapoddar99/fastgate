@@ -27,6 +27,8 @@ pub(super) struct Told {
     pub(super) rebuilds: Vec<fastgate_analyze::RebuildAdvice>,
     #[serde(skip)]
     pub(super) misses: Vec<fastgate_analyze::MissAdvice>,
+    #[serde(skip)]
+    pub(super) ram: Vec<fastgate_analyze::RamAdvice>,
     pub(super) first: Vec<Row>,
     pub(super) more: usize,
     /// `None` when the answer is about one project, or its source does not say where projects lie.
@@ -69,9 +71,10 @@ impl Told {
         };
         let (runs, left_out): (Vec<&Command>, Vec<&Command>) = asked.runs.iter().partition(is_kept);
         let days = days(read)?;
-        let (found, writes, rebuilds, misses) = match view {
+        let (found, writes, rebuilds, misses, ram) = match view {
             View::Summary => (
                 fastgate_analyze::findings(&runs, &days, fastgate_analyze::MOST),
+                Vec::new(),
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
@@ -81,6 +84,7 @@ impl Told {
                 fastgate_analyze::recurring_writes(&runs),
                 fastgate_analyze::recurring_builds(&runs),
                 fastgate_analyze::recurring_misses(&runs),
+                fastgate_analyze::ram_advice(&runs, &days, budget_of(source.told.kind)),
             ),
         };
         let next = Shown {
@@ -96,6 +100,7 @@ impl Told {
             writes,
             rebuilds,
             misses,
+            ram,
             first: found.first.into_iter().map(row).collect(),
             more: found.more,
             temporary: temporary.map(|_| Temporary::of(&left_out)),
@@ -134,6 +139,15 @@ impl Told {
                 duration(left_out.time_ms)
             ));
         }
+    }
+}
+
+/// The RAM budget that the runs of this source had to do with.
+fn budget_of(kind: Kind) -> Option<fastgate_analyze::RamBudget> {
+    match kind {
+        Kind::Store => crate::commands::doctor::ram_budget_now(),
+        // Another computer wrote the export, and it does not say what that one is set to.
+        Kind::Export => None,
     }
 }
 

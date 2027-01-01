@@ -38,6 +38,11 @@
           "items": {"$ref": "envelope.json#/$defs/miss_advice"},
           "description": "Repeated misses with a single non-file reason, ordered by measured check time."
         },
+        "ram": {
+          "type": "array",
+          "items": {"$ref": "envelope.json#/$defs/ram_advice"},
+          "description": "Rust builds of the last seven days that could keep compiler files in RAM and did not. Empty when the computer has too little memory or its budget is 0GiB."
+        },
         "tracked": {
           "type": "array",
           "items": {

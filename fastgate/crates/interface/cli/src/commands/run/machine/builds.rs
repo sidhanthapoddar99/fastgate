@@ -7,6 +7,7 @@ use crate::commands::cache::old_builds::cargo_runs;
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::Outcome;
 use crate::frame::{WorkerPlan, worker::BuildFolder};
+use fastgate_base::ram_builds::{self, CRATES_ON_DISK, NO_RAM};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, CANNOT_START};
 use fastgate_lang_rust::builds::lane::{self, Held, Lanes};
@@ -188,7 +189,7 @@ fn placed(
                     );
                 }
                 if reader {
-                    lane.name.push_str(&format!(". No RAM folder: {reason}"));
+                    lane.name.push_str(&format!("{NO_RAM}{reason}"));
                 }
             }
             let cache = claim.ok();
@@ -196,10 +197,9 @@ fn placed(
             (BuildFolder::Lane(lane), cache)
         }
         (_, Ok(cache)) => (BuildFolder::Ram(cache.directory().to_owned()), Some(cache)),
-        (Some(Err(why)), Err(no_ram)) => (
-            BuildFolder::Disk(format!("{why}. No RAM folder: {no_ram}")),
-            None,
-        ),
+        (Some(Err(why)), Err(no_ram)) => {
+            (BuildFolder::Disk(format!("{why}{NO_RAM}{no_ram}")), None)
+        }
         (None, Err(why)) => {
             if reader && let Some(path) = lease.finished_notes() {
                 return (BuildFolder::Read(path, why), None);
@@ -289,10 +289,8 @@ fn ram_budget(
 
 fn configured(budget: Budget) -> Result<u64, String> {
     match budget {
-        Budget::Configured(0) => Err("`ram.budget` in `~/.fastgate/fastgate.yaml` is zero".into()),
-        Budget::Unconfigured => Err(
-            "builds in memory need `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero".into(),
-        ),
+        Budget::Configured(0) => Err(ram_builds::ZERO_BUDGET.into()),
+        Budget::Unconfigured => Err(ram_builds::NO_BUDGET.into()),
         Budget::Configured(bytes) => Ok(bytes),
     }
 }
@@ -444,7 +442,7 @@ fn placement_update(
         };
         (
             placement,
-            format!("0 of {} crate builds in RAM: {reasons}", summary.units),
+            format!("0 of {}{CRATES_ON_DISK}{reasons}", summary.units),
         )
     };
     let reason = match lane {

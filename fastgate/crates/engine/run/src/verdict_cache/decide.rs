@@ -16,6 +16,7 @@ use super::narrowed::{Builds, Keys, Place};
 use super::snapshot::{Snapshot, until};
 use super::{Choice, Pending, Run, Told, boundary, fresh};
 use crate::session::ReusedPass;
+use fastgate_base::no_pass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
 use fastgate_cache::graph::Reply;
@@ -32,12 +33,6 @@ const MAX_SNAPSHOT_THREADS: usize = 8;
 
 /// The most ignored folders and files that a note names. A person looks for one they know.
 const UNWATCHED: usize = 20;
-
-/// Why a target that always runs ran although a pass matches it.
-const ONLY_KEPT: &str = "a pass matches, but the target says `reuse: false`, and only a gate with \
-                         nothing else to run answers for such a target from one";
-const ONLY_KEPT_NO_READS: &str = "a pass matches, but the check has no `reads`, and only a gate \
-                                  with nothing else to run answers for such a target from one";
 
 /// A reused pass and the cases its runner reported as skipped.
 pub type Reused = (ReusedPass, usize);
@@ -578,7 +573,7 @@ impl<'a> Run<'a> {
         self.warn_computed(&target, &before.computed);
         self.warn_wrapped(&target, before.wrapped.as_ref());
         let Some(mut keys) = self.keys(&target, &environment, &before) else {
-            return Err((target, "each part keeps its own pass".into()));
+            return Err((target, no_pass::PARTS.into()));
         };
         let Some(learned) = self.check_recipe_scope(&target, &mut keys) else {
             return Err((target, "the whole target has no key".into()));
@@ -660,7 +655,7 @@ impl<'a> Run<'a> {
                     if looked.note.compared_with.is_some() {
                         looked.note.why.push_str(&format!(". {why}"));
                     } else {
-                        looked.note.why = format!("the matching pass{of} was not used: {why}");
+                        looked.note.why = format!("{}{of} was not used: {why}", no_pass::ONE_PASS);
                     }
                 }
                 if !self.confirms
@@ -685,9 +680,9 @@ impl<'a> Run<'a> {
         if self.only_keeps(&looked.target) {
             looked.note.why = looked.pending.before.draft.take().unwrap_or_else(|| {
                 if super::always::missing_reads(self.loaded, &looked.target) {
-                    ONLY_KEPT_NO_READS.to_owned()
+                    no_pass::KEPT_WITHOUT_READS.to_owned()
                 } else {
-                    ONLY_KEPT.to_owned()
+                    no_pass::KEPT_FOR_A_GATE.to_owned()
                 }
             });
             self.wait(looked, None);

@@ -202,9 +202,10 @@
             "red_and_green",
             "got_slower",
             "repeated",
-            "unopened_recipe"
+            "unopened_recipe",
+            "never_counts"
           ],
-          "description": "sets_the_end: one target ran last in most runs; the time in which nothing else still ran counts. waited_for_threads, waited_for_memory: the waits in line. never_reused: a test that ran again in the state in which it was green, and reused no pass in any of the runs. same_cause: runs that were red for a cause that an earlier run had met. red_and_green: a target that was red and green in one state; its red runs count. got_slower: a target that builds and tests longer for each case since a day. repeated: green commands run again in the same state. The same state is the same command, worktree, commit and version of fastgate, and no newer uncommitted file; a file that was reverted or deleted in between is not recorded. never_reused, red_and_green and got_slower count of each run only the time in which nothing else still ran."
+          "description": "sets_the_end: one target ran last in most runs; the time in which nothing else still ran counts. waited_for_threads, waited_for_memory: the waits in line. never_reused: a test that ran again in the state in which it was green, and reused no pass in any of the runs. same_cause: runs that were red for a cause that an earlier run had met. red_and_green: a target that was red and green in one state; its red runs count. got_slower: a target that builds and tests longer for each case since a day. repeated: green commands run again in the same state. unopened_recipe: tests that ran again on files that a recipe changed and they never opened. never_counts: a test whose passes one and the same reason kept from counting in each of at least five whole runs; a run counts for the time the test ran alone at its end, without its waits. The same state is the same command, worktree, commit and version of fastgate, and no newer uncommitted file; a file that was reverted or deleted in between is not recorded. never_reused, red_and_green and got_slower count of each run only the time in which nothing else still ran."
         },
         "project": {
           "type": "string"

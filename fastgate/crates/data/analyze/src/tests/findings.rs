@@ -9,7 +9,7 @@ use std::time::Duration;
 
 const DAY_MINUTES: i64 = 24 * 60;
 
-fn days() -> Vec<Day> {
+pub(super) fn days() -> Vec<Day> {
     let day = |at: i64| Day {
         name: format!("2026-12-0{}", at + 1),
         from_ms: at * DAY_MINUTES * 60_000,

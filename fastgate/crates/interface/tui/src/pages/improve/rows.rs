@@ -113,10 +113,10 @@ pub(super) fn rows(cx: &Cx<'_>, improved: Result<&Improved, &Gap>) -> Rows {
         .into_iter()
         .flat_map(|a| MissAdvice::briefs(&a.misses));
     let misses = misses.map(|(row, brief)| super::writes::miss(cx, row, brief));
-    rows.splice(
-        end..end,
-        writes.chain(builds).chain(misses).chain(unused::all(cx)),
-    );
+    let ram = improved.into_iter().flat_map(|answer| &answer.ram);
+    let ram = ram.map(|row| super::writes::ram(cx, row));
+    let compared = writes.chain(builds).chain(misses).chain(ram);
+    rows.splice(end..end, compared.chain(unused::all(cx)));
     if let Some((many, why)) = &left_out {
         let end = rows.iter().position(|s| s.aside).unwrap_or(rows.len());
         rows.insert(end, line(cx, *many, why));

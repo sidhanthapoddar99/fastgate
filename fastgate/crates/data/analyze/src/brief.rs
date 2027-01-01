@@ -1,6 +1,6 @@
 //! Shared short form for the CLI and Improve. The full evidence stays in the JSON message.
 
-use crate::{MissAdvice, RebuildAdvice, WriteAdvice};
+use crate::{MissAdvice, RamAdvice, RebuildAdvice, WriteAdvice};
 use fastgate_analytics::outcome::FAILED;
 use fastgate_base::format::{bytes, duration};
 use std::cmp::Reverse;
@@ -121,6 +121,17 @@ impl RebuildAdvice {
                 self.package,
                 bytes(self.average_bytes)
             ),
+        }
+    }
+}
+
+impl RamAdvice {
+    pub fn brief(&self) -> CacheBrief {
+        CacheBrief {
+            amount: CacheAmount::Written(self.written_bytes),
+            title: format!("{}  {}", self.code, self.title),
+            action: self.action.clone(),
+            other_outcome: None,
         }
     }
 }

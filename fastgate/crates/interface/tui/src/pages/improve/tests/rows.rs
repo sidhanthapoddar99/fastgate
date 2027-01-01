@@ -308,6 +308,37 @@ fn a_cache_comparison_shows_the_amount_action_and_command_without_the_long_repor
     assert!(!shown.contains("Detailed counter notes"));
 }
 
+#[test]
+fn builds_that_use_no_ram_stand_with_what_they_wrote_why_and_the_command() {
+    let mut answer = told(HARBOR);
+    answer.ram = vec![fastgate_analyze::RamAdvice {
+        code: "FG6928",
+        project: HARBOR.into(),
+        runs: 5,
+        first_ms: 0,
+        written_bytes: 15 << 30,
+        reason: Some("a recorded reason".into()),
+        config: None,
+        may_save_bytes: None,
+        message: "The long form".into(),
+        next: ["fastgate", "explain", "FG6928"]
+            .map(str::to_owned)
+            .to_vec(),
+        title: "Rust builds used no RAM".into(),
+        action: "Take `target-dir` out".into(),
+    }];
+    let (title, shown) = comparison(answer, "FG6928");
+    assert!(title.ends_with("15.0 GiB"), "{title}");
+    for said in [
+        "Take `target-dir` out",
+        "Builds Rust",
+        "fastgate explain FG6928",
+    ] {
+        assert!(shown.contains(said), "{said}: {shown}");
+    }
+    assert!(!shown.contains("The long form"), "{shown}");
+}
+
 fn writes(outcome: &str) -> fastgate_analyze::WriteAdvice {
     fastgate_analyze::WriteAdvice {
         code: "FG6923",

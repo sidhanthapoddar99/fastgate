@@ -101,7 +101,7 @@ reserve:
 
 Recommend this when someone often edits and tests Rust code and wants fewer SSD writes. It uses spare memory between runs. Saving files and compressing or unpacking test programs take CPU time, so an edit can be slower. Leave it off if builds already use nearly all the available memory.
 
-**8 GiB is the smallest useful budget.** Smaller settings are accepted, but a busy cache may keep writing files back to disk. On a machine with 32 GiB and one active worktree, start with the example below if `fastgate doctor` shows enough room. Only the user sets this budget. It is off by default.
+**8 GiB is the smallest useful budget.** Smaller settings are accepted, but a busy cache may keep writing files back to disk. On a machine with 32 GiB and one active worktree, start with the example below if `fastgate doctor` shows enough room. Only the user sets this budget. It is off by default. `fastgate improve` proposes one (FG6929) where the records show that it would help, and says when a project goes past the one that is set (FG6928).
 
 ```yaml
 # ~/.fastgate/fastgate.yaml

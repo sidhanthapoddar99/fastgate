@@ -433,6 +433,23 @@
         "next": {"type": "array", "items": {"type": "string"}}
       }
     },
+    "ram_advice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "project", "runs", "first_ms", "written_bytes", "reason", "config", "may_save_bytes", "message", "next"],
+      "properties": {
+        "code": {"enum": ["FG6928", "FG6929"], "description": "FG6928: a RAM budget is set, and the project's Rust builds never use it. FG6929: no budget is set, and Rust builds write much."},
+        "project": {"type": "string", "description": "The project whose builds wrote the most of it."},
+        "runs": {"type": "integer", "minimum": 5, "description": "The runs whose Rust builds used no RAM."},
+        "first_ms": {"type": "integer", "description": "When the first of them started."},
+        "written_bytes": {"type": "integer", "minimum": 1000000000, "description": "What the checks that built wrote in these runs, where it was measured."},
+        "reason": {"type": ["string", "null"], "description": "Why no RAM was used, as the runs recorded it. Null for FG6929."},
+        "config": {"type": ["string", "null"], "description": "What to write in ~/.fastgate/fastgate.yaml. Null for FG6928."},
+        "may_save_bytes": {"type": ["integer", "null"], "minimum": 0, "description": "How much less the builds may write, as an estimate. Null for FG6928."},
+        "message": {"type": "string"},
+        "next": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "write_advice": {
       "type": "object",
       "additionalProperties": false,
@@ -463,9 +480,9 @@
         "title": {"type": "string", "description": "What was found, or what to do, in a few words with the target first."},
         "target": {"type": ["string", "null"], "description": "Null for a finding that is not about one target."},
         "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a unit of a gate whose kind is not known. Null without a target, and for a red cause."},
-        "code": {"const": "FG6926", "description": "Present on repeated measured unopened recipe advice."},
+        "code": {"enum": ["FG6926", "FG6927"], "description": "Present on repeated measured unopened recipe advice, and on a check whose passes never count."},
         "cause": {
-          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", null],
+          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", "never_counts", null],
           "description": "What costs the time, as the rule of a finding of fastgate analyze. Null for a suggestion whose cause no rule has, such as one about output or memory."
         },
         "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "The most that one change of the entry wins, over the runs of the period. Null when no_time says why there is none."},
