@@ -39,7 +39,7 @@ pub fn lent_width(machine: &Machine, leases: &[Live], own: &Live, ceiling: u32) 
     if most <= own.charged_threads() {
         return most;
     }
-    widened(&room, leases, own, most, whole.threads)
+    widened(&room, machine, leases, own, most, whole.threads)
 }
 
 /// The even part of the usual budget for `own`, which can use `wanted` threads, beside the runs
