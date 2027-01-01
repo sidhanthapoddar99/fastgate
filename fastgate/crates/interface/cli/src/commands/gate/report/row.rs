@@ -317,7 +317,11 @@ fn test_result(details: &mut Value, exit: u8, elapsed: Duration) -> String {
     let elapsed_ms = fastgate_base::time::millis(elapsed);
     verdict::add(&mut printed, details, elapsed_ms, None, events::Mode::Agent);
     // The gate prints no diagnostic of the step anywhere else, and names its log itself.
-    events::agent_result(details, events::MAX_OUTPUT, (None, true))
+    let says = events::Says {
+        notes: true,
+        ..events::Says::default()
+    };
+    events::agent_result(details, events::MAX_OUTPUT, says)
 }
 
 fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {

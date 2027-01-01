@@ -22,7 +22,13 @@ pub const SKILL_PAGE: &str = "the fastgate skill, page \"Fix a run from its FG c
 
 /// Every code fastgate can raise, in id order. Retired codes are not in it.
 pub fn all() -> Vec<&'static Code> {
-    let mut all: Vec<&'static Code> = [
+    let mut all: Vec<&'static Code> = each().collect();
+    all.sort_by_key(|c| c.id);
+    all
+}
+
+fn each() -> impl Iterator<Item = &'static Code> {
+    [
         cli::ALL,
         config::ALL,
         git::ALL,
@@ -36,14 +42,11 @@ pub fn all() -> Vec<&'static Code> {
     .into_iter()
     .flatten()
     .copied()
-    .collect();
-    all.sort_by_key(|c| c.id);
-    all
 }
 
 /// The code with this id. A retired one has none.
 pub fn find(id: &str) -> Option<&'static Code> {
-    all().into_iter().find(|c| c.id.eq_ignore_ascii_case(id))
+    each().find(|c| c.id.eq_ignore_ascii_case(id))
 }
 
 /// Whether an earlier fastgate raised a code with this id and none does any more.

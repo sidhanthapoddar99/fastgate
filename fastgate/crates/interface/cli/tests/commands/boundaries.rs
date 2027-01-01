@@ -18,11 +18,10 @@ custom:
   api: { type: test, run: ['true'], reads: [] }
 ";
 
-/// Two boundaries and a file that neither has. `quiet` are the warnings that the project turns off.
-fn sample(quiet: &str) -> Sample {
-    let main = format!("quiet: [{quiet}]\n");
+/// Two boundaries and a file that neither has.
+fn sample() -> Sample {
     let sample = Sample::with_config(&[
-        ("fastgate.yaml", &main),
+        ("fastgate.yaml", ""),
         ("boundaries/client.yaml", CLIENT),
         ("boundaries/server.yaml", SERVER),
     ]);
@@ -133,7 +132,7 @@ fn machine_and_reference_commands_work_outside_a_project() {
 
 #[test]
 fn project_presence_uses_the_chosen_directory_and_stops_at_a_nested_checkout() {
-    let sample = sample("");
+    let sample = sample();
     sample.write("outside/nested/.git/HEAD", "ref: refs/heads/main\n");
     sample.write("outside/nested/.fastgate/another.yaml", "strict: true\n");
     let another = ".fastgate/another.yaml";
@@ -151,7 +150,7 @@ fn project_presence_uses_the_chosen_directory_and_stops_at_a_nested_checkout() {
 
 #[test]
 fn named_boundary_leaves_out_opt_in_targets_while_explicit_name_and_all_include_them() {
-    let sample = sample("");
+    let sample = sample();
     let doc = selected(
         &sample,
         &["run", "client", "client.browser"],
@@ -199,7 +198,7 @@ fn named_boundary_leaves_out_opt_in_targets_while_explicit_name_and_all_include_
 
 #[test]
 fn named_boundary_caps_changed_selection() {
-    let sample = sample("");
+    let sample = sample();
     sample.write("apps/web/view.js", "new");
     sample.write("svc/main.go", "new");
     let args = ["run", "server", "--changed", "HEAD"];
@@ -208,7 +207,7 @@ fn named_boundary_caps_changed_selection() {
 
 #[test]
 fn boundary_warnings_are_independent_and_the_root_is_a_valid_start() {
-    let sample = sample("");
+    let sample = sample();
     let doc = selected(&sample, &["run", "server.api"], &["server.api"]);
     assert!(
         warning(&doc, "FG2046") && doc.to_string().contains("outside/extra.rs"),
@@ -241,57 +240,88 @@ fn boundary_warnings_are_independent_and_the_root_is_a_valid_start() {
     );
 }
 
+/// The list of what is ignored is no input of a check, also of one that counts the whole checkout,
+/// and no change for which a check has to run.
 #[test]
-fn boundary_warnings_can_be_suppressed_by_kind_or_by_directory() {
-    for quiet in ["project-dir-check", "outside-boundaries, other-boundary"] {
-        let sample = sample(quiet);
-        for dir in ["outside", "apps/admin"] {
-            let doc = selected(&sample, &["run", "server", "--dir", dir], &["server.api"]);
-            assert!(
-                !warning(&doc, "FG2044") && !warning(&doc, "FG2045"),
-                "{doc}"
-            );
-            assert!(warning(&doc, "FG2046"), "{doc}");
-        }
-    }
-    let sample = sample("unowned-code");
-    let doc = selected(
-        &sample,
-        &["run", "server", "--dir", "outside"],
-        &["server.api"],
-    );
-    assert!(!warning(&doc, "FG2046") && warning(&doc, "FG2044"), "{doc}");
+fn ignoring_a_warning_costs_no_pass_and_starts_no_check() {
+    let sample = sample();
+    let whole = SERVER.replace("reads: []", "reads: [], reuse: whole");
+    sample.config(&[
+        ("fastgate.yaml", ""),
+        ("boundaries/client.yaml", CLIENT),
+        ("boundaries/server.yaml", &whole),
+    ]);
+    commit(sample.dir.path(), "a check that counts the whole checkout");
+    let kept = |args: &[&str]| {
+        let out = sample.kept_command().args(args).output().unwrap();
+        let (doc, exit) = crate::common::document(&out);
+        assert_eq!(exit, 0, "{args:?}: {doc}");
+        doc
+    };
+    let run = || kept(&["run", "server", "--cache", "--json"]);
+    run();
+    let before = run();
+    assert!(before["targets"][0]["reused"].is_object(), "{before}");
+    let rows = before["warnings"].as_array().expect("the open warnings");
+    let row = rows.iter().find(|row| row["code"] == "FG2046");
+    let id = row.expect("a file of no boundary")["id"].as_str().unwrap();
+    let reason = ["ignored", "--reason", "samples", "--json"];
+    kept(&[&["improve", "set", id][..], &reason].concat());
+    assert!(sample.dir.path().join(".fastgate/ignored.yaml").is_file());
+
+    let after = run();
+    assert!(after["targets"][0]["reused"].is_object(), "{after}");
+    assert_eq!(after["warnings_ignored"], 1, "{after}");
+    let mut stages = after["stages"].as_array().expect("its stages").iter();
+    assert!(stages.any(|one| one["name"] == "warnings"), "{after}");
+    let changed = kept(&["run", "--changed", "HEAD", "--json"]);
+    assert_eq!(changed["width"], 0, "the list is no change: {changed}");
+}
+
+/// An ignored warning stays in the document with its mark, and its line in the output goes.
+#[test]
+fn a_kind_of_boundary_warning_is_ignored_by_its_code() {
+    let sample = sample();
+    let run = ["run", "server", "--dir", "outside"];
+    let open = |doc: &Value| -> Vec<String> {
+        let rows = doc["warnings"].as_array().expect("the open warnings");
+        let codes = rows.iter().map(|row| row["code"].as_str().unwrap());
+        codes.map(str::to_owned).collect()
+    };
+    let before = open(&selected(&sample, &run, &["server.api"]));
+    assert!(before.contains(&"FG2044".into()) && before.contains(&"FG2046".into()));
+    let out = sample.run(&["improve", "set", "FG2046", "ignored", "--reason", "samples"]);
+    assert_eq!(code(&out), 0, "{out:?}");
+    let doc = selected(&sample, &run, &["server.api"]);
+    let after = open(&doc);
+    assert!(after.contains(&"FG2044".into()), "{doc}");
+    assert!(!after.contains(&"FG2046".into()), "{doc}");
+    assert_eq!(doc["warnings_ignored"], 1, "{doc}");
 }
 
 #[test]
 fn a_folder_of_two_boundaries_matches_either_and_a_tracked_document_has_its_own_warning() {
     let both = SERVER.replace("[svc/**]", "[svc/**, apps/web/**]");
-    let config = |quiet| {
-        [
-            ("fastgate.yaml", quiet),
-            ("boundaries/client.yaml", CLIENT),
-            ("boundaries/server.yaml", both.as_str()),
-        ]
-    };
-    let sample = sample("");
+    let config = [
+        ("fastgate.yaml", ""),
+        ("boundaries/client.yaml", CLIENT),
+        ("boundaries/server.yaml", both.as_str()),
+    ];
+    let sample = sample();
     sample.write("apps/web/docs/api.json", "a reference");
-    sample.config(&config(""));
+    sample.config(&config);
     commit(sample.dir.path(), "a tracked document of two boundaries");
     let args = ["run", "server", "--dir", "apps/web"];
     let doc = selected(&sample, &args, &["server.api"]);
     assert!(warning(&doc, "FG2049"), "{doc}");
     assert!(doc.to_string().contains("apps/web/docs/api.json"), "{doc}");
     assert!(!warning(&doc, "FG2045"), "{doc}");
-    sample.config(&config("quiet: [tracked-ignored]\n"));
-    let doc = selected(&sample, &args, &["server.api"]);
-    assert!(!warning(&doc, "FG2049"), "{doc}");
-    assert!(warning(&doc, "FG2046"), "{doc}");
 }
 
 /// Nearly every project keeps such files in Git, and no test reads them.
 #[test]
 fn documents_that_every_project_has_get_no_warning() {
-    let sample = sample("");
+    let sample = sample();
     let documents = ["README.md", "LICENSE", "CHANGELOG.md", "docs/guide.md"];
     for name in documents {
         sample.write(name, "a document");
@@ -317,7 +347,7 @@ fn documents_that_every_project_has_get_no_warning() {
 
 #[test]
 fn an_unowned_or_default_ignored_edit_never_runs_the_whole_project() {
-    let sample = sample("");
+    let sample = sample();
     sample.write("apps/web/README.md", "a reference");
     sample.write("outside/extra.rs", "external change");
     let doc = selected(&sample, &["run", "--changed", "HEAD"], &[]);
@@ -326,7 +356,7 @@ fn an_unowned_or_default_ignored_edit_never_runs_the_whole_project() {
 
 #[test]
 fn a_protected_name_among_the_ignored_files_is_only_counted() {
-    let sample = sample("");
+    let sample = sample();
     let token = "private-doc-71";
     sample.write(&format!("apps/web/docs/{token}.json"), "fixture");
     commit(sample.dir.path(), "tracked document");

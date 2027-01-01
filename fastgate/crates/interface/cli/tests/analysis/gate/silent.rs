@@ -49,7 +49,7 @@ fn a_gate_waits_for_a_silent_wrap_once_until_a_command_ran() {
     let out = sample.run_env(&["gate", "--all"], &[LIMIT]);
     let text = stdout(&out);
     assert_eq!(code(&out), 0, "{text}");
-    for part in ["warning[FG4026]: ", "= note: this run waited "] {
+    for part in ["warning FG4026  ", " The run waited "] {
         assert_eq!(text.matches(part).count(), 1, "{part}: {text}");
     }
 }

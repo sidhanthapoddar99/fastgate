@@ -157,6 +157,13 @@ fn piece(key: Option<&str>, text: String) -> Piece {
     if key.is_some_and(|k| k.to_ascii_lowercase().contains("project")) && !text.is_empty() {
         return Piece::Project(text);
     }
+    // Why an entry is ignored says something to whoever reads the export, and who did it does not.
+    if key == Some("ignored")
+        && let Ok(Value::Object(mut ignored)) = serde_json::from_str(&text)
+    {
+        ignored.remove("by");
+        return Piece::Nested(Value::Object(ignored));
+    }
     // JUnit keeps a test's output as printed, so JSON in it can start after a line break.
     if text.trim_start().starts_with(['[', '{'])
         && let Ok(inner) = serde_json::from_str::<Value>(&text)

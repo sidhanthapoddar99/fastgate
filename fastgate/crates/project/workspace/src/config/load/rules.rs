@@ -107,7 +107,7 @@ fn warn(root: &Path, paths: Vec<String>, found: &mut Found, files: &mut BTreeMap
         files.remove(&path);
         if root.join(&path).exists() {
             found.warnings.push(Diagnostic::warning(&codes::config::HIDDEN_CONFIG,
-                format!("Git ignores `{path}`. Remove the ignore rule or use `git add -f -- {path}` and commit the file. An ignored untracked .fastignore cannot exclude inputs.")));
+                format!("Git ignores `{path}`. Remove the ignore rule or use `git add -f -- {path}` and commit the file. An ignored untracked .fastignore cannot exclude inputs.")).about(&path));
         }
     }
 }

@@ -11,16 +11,15 @@ use crate::config::tree::source::Source;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The sections that decide nothing about a single check: what the gate asks for, what is printed,
-/// and what this version of fastgate is told about the project. What a recipe made counts by its
+/// The sections that decide nothing about a single check: what the gate asks for, and
+/// what this version of fastgate is told about the project. What a recipe made counts by its
 /// content, and never how it was made.
-const NEVER: [&str; 8] = [
+const NEVER: [&str; 7] = [
     "general",
     "gate",
     "merge",
     "vulnerabilities",
     "secrets",
-    "warnings",
     "log",
     "recipe",
 ];

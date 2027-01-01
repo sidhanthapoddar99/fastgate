@@ -99,21 +99,3 @@ fn a_boundary_needs_paths_that_are_globs_of_the_project() {
         assert!(loaded.is_err(), "{paths}");
     }
 }
-
-#[test]
-fn boundary_warning_switches_are_independent_and_default_to_on() {
-    let warnings = |main: &str| {
-        let files = [
-            ("fastgate.yaml", main),
-            ("boundaries/a.yaml", "paths: [a/**]\n"),
-        ];
-        project(&files).unwrap().project.warnings
-    };
-    let defaults = warnings("");
-    assert!(defaults.project_dir_check && defaults.other_boundary);
-    assert!(defaults.outside_boundaries && defaults.unowned_code);
-    assert!(defaults.tracked_ignored && defaults.force_include && defaults.ignored_read);
-    let quiet = warnings("quiet: [project-dir-check, unowned-code]\n");
-    assert!(!quiet.project_dir_check && !quiet.unowned_code);
-    assert!(quiet.outside_boundaries && quiet.other_boundary);
-}

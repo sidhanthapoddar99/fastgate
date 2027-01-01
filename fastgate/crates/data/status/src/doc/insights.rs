@@ -1,5 +1,6 @@
 //! The suggestions of each project.
 
+use fastgate_diag::{Cost, Ignored, level::Level};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -28,7 +29,10 @@ pub struct Tracked {
     pub key: String,
     /// The key's short form, which `fastgate improve set` takes.
     pub id: String,
-    /// `not-started`, `in-progress`, `fixed`, `dropped`, or one of two that fastgate works out.
+    /// A `warning` is shown after every run too.
+    #[serde(default)]
+    pub level: Level,
+    /// `not-started`, `in-progress`, `fixed`, `ignored`, or one of two that fastgate works out.
     /// `not-addressed`: a person called it fixed and a look held it since.
     /// `gone`: it stopped after another version of fastgate than the one that last held it looked,
     /// so that version may not look for it any more.
@@ -50,9 +54,71 @@ pub struct Tracked {
     /// Who set the status it has; `None` when nobody did.
     #[serde(default)]
     pub set: Option<StatusSet>,
+    /// What it said when it was last seen, for a warning and for a finding of the recorded runs.
+    #[serde(default)]
+    pub told: Option<Told>,
+    /// Who ignores it, since when and why. It stays when the cost doubled since, and then the
+    /// status is `not-started` again.
+    #[serde(default)]
+    pub ignored: Option<Ignored>,
+}
+
+/// What a warning or a finding said.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Told {
+    /// The check that it holds for until that check runs again.
+    pub check: Option<String>,
+    /// What it is about.
+    pub subject: String,
+    pub cost: Option<Cost>,
+    pub cause: String,
+    /// The one thing to do.
+    pub next: String,
 }
 
 impl Tracked {
+    /// Its FG code.
+    pub fn code(&self) -> &str {
+        fastgate_analytics::insights::track::parts(&self.key).map_or("", |parts| parts.code)
+    }
+
+    /// Whether it stands for every entry with its code.
+    pub fn is_kind(&self) -> bool {
+        use fastgate_analytics::insights::track::{Source, source};
+        source(&self.key) == Some(Source::Code)
+    }
+
+    /// Whether it is a finding of the recorded runs, which a look at them shows again.
+    pub fn is_finding(&self) -> bool {
+        use fastgate_analytics::insights::track::{Source, source};
+        source(&self.key) == Some(Source::Finding)
+    }
+
+    /// What it is about, in its own words. `None` when it names nothing.
+    pub fn subject(&self) -> Option<&str> {
+        if let Some(told) = &self.told {
+            return Some(&told.subject);
+        }
+        let (_, target, part) = self.about()?;
+        part.or((!target.is_empty()).then_some(target))
+    }
+
+    pub fn is_ignored(&self) -> bool {
+        use fastgate_analytics::insights::track::Status;
+        self.status == Status::Ignored.word()
+    }
+
+    /// Whether it is a warning that the newest runs still give and nobody set aside.
+    pub fn warns(&self) -> bool {
+        self.level == Level::Warning && !self.closed() && self.missing == 0
+    }
+
+    /// What it cost when somebody ignored it and what it costs now, when that opened it again.
+    pub fn outgrown(&self) -> Option<(Cost, Cost)> {
+        let ignored = self.ignored.as_ref().filter(|_| !self.is_ignored())?;
+        ignored.outgrown(self.told.as_ref()?.cost)
+    }
+
     /// The unit it is about, by its kind and its name, and the part of it, such as one test, when it
     /// is not about the whole. `None` when its key names none.
     pub fn about(&self) -> Option<(&str, &str, Option<&str>)> {
@@ -63,7 +129,7 @@ impl Tracked {
     /// Nobody has to follow it any more.
     pub fn closed(&self) -> bool {
         use fastgate_analytics::insights::track::{GONE, Status};
-        let closed = [Status::Fixed.word(), Status::Dropped.word(), GONE];
+        let closed = [Status::Fixed.word(), Status::Ignored.word(), GONE];
         closed.contains(&self.status.as_str())
     }
 
@@ -108,6 +174,7 @@ impl From<fastgate_analytics::insights::track::Tracked> for Tracked {
     fn from(entry: fastgate_analytics::insights::track::Tracked) -> Self {
         Self {
             id: entry.id(),
+            level: entry.level(),
             status: entry.shown().to_owned(),
             key: entry.key,
             seen: entry.seen,
@@ -121,6 +188,14 @@ impl From<fastgate_analytics::insights::track::Tracked> for Tracked {
                 at_ms: set.at_ms,
                 fastgate: set.fastgate,
             }),
+            told: entry.told.map(|told| Told {
+                check: told.check,
+                subject: told.subject,
+                cost: told.cost,
+                cause: told.cause,
+                next: told.next,
+            }),
+            ignored: entry.ignored,
         }
     }
 }
@@ -218,26 +293,46 @@ impl From<fastgate_analytics::insights::UnitKind> for UnitKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_analytics::insights::track::{self, WARNING, key_of};
     use fastgate_analytics::insights::{Insight as Found, UnitKind as FoundKind};
+
+    fn entry(key: &str) -> Tracked {
+        track::Tracked::new(key.to_owned(), 0).into()
+    }
+
+    #[test]
+    fn an_ignored_warning_says_so_until_it_costs_twice_as_much() {
+        let of = |now: u64| {
+            let mut entry = track::Tracked::new(key_of("FG2044", WARNING, "", Some("a")), 1);
+            entry.told = Some(track::Told {
+                cost: Some(Cost::Files(now)),
+                ..track::Told::default()
+            });
+            Tracked::from(entry.ignored_by(Ignored {
+                reason: "known".into(),
+                by: None,
+                on: "2027-01-01".into(),
+                cost: Some(Cost::Files(2)),
+            }))
+        };
+        let (small, large) = (of(3), of(4));
+        assert!(small.is_ignored() && !small.warns() && small.outgrown().is_none());
+        assert!(!large.is_ignored() && large.warns());
+        assert_eq!(large.outgrown(), Some((Cost::Files(2), Cost::Files(4))));
+        assert_eq!(large.code(), "FG2044");
+    }
 
     #[test]
     fn a_person_marks_one_and_fastgate_closes_one() {
         let of = |status: &str, by: Option<&str>| {
             let tracked = Tracked {
-                key: "FG6915:lint:clippy:".into(),
-                id: String::new(),
                 status: status.into(),
-                seen: 0,
-                missing: 0,
-                first_ms: 0,
-                first: None,
-                last_seen_ms: None,
-                last: None,
                 set: by.map(|by| StatusSet {
                     by: by.into(),
                     at_ms: 1,
                     fastgate: None,
                 }),
+                ..entry("FG6915:lint:clippy:")
             };
             (tracked.closed(), tracked.marked())
         };
@@ -245,25 +340,14 @@ mod tests {
         assert_eq!(of("not-started", Some("person")), (false, false));
         assert_eq!(of("in-progress", Some("person")), (false, true));
         assert_eq!(of("not-addressed", Some("person")), (false, true));
-        assert_eq!(of("dropped", Some("person")), (true, true));
+        assert_eq!(of("ignored", Some("person")), (true, true));
         assert_eq!(of("fixed", Some("fastgate")), (true, false));
         assert_eq!(of("gone", Some("fastgate")), (true, false));
     }
 
     #[test]
     fn a_followed_suggestion_says_what_it_is_about() {
-        let of = |key: &str| Tracked {
-            key: key.into(),
-            id: String::new(),
-            status: String::new(),
-            seen: 0,
-            missing: 0,
-            first_ms: 0,
-            first: None,
-            last_seen_ms: None,
-            last: None,
-            set: None,
-        };
+        let of = entry;
         let one = of("FG6910:test:api:shop::a_cart: empties");
         let part = Some("shop::a_cart: empties");
         assert_eq!(one.about(), Some(("test", "api", part)));

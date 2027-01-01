@@ -266,7 +266,8 @@ fn check_service(
                 && told.insert((service.name.clone(), name))
             {
                 let why = format!("the service `{}` can't start here: {why}", service.name);
-                let warning = Diagnostic::warning(&CANNOT_START, why);
+                let warning = Diagnostic::warning(&CANNOT_START, why)
+                    .about(format!("service {}", service.name));
                 warnings.push(line.run.source.place(warning, &line.run.key));
             }
         }

@@ -246,4 +246,5 @@ fn said_of(loaded: &Loaded, target: &str, paths: &[String], most: usize) -> Diag
             loaded.spot(target).file.display()
         ),
     )
+    .of_check(target)
 }

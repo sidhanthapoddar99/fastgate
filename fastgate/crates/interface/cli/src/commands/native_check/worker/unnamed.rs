@@ -77,7 +77,7 @@ impl<'a> Makers<'a> {
             let mut findings = unit.findings().iter();
             let file = findings.find_map(|found| self.lacked(maker, found))?;
             let why = line(unit.name(), "lacks", &file, maker.name);
-            Some(Diagnostic::warning(&BAD_UNIT, why))
+            Some(Diagnostic::warning(&BAD_UNIT, why).of_check(unit.name()))
         })
     }
 

@@ -44,14 +44,6 @@
         "sure": "high"
       }
     },
-    "quiet": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Warning"
-      },
-      "description": "Warnings to switch off. Normal: none.",
-      "default": []
-    },
     "strict": {
       "type": "array",
       "items": {
@@ -504,56 +496,6 @@
         "reason"
       ],
       "description": "A key the project accepts."
-    },
-    "Warning": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "project-dir-check",
-          "description": "Any warning about the folder in which fastgate was started."
-        },
-        {
-          "type": "string",
-          "const": "outside-boundaries",
-          "description": "fastgate was started in a folder that no boundary owns."
-        },
-        {
-          "type": "string",
-          "const": "other-boundary",
-          "description": "The run checks only boundaries other than the one of the folder."
-        },
-        {
-          "type": "string",
-          "const": "unowned-code",
-          "description": "A code file belongs to no boundary."
-        },
-        {
-          "type": "string",
-          "const": "tracked-ignored",
-          "description": "Git tracks a file that fastgate leaves out by itself."
-        },
-        {
-          "type": "string",
-          "const": "force-include",
-          "description": "A line in `.fastignore` brings back a file that fastgate leaves out by itself."
-        },
-        {
-          "type": "string",
-          "const": "ignored-read",
-          "description": "A test opened an ignored file that nothing names."
-        },
-        {
-          "type": "string",
-          "const": "unwatched-folder",
-          "description": "Some ignored files could not be watched while a test ran."
-        },
-        {
-          "type": "string",
-          "const": "runtime-watch",
-          "description": "This computer can't show which files a test opens outside its boundary."
-        }
-      ],
-      "description": "A warning that `quiet` switches off."
     },
     "Strict": {
       "oneOf": [

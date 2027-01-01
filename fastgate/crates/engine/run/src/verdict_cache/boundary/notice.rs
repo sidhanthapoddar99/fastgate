@@ -23,11 +23,11 @@ impl Run<'_> {
     /// One warning per run for what could not be watched.
     pub(super) fn warn_gaps(&mut self, gaps: &[Gap]) {
         let said = self.wrong.iter().any(|d| d.code.id == UNWATCHED_FOLDER.id);
-        if said || !self.loaded.project.warnings.unwatched_folder {
+        if said {
             return;
         }
         if let Some(text) = gaps_text(gaps, &self.place.repo.top, self.redactor()) {
-            self.warn(&UNWATCHED_FOLDER, &text);
+            self.warn(&UNWATCHED_FOLDER, None, &text);
         }
     }
 
@@ -65,7 +65,8 @@ impl Run<'_> {
             .filter_map(|path| self.visible_ignored(path))
             .collect();
         let Some(first) = shown.first() else {
-            self.warn(&RUN_WRITES_INPUT, &protected_text(target, changed.len()));
+            let text = protected_text(target, changed.len());
+            self.warn(&RUN_WRITES_INPUT, Some(target), &text);
             return why;
         };
         let mut text = changed_text(target, first, changed.len());
@@ -88,7 +89,7 @@ impl Run<'_> {
         if shown.len() == changed.len() {
             text.push_str(&self.changed_remedy(target, &files, put_back));
         }
-        self.warn(&RUN_WRITES_INPUT, &text);
+        self.warn(&RUN_WRITES_INPUT, Some(target), &text);
         why
     }
 
@@ -130,9 +131,6 @@ impl Run<'_> {
 
     /// The pass of `target` now checks ignored files a test opened.
     pub(super) fn warn_stamped(&mut self, target: &str, stamped: &Stamped) {
-        if !self.loaded.project.warnings.ignored_read {
-            return;
-        }
         let mut text = stamped_text(target, stamped, &self.place.exclude, self.redactor());
         if stamped.left_out > 0 {
             text.push_str(&format!(
@@ -143,12 +141,16 @@ impl Run<'_> {
                 BOUND.bytes >> 20
             ));
         }
-        self.warn(&BOUNDARY_READ, &text);
+        self.warn(&BOUNDARY_READ, Some(target), &text);
     }
 
-    fn warn(&mut self, code: &'static fastgate_diag::Code, text: &str) {
+    fn warn(&mut self, code: &'static fastgate_diag::Code, check: Option<&str>, text: &str) {
         let shown = self.redactor().apply(text);
-        self.wrong.push(Diagnostic::warning(code, shown));
+        let warning = Diagnostic::warning(code, shown);
+        self.wrong.push(match check {
+            Some(name) => warning.of_check(name),
+            None => warning,
+        });
     }
 }
 

@@ -735,13 +735,31 @@ impl<'a> Run<'a> {
             return;
         }
         for cause in computed {
-            self.warn_once(&fastgate_diag::codes::select::COMPUTED_PROGRAM, cause);
+            // The cause starts with the script and the line, and an edit above moves the line.
+            let site = cause.split(' ').next().unwrap_or_default();
+            let script = site.rsplit_once(':').map_or(site, |(script, _)| script);
+            let code = &fastgate_diag::codes::select::COMPUTED_PROGRAM;
+            self.warn_once(code, Some(script), cause);
         }
     }
 
-    /// Warns of `cause` when nothing said the same before.
-    pub(super) fn warn_once(&mut self, code: &'static fastgate_diag::Code, cause: &str) {
-        self.warn_waited(code, (cause, None), None);
+    /// Warns of `cause` when nothing said the same before. `about` is what it names, the same in
+    /// every run.
+    pub(super) fn warn_once(
+        &mut self,
+        code: &'static fastgate_diag::Code,
+        about: Option<&str>,
+        cause: &str,
+    ) {
+        let mask = super::run_redactor(&self.loaded.config, None);
+        let cause = mask.apply(cause);
+        if self.wrong.iter().all(|said| said.cause != cause) {
+            let warning = fastgate_diag::Diagnostic::warning(code, cause);
+            self.wrong.push(match about {
+                Some(about) => warning.about(mask.apply(about)),
+                None => warning,
+            });
+        }
     }
 
     /// As [`Self::warn_once`], of something that the run waited for in vain, for so many

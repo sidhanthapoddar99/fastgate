@@ -164,9 +164,10 @@ fn keep_a_command(home: &fastgate_store::Home) {
     record_ended(&mut store, ended).expect("kept");
     let suggested =
         "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status,
-           first_run, first_fastgate, last_run, last_fastgate)
+           first_run, first_fastgate, last_run, last_fastgate, ignored)
          VALUES ('OrchidShop-aaaaaaaaaaaa', 'FG6910:test:api.tests:orders --token TEST_ONLY_ARG',
-           1797076803000, 1797076803000, 1, 0, 'not-started', '1-1', '0', '1-1', '0')";
+           1797076803000, 1797076803000, 1, 0, 'ignored', '1-1', '0', '1-1', '0',
+           '{\"reason\":\"known\",\"by\":\"Ada\",\"on\":\"2027-01-01\",\"cost\":null}')";
     let kept = store.batch(|tx| tx.execute(suggested, []));
     assert_eq!(kept.expect("a suggestion"), 1);
 }
@@ -339,7 +340,8 @@ fn lists_the_environment_files(manifest: &serde_json::Value) {
     }
 }
 
-/// A suggestion's key is no secret, although its column has the name of one.
+/// A suggestion's key is no secret, although its column has the name of one. Why somebody ignored it
+/// goes with it, and the person's name does not.
 fn says_what_was_found_and_by_which_run(files: &[(String, String)]) {
     let rows = files
         .iter()
@@ -350,6 +352,11 @@ fn says_what_was_found_and_by_which_run(files: &[(String, String)]) {
     assert!(
         key.starts_with("FG6910:test:api.tests:"),
         "says what: {key}"
+    );
+    let ignored = followed["ignored"].as_str().expect("why it is ignored");
+    assert!(
+        ignored.contains("known") && !ignored.contains("Ada"),
+        "{ignored}"
     );
     for (run, version) in [
         ("first_run", "first_fastgate"),

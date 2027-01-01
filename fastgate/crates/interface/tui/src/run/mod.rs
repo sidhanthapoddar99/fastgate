@@ -122,6 +122,8 @@ pub struct Bar {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {
     pub targets: Vec<Ended>,
+    /// The lines of the open warnings, whole. One that begins a warning says so first.
+    pub warnings: Vec<String>,
     pub verdict: Said,
     /// Lines after the verdict shown whole, never cut, because a person copies them: a label
     /// such as `next` or `log`, and its text.
@@ -228,6 +230,7 @@ pub fn summary(s: &Summary, width: u16, theme: &Theme) -> Vec<Line<'static>> {
             lines.push(fit(Line::from(format!("     {line}")), width));
         }
     }
+    lines.extend(s.warnings.iter().map(|line| warned(line, theme)));
     lines.push(said_line(None, &s.verdict, width, theme));
     for (label, text) in &s.tail {
         lines.push(Line::from(vec![
@@ -236,6 +239,18 @@ pub fn summary(s: &Summary, width: u16, theme: &Theme) -> Vec<Line<'static>> {
         ]));
     }
     lines
+}
+
+/// A line of a warning, its first word in colour. It is never cut, because a person copies the ID.
+fn warned(line: &str, theme: &Theme) -> Line<'static> {
+    const WORD: &str = "warning";
+    match line.strip_prefix(WORD) {
+        Some(rest) => Line::from(vec![
+            Span::styled(WORD, Tone::Warn.style(theme).add_modifier(Modifier::BOLD)),
+            Span::raw(rest.to_owned()),
+        ]),
+        None => Line::from(line.to_owned()),
+    }
 }
 
 fn said_line(mark: Option<Span<'static>>, said: &Said, width: u16, theme: &Theme) -> Line<'static> {

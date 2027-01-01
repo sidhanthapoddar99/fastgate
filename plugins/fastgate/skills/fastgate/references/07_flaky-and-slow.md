@@ -67,7 +67,7 @@ Do not wait for the time limit. Run that test alone with `--case`, and look for 
 
 ## Suggestions for a faster suite
 
-`fastgate improve` lists what would make the project's runs faster, with the largest potential saving first (`19_analyze.md` § What is worth doing). With `--json`, each current suggestion in `tracked` has a `message` and a `next` command. Run and gate reports omit suggestions. A suggestion never changes a verdict. At a terminal a person sees new or worsening problems after the verdict. Set `show-insights: false` to hide those hints.
+`fastgate improve` lists what would make the project's runs faster, with the largest potential saving first (`19_analyze.md` § What is worth doing). With `--json`, each current suggestion in `tracked` has a `message` and a `next` command. Run and gate reports show the open warnings and omit suggestions. Neither changes a verdict. At a terminal a person sees new or worsening problems after the verdict. Set `show-insights: false` to hide those hints.
 
 Use `fastgate analyze` to see what got slower. For a check such as `api.unit`, run `fastgate analyze trend api.unit` to see when its time changed. A busy machine can make a few runs take longer.
 
@@ -82,4 +82,4 @@ Use `fastgate analyze` to see what got slower. For a check such as `api.unit`, r
 
 FG6923 to FG6929 name tests that write a lot, build a lot, miss their pass or can never keep one, and Rust builds that use no RAM (`19_analyze.md` § What the tests themselves cost). A check that is red and green at the same commit is listed too: compare setup and inputs of both runs before you call the test unsteady.
 
-`fastgate improve set <id> <status>` says where you stand (`03_commands.md` § Reading results afterwards).
+`fastgate improve set <ID> <status>` says where you stand (`03_commands.md` § Reading results afterwards).

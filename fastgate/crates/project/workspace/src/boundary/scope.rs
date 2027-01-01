@@ -5,7 +5,7 @@ use super::ignored::{default_ignored_as, ignored_tree};
 use super::{Tracking, beside, dependencies};
 use crate::config::form::files::is_config;
 use crate::config::project::ProjectFile;
-use crate::config::{FastIgnore, IgnoreDecision};
+use crate::config::{FastIgnore, IGNORED, IgnoreDecision};
 use crate::select::chosen::Chosen;
 use crate::select::matcher::project_glob;
 use crate::select::{Compiled, Pattern};
@@ -20,7 +20,9 @@ pub fn counts_nowhere(fastignore: &FastIgnore, path: &str, tracking: Tracking) -
     match fastignore.decide(path.as_ref(), false) {
         IgnoreDecision::Skipped => true,
         IgnoreDecision::Kept => false,
-        IgnoreDecision::Unmatched => is_config(path) || default_ignored_as(path, tracking),
+        IgnoreDecision::Unmatched => {
+            path == IGNORED || is_config(path) || default_ignored_as(path, tracking)
+        }
     }
 }
 

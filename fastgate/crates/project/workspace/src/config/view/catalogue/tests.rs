@@ -41,7 +41,7 @@ impl Place {
             .put(
                 MAIN,
                 "# the project\nchecks:\n  limit: 5m # each check\n  env:\n    TOKEN: hidden\n    \
-                 MODE: fast\nquiet: [unowned-code]\n",
+                 MODE: fast\nstrict: [unowned-code]\n",
             )
             .put(
                 API,
@@ -130,7 +130,7 @@ fn each_key_has_its_kind_its_group_and_its_name() {
         ("checks.reuse", "one of true whole false", "checks", "reuse"),
         ("checks.env.MODE", "text", "checks", "env.MODE"),
         ("min-version", "text 0.9.0", "top level", "min-version"),
-        ("quiet", "list", "top level", "quiet"),
+        ("strict", "list", "top level", "strict"),
         ("check-updates", "flag", "top level", "check-updates"),
         (
             "vulnerabilities.accept",

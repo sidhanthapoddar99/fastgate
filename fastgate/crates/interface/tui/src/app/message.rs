@@ -141,6 +141,8 @@ pub(crate) enum Work {
         project: String,
         key: String,
         status: String,
+        /// Why it is ignored.
+        reason: Option<String>,
     },
 }
 

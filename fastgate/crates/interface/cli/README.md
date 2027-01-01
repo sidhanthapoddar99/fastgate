@@ -12,6 +12,7 @@ It is a binary, so it has no library API. Its interface is the command line: the
 | `frame` | What every command runs in: the parser built from each `Spec`, printing (`emit`, `render`), the exit codes (`exits`), the command catalog behind `--help` and `help --json`, the agent guide (`skill`), the run's events and live view (`events`), queue admission evidence, the worker replay of an admitted plan (`worker`), suggestions for a mistyped name, and the panic and crash handlers |
 | `selection` | What `plan` and `check` share: the config loaded and compiled, the tree check, and a plan as text and as JSON |
 | `runview` | What `run` and `times` share: which targets a run takes and which it leaves out, the slow-first order from history, the timings a run records, its failures, verdict and output |
+| `warnings` | The open warnings of a project: what a run or a gate adds to its document (`after`), the block that every command prints (`text`), and where `fastgate improve set` keeps what is ignored (`set`) |
 | `languages` | Registers the Rust and Go crates with the run and lint hooks, the one place the binary names a language |
 | `version` | The product version from `fastgate/VERSION`: embedded in a release build, read at runtime in dev and test builds |
 
@@ -26,7 +27,7 @@ The CLI may depend on any workspace crate. It takes these:
 - `fastgate-workspace`, for the config, selection, Git facts and the tree check.
 - `fastgate-store`, for where the home is, its run logs, project IDs and the checkout lock.
 - `fastgate-analyze`, for what the kept runs say in `fastgate analyze`.
-- `fastgate-analytics`, for the timings that `times`, `home`, the end of a run and a gate, and the run's slow-first order read and write, and for the suggestions that `improve` and a person's terminal show.
+- `fastgate-analytics`, for the timings that `times`, `home`, the end of a run and a gate, and the run's slow-first order read and write, and for the warnings and suggestions that `improve`, every run and a person's terminal show.
 - `fastgate-exec`, for supervised children, scratch, native case dispatch and the supervisor on macOS and Windows.
 - `fastgate-link`, for the link between a coordinator and its workers: the sealed report, the live events and the parent proof. Its `test-link` feature, on only for the tests, lets `FG_TEST_LINK=portable` run the portable link on Linux.
 - `fastgate-schedule`, for queue requests, limits, caps and the wait reasons the commands print.

@@ -89,13 +89,10 @@ pub(in crate::config) fn surprises(file: &ProjectFile) -> Vec<Diagnostic> {
         }
         found.extend(super::services::surprises(def, copied.contains(name)));
         if !used.contains(name.as_str()) {
-            found.push(def.source.place(
-                Diagnostic::warning(
-                    &code::UNUSED_RESOURCE,
-                    format!("no test target uses resource `{name}`"),
-                ),
-                &def.key,
-            ));
+            let why = format!("no test target uses resource `{name}`");
+            let warning = Diagnostic::warning(&code::UNUSED_RESOURCE, why);
+            let warning = warning.about(format!("service {name}"));
+            found.push(def.source.place(warning, &def.key));
         }
     }
     found

@@ -127,7 +127,7 @@ fn a_late_pass_warns_on_the_fresh_run_and_can_be_reused() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        out.status.success() && text.contains("warning[FG6011]") && text.contains("late"),
+        out.status.success() && text.contains("warning FG6011  ") && text.contains("late"),
         "{text}"
     );
 }

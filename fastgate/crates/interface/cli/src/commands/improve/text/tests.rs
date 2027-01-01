@@ -26,6 +26,9 @@ fn row(id: &str, status: &str) -> Row {
                 at_ms: 3,
                 fastgate: Some("2.0.0".into()),
             }),
+            level: Level::Suggestion,
+            told: None,
+            ignored: None,
         },
         to_do: "split it into smaller targets".into(),
         message: None,
@@ -66,8 +69,55 @@ fn list(changes: Vec<Change>, rows: Vec<Row>) -> List {
         },
         left_out: (aside > 0).then(|| (aside, format!("{aside} with no measured gain"))),
         changes,
+        warnings: warnings::open(rows.iter().map(|row| &row.tracked)),
         rows,
     }
+}
+
+/// An entry that says something itself.
+fn told(id: &str, level: Level, status: &str) -> Row {
+    let mut row = row(id, status);
+    row.tracked.level = level;
+    row.tracked.key = "FG2044:warning::tools".into();
+    row.tracked.told = Some(fastgate_status::Told {
+        check: None,
+        subject: "tools".into(),
+        cost: None,
+        cause: "No boundary has it.".into(),
+        next: "fastgate explain FG2044".into(),
+    });
+    row
+}
+
+#[test]
+fn the_warnings_come_first_and_what_is_ignored_only_with_all() {
+    let mut set_aside = told("cccc3333", Level::Warning, "ignored");
+    set_aside.tracked.ignored = Some(fastgate_diag::Ignored {
+        reason: "scripts".into(),
+        by: Some("Robin".into()),
+        on: "2027-01-01".into(),
+        cost: None,
+    });
+    let rows = vec![
+        told("aaaa1111", Level::Warning, "not-started"),
+        told("bbbb2222", Level::Warning, "fixed"),
+        set_aside,
+    ];
+    let one = change("web: review its slowest cases", Ok(90_000), &[]);
+    let list = list(vec![one], rows);
+    let said = text(&list, false, "1.1.0");
+    assert!(
+        said.starts_with("warning FG2044  aaaa1111  tools\n"),
+        "{said}"
+    );
+    assert!(said.contains("what to change"), "{said}");
+    assert!(!said.contains("cccc3333"), "{said}");
+    let counts = "1 ignored, 1 closed. `fastgate improve --all` lists them\n";
+    assert!(said.ends_with(counts), "{said}");
+    let said = text(&list, true, "1.1.0");
+    let ignored = "ignored FG2044  cccc3333  tools: scripts (by Robin on 2027-01-01)\n";
+    assert!(said.contains(ignored), "{said}");
+    assert!(said.contains("fixed FG2044  bbbb2222  tools\n"), "{said}");
 }
 
 #[test]

@@ -66,6 +66,7 @@ fn unread_globs(
                             pattern.glob
                         ),
                     )
+                    .about(format!("{name}, {}", pattern.glob))
                     .at(pattern.source.clone()),
                 );
             }
@@ -83,5 +84,6 @@ fn empty_rule(rule: &Rule) -> Diagnostic {
         &codes::select::RULE_MATCHES_NOTHING,
         format!("boundary `{name}` ({globs}) matches no tracked file"),
     )
+    .about(format!("boundary {name}"))
     .at(rule.source.clone())
 }

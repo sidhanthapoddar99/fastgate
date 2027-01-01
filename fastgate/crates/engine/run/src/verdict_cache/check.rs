@@ -72,13 +72,12 @@ impl Run<'_> {
             TargetStatus::Passed => "other cases ran",
             _ => "it failed",
         };
-        self.wrong.push(Diagnostic::warning(
-            &code::STORED_PASS_WRONG,
-            format!(
-                "`{}` ran fresh to check its stored pass from run {}, and {found}. {said}",
-                target.name, stored.origin
-            ),
-        ));
+        let text = format!(
+            "`{}` ran fresh to check its stored pass from run {}, and {found}. {said}",
+            target.name, stored.origin
+        );
+        let warning = Diagnostic::warning(&code::STORED_PASS_WRONG, text);
+        self.wrong.push(warning.about(&target.name));
         Some(why)
     }
 }

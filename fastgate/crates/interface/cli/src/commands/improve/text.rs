@@ -1,35 +1,50 @@
 //! The list `fastgate improve` prints.
 
 use super::list::{Change, List, Row};
+use crate::warnings;
 use fastgate_analytics::insights::track;
 use fastgate_analyze::{CacheBrief, MissAdvice, NoTime, Rule, WriteAdvice};
 use fastgate_base::format::duration;
+use fastgate_diag::level::Level;
 use fastgate_status::{ShownBy, Tracked};
 use std::fmt::Write as _;
 
-/// Each entry with its time and its suggestions under it, and what is left out. `all`: list that
-/// too. `mine` is the version that is installed.
+/// The open warnings, then each other entry with its time and its suggestions under it, and what is
+/// left out. `all`: list that too. `mine` is the version that is installed.
 pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
+    let mut body = String::new();
+    for line in warnings::lines(&list.warnings) {
+        let _ = writeln!(body, "{line}");
+    }
+    suggestions(&mut body, list, all, mine);
+    set_aside(&mut body, list, all);
+    body
+}
+
+fn suggestions(body: &mut String, list: &List, all: bool, mine: &str) {
     let entries = comparisons(list);
     let comparisons = !entries.is_empty();
     if list.changes.is_empty() && !comparisons {
-        return "no suggestions yet: they come from what the runs and gates here measure\n".into();
+        if list.warnings.is_empty() {
+            body.push_str(NONE_YET);
+        }
+        return;
     }
     let (listed, aside): (Vec<&Change>, _) =
         (list.changes.iter()).partition(|change| change.left_out.is_none());
     let width = if comparisons { 10 } else { 8 };
-    let mut body = match listed.is_empty() {
-        _ if comparisons => format!("{:>width$}  what to change\n", "amount"),
-        true => "nothing to change was found\n".to_owned(),
-        false => format!("{:>width$}  what to change\n", "time"),
-    };
+    match listed.is_empty() {
+        _ if comparisons => drop(writeln!(body, "{:>width$}  what to change", "amount")),
+        true => body.push_str("nothing to change was found\n"),
+        false => drop(writeln!(body, "{:>width$}  what to change", "time")),
+    }
     let mut timed = false;
     for change in listed {
         timed |= change.time_ms.is_some();
-        write(&mut body, list, change, all, width);
+        write(body, list, change, all, width);
     }
-    for (brief, next) in entries {
-        comparison(&mut body, brief, next, width);
+    for entry in entries {
+        comparison(body, entry, width);
     }
     if let Some((_, words)) = &list.left_out {
         let how = match all {
@@ -41,35 +56,82 @@ pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
     if all {
         for change in aside {
             timed |= change.time_ms.is_some();
-            write(&mut body, list, change, all, width);
+            write(body, list, change, all, width);
         }
     }
     if timed {
         body.push_str(TIMES);
     }
     body.push_str(&not_looked(&list.rows, mine));
-    body
 }
 
-fn comparisons(list: &List) -> Vec<(CacheBrief, &[String])> {
-    let writes = WriteAdvice::briefs(&list.writes)
-        .into_iter()
-        .map(|(r, brief)| (brief, r.next.as_slice()));
-    let builds = list.rebuilds.iter().map(|r| (r.brief(), r.next.as_slice()));
-    let misses = MissAdvice::briefs(&list.misses)
-        .into_iter()
-        .map(|(r, brief)| (brief, r.group_next()));
-    let ram = list.ram.iter().map(|r| (r.brief(), r.next.as_slice()));
-    writes.chain(builds).chain(misses).chain(ram).collect()
+const NONE_YET: &str = "no suggestions yet: they come from what the runs and gates here measure\n";
+
+/// What somebody ignores and the warnings that are over: how many there are, or with `all` each.
+fn set_aside(body: &mut String, list: &List, all: bool) {
+    let rows = || list.rows.iter().map(|row| &row.tracked);
+    let ignored: Vec<_> = rows().filter_map(warnings::ignored).collect();
+    let over = |one: &&Tracked| one.told.is_some() && !one.is_ignored() && !one.warns();
+    let over = rows().filter(|one| over(one) && one.level == Level::Warning);
+    let over = over.map(|one| {
+        let about = one.subject().unwrap_or_default();
+        let status = if one.closed() { &one.status } else { "over" };
+        format!("{status} {}  {}  {about}", one.code(), one.id)
+    });
+    let over: Vec<_> = over.collect();
+    if all {
+        for line in ignored.iter().chain(&over) {
+            let _ = writeln!(body, "{line}");
+        }
+        return;
+    }
+    let counts = [(ignored.len(), "ignored"), (over.len(), "closed")];
+    let counts = counts.iter().filter(|(n, _)| *n > 0);
+    let counts: Vec<_> = counts.map(|(n, word)| format!("{n} {word}")).collect();
+    if !counts.is_empty() {
+        let counts = counts.join(", ");
+        let _ = writeln!(body, "{counts}. `fastgate improve --all` lists them");
+    }
 }
 
-fn comparison(body: &mut String, brief: CacheBrief, next: &[String], width: usize) {
+/// A finding of the recorded runs that is no warning, with its entry and the command that shows
+/// more.
+struct Compared<'a> {
+    brief: CacheBrief,
+    entry: Option<&'a Tracked>,
+    next: &'a [String],
+}
+
+/// Those that somebody still has to follow.
+fn comparisons(list: &List) -> Vec<Compared<'_>> {
+    let writes = WriteAdvice::briefs(&list.writes).into_iter();
+    let writes = writes.map(|(row, brief)| (row.key(), brief, row.next.as_slice()));
+    let builds = list.rebuilds.iter();
+    let builds = builds.map(|row| (row.key(), row.brief(), row.next.as_slice()));
+    let misses = MissAdvice::briefs(&list.misses).into_iter();
+    let misses = misses.map(|(row, brief)| (row.key(), brief, row.group_next()));
+    let ram = list.ram.iter();
+    let ram = ram.map(|row| (row.key(), row.brief(), row.next.as_slice()));
+    let all = writes.chain(builds).chain(misses).chain(ram);
+    let compared = all.map(|(key, brief, next)| Compared {
+        entry: list.entry(&key),
+        brief,
+        next,
+    });
+    let asks = |entry: &Tracked| entry.level == Level::Suggestion && !entry.closed();
+    compared.filter(|one| one.entry.is_none_or(asks)).collect()
+}
+
+fn comparison(body: &mut String, Compared { brief, entry, next }: Compared<'_>, width: usize) {
     let under = width + 2;
     let amount = brief.amount.label();
     let _ = writeln!(body, "{amount:>width$}  {}", brief.title);
     let _ = writeln!(body, "{:under$}{}", "", brief.action);
     if let Some(line) = brief.other_outcome {
         let _ = writeln!(body, "{:under$}{line}", "");
+    }
+    if let Some(entry) = entry {
+        let _ = writeln!(body, "{:under$}{}  {}", "", entry.id, entry.status);
     }
     let _ = writeln!(body, "{:under$}see more: {}", "", next.join(" "));
 }

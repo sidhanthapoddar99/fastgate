@@ -10,10 +10,9 @@ use fastgate_analyze::{Sure, WriteAdvice};
 use fastgate_base::format::bytes;
 
 pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice, brief: CacheBrief) -> Suggestion {
-    let key = format!("improve:writes:{}:{}", row.project, row.target);
     comparison(
         cx,
-        key,
+        &row.key(),
         &row.project,
         ("Check", &row.target, Some("test")),
         brief,
@@ -22,12 +21,9 @@ pub(super) fn one(cx: &Cx<'_>, row: &WriteAdvice, brief: CacheBrief) -> Suggesti
 }
 
 pub(super) fn programs(cx: &Cx<'_>, row: &RebuildAdvice) -> Suggestion {
-    let mut names: Vec<_> = row.programs.iter().map(|p| &p.name).collect();
-    names.sort_unstable();
-    let key = format!("improve:builds:{}:{}:{names:?}", row.project, row.package);
     let mut advice = comparison(
         cx,
-        key,
+        &row.key(),
         &row.project,
         ("Package", &row.package, None),
         row.brief(),
@@ -42,10 +38,6 @@ pub(super) fn programs(cx: &Cx<'_>, row: &RebuildAdvice) -> Suggestion {
 }
 
 pub(super) fn miss(cx: &Cx<'_>, row: &MissAdvice, brief: CacheBrief) -> Suggestion {
-    let key = format!(
-        "improve:misses:{}:{}:{:?}",
-        row.project, row.input, row.first_name
-    );
     let label = if row.group_checks > 1 {
         "Costliest check"
     } else {
@@ -53,7 +45,7 @@ pub(super) fn miss(cx: &Cx<'_>, row: &MissAdvice, brief: CacheBrief) -> Suggesti
     };
     comparison(
         cx,
-        key,
+        &row.key(),
         &row.project,
         (label, &row.target, Some(&row.kind)),
         brief,
@@ -64,7 +56,7 @@ pub(super) fn miss(cx: &Cx<'_>, row: &MissAdvice, brief: CacheBrief) -> Suggesti
 pub(super) fn ram(cx: &Cx<'_>, row: &RamAdvice) -> Suggestion {
     comparison(
         cx,
-        format!("improve:ram:{}:{}", row.code, row.project),
+        &row.key(),
         &row.project,
         ("Builds", "Rust", None),
         row.brief(),
@@ -72,9 +64,11 @@ pub(super) fn ram(cx: &Cx<'_>, row: &RamAdvice) -> Suggestion {
     )
 }
 
+/// `entry`: the key of its entry, which names its code and what it is about, and no number, so the
+/// row stays the same one from run to run.
 fn comparison(
     cx: &Cx<'_>,
-    key: String,
+    entry: &str,
     project: &str,
     (label, about, kind): (&str, &str, Option<&str>),
     brief: CacheBrief,
@@ -92,7 +86,7 @@ fn comparison(
         facts.push(Fact::new("Other outcome", line));
     }
     Suggestion {
-        key,
+        key: format!("improve:{project}:{entry}"),
         title: brief.title,
         name: brief.action,
         project: Some(project.into()),
@@ -101,6 +95,7 @@ fn comparison(
         sure: Some(sure),
         open: true,
         state: None,
+        tag: None,
         aside: false,
         followed: None,
         ways: Default::default(),

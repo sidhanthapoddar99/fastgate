@@ -1,6 +1,7 @@
 //! The list must always be the one that Git gives now.
 
 use super::*;
+use fastgate_workspace::config::IGNORED;
 use std::collections::BTreeMap;
 
 #[test]
@@ -15,6 +16,22 @@ fn a_file_made_after_git_listed_and_before_its_folder_was_stamped_is_seen() {
     later();
     let next = fixture.look();
     assert!(next.file(Path::new("tests/conftest.py")).is_some());
+}
+
+/// No key may hold the list, or an entry of it would cost every pass of a check that reads the
+/// whole checkout.
+#[test]
+fn the_list_of_ignored_warnings_is_never_listed() {
+    let fixture = Fixture::new(&["a", ".fastgate/fastgate.yaml"]);
+    later();
+    let files = fixture.look();
+    fixture.write(IGNORED, "one");
+    assert_eq!(files.again(until()), Ok(()), "untracked");
+    git(&fixture.root, &["add", "-A"]);
+    assert_eq!(files.again(until()), Ok(()), "staged");
+    fixture.write(IGNORED, "another");
+    assert_eq!(files.again(until()), Ok(()), "tracked and edited");
+    assert_eq!(files.whole(), fixture.afresh().whole());
 }
 
 #[test]

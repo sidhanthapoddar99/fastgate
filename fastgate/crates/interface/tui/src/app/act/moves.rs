@@ -23,8 +23,8 @@ impl App {
             },
             Mode::Opened(_) => self.shift_log(by),
             Mode::Explaining { .. } => self.shift_help(by),
-            // The menu's arrows turn the page; nothing in the page moves.
-            Mode::Menu => {}
+            // The menu's arrows turn the page. A reason is for the row that it was asked for.
+            Mode::Menu | Mode::Reasoning(_) => {}
             Mode::Setting(page) => match page {
                 SettingPage::Words => self.shift_words(by),
                 SettingPage::Choice(choice) => super::setting::pick_by(choice, by),

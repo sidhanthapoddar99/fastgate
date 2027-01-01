@@ -8,6 +8,7 @@ mod selection;
 #[cfg(all(test, target_os = "linux"))]
 mod testing;
 mod version;
+mod warnings;
 
 fn main() -> std::process::ExitCode {
     if let Some(code) = fastgate_lang_rust::builds::incremental::save_on_exit() {

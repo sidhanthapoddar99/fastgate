@@ -218,6 +218,7 @@ pub(crate) fn insights() -> ProjectInsights {
     let followed = |s: &Insight, id: &str, status: &str, (seen, days): (u64, u64)| Tracked {
         key: s.key(),
         id: id.into(),
+        level: fastgate_diag::level::Level::Suggestion,
         status: status.into(),
         seen,
         missing: 0,
@@ -230,6 +231,8 @@ pub(crate) fn insights() -> ProjectInsights {
             at_ms: READ - 86_400_000,
             fastgate: Some("0.1.230".into()),
         }),
+        told: None,
+        ignored: None,
     };
     let tracked = [
         followed(&split, "5a1c09e2", "in-progress", (6, 4)),

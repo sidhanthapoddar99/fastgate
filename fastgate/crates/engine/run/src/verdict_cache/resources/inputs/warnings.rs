@@ -25,7 +25,8 @@ impl Inputs {
             "the service `{name}` {why}. List the files that matter in its `reads`; `reads: []` \
              says that nothing does beside the files and folders that its commands name"
         );
-        Some(Diagnostic::warning(&RESOURCE_INPUT, why).at(at.clone()))
+        let warning = Diagnostic::warning(&RESOURCE_INPUT, why).at(at.clone());
+        Some(warning.about(format!("service {name}")))
     }
 }
 
@@ -90,7 +91,8 @@ pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
             let why = format!(
                 "the service `{name}` runs the script `{label}`, and fastgate can't see what the script opens. List that in the service's `reads`"
             );
-            warnings.push(Diagnostic::warning(&RESOURCE_INPUT, why).at(at));
+            let warning = Diagnostic::warning(&RESOURCE_INPUT, why).at(at);
+            warnings.push(warning.about(format!("service {name}, {label}")));
         }
     }
     warnings

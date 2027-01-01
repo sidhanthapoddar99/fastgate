@@ -180,7 +180,7 @@ impl WorkloadHistory {
     /// Records a run that passed. A history that cannot be written only warns.
     pub fn learn(&self, measured: MeasuredRun) -> Option<Diagnostic> {
         let error = self.record_pass(measured).err()?;
-        Some(Diagnostic::warning(&code::NOT_MEASURED, error.cause))
+        Some(Diagnostic::warning(&code::NOT_MEASURED, error.cause).about("the memory history"))
     }
 }
 

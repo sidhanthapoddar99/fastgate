@@ -317,7 +317,9 @@ impl App {
             // A setting's text field takes every letter while it has the keys.
             Mode::Setting(SettingPage::Editor(ref editor)) if editor.typing => Where::Typing,
             Mode::Setting(_) => Where::Setting,
-            Mode::Finding | Mode::FindingInLog(_) | Mode::Picking(_) => Where::Typing,
+            Mode::Finding | Mode::FindingInLog(_) | Mode::Picking(_) | Mode::Reasoning(_) => {
+                Where::Typing
+            }
         }
     }
 

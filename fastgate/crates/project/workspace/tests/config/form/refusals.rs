@@ -296,9 +296,9 @@ const WORDS: &[Case] = &[
     ),
     (
         MAIN,
-        "quiet: [unowned-code]\nstrict: [unowned-code]\n",
-        2,
-        "stands in `quiet` too",
+        "quiet: [unowned-code]\n",
+        1,
+        "`quiet` is gone: remove it, and ignore each kind of warning with `fastgate improve set",
     ),
 ];
 
@@ -636,7 +636,7 @@ fn the_home_takes_only_what_changes_no_result() {
         ),
         (
             "fastgate.yaml",
-            "quiet: [unowned-code]\n",
+            "strict: [unowned-code]\n",
             ".fastgate/fastgate.yaml",
         ),
         (

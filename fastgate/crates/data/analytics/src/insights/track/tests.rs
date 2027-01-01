@@ -50,6 +50,15 @@ fn missed_by(fastgate: &str, mut entry: Tracked, times: u32) -> Tracked {
     entry
 }
 
+fn chosen(status: Status, at_ms: u64) -> Choice<'static> {
+    Choice {
+        status,
+        ignored: None,
+        at_ms,
+        fastgate: "1.0.0",
+    }
+}
+
 fn set_by(entry: &Tracked) -> Option<(SetBy, u64)> {
     entry.set.as_ref().map(|set| (set.by, set.at_ms))
 }
@@ -108,14 +117,14 @@ fn a_suggestion_missed_long_enough_is_fixed_by_fastgate() {
     let entry = missed(entry, 1);
     assert_eq!(entry.status, Status::Fixed);
     assert!(matches!(set_by(&entry), Some((SetBy::Fastgate, _))));
-    let working = seen_once().moved(Event::Set(Status::InProgress, 2, "1.0.0"));
+    let working = seen_once().moved(Event::Set(chosen(Status::InProgress, 2)));
     assert_eq!(missed(working, FIXED_AFTER).status, Status::Fixed);
 }
 
 #[test]
-fn a_refresh_never_changes_what_a_person_dropped_or_called_fixed() {
-    for status in [Status::Dropped, Status::Fixed] {
-        let set = seen_once().moved(Event::Set(status, 2, "1.0.0"));
+fn a_refresh_never_changes_what_a_person_ignored_or_called_fixed() {
+    for status in [Status::Ignored, Status::Fixed] {
+        let set = seen_once().moved(Event::Set(chosen(status, 2)));
         let entry = missed(set, FIXED_AFTER * 2);
         assert_eq!(entry.status, status);
         assert!(matches!(set_by(&entry), Some((SetBy::Person, 2))));
@@ -124,11 +133,8 @@ fn a_refresh_never_changes_what_a_person_dropped_or_called_fixed() {
 
 #[test]
 fn a_key_only_a_person_set_is_not_missed() {
-    let entry = Tracked::new("improve:reuse:p:test:core".into(), 1).moved(Event::Set(
-        Status::InProgress,
-        1,
-        "1.0.0",
-    ));
+    let entry = Tracked::new("improve:reuse:p:test:core".into(), 1)
+        .moved(Event::Set(chosen(Status::InProgress, 1)));
     let entry = missed(entry, FIXED_AFTER);
     assert_eq!((entry.status, entry.missing), (Status::InProgress, 0));
 }
@@ -145,7 +151,7 @@ fn one_fastgate_called_fixed_that_comes_back_starts_again() {
 
 #[test]
 fn one_a_person_called_fixed_that_comes_back_is_shown_not_addressed() {
-    let fixed = seen_once().moved(Event::Set(Status::Fixed, 3, "1.0.0"));
+    let fixed = seen_once().moved(Event::Set(chosen(Status::Fixed, 3)));
     assert_eq!(fixed.shown(), "fixed");
     let back = fixed.moved(Event::Seen(&at(4)));
     assert_eq!(back.status, Status::Fixed, "what the person set stays");
@@ -185,31 +191,23 @@ fn observe_adds_new_suggestions_misses_the_rest_and_forgets_old_ones() {
 fn a_person_sets_a_known_id_or_any_key() {
     let mut tracked = vec![seen_once()];
     let known = tracked[0].id();
-    let set = set(
-        &mut tracked,
-        Named::Id(&known),
-        Status::Dropped,
-        (9, "1.0.0"),
-    )
-    .expect("known");
+    let set = set(&mut tracked, Named::Id(&known), chosen(Status::Ignored, 9)).expect("known");
     assert_eq!(
         (set.status, set_by(&set)),
-        (Status::Dropped, Some((SetBy::Person, 9)))
+        (Status::Ignored, Some((SetBy::Person, 9)))
     );
     assert!(
         super::set(
             &mut tracked,
             Named::Id("00000000"),
-            Status::Fixed,
-            (9, "1.0.0")
+            chosen(Status::Fixed, 9)
         )
         .is_none()
     );
     let new = super::set(
         &mut tracked,
         Named::Key("improve:unused:p"),
-        Status::InProgress,
-        (9, "1.0.0"),
+        chosen(Status::InProgress, 9),
     );
     assert_eq!(new.map(|t| t.status), Some(Status::InProgress));
     assert_eq!(tracked.len(), 2);
@@ -248,4 +246,87 @@ fn one_that_stops_with_another_version_is_gone_and_not_fixed() {
     assert_eq!(unknown.shown(), "fixed");
     let back = entry.moved(Event::Seen(&of_version("2.0.0", 90)));
     assert_eq!(back.shown(), "not-started");
+}
+
+fn told(check: Option<&str>, bytes: u64) -> Told {
+    Told {
+        check: check.map(str::to_owned),
+        subject: "packages/a".into(),
+        cost: Some(Cost::Bytes(bytes)),
+        cause: "it is big".into(),
+        next: "make it small".into(),
+    }
+}
+
+fn held(key: String, told: Told) -> Held {
+    Held {
+        key,
+        told: Some(told),
+    }
+}
+
+#[test]
+fn every_entry_has_one_source_and_a_kind_has_one_key() {
+    let of = |kind| source(&key_of("FG6928", kind, "", Some("packages/a")));
+    assert_eq!(of(WARNING), Some(Source::Run));
+    assert_eq!(of(FINDING), Some(Source::Finding));
+    assert_eq!(of(CODE), Some(Source::Code));
+    assert_eq!(of("test"), None, "no detector has this code");
+    assert_eq!(source("FG9999:warning::"), None);
+    assert_eq!(ignored_code("FG2046"), "FG2046:code::");
+}
+
+#[test]
+fn an_ignored_warning_that_costs_twice_as_much_is_open_again() {
+    let key = key_of("FG6929", FINDING, "", None);
+    let mut tracked = Vec::new();
+    let mut look = |bytes, at_ms| {
+        let held = vec![held(key.clone(), told(None, bytes))];
+        observe_held(&mut tracked, held, &at(at_ms), &|_| true);
+        let mut entry = tracked[0].clone();
+        if at_ms == 1 {
+            entry = entry.moved(Event::Set(Choice {
+                ignored: Some(Ignored {
+                    reason: "a small disk".into(),
+                    by: Some("Ada".into()),
+                    on: "2027-01-01".into(),
+                    cost: Some(Cost::Bytes(bytes)),
+                }),
+                ..chosen(Status::Ignored, 1)
+            }));
+            tracked[0] = entry.clone();
+        }
+        entry
+    };
+    let ignored = look(2_000, 1);
+    assert_eq!((ignored.shown(), ignored.open()), ("ignored", false));
+    assert!(!look(3_999, 2).open());
+    let grown = look(4_000, 3);
+    assert_eq!((grown.shown(), grown.open()), ("not-started", true));
+    let costs = Some((Cost::Bytes(2_000), Cost::Bytes(4_000)));
+    assert_eq!(grown.outgrown(), costs);
+}
+
+#[test]
+fn a_look_misses_only_what_it_could_have_held() {
+    let mut tracked = Vec::new();
+    let all = vec![
+        held(key(&insight("FG6918", "a", None)), told(None, 1)),
+        held(key_of("FG6929", FINDING, "", None), told(None, 1)),
+        held(key_of("FG2046", WARNING, "", None), told(None, 1)),
+    ];
+    observe_held(&mut tracked, all, &at(1), &|_| true);
+    observe(&mut tracked, &[], &at(2));
+    let missed: Vec<_> = tracked.iter().filter(|one| one.missing > 0).collect();
+    assert_eq!(missed.len(), 1, "{tracked:?}");
+    assert_eq!(missed[0].key, "FG6918:test:a:");
+}
+
+#[test]
+fn a_kind_that_a_person_ignores_is_never_forgotten() {
+    let mut tracked = Vec::new();
+    let named = ignored_code("FG2046");
+    super::set(&mut tracked, Named::Key(&named), chosen(Status::Ignored, 1));
+    observe(&mut tracked, &[], &at(2 + FORGET_MS + DAY));
+    assert_eq!(tracked.len(), 1);
 }

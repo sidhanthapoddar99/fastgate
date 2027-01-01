@@ -310,7 +310,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "x",
-        "Improve: set the status of the way in view: in progress, fixed, dropped, open again",
+        "Improve: set the status of the way in view: in progress, fixed, ignored, open again",
         &[(Char('x'), Act::Mark)],
     ),
     key(
@@ -318,6 +318,12 @@ pub(crate) const TABLE: &[Key] = &[
         "l",
         "Improve: show or hide what its list leaves out",
         &[(Char('l'), Act::LeftOut)],
+    ),
+    key(
+        PAGE,
+        "W",
+        "Improve: show the warnings alone, what is ignored, or the whole list",
+        &[(Char('W'), Act::Shows)],
     ),
     key(
         PAGE,

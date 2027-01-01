@@ -5,7 +5,7 @@
 //! the hint is `fastgate explain <code>`, whose long form says how to fix it.
 
 use super::folder;
-use fastgate_diag::{Diagnostic, ExitClass, Location, Severity};
+use fastgate_diag::{Cost, Diagnostic, ExitClass, Location, Severity};
 use serde::Serialize;
 use serde_json::Value;
 use std::fmt::Write;
@@ -83,6 +83,15 @@ pub(crate) struct Json<'a> {
     /// How long the run waited in all for what a warning names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waited_ms: Option<u64>,
+    /// The check that a warning holds for until that check runs again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<&'a str>,
+    /// What it is about, in words that are the same in every run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<&'a str>,
+    /// What it costs, when that was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<Cost>,
     /// The same diagnostic as [`text`] prints it, so a reader needs no second call.
     pub rendered: String,
 }
@@ -110,6 +119,7 @@ impl From<&Location> for JsonLocation {
 
 /// The JSON view of one diagnostic.
 pub(crate) fn json(d: &Diagnostic) -> Json<'_> {
+    let followed = d.followed.as_deref();
     Json {
         code: d.code.id,
         severity: d.severity,
@@ -121,6 +131,9 @@ pub(crate) fn json(d: &Diagnostic) -> Json<'_> {
         notes: &d.notes,
         tool_error: d.tool_error.as_deref(),
         waited_ms: d.waited_ms,
+        check: followed.and_then(|of| of.check.as_deref()),
+        about: followed.and_then(|of| of.about.as_deref()),
+        cost: followed.and_then(|of| of.cost),
         rendered: text(d),
     }
 }

@@ -85,7 +85,7 @@ impl GoFlags {
         self.skipped.swap(false, Ordering::Relaxed).then(|| Diagnostic::warning(
             &code::CANNOT_START,
             "Could not read `go env GOFLAGS`. A command ran without changing GOFLAGS. If it starts Go, configure a working Go toolchain.",
-        ))
+        ).about("go env GOFLAGS"))
     }
 
     pub fn answers(&self) -> Vec<u8> {

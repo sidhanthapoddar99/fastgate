@@ -7,6 +7,8 @@
     },
     {
       "properties": {
+        "warnings": {"$ref": "envelope.json#/$defs/open_warnings"},
+        "warnings_ignored": {"$ref": "envelope.json#/$defs/warnings_ignored"},
         "io": {
           "type": "object",
           "required": [

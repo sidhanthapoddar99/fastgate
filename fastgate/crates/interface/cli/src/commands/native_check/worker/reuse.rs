@@ -293,14 +293,14 @@ impl<'a> Ground<'a> {
                 true => "programs".to_owned(),
                 false => joined(programs),
             };
+            let units = joined(units);
             let what = format!(
-                "{}: no pass is kept, so each run checks again. {programs} started from `{}`, and {}. {}",
-                joined(units),
+                "{units}: no pass is kept, so each run checks again. {programs} started from `{}`, and {}. {}",
                 folder.display(),
                 search_path::never_opened(folder),
                 search_path::RENAME,
             );
-            Diagnostic::warning(&TOOL_MISSING, what)
+            Diagnostic::warning(&TOOL_MISSING, what).about(units.replace('`', ""))
         })
     }
 

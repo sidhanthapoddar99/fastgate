@@ -6,7 +6,7 @@ use crate::commands::analyze::live::every_finding;
 use crate::frame::spec::Failure;
 use fastgate_analytics::commands;
 use fastgate_analytics::insights::{self, Current, Insight, View, track};
-use fastgate_analyze::{Cost, NoTime, Read, TargetCosts};
+use fastgate_analyze::{Cost, NoTime, OfOneProject, Read, TargetCosts};
 use fastgate_diag::{Diagnostic, codes::home::HOME_IO};
 use fastgate_status::{Tracked, advice::configured_at};
 use fastgate_tui::analysis::{Improved, Period, Worth};
@@ -40,6 +40,7 @@ pub(super) fn read(project: Option<&str>) -> Result<(Improved, Period), Failure>
         project: of,
         snapshot,
         tracked,
+        ..
     } in found
     {
         if tracked.is_empty() {
@@ -53,6 +54,16 @@ pub(super) fn read(project: Option<&str>) -> Result<(Improved, Period), Failure>
         }
     }
     Ok((improved, period))
+}
+
+/// The findings of one project among these.
+pub(super) fn found(improved: &Improved) -> OfOneProject<'_> {
+    OfOneProject {
+        writes: &improved.writes,
+        rebuilds: &improved.rebuilds,
+        misses: &improved.misses,
+        ram: &improved.ram,
+    }
 }
 
 fn without_runs() -> Improved {

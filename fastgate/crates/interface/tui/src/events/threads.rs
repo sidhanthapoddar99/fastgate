@@ -5,7 +5,7 @@ use crate::analysis;
 use crate::export::ExportMove;
 use crate::projects::{Answer, Errand};
 use crate::updates::{self, UpgradeMove};
-use crate::{Actions, Source};
+use crate::{Actions, Source, StatusChoice};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -178,10 +178,17 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
                 project,
                 key,
                 status,
-            } => Msg::Marked {
-                saved: actions.set_suggestion(&project, &key, &status),
-                status,
-            },
+                reason,
+            } => {
+                let choice = StatusChoice {
+                    status: &status,
+                    reason: reason.as_deref(),
+                };
+                Msg::Marked {
+                    saved: actions.set_suggestion(&project, &key, choice),
+                    status,
+                }
+            }
             Work::ReadSetup => Msg::Offered(actions.setup_choices()),
             Work::SaveSetup { key, picked } => Msg::SetupSaved {
                 saved: actions.save_setup(&key, picked),

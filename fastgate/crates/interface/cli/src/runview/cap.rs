@@ -25,7 +25,8 @@ pub(crate) fn note(doc: &Value, exit: u8, cap: Option<u64>) -> Option<Diagnostic
     if let Some((target, _, row)) = leaf
         && let Some(log) = row["log"].as_str().filter(|log| !log.is_empty())
     {
-        warning = warning.at(Location::file(log).key(target_key(target)));
+        let at = Location::file(log).key(target_key(target));
+        warning = warning.about(target).at(at);
     }
     Some(warning)
 }

@@ -217,9 +217,11 @@ impl App {
             Mode::Setting(SettingPage::Editor(editor)) if editor.typing => {
                 editor.back();
             }
-            Mode::Picking(_) | Mode::Opened(_) | Mode::Setting(_) | Mode::Explaining { .. } => {
-                self.step(Step::Close)
-            }
+            Mode::Picking(_)
+            | Mode::Reasoning(_)
+            | Mode::Opened(_)
+            | Mode::Setting(_)
+            | Mode::Explaining { .. } => self.step(Step::Close),
             Mode::Page => self.back_on_page(),
             Mode::Menu => self.say("Nothing to go back to. q quits."),
         }

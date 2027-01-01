@@ -7,6 +7,7 @@ Reads a project's and the machine's config, finds its targets in its manifests, 
 | Module | What it gives |
 |---|---|
 | `config` | `load`, `load_global`, `find`, `LoadOptions`, `Loaded`, `LoadedGlobal`: the config from every layer, lowest first: built-in defaults, this computer's `~/.fastgate/fastgate.yaml`, the project's `.fastgate/` (`fastgate.yaml` and one file per boundary, language, recipe and resource), what one person has in `.fastgate/local/`, `FASTGATE_*` variables and flags. Every value keeps its `Source`, and every fault is a `Diagnostic` with its file, line, column and key. The result is a `Config`: the selection model, what each target runs (`Run`, `RunKind`, `Step`, `RunGraph`) and the defaults |
+| `config::IgnoreList` | the warnings that the project ignores, read from and written to `.fastgate/ignored.yaml`. It is no setting, no change and no input of a check |
 | `config::form` | The config as a person writes it. `form::keys` holds the types of the files, the one definition that the loader, the JSON Schemas and `config explain` all read; `form::lower` makes the model from them, with what the code of the project says; `form::yaml` writes the files for `init` |
 | `config::keys` | The model's own keys as typed structs, `project`, `global`, `options` and those of a target. `form::lower` makes them from the files |
 | `config::tree`, `config::de` | each layer as a tree of values with their sources, the merge, and a serde reader that reports every unknown key in one pass |

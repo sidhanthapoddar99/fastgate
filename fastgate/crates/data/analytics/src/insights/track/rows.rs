@@ -2,21 +2,33 @@
 //! reads a project's rows, moves them, and writes them back in one write transaction, so two
 //! writers never lose each other's move.
 
-use super::{Named, Refresh, Set, SetBy, Status, Tracked, made, observe, set};
+use super::{Choice, Held, Named, Refresh, Set, SetBy, Source, Status, Tracked, Warned};
+use super::{after_run, made, observe, observe_held, set, source};
 use crate::commands::{SHOWN_COLUMNS, ShownBy, shown, shown_columns};
 use crate::insights::Insight;
-use crate::store::{HOLDERS_SCHEMA, Reader, Store, TRACKED_SCHEMA};
+use crate::store::{HOLDERS_SCHEMA, IGNORED_SCHEMA, Reader, Store, TRACKED_SCHEMA};
 use rusqlite::{Connection, Row, params};
+use serde::{Serialize, de::DeserializeOwned};
+use std::collections::BTreeSet;
 
-/// The columns [`replace`] writes after the project.
+/// The columns [`write`] fills after the project.
 const COLUMNS: &str = "key, first_ms, last_seen_ms, seen, missing, status, set_by, set_ms,
-    set_fastgate, first_run, first_fastgate, last_run, last_fastgate";
+    set_fastgate, first_run, first_fastgate, last_run, last_fastgate, ignored, told";
 
 /// The query [`entry`] reads, in a store at schema `written`, each holder with the short ID of its
 /// command while the store keeps that.
 fn select(written: u32) -> String {
-    let own = "s.project, s.key, s.first_ms, s.last_seen_ms, s.seen, s.missing, s.status,
-        s.set_by, s.set_ms";
+    let (status, told) = match written < IGNORED_SCHEMA {
+        true => (
+            "CASE s.status WHEN 'dropped' THEN 'ignored' ELSE s.status END",
+            "NULL, NULL",
+        ),
+        false => ("s.status", "s.ignored, s.told"),
+    };
+    let own = format!(
+        "s.project, s.key, s.first_ms, s.last_seen_ms, s.seen, s.missing, {status},
+        s.set_by, s.set_ms, {told}"
+    );
     if written < HOLDERS_SCHEMA {
         let unknown = vec!["NULL"; 1 + 2 * HOLDER].join(", ");
         return format!("SELECT {own}, {unknown} FROM suggestion s");
@@ -41,28 +53,73 @@ pub(crate) fn observed(
     suggestions: &[Insight],
     refresh: &Refresh,
 ) -> rusqlite::Result<()> {
-    let mut tracked = load(tx, HOLDERS_SCHEMA, project)?;
-    observe(&mut tracked, suggestions, refresh);
-    replace(tx, project, &tracked)
+    move_all(tx, project, |tracked| {
+        observe(tracked, suggestions, refresh);
+    })
 }
 
-/// Sets the status of the suggestion `named` in `project` as a person's choice at `now` with the
-/// version `fastgate`; the entry it set, or `None` when no entry has that id.
+/// Records the findings that a look at the recorded runs `held`, and misses the others.
+pub(crate) fn found(
+    tx: &Connection,
+    project: &str,
+    held: Vec<Held>,
+    refresh: &Refresh,
+) -> rusqlite::Result<()> {
+    let mine = |entry: &Tracked| source(&entry.key) == Some(Source::Finding);
+    move_all(tx, project, |tracked| {
+        observe_held(tracked, held, refresh, &mine);
+    })
+}
+
+/// Records the warnings that a run gave, as [`after_run`] says.
+pub(crate) fn said(
+    tx: &Connection,
+    project: &str,
+    warned: &Warned,
+    refresh: &Refresh,
+) -> rusqlite::Result<()> {
+    move_all(tx, project, |tracked| after_run(tracked, warned, refresh))
+}
+
+/// Sets the status of the entry `named` in `project` as a person chose; the entry it set, or `None`
+/// when no entry has that id.
 pub(crate) fn set_in(
     store: &mut Store,
     project: &str,
     named: Named<'_>,
-    status: Status,
-    now: (u64, &str),
+    choice: Choice<'_>,
 ) -> fastgate_diag::Result<Option<Tracked>> {
     store.batch(|tx| {
-        let mut tracked = load(tx, HOLDERS_SCHEMA, project)?;
-        let entry = set(&mut tracked, named, status, now);
-        if entry.is_some() {
-            replace(tx, project, &tracked)?;
-        }
+        let mut entry = None;
+        move_all(tx, project, |tracked| entry = set(tracked, named, choice))?;
         Ok(entry)
     })
+}
+
+/// Reads the project's rows, lets `moves` change them, and writes those that it changed. A row that
+/// this fastgate does not make goes.
+fn move_all(
+    conn: &Connection,
+    project: &str,
+    moves: impl FnOnce(&mut Vec<Tracked>),
+) -> rusqlite::Result<()> {
+    let before = load(conn, IGNORED_SCHEMA, project)?;
+    let mut after = before.clone();
+    moves(&mut after);
+    let mut stored = conn.prepare("SELECT key FROM suggestion WHERE project = ?1")?;
+    let stored = stored.query_map([project], |row| row.get::<_, String>(0))?;
+    let mut gone = stored.collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    for entry in &after {
+        gone.remove(&entry.key);
+        if !before.contains(entry) {
+            write(conn, project, entry)?;
+        }
+    }
+    let mut forget = conn.prepare("DELETE FROM suggestion WHERE project = ?1 AND key = ?2")?;
+    for key in gone {
+        forget.execute([project, &key])?;
+    }
+    Ok(())
 }
 
 /// The suggestions `project` follows, the most recently seen or set first. A store written before
@@ -104,9 +161,13 @@ pub fn read_all(reader: &Reader) -> fastgate_diag::Result<Vec<(String, Vec<Track
     read().map_err(read_error)
 }
 
+/// The query for the rows of one project.
+fn of_one(written: u32) -> String {
+    format!("{} WHERE s.project = ?1", select(written))
+}
+
 fn load(conn: &Connection, written: u32, project: &str) -> rusqlite::Result<Vec<Tracked>> {
-    let sql = format!("{} WHERE s.project = ?1", select(written));
-    let mut statement = conn.prepare(&sql)?;
+    let mut statement = conn.prepare(&of_one(written))?;
     let rows = statement.query_map([project], entry)?;
     let made = rows.filter_map(Result::transpose);
     let mut tracked = made.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -114,35 +175,48 @@ fn load(conn: &Connection, written: u32, project: &str) -> rusqlite::Result<Vec<
     Ok(tracked)
 }
 
-/// Writes `tracked` as the project's whole list: a key no longer in it is forgotten.
-fn replace(conn: &Connection, project: &str, tracked: &[Tracked]) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM suggestion WHERE project = ?1", [project])?;
+/// Writes the project's row of `entry`.
+fn write(conn: &Connection, project: &str, entry: &Tracked) -> rusqlite::Result<()> {
     let sql = format!(
-        "INSERT INTO suggestion (project, {COLUMNS})
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+        "INSERT OR REPLACE INTO suggestion (project, {COLUMNS})
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
     );
-    let mut insert = conn.prepare(&sql)?;
-    for entry in tracked {
-        let set = entry.set.as_ref();
-        let (first, last) = (entry.first.as_ref(), entry.last.as_ref());
-        insert.execute(params![
-            project,
-            entry.key,
-            number(entry.first_ms),
-            entry.last_seen_ms.map(number),
-            number(entry.seen),
-            entry.missing,
-            entry.status.word(),
-            set.map(|set| set.by.word()),
-            set.map(|set| number(set.at_ms)),
-            set.and_then(|set| set.fastgate.as_ref()),
-            first.map(|holder| &holder.command),
-            first.map(|holder| &holder.fastgate),
-            last.map(|holder| &holder.command),
-            last.map(|holder| &holder.fastgate),
-        ])?;
-    }
+    let set = entry.set.as_ref();
+    let (first, last) = (entry.first.as_ref(), entry.last.as_ref());
+    conn.prepare_cached(&sql)?.execute(params![
+        project,
+        entry.key,
+        number(entry.first_ms),
+        entry.last_seen_ms.map(number),
+        number(entry.seen),
+        entry.missing,
+        entry.status.word(),
+        set.map(|set| set.by.word()),
+        set.map(|set| number(set.at_ms)),
+        set.and_then(|set| set.fastgate.as_ref()),
+        first.map(|holder| &holder.command),
+        first.map(|holder| &holder.fastgate),
+        last.map(|holder| &holder.command),
+        last.map(|holder| &holder.fastgate),
+        entry.ignored.as_ref().map(json).transpose()?,
+        entry.told.as_ref().map(json).transpose()?,
+    ])?;
     Ok(())
+}
+
+fn json(value: &impl Serialize) -> rusqlite::Result<String> {
+    serde_json::to_string(value).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))
+}
+
+/// The record in the JSON of this column.
+fn record<T: DeserializeOwned>(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<T>> {
+    let text: Option<String> = row.get(column)?;
+    text.map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|e| {
+            let kind = rusqlite::types::Type::Text;
+            rusqlite::Error::FromSqlConversionFailure(column, kind, e.into())
+        })
 }
 
 /// One row of [`select`]. `None` for a suggestion that this fastgate does not make. A word the
@@ -168,13 +242,13 @@ fn entry(row: &Row<'_>) -> rusqlite::Result<Option<Tracked>> {
         Some("fastgate") => Some(SetBy::Fastgate),
         Some(other) => return Err(unknown(7, other.to_owned())),
     };
-    let (set_ms, set_fastgate): (Option<i64>, _) = (row.get(8)?, row.get(9)?);
+    let (set_ms, set_fastgate): (Option<i64>, _) = (row.get(8)?, row.get(11)?);
     Ok(Some(Tracked {
         key,
         first_ms: count(row.get(2)?),
         last_seen_ms: row.get::<_, Option<i64>>(3)?.map(count),
-        first: holder(row, 10)?,
-        last: holder(row, 10 + HOLDER)?,
+        first: holder(row, 12)?,
+        last: holder(row, 12 + HOLDER)?,
         seen: count(row.get(4)?),
         missing: row.get(5)?,
         status,
@@ -183,6 +257,8 @@ fn entry(row: &Row<'_>) -> rusqlite::Result<Option<Tracked>> {
             at_ms,
             fastgate: set_fastgate,
         }),
+        ignored: record(row, 9)?,
+        told: record(row, 10)?,
     }))
 }
 
@@ -213,4 +289,25 @@ fn read_error(e: rusqlite::Error) -> Box<fastgate_diag::Diagnostic> {
         format!("reading the followed suggestions from the store failed: {e}"),
     )
     .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::MIGRATIONS;
+
+    /// A run reads these rows before it answers, so it must not walk a table that grows.
+    #[test]
+    fn the_rows_of_one_project_are_found_by_an_index() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        drop(Store::open_at(&path, MIGRATIONS).expect("open"));
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let sql = format!("EXPLAIN QUERY PLAN {}", of_one(IGNORED_SCHEMA));
+        let mut plan = reader.connection().prepare(&sql).expect("plan");
+        let steps = plan.query_map(["p"], |row| row.get::<_, String>(3));
+        let steps: Vec<String> = (steps.expect("steps").collect::<Result<_, _>>()).expect("steps");
+        let found = steps.iter().filter(|step| step.starts_with("SEARCH "));
+        assert_eq!((found.count(), steps.len()), (3, 3), "{steps:?}");
+    }
 }

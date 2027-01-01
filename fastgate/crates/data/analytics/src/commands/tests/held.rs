@@ -1,8 +1,11 @@
 //! The suggestions of a project, followed in the store by the looks after its commands.
 
 use super::*;
-use crate::insights::track::{self, Named, SetBy, Status, Tracked};
+use crate::insights::track::{
+    self, Choice, Held, Named, SetBy, Status, Told, Tracked, WARNING, Warned,
+};
 use crate::insights::{Insight, UnitKind};
+use crate::store::IGNORED_SCHEMA;
 use std::collections::BTreeMap;
 
 /// The number of steps the build before the holders had.
@@ -106,11 +109,16 @@ fn what_a_person_set_stays_across_runs_with_the_version_that_set_it() {
     let mut store = open(dir.path());
     let key = Named::Key("FG6918:test:p:");
     // A person may set a status before any run held a suggestion.
-    let now = (1, "3.0.0");
-    let set = track::set_in(&mut store, "p", key, Status::Fixed, now).expect("set");
+    let fixed = |at_ms| Choice {
+        status: Status::Fixed,
+        ignored: None,
+        at_ms,
+        fastgate: "3.0.0",
+    };
+    let set = track::set_in(&mut store, "p", key, fixed(1)).expect("set");
     let set = set.expect("a key may be new");
     let unknown = Named::Id("00000000");
-    let none = track::set_in(&mut store, "p", unknown, Status::Fixed, now).expect("asked");
+    let none = track::set_in(&mut store, "p", unknown, fixed(1)).expect("asked");
     assert!(none.is_none());
     end(&mut store, &command("a", NOON), &[]);
     assert_eq!(
@@ -118,8 +126,8 @@ fn what_a_person_set_stays_across_runs_with_the_version_that_set_it() {
         [],
         "older than the history it keeps"
     );
-    let now = (u64::try_from(NOON).expect("after 1970"), "3.0.0");
-    let set_now = track::set_in(&mut store, "p", key, Status::Fixed, now).expect("set");
+    let now = fixed(u64::try_from(NOON).expect("after 1970"));
+    let set_now = track::set_in(&mut store, "p", key, now).expect("set");
     end(&mut store, &command("b", NOON + 10_000), &[]);
     end(&mut store, &command("c", NOON + 20_000), &["t"]);
     let followed = followed(dir.path(), "p");
@@ -240,4 +248,73 @@ fn a_store_from_before_the_history_follows_no_suggestion() {
     let path = dir.path().join("store.sqlite");
     drop(Store::open_at(&path, &MIGRATIONS[..16]).expect("an old build"));
     assert_eq!(followed(dir.path(), "p"), []);
+}
+
+#[test]
+fn one_that_an_older_build_dropped_is_ignored() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("store.sqlite");
+    let steps = &MIGRATIONS[..IGNORED_SCHEMA as usize - 1];
+    let mut before = Store::open_at(&path, steps).expect("the build before");
+    let row = "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status,
+        set_by, set_ms) VALUES ('p', 'FG6918:test:t:', 1, 2, 3, 0, 'dropped', 'person', 4)";
+    before.batch(|tx| tx.execute(row, [])).expect("a row");
+    drop(before);
+    let reader = Reader::open(&path, steps).expect("reader");
+    let unmoved = track::read(&reader, "p").expect("read");
+    drop(reader);
+    drop(open(dir.path()));
+    let moved = followed(dir.path(), "p");
+    assert_eq!(unmoved, moved);
+    assert_eq!((moved[0].status, moved[0].seen), (Status::Ignored, 3));
+}
+
+/// Keeps a command that gave these warnings, each of a check or of none, and started `ran`.
+fn warns(store: &mut Store, id: &str, at: i64, given: &[(&str, Option<&str>)], ran: &[&str]) {
+    let held = given.iter().map(|(subject, check)| Held {
+        key: track::key_of("FG2046", WARNING, check.unwrap_or(""), Some(subject)),
+        told: Some(Told {
+            check: check.map(str::to_owned),
+            subject: (*subject).to_owned(),
+            ..Told::default()
+        }),
+    });
+    let warned = Warned {
+        held: held.collect(),
+        ran: ran.iter().map(|name| (*name).to_owned()).collect(),
+        ..Warned::default()
+    };
+    let ended = Ended {
+        command: Some(&command(id, at)),
+        warned: Some(&warned),
+        ..Ended::default()
+    };
+    record_ended(store, ended).expect("kept");
+}
+
+#[test]
+fn a_run_misses_the_warning_of_a_check_only_when_it_started_that_check() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let both = [("of the check", Some("api")), ("of the project", None)];
+    warns(&mut store, "a", NOON, &both, &["api"]);
+    let missing = |dir: &Path| {
+        let mut all: Vec<_> = (followed(dir, "p").into_iter())
+            .map(|one| (one.told.expect("told").subject, one.missing))
+            .collect();
+        all.sort();
+        all
+    };
+    let of = |check, project| {
+        let named = |subject: &str, missing: u32| (subject.to_owned(), missing);
+        vec![
+            named("of the check", check),
+            named("of the project", project),
+        ]
+    };
+    assert_eq!(missing(dir.path()), of(0, 0));
+    warns(&mut store, "b", NOON + 10_000, &[], &["web"]);
+    assert_eq!(missing(dir.path()), of(0, 1), "nobody started `api`");
+    warns(&mut store, "c", NOON + 20_000, &[], &["api"]);
+    assert_eq!(missing(dir.path()), of(1, 2));
 }

@@ -1,6 +1,7 @@
 //! The suggestions of every project, as their newest runs leave them.
 
 use crate::advice::configured_at;
+use crate::ignored;
 use crate::{Insight, InsightProject, Part, ProjectInsights, Shared, Tracked};
 use fastgate_analytics::insights::{Current, View};
 use std::path::{Path, PathBuf};
@@ -54,11 +55,13 @@ fn read(view: &mut View, home: &Path, at_ms: u64) -> Part<ProjectInsights> {
 
 fn of_project(of: Current) -> InsightProject {
     let suggestions = of.snapshot.suggestions.into_iter();
+    let list = ignored::listed_at(of.worktree.as_deref());
+    let tracked = ignored::with_list(of.tracked, &list);
     InsightProject {
         project: of.project,
         read_at_ms: of.snapshot.read_at_ms,
         suggestions: suggestions.map(Insight::from).collect(),
-        tracked: of.tracked.into_iter().map(Tracked::from).collect(),
+        tracked: tracked.into_iter().map(Tracked::from).collect(),
     }
 }
 

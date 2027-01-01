@@ -13,7 +13,7 @@ pub(crate) mod seen;
 mod view;
 mod wire;
 pub(crate) mod worker;
-pub(crate) use agent::{result as agent_result, skipped};
+pub(crate) use agent::{Says, result as agent_result, skipped};
 pub(super) use foreground::{Foreground, stopped};
 pub(crate) use limits::RunLimits;
 pub(crate) use log::{Place as LogPlace, report_text, save};
@@ -29,6 +29,8 @@ use crate::runview::{
     settle::Leaves,
     verdict::{self, Action},
 };
+use crate::warnings;
+use fastgate_analytics::insights::track::Warned;
 use fastgate_base::sync::lock;
 use fastgate_base::widths::Widths;
 use fastgate_diag::{Diagnostic, codes::cli as code};
@@ -187,7 +189,7 @@ impl Stream {
             self.close_writer()
         };
         let timings = self.live.lock().timings.take();
-        let costs = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
+        let (costs, warned) = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
         if self.live.mode == Mode::Live
             && let Some(line) = packages.and_then(|judged| judged.line)
         {
@@ -201,6 +203,7 @@ impl Stream {
         let leaves = Leaves {
             history: timings,
             costs,
+            warned: Some(warned),
             ..Leaves::default()
         };
         finish_report(printed, doc, written.log, elapsed_ms, leaves, deliver)
@@ -212,7 +215,7 @@ impl Stream {
         doc: &mut Value,
         written: &wire::Written,
         elapsed_ms: u64,
-    ) -> Option<costs::Costs> {
+    ) -> (Option<costs::Costs>, Warned) {
         let report_span = fastgate_base::trace::span("report");
         let mut state = self.live.lock();
         verdict::add(
@@ -261,9 +264,18 @@ impl Stream {
             }
         }
         // Taken before the output is made, because a long report drops fields to fit its limit.
+        let place = match (&origin, doc["root"].as_str()) {
+            (Some(origin), _) => Some(warnings::Place::of(origin)),
+            (None, root) => root.map(|root| warnings::Place::at(root.as_ref())),
+        };
         let costs = self.costs(origin, doc, trace, (elapsed_ms, printed.exit));
         if let Some(costs) = &costs {
             costs.describe(doc);
+        }
+        let command = costs.as_ref().map(|costs| &costs.command);
+        let warned = warnings::after(doc, place.as_ref(), command);
+        if matches!(self.live.mode, Mode::Live | Mode::Agent) {
+            warnings::untold(&mut printed.stderr, doc);
         }
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
@@ -279,7 +291,7 @@ impl Stream {
             ),
             Mode::Headless => agent::silent(printed, log_path.as_deref()),
         }
-        costs
+        (costs, warned)
     }
 
     /// What the run cost. A command line the parser refused never was a run.

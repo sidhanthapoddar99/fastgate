@@ -75,6 +75,9 @@ pub(super) struct Report {
     lost_stages: Option<&'static str>,
     #[serde(skip)]
     pub(super) origin: Option<crate::runview::costs::Origin>,
+    /// Whose warnings it shows, once that is known.
+    #[serde(skip)]
+    place: Option<crate::warnings::Place>,
     /// Where the gate's log and report are kept, once it has an ID.
     #[serde(skip)]
     pub(super) kept: Option<Kept>,
@@ -150,6 +153,7 @@ impl Report {
             trace: None,
             lost_stages: None,
             origin: None,
+            place: None,
             kept: None,
             shown: None,
             packages: None,

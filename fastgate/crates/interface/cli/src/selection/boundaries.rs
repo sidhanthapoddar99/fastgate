@@ -4,7 +4,7 @@
 pub(crate) mod unowned;
 
 use crate::frame::spec::Failure;
-use fastgate_diag::{Code, Diagnostic, codes::config as code};
+use fastgate_diag::{Code, Cost, Diagnostic, codes::config as code};
 use fastgate_run::verdict_cache::Look;
 use fastgate_workspace::boundary::{Owners, Tracking, default_ignored_as, is_code, is_document};
 use fastgate_workspace::config::Loaded;
@@ -50,19 +50,12 @@ pub(crate) fn warnings_with_look<R: Borrow<Repo>>(
     skip_unowned: bool,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let project = &loaded.project;
-    let flags = project.warnings;
-    let check_unowned = flags.unowned_code && !skip_unowned;
-    let files = check_unowned || flags.tracked_ignored;
-    if !files && !flags.project_dir_check {
-        return Ok(Vec::new());
-    }
+    let check_unowned = !skip_unowned;
     let owners = Owners::new(project).map_err(invalid)?;
     let mut notes = Vec::new();
-    if flags.project_dir_check {
-        notes.extend(directory(loaded, targets, &owners)?);
-    }
+    notes.extend(directory(loaded, targets, &owners)?);
     let ask = tracked.is_none() || check_unowned;
-    if files && (!ask || in_a_checkout(&loaded.root)) {
+    if !ask || in_a_checkout(&loaded.root) {
         let (listed, new) = match ask.then(repo).transpose()? {
             Some(repo) => list(repo.borrow(), tracked.is_none(), check_unowned)?,
             None => Default::default(),
@@ -93,7 +86,6 @@ fn directory(
     targets: &[String],
     owners: &Owners,
 ) -> Result<Option<Diagnostic>, Failure> {
-    let flags = &loaded.project.warnings;
     let cwd = std::env::current_dir().map_err(invalid)?;
     let root = fastgate_base::path::canonical(&loaded.root).map_err(invalid)?;
     if cwd == root {
@@ -108,28 +100,31 @@ fn directory(
         .map(|path| owners.owners_of_dir(path))
         .unwrap_or_default();
     if here.is_empty() {
-        return Ok(flags.outside_boundaries.then(|| {
-            Diagnostic::warning(&code::OUTSIDE_BOUNDARIES, format!(
-                "the starting folder `{}` is outside every boundary. Check boundary paths or start in `{}`",
-                cwd.display(), root.display()
-            ))
-        }));
+        let cause = format!(
+            "the starting folder `{}` is outside every boundary. Check boundary paths or start in `{}`",
+            cwd.display(),
+            root.display()
+        );
+        let about = relative.as_deref().unwrap_or("outside the project");
+        return Ok(Some(
+            Diagnostic::warning(&code::OUTSIDE_BOUNDARIES, cause).about(about),
+        ));
     }
     let selected: BTreeSet<_> = targets.iter().filter_map(|name| of(loaded, name)).collect();
-    if !flags.other_boundary
-        || selected.is_empty()
-        || here.iter().any(|name| selected.contains(name.as_str()))
-    {
+    if selected.is_empty() || here.iter().any(|name| selected.contains(name.as_str())) {
         return Ok(None);
     }
     let names = selected.into_iter().collect::<Vec<_>>().join(", ");
-    Ok(Some(Diagnostic::warning(
-        &code::OTHER_BOUNDARY,
-        format!(
-            "the starting folder belongs to {}. The run selected only {names}",
-            here.join(", ")
-        ),
-    )))
+    Ok(Some(
+        Diagnostic::warning(
+            &code::OTHER_BOUNDARY,
+            format!(
+                "the starting folder belongs to {}. The run selected only {names}",
+                here.join(", ")
+            ),
+        )
+        .about(here.join(", ")),
+    ))
 }
 
 fn inventory(
@@ -139,7 +134,6 @@ fn inventory(
     check_unowned: bool,
     look: Option<&Look>,
 ) -> Vec<Diagnostic> {
-    let flags = &loaded.project.warnings;
     let mut ignored = Examples::default();
     let mut open = Vec::new();
     let redactor = std::cell::OnceCell::new();
@@ -154,7 +148,7 @@ fn inventory(
     };
     for path in tracked {
         if default_ignored_as(path, Tracking::Tracked) {
-            if flags.tracked_ignored && !is_document(path) {
+            if !is_document(path) {
                 ignored.ignored(path, &visible);
             }
         } else if check_unowned && alone(path, Tracking::Tracked) {
@@ -206,6 +200,7 @@ impl Examples {
     }
 
     fn warning(mut self, code: &'static Code, hint: &str) -> Option<Diagnostic> {
+        let count = (self.shown.len() + self.protected + self.more) as u64;
         if self.protected > 0 {
             self.shown
                 .push(format!("{} protected file(s)", self.protected));
@@ -217,9 +212,7 @@ impl Examples {
             self.shown.push(format!("and {} more", self.more));
         }
         let paths = self.shown.join(", ");
-        Some(Diagnostic::warning(
-            code,
-            format!("{}: {paths}. {hint}", code.title),
-        ))
+        let warning = Diagnostic::warning(code, format!("{}: {paths}. {hint}", code.title));
+        Some(warning.costs(Cost::Files(count)))
     }
 }

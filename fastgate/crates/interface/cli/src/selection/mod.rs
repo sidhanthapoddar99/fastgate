@@ -102,8 +102,10 @@ pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Chosen,
         let Some(check) = loaded.config.checks.get_mut(name) else {
             continue;
         };
-        let say =
-            |text: String| Diagnostic::warning(&TYPESCRIPT_CHECKER, format!("`{name}`: {text}"));
+        let say = |text: String| {
+            let why = format!("`{name}`: {text}");
+            Diagnostic::warning(&TYPESCRIPT_CHECKER, why).about(name)
+        };
         let checker = match check.unit.tool {
             Tool::BunCheck => match refused(&check.unit, &loaded.root) {
                 Some(why) => {

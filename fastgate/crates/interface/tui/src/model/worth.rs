@@ -8,6 +8,34 @@ pub(crate) struct Worth {
     /// The way that a person chose last: its row and its suggestion, each by its key. It stays the
     /// same one when its status moves it to another place.
     pub(crate) way: Option<(String, String)>,
+    pub(crate) shows: Shows,
+}
+
+/// Which rows the list holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Shows {
+    #[default]
+    All,
+    Warnings,
+    Ignored,
+}
+
+impl Shows {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::All => Self::Warnings,
+            Self::Warnings => Self::Ignored,
+            Self::Ignored => Self::All,
+        }
+    }
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Warnings => "warnings",
+            Self::Ignored => "ignored",
+        }
+    }
 }
 
 impl Worth {

@@ -4,6 +4,7 @@ use super::Stop;
 use super::stamp::{Stamp, refused, unreadable};
 use crate::key::feed;
 use fastgate_base::forbidden;
+use fastgate_workspace::config::IGNORED;
 use fastgate_workspace::git::{ForLook, Inherited, LsFiles, Repo};
 use sha2::Sha256;
 use std::collections::BTreeSet;
@@ -146,9 +147,20 @@ impl Tree {
         until: Instant,
         first: bool,
     ) -> Result<(Vec<Tracked>, Vec<String>), Stop> {
-        let rows = self.rows(until, first)?;
+        let mut rows = self.rows(until, first)?;
+        // The list of ignored warnings is no input of any check.
+        let ignored = self.prefix.is_empty();
+        let ignored = ignored.then(|| self.repo.prefix.clone() + IGNORED);
+        let is_ignored = |path: &str| ignored.as_deref() == Some(path);
+        rows.loose.retain(|path| !is_ignored(path));
         let mut tracked = Vec::with_capacity(rows.tracked.len());
         for row in rows.tracked {
+            if row
+                .split_once('\t')
+                .is_some_and(|(_, path)| is_ignored(path))
+            {
+                continue;
+            }
             feed(index, self.prefix.as_bytes(), row.as_bytes());
             let unknown = || Stop::Refused("Git's index has an entry of an unknown form".into());
             tracked.push(parse(&row).ok_or_else(unknown)?);

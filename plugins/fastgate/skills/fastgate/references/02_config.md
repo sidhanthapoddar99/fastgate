@@ -22,7 +22,7 @@ Most projects need `fastgate.yaml` and one or two boundaries. `fastgate init` wr
 
 ```yaml
 # .fastgate/fastgate.yaml
-min-version: 0.9.4
+min-version: 0.10.13
 ```
 
 ```yaml
@@ -113,7 +113,6 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | `merge` | for `fastgate merge`: `into`, the branch that takes the work; `version`, a command that sets the versions; `after`, a command once the merge landed. `03_commands.md` § `fastgate merge` |
 | `vulnerabilities` | § Known vulnerabilities |
 | `secrets` | § Leaked keys |
-| `quiet` | warnings to switch off, § Warnings |
 | `strict` | `[unowned-code]`: a changed or new file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore`. Documents don't count, nor does a file only for Git or an editor, such as `.editorconfig`. A file that every test counts, such as `.gitignore` or a lock file at the top, needs no boundary |
 
 `checks` holds for lint, format, type check, every test and `custom`. A boundary or a group writes one of these again only for an exception:
@@ -133,19 +132,21 @@ A `wrap` starts around each program, so it must be quick, stay in its folder and
 
 ### Warnings
 
-`quiet` lists the ones to switch off. Look at the files that a warning names first.
+No key switches a warning off. Every run shows the open warnings until the cause is gone, or until the user ignores one by its ID or its code: `19_analyze.md` § Ignore a warning. The ignored ones stand in `.fastgate/ignored.yaml`, which belongs in Git. No check reads that file, so a new line in it starts no test again.
 
-| Name | The warning |
-|---|---|
-| `outside-boundaries` | FG2044: fastgate was started in a folder that no boundary owns |
-| `other-boundary` | FG2045: the run checks only other boundaries than this folder's |
-| `project-dir-check` | both of these |
-| `unowned-code` | FG2046: a code file belongs to no boundary. Mostly a path is missing |
-| `tracked-ignored` | FG2049: Git tracks a file below a folder `docs`, such as `docs/api.json`, and fastgate leaves it out. If a test reads it, name it in `reads` |
-| `force-include` | nothing. The word is allowed, and no warning belongs to it |
-| `ignored-read` | FG2048: a test opened a file that Git ignores and that nothing names |
-| `unwatched-folder` | FG2051: some ignored files could not be watched while a test ran |
-| `runtime-watch` | FG2052: this computer can't show which ignored files a test opens. Only Linux can |
+An older config can still have `quiet`. It is an error now. Remove it, show the user which warnings it hid, and ask which of them stay ignored. Then ignore each by its code:
+
+| Word in `quiet` | Code | The warning |
+|---|---|---|
+| `outside-boundaries` | FG2044 | fastgate was started in a folder that no boundary owns |
+| `other-boundary` | FG2045 | the run checks only other boundaries than this folder's |
+| `project-dir-check` | FG2044, FG2045 | both of these |
+| `unowned-code` | FG2046 | a code file belongs to no boundary. Mostly a path is missing |
+| `tracked-ignored` | FG2049 | Git tracks a file below a folder `docs`, such as `docs/api.json`, and fastgate leaves it out. If a test reads it, name it in `reads` |
+| `ignored-read` | FG2048 | a test opened a file that Git ignores and that nothing names |
+| `unwatched-folder` | FG2051 | some ignored files could not be watched while a test ran |
+| `runtime-watch` | FG2052 | this computer can't show which ignored files a test opens. Only Linux can |
+| `force-include` | none | nothing. The word had no warning |
 
 ## The computer's settings
 

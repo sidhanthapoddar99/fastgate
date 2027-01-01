@@ -6,7 +6,7 @@ use fastgate_base::version::parse_semver;
 use fastgate_diag::{Diagnostic, codes};
 
 /// The oldest `min-version` this release reads unchanged.
-pub const OLDEST_CONFIG: &str = "0.9.4";
+pub const OLDEST_CONFIG: &str = "0.10.13";
 
 /// Checks `min-version` against `current`, the running release, before any other validation runs on
 /// the project's files. A config with no min-version, or one that is not a version, passes here and

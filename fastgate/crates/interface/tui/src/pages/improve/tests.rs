@@ -4,6 +4,7 @@ mod gaps;
 mod reuse;
 mod rows;
 mod status;
+mod warnings;
 
 use crate::testing::{Stage, blank, committed, fresh, story};
 use fastgate_status::{Commands, ConfigView, Part, ProjectInsights, Status};
@@ -62,8 +63,11 @@ fn marked(doc: &Status, project: &str, what: &str) -> Stage {
 fn rows(screen: &str) -> Vec<String> {
     let rows = signed(screen).into_iter();
     rows.map(|row| {
-        row.trim_start_matches(['▸', '!', '✓', '–', '?', ' '])
-            .to_owned()
+        let row = row.trim_start_matches(['▸', '!', '✓', '–', '?', ' ']);
+        let tag = ["warning ", "ignored "]
+            .iter()
+            .find_map(|tag| row.strip_prefix(tag));
+        tag.unwrap_or(row).trim_start().to_owned()
     })
     .collect()
 }

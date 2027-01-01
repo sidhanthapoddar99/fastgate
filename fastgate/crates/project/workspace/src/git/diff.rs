@@ -120,6 +120,7 @@ impl Hidden {
             self.describe()
         );
         Diagnostic::warning(&git::HIDDEN_PATH, cause)
+            .about(&self.path)
             .note("Run the following command from the Git work tree root.")
             .next(command)
     }

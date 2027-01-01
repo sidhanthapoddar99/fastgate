@@ -36,7 +36,11 @@ impl Confirmation {
             if d["code"] != code::EXTRA_CASES.id {
                 return None;
             }
-            warnings.push(Diagnostic::warning(&code::FLAKY_CASE, d["cause"].as_str()?));
+            let warning = Diagnostic::warning(&code::FLAKY_CASE, d["cause"].as_str()?);
+            warnings.push(match d["target"].as_str() {
+                Some(target) => warning.about(target),
+                None => warning,
+            });
         }
         let mut fresh = BTreeSet::new();
         for row in crate::runview::rows(doc, "targets") {

@@ -7,6 +7,8 @@ mod builds;
 mod failures;
 mod proofs;
 mod run_end;
+#[cfg(test)]
+pub(crate) use run_end::tests::sample_unopened_command as sample_command;
 mod rungs;
 mod saved;
 mod targets;

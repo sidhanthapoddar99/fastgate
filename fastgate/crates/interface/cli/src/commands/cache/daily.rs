@@ -54,6 +54,9 @@ struct Day {
     folders: Notes,
     #[serde(default)]
     sizes: BTreeMap<String, Checked>,
+    /// When the recorded runs of each project were looked at for findings.
+    #[serde(default)]
+    findings: BTreeMap<String, u64>,
 }
 
 impl Day {
@@ -66,6 +69,11 @@ impl Day {
 
     fn is_over(&self) -> bool {
         now_ms().abs_diff(self.at) >= DAY_MS
+    }
+
+    fn asks_for_findings(&self, project: &ProjectId) -> bool {
+        let last = self.findings.get(project.as_str());
+        last.is_none_or(|last| now_ms().abs_diff(*last) >= DAY_MS)
     }
 }
 
@@ -178,10 +186,31 @@ impl AfterAnswer {
         // The runs told the project's run graph more than it can take in at every start.
         fastgate_projects::fold_graphs(&self.home, &self.project);
         said.extend(self.look());
+        self.look_for_findings();
         if !quiet {
             for line in said {
                 let _ = writeln!(io::stderr().lock(), "fastgate: {line}");
             }
+        }
+    }
+
+    /// Looks at the project's recorded runs once a day, so that a run can repeat what is a warning there
+    /// and reads no history for it.
+    fn look_for_findings(&self) {
+        if !Day::read(&self.home).asks_for_findings(&self.project) {
+            return;
+        }
+        let Some(mut turn) = Turn::take(&self.home, false) else {
+            return;
+        };
+        let (now, project) = (now_ms(), self.project.as_str().to_owned());
+        let recent = |_: &String, last: &mut u64| now.abs_diff(*last) < 30 * DAY_MS;
+        turn.day.findings.retain(recent);
+        turn.day.findings.insert(project, now);
+        let written = turn.write();
+        drop(turn);
+        if written {
+            crate::commands::improve::look(&self.home, &self.project);
         }
     }
 

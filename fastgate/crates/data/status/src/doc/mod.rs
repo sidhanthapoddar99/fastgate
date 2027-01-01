@@ -29,7 +29,7 @@ pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };
 pub use insights::{
-    Insight, InsightProject, ProjectInsights, ShownBy, StatusSet, Tracked, UnitKind,
+    Insight, InsightProject, ProjectInsights, ShownBy, StatusSet, Told, Tracked, UnitKind,
 };
 pub use machine::{
     Capability, LocalTime, Machine, Point, Pressure, Remote, Share, ShareRow, Switch, UtcOffset,

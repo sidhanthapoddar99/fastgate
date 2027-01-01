@@ -749,7 +749,10 @@ fn long_admission_waits_reach_the_gate_summary_agent_and_run_log() {
             format!("work set the end\n{expected}")
         );
         let run = after_queue("run", 95_816, kind);
-        for text in [agent_result(&run, 30, (None, false)), report_text(&run)] {
+        for text in [
+            agent_result(&run, 30, Default::default()),
+            report_text(&run),
+        ] {
             assert_eq!(text.lines().filter(|l| *l == expected).count(), 1, "{text}");
         }
     }

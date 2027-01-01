@@ -30,14 +30,11 @@ pub fn check(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
         };
         found.extend(unmatched(readers, tracked, &[]));
         let Some((build, from)) = automatic_scope(&loaded.config, name, run) else {
-            found.push(Diagnostic::warning(
-                &DATA_READER_MISSING,
-                format!(
-                    "`{name}`'s `data-readers` does nothing, because a run over a change runs \
-                     every package of a group that sets `features`, `programs`, `only`, `except` \
-                     or `recipes`"
-                ),
-            ));
+            let why = format!(
+                "`{name}`'s `data-readers` does nothing, because a run over a change runs every \
+                 package of a group that sets `features`, `programs`, `only`, `except` or `recipes`"
+            );
+            found.push(Diagnostic::warning(&DATA_READER_MISSING, why).about(name));
             continue;
         };
         let defaults = build.packages.is_empty();
@@ -46,13 +43,13 @@ pub fn check(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
             .0
         {
             Some(graph) => found.extend(graph.missing(readers)),
-            None => found.push(Diagnostic::warning(
-                &DATA_READER_MISSING,
-                format!(
+            None => {
+                let why = format!(
                     "the names in `{name}`'s `data-readers` were not checked, because Cargo did \
                      not list the packages; a run over a change then runs every package"
-                ),
-            )),
+                );
+                found.push(Diagnostic::warning(&DATA_READER_MISSING, why).about(name));
+            }
         }
     }
     found

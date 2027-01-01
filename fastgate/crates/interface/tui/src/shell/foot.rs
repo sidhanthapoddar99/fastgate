@@ -91,6 +91,7 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Keep, "keep", 0),
             at(Act::Back, "clear", 1),
         ],
+        Mode::Reasoning(_) => vec![at(Act::Keep, "ignore it", 0), at(Act::Back, "cancel", 0)],
         Mode::Picking(_) => vec![
             at(select, "select", 2),
             Hint {
@@ -342,6 +343,10 @@ fn improve_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
             shown.fixed.items.iter().any(is_line),
             at(Act::LeftOut, "left out", 5),
         ),
+        (
+            shown.model.sets_apart(),
+            at(Act::Shows, app.scope.worth.shows.next().word(), 4),
+        ),
     ];
     let offered = keys.into_iter().filter(|(offers, _)| *offers);
     offered.map(|(_, hint)| hint).collect()
@@ -401,7 +406,9 @@ pub(super) fn notice(app: &App, buf: &mut Buffer, row: Rect) {
     let width = row.width.saturating_sub(2);
     let lines = match &app.notice {
         Some(notice) => said(app, notice, width),
-        None => looking(app).into_iter().collect(),
+        None => (asked(app, width).or_else(|| looking(app)))
+            .into_iter()
+            .collect(),
     };
     let height = u16::try_from(lines.len()).unwrap_or(0).min(NOTICE);
     let top = row.bottom() - height;
@@ -459,6 +466,27 @@ fn said(app: &App, notice: &Notice, width: u16) -> Vec<Line<'static>> {
         lines.push(Line::from(t.span(Role::Dim, notes)));
     }
     lines
+}
+
+/// The line that asks why an entry is ignored. Of a long reason the end stays in view.
+fn asked(app: &App, width: u16) -> Option<Line<'static>> {
+    let Mode::Reasoning(reason) = &app.mode else {
+        return None;
+    };
+    const ASKS: &str = "why ignore it: ";
+    let t = &app.theme;
+    let room = usize::from(width).saturating_sub(ASKS.len() + 1);
+    let mut text = reason.text.as_str();
+    while fmt::cells(text) > room {
+        let mut rest = text.chars();
+        rest.next();
+        text = rest.as_str();
+    }
+    Some(Line::from(vec![
+        t.span(Role::Dim, ASKS),
+        Span::styled(text.to_owned(), t.bold()),
+        t.span(Role::Accent, "▏"),
+    ]))
 }
 
 /// The text of the find field, and how many rows or lines hold it.

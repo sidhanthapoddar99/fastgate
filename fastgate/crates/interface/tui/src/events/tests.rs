@@ -477,6 +477,7 @@ fn every_work() -> Vec<Work> {
                 project: "harbor".into(),
                 key: "slow".into(),
                 status: "addressed".into(),
+                reason: None,
             },
             Work::Mark { .. } => return None,
         })

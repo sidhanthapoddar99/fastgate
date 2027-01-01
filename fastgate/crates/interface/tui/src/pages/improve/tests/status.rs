@@ -44,12 +44,15 @@ fn x_moves_a_stored_status_on_and_the_row_shows_it() {
     let mut stage = marked(&story(), "fastgate", SPLIT);
     for (want, words) in [
         ("fixed", "fixed"),
-        ("dropped", "dropped"),
+        ("ignored", "ignored"),
         ("not-started", "not started"),
         ("in-progress", "in progress"),
     ] {
         stage.did.clear();
         stage.press("x");
+        if want == "ignored" {
+            stage.press("known enter");
+        }
         let marks: Vec<&Effect> = (stage.did.iter())
             .filter(|effect| matches!(effect, Effect::Work(Work::Mark { .. })))
             .collect();
@@ -58,6 +61,7 @@ fn x_moves_a_stored_status_on_and_the_row_shows_it() {
                 project,
                 key,
                 status,
+                reason,
             }),
         ] = marks[..]
         else {
@@ -65,6 +69,7 @@ fn x_moves_a_stored_status_on_and_the_row_shows_it() {
         };
         assert_eq!((status.as_str(), project.as_str()), (want, super::FASTGATE));
         assert!(key.starts_with("FG6910:test:fastgate:"), "{key}");
+        assert_eq!(reason.is_some(), want == "ignored", "{reason:?}");
         let screen = stage.screen(ROOMY.0, 90);
         let says = format!("Status {words}. x sets it Its ID 5a1c09e2");
         assert!(said(&screen).contains(&says), "{screen}");
@@ -92,7 +97,7 @@ fn alone(status: &str) -> fastgate_status::Status {
 
 #[test]
 fn one_that_a_person_closed_stays_at_the_end_until_no_gate_finds_it() {
-    for closed in ["fixed", "dropped"] {
+    for closed in ["fixed", "ignored"] {
         let mut doc = alone(closed);
         let screen = at(&doc, ">harbor");
         let rows = signed(&screen);

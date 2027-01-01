@@ -122,7 +122,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2044, FG2045 | you stand outside every boundary, or the run went to another one | Check the folder and the names before you trust the result |
 | FG2046 | source, tracked or new, belongs to no boundary. An error with `strict: [unowned-code]`, and then for data and settings too, but not for a document or a file such as `.editorconfig` or `.gitignore` | Add its folder to `paths` of the right one. With `strict`, a line in `.fastignore` will do too |
 | FG2049 | a file below `docs/` is left out | `02_config.md` § Warnings |
-| FG2052 | macOS and Windows can't watch which files a test opens | Look through `paths` and `reads` once. `quiet: [runtime-watch]` hides it |
+| FG2052 | macOS and Windows can't watch which files a test opens | Look through `paths` and `reads` once. Then ask the user whether to ignore it |
 | FG2055, FG2056 | `fastgate check --reads` could not watch, or not everything | Only Linux can. Else the cause says why |
 | FG2058 | a file in `.fastgate/local/` changes what the gate of a commit runs | Move the change into the shared config, or out of the local file before a merge |
 | FG2059 | Git ignores a file of the config | Correct `.gitignore`, or `git add -f` the file |

@@ -204,10 +204,8 @@ pub fn check_data_names(
                     .ok()
             });
         if read.is_none_or(|n| n > super::source::LARGEST) {
-            notes.push(Diagnostic::warning(
-                &STALE_DATA_NAME,
-                format!("`checks.data-names` names {file}, which cannot be read"),
-            ));
+            let why = format!("`checks.data-names` names {file}, which cannot be read");
+            notes.push(Diagnostic::warning(&STALE_DATA_NAME, why).about(file));
             continue;
         }
         let words = match super::source::parse(std::path::Path::new(file), text, &names.value) {
@@ -216,10 +214,10 @@ pub fn check_data_names(
         };
         for name in &names.value {
             if !words.contains(name) {
-                notes.push(Diagnostic::warning(
-                    &STALE_DATA_NAME,
-                    format!("`checks.data-names` names {name}, which no longer stands in {file}"),
-                ));
+                let why =
+                    format!("`checks.data-names` names {name}, which no longer stands in {file}");
+                let warning = Diagnostic::warning(&STALE_DATA_NAME, why);
+                notes.push(warning.about(format!("{name} in {file}")));
             }
         }
     }

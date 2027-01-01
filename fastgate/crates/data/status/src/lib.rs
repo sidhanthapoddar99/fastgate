@@ -11,6 +11,7 @@ pub mod builds;
 pub mod chain;
 pub mod doc;
 mod gather;
+pub mod ignored;
 pub mod outcome;
 mod read;
 mod stored;

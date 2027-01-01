@@ -58,7 +58,9 @@ fn check_three_lines(text: &str, id: &str) {
     assert_eq!(heading.find(id), Some(12), "{heading}");
     let action = lines.next().expect("what to change");
     assert!(action.to_lowercase().contains("at most"), "{action}");
-    assert!(lines.next().unwrap().trim_start().starts_with("see more: "));
+    let mut lines = lines.map(str::trim_start);
+    let more = lines.position(|line| line.starts_with("see more: "));
+    assert!(more.is_some_and(|between| between <= 1), "{heading}");
 }
 
 #[test]
@@ -114,7 +116,7 @@ fn repeated_changes(parts: &[String]) -> Vec<fastgate_analyze::MissAdvice> {
 }
 
 #[test]
-fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_json() {
+fn improve_reports_four_cache_findings_with_details_in_json() {
     let (sample, project) = tracked_sample();
     let runs: Vec<_> = (1..=5).map(|n| cache_history(&project, n)).collect();
     sample.keep(&runs);
@@ -137,7 +139,9 @@ fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_js
             .find(|r| r["code"] == id)
             .unwrap_or_else(|| panic!("{id} missing in {doc}"));
         assert!(row["message"].as_str().is_some_and(|s| !s.is_empty()));
-        check_three_lines(&text, id);
+        if id != "FG6924" {
+            check_three_lines(&text, id);
+        }
         let words = row["next"].as_array().unwrap();
         let args: Vec<_> = words.iter().skip(1).map(|s| s.as_str().unwrap()).collect();
         assert_eq!(code(&sample.run(&args)), 0, "{args:?}");
@@ -147,7 +151,13 @@ fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_js
 
 fn check_compact_output(text: &str, doc: &serde_json::Value) {
     assert!(text.contains("1.1 GiB  FG6923  shop.unit: green runs wrote 381.5 MiB (median)"));
-    assert!(text.contains("953.7 MiB  FG6924  core: 5 edits rebuilt the same 2 test programs"));
+    // The one that is a warning stands on top, as each run shows it.
+    assert!(text.starts_with("warning FG6924  "), "{text}");
+    let warning =
+        "  core: 953.7 MiB\n  core: 5 edits rebuilt the same 2 test programs\n  next: Move";
+    assert!(text.contains(warning), "{text}");
+    assert_eq!(doc["warnings"][0]["code"], "FG6924", "{doc}");
+    assert_eq!(doc["warnings"][0]["cost"]["bytes"], 1_000_000_000);
     assert!(text.contains("48s  FG6925  PATH changed: 1 check missed its pass 2 times"));
     assert!(text.contains("At most 48s of check time across shop.unit."));
     assert!(!text.contains("would save") && !text.contains("counter includes"));
@@ -227,4 +237,22 @@ fn improve_pairs_outcomes_in_text_and_retains_both_write_rows() {
     assert!(text.contains("red runs wrote 572.2 MiB"));
     let more = "see more: fastgate analyze time --by target --full";
     assert_eq!(text.matches(more).count(), 1);
+}
+
+/// A run reads no history for a warning. The look after the first answer of a day does, and every
+/// later run repeats what it found.
+#[test]
+fn the_look_of_the_day_finds_the_warning_that_the_next_run_shows() {
+    let (sample, project) = tracked_sample();
+    let runs: Vec<_> = (1..=5).map(|n| cache_history(&project, n)).collect();
+    sample.keep(&runs);
+    let shown = || {
+        let (doc, out) = sample.json(&["run"]);
+        assert_eq!(code(&out), 0, "{doc}");
+        check(&validator(&bundled("run.json")), &doc, "open warnings");
+        let all = doc["warnings"].as_array().expect("the open warnings");
+        all.iter().any(|one| one["code"] == "FG6924")
+    };
+    assert!(!shown(), "nobody looked yet");
+    assert!(shown(), "the look after the first answer found it");
 }

@@ -61,7 +61,8 @@ impl SkipList {
                 "the skip list names `{}`, and target `{target}` has no such case",
                 entry.case
             );
-            Diagnostic::warning(&code::SKIP_MATCHES_NOTHING, why)
+            let warning = Diagnostic::warning(&code::SKIP_MATCHES_NOTHING, why);
+            warning.of_check(target).about(&entry.case)
         })
     }
 

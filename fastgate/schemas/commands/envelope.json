@@ -154,6 +154,19 @@
             "minimum": 0,
             "description": "How many milliseconds the run waited in all for the tool or the `wrap` that the warning names. Only on a warning about something that gave no answer in time."
           },
+          "check": {
+            "type": "string",
+            "description": "The check that a warning holds for, until that check runs again."
+          },
+          "about": {
+            "type": "string",
+            "description": "What a warning is about, such as a package, a file or a setting. With the code it makes the warning's ID."
+          },
+          "cost": {"$ref": "#/$defs/cost"},
+          "ignored": {
+            "const": true,
+            "description": "Somebody ignores this warning in the project, so the output for a reader leaves it out."
+          },
           "rendered": {
             "type": "string"
           }
@@ -359,14 +372,51 @@
         "short_id": {"oneOf": [{"$ref": "#/$defs/short_id"}, {"type": "null"}], "description": "What `fastgate analyze run` takes; null once the store no longer keeps the run."}
       }
     },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "description": "What an entry costs, in its one unit.",
+      "properties": {
+        "bytes": {"type": "integer", "minimum": 0},
+        "ms": {"type": "integer", "minimum": 0},
+        "files": {"type": "integer", "minimum": 0}
+      }
+    },
+    "open_warnings": {
+      "type": "array",
+      "description": "The open warnings of the project, which every run, every gate, fastgate doctor and fastgate improve show. Ignored ones are only counted, in warnings_ignored.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "code", "level", "subject", "cost", "ignored_at", "cause", "next"],
+        "properties": {
+          "id": {"$ref": "#/$defs/tracked_suggestion/properties/id"},
+          "code": {"type": "string", "pattern": "^FG[0-9]{4}$"},
+          "level": {"const": "warning"},
+          "subject": {"type": "string", "description": "What it is about."},
+          "cost": {"oneOf": [{"$ref": "#/$defs/cost"}, {"type": "null"}]},
+          "ignored_at": {"oneOf": [{"$ref": "#/$defs/cost"}, {"type": "null"}], "description": "What it cost when somebody ignored it. It costs at least twice as much now, so it is open again."},
+          "cause": {"type": "string"},
+          "next": {"type": "string", "description": "The one thing to do."}
+        }
+      }
+    },
+    "warnings_ignored": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many entries somebody ignores. fastgate improve --all lists them."
+    },
     "tracked_suggestion": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set"],
+      "required": ["key", "id", "level", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "told", "ignored"],
       "properties": {
         "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across looks."},
         "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
-        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed", "gone"], "description": "gone: ten runs or gates in a row ended without it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a later run or gate still shows it."},
+        "level": {"enum": ["warning", "suggestion"], "description": "A warning is shown after every run and gate too."},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "ignored", "not-addressed", "gone"], "description": "ignored: a person ignores it, and it is not-started again once it costs twice as much. gone: ten runs or gates in a row ended without it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a later run or gate still shows it."},
         "seen": {"type": "integer", "minimum": 0, "description": "How many looks for suggestions held it. A look takes in every run and gate since the one before it."},
         "first_ms": {"type": "integer", "minimum": 0},
         "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
@@ -388,6 +438,41 @@
             {"type": "null"}
           ],
           "description": "Who set the status it has; null when nobody did."
+        },
+        "told": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["check", "subject", "cost", "cause", "next"],
+              "properties": {
+                "check": {"type": ["string", "null"], "description": "The check that it holds for, until that check runs again."},
+                "subject": {"type": "string", "description": "What it is about."},
+                "cost": {"oneOf": [{"$ref": "#/$defs/cost"}, {"type": "null"}]},
+                "cause": {"type": "string"},
+                "next": {"type": "string", "description": "The one thing to do."}
+              }
+            },
+            {"type": "null"}
+          ],
+          "description": "What a warning, or a finding in writes, rebuilds, misses and ram, said when it was last seen. Null for the other suggestions."
+        },
+        "ignored": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reason", "by", "on", "cost"],
+              "properties": {
+                "reason": {"type": "string"},
+                "by": {"type": ["string", "null"], "description": "The name that Git knows; null without one."},
+                "on": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                "cost": {"oneOf": [{"$ref": "#/$defs/cost"}, {"type": "null"}], "description": "What it cost on that day."}
+              }
+            },
+            {"type": "null"}
+          ],
+          "description": "Who ignored it, when and why. It stays when the entry costs twice as much since, and then the status is not ignored."
         }
       }
     },
@@ -504,11 +589,12 @@
     "tracked_row": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "to_do", "message", "next", "time_ms", "no_time"],
+      "required": ["key", "id", "level", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "told", "ignored", "to_do", "message", "next", "time_ms", "no_time"],
       "description": "A tracked_suggestion with what it says now, as fastgate improve and fastgate improve set list it.",
       "properties": {
         "key": {"$ref": "#/$defs/tracked_suggestion/properties/key"},
         "id": {"$ref": "#/$defs/tracked_suggestion/properties/id"},
+        "level": {"$ref": "#/$defs/tracked_suggestion/properties/level"},
         "status": {"$ref": "#/$defs/tracked_suggestion/properties/status"},
         "seen": {"$ref": "#/$defs/tracked_suggestion/properties/seen"},
         "first_ms": {"$ref": "#/$defs/tracked_suggestion/properties/first_ms"},
@@ -517,6 +603,8 @@
         "first": {"$ref": "#/$defs/tracked_suggestion/properties/first"},
         "last": {"$ref": "#/$defs/tracked_suggestion/properties/last"},
         "set": {"$ref": "#/$defs/tracked_suggestion/properties/set"},
+        "told": {"$ref": "#/$defs/tracked_suggestion/properties/told"},
+        "ignored": {"$ref": "#/$defs/tracked_suggestion/properties/ignored"},
         "to_do": {"type": "string", "description": "What it asks for in a few words, which stand behind the name of its target. Also one that stopped has them."},
         "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."},
         "next": {

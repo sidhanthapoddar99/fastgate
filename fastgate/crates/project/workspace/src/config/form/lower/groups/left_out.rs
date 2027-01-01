@@ -60,7 +60,7 @@ fn told<'a>(
         files
     };
     let why = message(lane.name, &left, is_rust).or(unknown)?;
-    let warning = Diagnostic::warning(&UNRUN_TESTS, why);
+    let warning = Diagnostic::warning(&UNRUN_TESTS, why).about(format!("boundary {}", lane.name));
     Some(test.source.place(warning, &test.key))
 }
 

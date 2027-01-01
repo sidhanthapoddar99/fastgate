@@ -91,6 +91,7 @@ impl Finished {
                 &code::QUEUE_IO,
                 format!("the session ledger could not be updated: {why}"),
             )
+            .about("the session ledger")
         })
     }
 

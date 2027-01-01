@@ -10,6 +10,7 @@ mod builds;
 mod full_runs;
 mod graph;
 mod holders;
+mod ignored;
 mod records;
 mod short_ids;
 mod summaries;
@@ -62,6 +63,7 @@ pub(crate) const TEST_TIMES_SCHEMA: u32 = 28;
 pub(crate) const RERUN_CAUSE_SCHEMA: u32 = 29;
 pub(crate) const REBUILT_SCHEMA: u32 = 30;
 pub(crate) const WRITTEN_SCHEMA: u32 = 31;
+pub(crate) const IGNORED_SCHEMA: u32 = 32;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -219,6 +221,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: WRITTEN_SCHEMA,
         sql: written::WRITTEN,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: IGNORED_SCHEMA,
+        sql: ignored::IGNORED,
         oldest_usable: 4,
     },
 ];

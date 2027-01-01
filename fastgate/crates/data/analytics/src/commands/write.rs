@@ -8,7 +8,8 @@ use super::{
     units, would_write,
 };
 use crate::Store;
-use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, WRITTEN_SCHEMA};
+use crate::insights::track::{self, Refresh, Warned};
+use crate::store::{IGNORED_SCHEMA, SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, WRITTEN_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
@@ -26,6 +27,8 @@ pub struct Ended<'a> {
     /// The cases of the targets of these runs.
     pub listed: &'a [Listed],
     pub disks: &'a [DiskReading],
+    /// The warnings that `command` gave.
+    pub warned: Option<&'a Warned>,
 }
 
 /// Writes `ended` in one transaction. A run or command with no start after 1970 is refused first.
@@ -49,6 +52,9 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
             insert_command(tx, command, known)?;
             if let Some(kept) = ended.records {
                 records::insert(tx, command, kept, known)?;
+            }
+            if let Some(warned) = ended.warned.filter(|_| known >= IGNORED_SCHEMA) {
+                track::said(tx, &command.project, warned, &Refresh::of(command))?;
             }
         }
         for listed in ended.listed {

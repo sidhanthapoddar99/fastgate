@@ -330,9 +330,9 @@ fn the_progress_names_what_has_run_longest_far_over_its_usual_time() {
 #[test]
 fn skipped_cases_are_named_beside_the_count() {
     let mut doc = doc("green", Vec::new());
-    assert!(!result(&doc, 30, (None, false)).contains("skipped"));
+    assert!(!result(&doc, 30, Says::default()).contains("skipped"));
     doc["cases"]["skipped"] = json!(2);
-    let text = result(&doc, 30, (None, false));
+    let text = result(&doc, 30, Says::default());
     assert!(text.contains(" · 1,203 cases · 2 skipped · "), "{text}");
 }
 
@@ -350,7 +350,7 @@ fn targets_that_did_not_run_are_named_with_the_command_that_runs_them() {
         "stopped_targets": ["peer", "split"],
         "rerun": "fastgate run --no-fail-fast a b",
     });
-    let text = result(&doc, 30, (None, false));
+    let text = result(&doc, 30, Says::default());
     let want = "\nnot run: a, b, c, d, e and 2 more · fastgate run --no-fail-fast a b\n";
     assert!(text.contains(want), "{text}");
 }
@@ -419,6 +419,33 @@ fn a_headline_folds_a_long_value_and_the_block_keeps_it_whole() {
     assert_eq!(failure_block(&short)[1..3], ["  left: 409", "  right: 201"]);
 }
 
+/// An agent reads them before the verdict, and they take no room from the failures.
+#[test]
+fn the_open_warnings_stand_before_the_verdict() {
+    let mut doc = doc("red", vec![failure("a", &["no"])]);
+    let bare = {
+        let mut printed = printed();
+        end(&mut printed, &doc, 9, Some("/log"), RunLimits::default());
+        printed.stdout
+    };
+    doc["warnings"] = json!([{
+        "id": "a1b2c3d4", "code": "FG2044", "level": "warning", "subject": "tools",
+        "cost": {"files": 3}, "ignored_at": null, "cause": "No boundary has it.",
+        "next": "fastgate explain FG2044",
+    }]);
+    doc["warnings_ignored"] = json!(2);
+    let mut printed = printed();
+    end(&mut printed, &doc, 9, Some("/log"), RunLimits::default());
+    let block = printed
+        .stdout
+        .strip_suffix(&bare)
+        .expect("the rest is the same");
+    let lines: Vec<&str> = block.lines().collect();
+    assert_eq!(lines[0], "warning FG2044  a1b2c3d4  tools: 3 files");
+    assert_eq!(lines.len(), 4, "{block}");
+    assert!(!printed.stdout.contains("2 ignored"), "{block}");
+}
+
 /// A build that finds no space left is easier to understand beside the disk that was low.
 #[test]
 fn the_end_says_that_a_disk_was_low() {
@@ -430,7 +457,12 @@ fn the_end_says_that_a_disk_was_low() {
             {"code": "FG8036", "severity": "warning", "cause": "/ has 1 B free. The run went on"},
         ],
     });
-    let text = result(&doc, 20, (Some("/log"), true));
+    let says = Says {
+        log: Some("/log"),
+        notes: true,
+        warnings: true,
+    };
+    let text = result(&doc, 20, says);
     assert!(
         text.contains("\nwarning[FG8036]: / has 1 B free. The run went on\n"),
         "{text}"

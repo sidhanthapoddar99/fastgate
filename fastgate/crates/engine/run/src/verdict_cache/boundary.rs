@@ -184,8 +184,8 @@ fn compiled(root: &Path, target: &TargetReport) -> Result<BTreeSet<PathBuf>, Str
 }
 
 /// The project owns the declaration even on a host with no open observer.
-pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
-    (loaded.project.warnings.runtime_watch && !fastgate_reuse::observe::AVAILABLE).then(|| {
+pub fn platform_warning() -> Option<Diagnostic> {
+    (!fastgate_reuse::observe::AVAILABLE).then(|| {
         Diagnostic::warning(&fastgate_diag::codes::config::NO_RUNTIME_WATCH,
             "This computer relies on the committed boundaries and `reads`, because only Linux watches what they leave out. Look through `paths`, `reads` and `.fastignore` before you rely on saved passes.")
     })
@@ -340,7 +340,7 @@ impl Run<'_> {
     }
 
     pub(super) fn warn_platform_once(&mut self) {
-        if let Some(warning) = platform_warning(self.loaded)
+        if let Some(warning) = platform_warning()
             && self.store.first_watch_notice(&self.loaded.root)
         {
             self.wrong.push(warning);

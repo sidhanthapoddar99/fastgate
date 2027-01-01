@@ -99,7 +99,10 @@ pub(in crate::config) fn over(runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
             let why = format!(
                 "`{case}` of target `{name}` runs again, because its skip was until {until}"
             );
-            Diagnostic::warning(&codes::config::SKIP_OVER, why).at(skip.source.clone())
+            let warning = Diagnostic::warning(&codes::config::SKIP_OVER, why);
+            warning
+                .about(format!("{name}, {case}"))
+                .at(skip.source.clone())
         })
         .collect()
 }

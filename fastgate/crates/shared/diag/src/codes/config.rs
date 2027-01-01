@@ -81,7 +81,7 @@ pub const NOT_IN_INCLUDE: Code = Code {
     exit: ExitClass::Usage,
     title: "this key is not allowed in this config file",
     explain: "Each config key belongs to specific files. `min-version`, `id`, `checks`, `gate`, \
-`merge` and `quiet` stand in `.fastgate/fastgate.yaml`, what holds for one language in \
+`merge` and `strict` stand in `.fastgate/fastgate.yaml`, what holds for one language in \
 `.fastgate/languages/<language>.yaml`, a boundary with its tests and its own commands in \
 `.fastgate/boundaries/<name>.yaml`, and the paths that no check reads in `.fastignore`. The \
 settings of this computer, such as `reserve`, `ram`, `retention` and `log`, stand in \
@@ -265,7 +265,7 @@ pub const OUTSIDE_BOUNDARIES: Code = Code {
     id: "FG2044",
     exit: ExitClass::Usage,
     title: "the starting folder is outside every boundary",
-    explain: "A warning. The run started in a folder of the project that no boundary's paths hold, so the starting folder does not say which boundary is meant. Start at the project root or inside one of the boundary paths. If the current folder belongs to a boundary, add it to that boundary's paths. Add `outside-boundaries` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
+    explain: "A warning. The run started in a folder of the project that no boundary's paths hold, so the starting folder does not say which boundary is meant. Start at the project root or inside one of the boundary paths. If the current folder belongs to a boundary, add it to that boundary's paths. `fastgate improve set FG2044 ignored --reason \"…\"` ignores this warning in the project.",
     next: Some("fastgate config show"),
 };
 
@@ -273,7 +273,7 @@ pub const OTHER_BOUNDARY: Code = Code {
     id: "FG2045",
     exit: ExitClass::Usage,
     title: "the run selected only other boundaries",
-    explain: "A warning. The run started inside one boundary, but every target it selected belongs to other boundaries, so no target of the boundary you are in runs. Check the selected names, or start at the project root to run across boundaries. Add `other-boundary` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
+    explain: "A warning. The run started inside one boundary, but every target it selected belongs to other boundaries, so no target of the boundary you are in runs. Check the selected names, or start at the project root to run across boundaries. `fastgate improve set FG2045 ignored --reason \"…\"` ignores this warning in the project.",
     next: Some("fastgate plan"),
 };
 
@@ -281,7 +281,7 @@ pub const UNOWNED_CODE: Code = Code {
     id: "FG2046",
     exit: ExitClass::Usage,
     title: "code lies outside every boundary",
-    explain: "A warning. No boundary's paths hold a source file that Git tracks or that is new, so no boundary owns it. A new file that Git ignores does not count. Add the missing path to `paths` of the boundary that owns this code. Add `unowned-code` to `quiet` in `.fastgate/fastgate.yaml` if this project leaves code outside its boundaries on purpose. With `strict: [unowned-code]` it is an error: `fastgate gate` is red when a change has a file that no boundary has. A document needs none, nor does a file that only tells Git or an editor something, such as `.editorconfig`, or one that every test counts, such as `.gitignore` or a lock file at the top. Put any other file in a boundary or in `.fastignore`.",
+    explain: "A warning. No boundary's paths hold a source file that Git tracks or that is new, so no boundary owns it. A new file that Git ignores does not count. Add the missing path to `paths` of the boundary that owns this code. If this project leaves code outside its boundaries on purpose, `fastgate improve set FG2046 ignored --reason \"…\"` ignores this warning. With `strict: [unowned-code]` it is an error: `fastgate gate` is red when a change has a file that no boundary has. A document needs none, nor does a file that only tells Git or an editor something, such as `.editorconfig`, or one that every test counts, such as `.gitignore` or a lock file at the top. Put any other file in a boundary or in `.fastignore`.",
     next: Some("fastgate config show"),
 };
 
@@ -297,7 +297,7 @@ pub const BOUNDARY_READ: Code = Code {
     id: "FG2048",
     exit: ExitClass::Usage,
     title: "a test opened an ignored file that the config does not name",
-    explain: "A test opened a file that Git ignores, that was there and unchanged when the target started, and that no `reads`, `writes`, line in `.fastignore` or build tool names. Its content is now part of the pass, so an edit to it starts the target again. If tests read it, name it in `reads` in the boundary's file; if it is a cache, name its folder in `.fastignore`. Files Git lists are never watched. Add `ignored-read` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
+    explain: "A test opened a file that Git ignores, that was there and unchanged when the target started, and that no `reads`, `writes`, line in `.fastignore` or build tool names. Its content is now part of the pass, so an edit to it starts the target again. If tests read it, name it in `reads` in the boundary's file; if it is a cache, name its folder in `.fastignore`. Files Git lists are never watched. `fastgate improve set FG2048 ignored --reason \"…\"` ignores this warning in the project.",
     next: Some("fastgate config show"),
 };
 
@@ -329,7 +329,7 @@ pub const TRACKED_IGNORED: Code = Code {
     id: "FG2049",
     exit: ExitClass::Usage,
     title: "Git tracks files that fastgate ignores by default",
-    explain: "A warning. fastgate leaves documents out of every boundary, and also what lies below a folder `docs` and is no code, such as `docs/api.json`. So those files count for no check unless the config names them. The warning names such files that Git tracks, but no README, licence, changelog or Markdown file. If a test reads one, name it in the test's `reads`, or with a `!` line in `.fastignore`. Add `tracked-ignored` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
+    explain: "A warning. fastgate leaves documents out of every boundary, and also what lies below a folder `docs` and is no code, such as `docs/api.json`. So those files count for no check unless the config names them. The warning names such files that Git tracks, but no README, licence, changelog or Markdown file. If a test reads one, name it in the test's `reads`, or with a `!` line in `.fastignore`. `fastgate improve set FG2049 ignored --reason \"…\"` ignores this warning in the project.",
     next: Some("fastgate config show"),
 };
 
@@ -337,7 +337,7 @@ pub const UNWATCHED_FOLDER: Code = Code {
     id: "FG2051",
     exit: ExitClass::Usage,
     title: "some ignored files could not be watched",
-    explain: "On Linux, fastgate watches the ignored files that a boundary's key leaves out while its test runs. A folder could not be watched, more folders were found than one watch takes, or events were lost, so a read there can go unseen. If the watch fails, runs out of kernel watches or loses events, fastgate stores no pass for that check. For a partial folder warning it still stores a pass. If tests read such files, name them in `reads`. Add `unwatched-folder` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
+    explain: "On Linux, fastgate watches the ignored files that a boundary's key leaves out while its test runs. A folder could not be watched, more folders were found than one watch takes, or events were lost, so a read there can go unseen. If the watch fails, runs out of kernel watches or loses events, fastgate stores no pass for that check. For a partial folder warning it still stores a pass. If tests read such files, name them in `reads`. `fastgate improve set FG2051 ignored --reason \"…\"` ignores this warning in the project.",
     next: Some("fastgate config show"),
 };
 
@@ -345,7 +345,7 @@ pub const NO_RUNTIME_WATCH: Code = Code {
     id: "FG2052",
     exit: ExitClass::Usage,
     title: "this platform cannot watch reads outside a boundary",
-    explain: "A warning. Only Linux watches the ignored files a test opens that its boundary's key leaves out. On this platform a pass relies on the committed `paths`, `reads` and `.fastignore`, so a file the tests read that none of them names can change without starting the target again. Name such files in `reads`. Add `runtime-watch` to `quiet` in `.fastgate/fastgate.yaml` to hide this warning.",
+    explain: "A warning. Only Linux watches the ignored files a test opens that its boundary's key leaves out. On this platform a pass relies on the committed `paths`, `reads` and `.fastignore`, so a file the tests read that none of them names can change without starting the target again. Name such files in `reads`. `fastgate improve set FG2052 ignored --reason \"…\"` ignores this warning in the project.",
     next: Some("fastgate config show"),
 };
 

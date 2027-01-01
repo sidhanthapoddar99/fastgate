@@ -56,6 +56,7 @@ fn one(cx: &Cx<'_>, f: &Folder, idle: Idle, bytes: u64) -> Suggestion {
         sure: None,
         open: true,
         state: None,
+        tag: None,
         aside: false,
         followed: None,
         ways: Default::default(),

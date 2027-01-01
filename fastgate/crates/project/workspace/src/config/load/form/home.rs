@@ -35,7 +35,6 @@ const OF_A_PROJECT: &[&str] = &[
     "id",
     "gate",
     "merge",
-    "quiet",
     "strict",
     "checks.reuse",
     "checks.wrap",

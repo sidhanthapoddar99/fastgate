@@ -357,10 +357,9 @@ impl RustRunner<'_> {
             let what = format!(
                 "no Rust group's `only` and `except` settings select `{name}`. Include it in a group"
             );
-            run.warnings.push(fastgate_diag::Diagnostic::warning(
-                &fastgate_diag::codes::config::UNRUN_TESTS,
-                what,
-            ));
+            let code = &fastgate_diag::codes::config::UNRUN_TESTS;
+            let warning = fastgate_diag::Diagnostic::warning(code, what);
+            run.warnings.push(warning.about(name));
         }
         self.settle(run, filter, phase, inventory)
     }

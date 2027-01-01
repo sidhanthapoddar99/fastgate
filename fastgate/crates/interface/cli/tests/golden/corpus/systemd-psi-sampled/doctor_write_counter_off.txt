@@ -197,6 +197,8 @@ exit: Some(0)
       }
     ]
   },
+  "warnings": [],
+  "warnings_ignored": 0,
   "diagnostics": [],
   "next": []
 }

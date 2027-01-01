@@ -236,10 +236,9 @@ pub(super) fn surprises(def: &Sourced<ResourceDef>, copied: bool) -> Vec<Diagnos
     let name = &service.name;
     let mut told = Vec::new();
     let mut say = |why: String| {
-        told.push(
-            def.source
-                .place(Diagnostic::warning(&code::RESOURCE_INPUT, why), &def.key),
-        );
+        let warning = Diagnostic::warning(&code::RESOURCE_INPUT, why);
+        let warning = warning.about(format!("service {name}"));
+        told.push(def.source.place(warning, &def.key));
     };
     let ends = spec
         .release

@@ -7,13 +7,18 @@
 pub mod blocked;
 pub mod cause;
 pub mod codes;
+mod cost;
 pub mod findings;
+mod ignored;
+pub mod level;
 pub mod room;
 
 /// The result every crate returns. A diagnostic is large and errors are the cold path, so it travels
 /// boxed; one alias means every crate answers clippy's `result_large_err` the same way.
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
+pub use cost::Cost;
+pub use ignored::Ignored;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::PathBuf;
@@ -121,6 +126,21 @@ pub struct Diagnostic {
     /// How many milliseconds the run waited in all for what the warning names. Two processes of a
     /// run can tell of the same wait, and the later one knows the longer time.
     pub waited_ms: Option<u64>,
+    /// What makes a warning the same one in the next run. Boxed, because most diagnostics have none.
+    pub followed: Option<Box<Followed>>,
+}
+
+/// What a warning says to the list that follows it from run to run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Followed {
+    /// The check that it holds for until that check runs again. `None` when the next run says it
+    /// again or not.
+    pub check: Option<String>,
+    /// What it is about: a package, a file or a setting. The same in every run, so never a number,
+    /// a date, or a path of one computer.
+    pub about: Option<String>,
+    /// How much it costs, when that was measured.
+    pub cost: Option<Cost>,
 }
 
 impl Diagnostic {
@@ -135,6 +155,7 @@ impl Diagnostic {
             notes: Vec::new(),
             tool_error: None,
             waited_ms: None,
+            followed: None,
         }
     }
 
@@ -188,6 +209,30 @@ impl Diagnostic {
     pub fn note(mut self, note: impl Into<String>) -> Self {
         self.notes.push(note.into());
         self
+    }
+
+    /// It holds for this check until the check runs again.
+    pub fn of_check(mut self, name: impl Into<String>) -> Self {
+        self.followed.get_or_insert_default().check = Some(name.into());
+        self
+    }
+
+    /// Names what it is about, in words that stay the same in every run.
+    pub fn about(mut self, what: impl Into<String>) -> Self {
+        self.followed.get_or_insert_default().about = Some(what.into());
+        self
+    }
+
+    pub fn costs(mut self, cost: Cost) -> Self {
+        self.followed.get_or_insert_default().cost = Some(cost);
+        self
+    }
+
+    /// What it is about: what its maker named, else the setting that it sits at.
+    pub fn subject(&self) -> Option<&str> {
+        let key = || self.location.as_ref()?.key.as_deref();
+        let about = self.followed.as_ref().and_then(|of| of.about.as_deref());
+        about.or_else(key)
     }
 
     /// The next command: this occurrence's, else the code's.
@@ -287,6 +332,15 @@ mod tests {
             d.to_string(),
             "error[FG1001]: bad flag (.fastgate/boundaries/api.yaml:3:7)"
         );
+    }
+
+    #[test]
+    fn a_warning_is_about_what_it_names_or_about_its_setting() {
+        let plain = Diagnostic::warning(&codes::cli::USAGE, "odd");
+        assert_eq!(plain.subject(), None);
+        let set = plain.at(Location::file("/a/b.yaml").key("checks.limit"));
+        assert_eq!(set.subject(), Some("checks.limit"));
+        assert_eq!(set.about("a.py").subject(), Some("a.py"));
     }
 
     #[test]

@@ -469,6 +469,7 @@
      {
       "key": "FG6918:test:billing:",
       "id": "f6a7c1d2",
+      "level": "suggestion",
       "status": "gone",
       "seen": 3,
       "missing": 10,
@@ -483,7 +484,9 @@
        "by": "fastgate",
        "at_ms": 1764590000000,
        "fastgate": "0.1.52"
-      }
+      },
+      "told": null,
+      "ignored": null
      }
     ]
    }

@@ -103,7 +103,12 @@ fn merge(
     let cmd_text = if json_mode {
         String::new()
     } else {
-        events::agent_result(&cmd_doc, events::MAX_OUTPUT, (None, true))
+        let says = events::Says {
+            notes: true,
+            warnings: true,
+            ..events::Says::default()
+        };
+        events::agent_result(&cmd_doc, events::MAX_OUTPUT, says)
     };
     if let Some(printed) = report.supervised_output() {
         return merge_supervised(

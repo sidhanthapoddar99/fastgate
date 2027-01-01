@@ -6,7 +6,7 @@ use super::{CaseStatus, Judged, Why};
 use crate::contract::Listing;
 use crate::judge::evidence::Evidence;
 use crate::running::Long;
-use fastgate_diag::{Code, Diagnostic, codes::run as code};
+use fastgate_diag::{Code, Cost, Diagnostic, codes::run as code};
 
 /// One kind of case that did not pass: its status, the reasons that count (any when empty), and
 /// the fault it gives.
@@ -86,13 +86,13 @@ pub(super) fn slow_passes(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagno
             (_, crate::Replay::Tool) => "saved time",
             _ => "time",
         };
-        diags.push(Diagnostic::warning(
-            &code::OVER_BUDGET,
-            format!(
-                "target `{}`: `{}` passed, {measure} {took:?} over `case-limit` {limit:?}",
-                e.target, row.id
-            ),
-        ));
+        let why = format!(
+            "target `{}`: `{}` passed, {measure} {took:?} over `case-limit` {limit:?}",
+            e.target, row.id
+        );
+        let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        let warning = Diagnostic::warning(&code::OVER_BUDGET, why).of_check(&e.target);
+        diags.push(warning.about(&row.id.0).costs(Cost::Ms(ms)));
     }
 }
 

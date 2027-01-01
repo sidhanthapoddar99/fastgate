@@ -59,13 +59,10 @@ fn improve_names_what_keeps_passes_and_ram_away_as_text_and_json() {
     assert_eq!(rows.len(), usize::from(cfg!(target_os = "linux")), "{doc}");
     let Some(row) = rows.first() else { return };
     assert_eq!((&row["code"], &row["runs"]), (&json!("FG6928"), &json!(5)));
-    let [title, action, more] = three_lines(&text, "FG6928");
-    assert!(
-        title.trim_start().starts_with("14.0 GiB  FG6928  "),
-        "{title}"
-    );
+    let [title, _, action] = three_lines(&text, "FG6928");
+    assert!(title.starts_with("warning FG6928  "), "{title}");
+    assert!(title.ends_with("  Rust builds: 14.0 GiB"), "{title}");
     assert!(action.contains("`target-dir`"), "{action}");
-    assert!(more.contains("fastgate explain FG6928"), "{more}");
 
     // The owner turns RAM off, and that is an answer.
     let off = "ram: { budget: 0GiB }\n";

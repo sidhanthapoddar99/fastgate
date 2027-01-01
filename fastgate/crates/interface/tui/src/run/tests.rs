@@ -191,6 +191,7 @@ fn green() -> Summary {
                 None,
             ),
         ],
+        warnings: Vec::new(),
         verdict: said(
             "Passed",
             Tone::Ok,
@@ -231,6 +232,7 @@ fn red() -> Summary {
             ended(Mark::Cached, "docs", &[Fact::dim("cached")], None),
             ended(Mark::NotRun, "parity", &[Fact::dim("not run")], None),
         ],
+        warnings: Vec::new(),
         verdict: said(
             "Failed",
             Tone::Bad,
@@ -312,6 +314,26 @@ fn every_run_screen_matches_the_committed_screens() {
             context.join("\n")
         );
     }
+}
+
+#[test]
+fn a_warning_stands_whole_before_the_verdict_with_its_word_in_colour() {
+    let long = format!("warning FG2044  a1b2c3d4  {}: 3 files", "deep/".repeat(20));
+    let mut green = green();
+    green.warnings = vec![long.clone(), "  next: fastgate explain FG2044".into()];
+    let (t, width) = (theme(), 40);
+    let lines = summary(&green, width, &t);
+    let text: Vec<String> = lines
+        .iter()
+        .map(|l| plain(std::slice::from_ref(l)))
+        .collect();
+    let at = text.iter().position(|line| line.trim_end() == long);
+    let at = at.unwrap_or_else(|| panic!("whole: {text:?}"));
+    let verdict = text.iter().position(|line| line.starts_with("Passed"));
+    assert_eq!(verdict, Some(at + 2), "{text:?}");
+    let word = &lines[at].spans[0];
+    assert_eq!(word.content, "warning");
+    assert_eq!(word.style.fg, Tone::Warn.style(&t).fg);
 }
 
 #[test]

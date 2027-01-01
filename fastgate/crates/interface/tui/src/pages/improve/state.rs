@@ -7,7 +7,7 @@ pub(super) enum State {
     NotStarted,
     InProgress,
     Fixed,
-    Dropped,
+    Ignored,
     /// A person called it fixed, and an analysis since found it again.
     NotAddressed,
     /// It stopped with another version of fastgate than the one that last held it.
@@ -22,7 +22,7 @@ impl State {
             "not-started" => Self::NotStarted,
             "in-progress" => Self::InProgress,
             "fixed" => Self::Fixed,
-            "dropped" => Self::Dropped,
+            "ignored" => Self::Ignored,
             "not-addressed" => Self::NotAddressed,
             "gone" => Self::Gone,
             _ => Self::Unknown,
@@ -34,7 +34,7 @@ impl State {
             Self::NotStarted => "not started",
             Self::InProgress => "in progress",
             Self::Fixed => "fixed",
-            Self::Dropped => "dropped",
+            Self::Ignored => "ignored",
             Self::NotAddressed => "not addressed",
             Self::Gone => "gone",
             Self::Unknown => crate::fmt::UNKNOWN,
@@ -47,7 +47,7 @@ impl State {
             Self::NotStarted => "",
             Self::InProgress => "▸",
             Self::Fixed => "✓",
-            Self::Dropped | Self::Gone => "–",
+            Self::Ignored | Self::Gone => "–",
             Self::NotAddressed => "!",
             Self::Unknown => "?",
         }
@@ -59,24 +59,24 @@ impl State {
             Self::NotAddressed => Role::Warn,
             Self::InProgress => Role::Info,
             Self::Fixed => Role::Ok,
-            Self::Dropped | Self::Gone | Self::Unknown => Role::Dim,
+            Self::Ignored | Self::Gone | Self::Unknown => Role::Dim,
             Self::NotStarted => Role::Text,
         }
     }
 
-    /// The status `x` sets next, as the program takes it: started, then fixed, then dropped,
+    /// The status `x` sets next, as the program takes it: started, then fixed, then ignored,
     /// then open again.
     pub(super) fn next(self) -> &'static str {
         match self {
             Self::NotStarted | Self::NotAddressed | Self::Unknown => "in-progress",
             Self::InProgress => "fixed",
-            Self::Fixed | Self::Gone => "dropped",
-            Self::Dropped => "not-started",
+            Self::Fixed | Self::Gone => "ignored",
+            Self::Ignored => "not-started",
         }
     }
 
     pub(super) fn closed(self) -> bool {
-        matches!(self, Self::Fixed | Self::Dropped | Self::Gone)
+        matches!(self, Self::Fixed | Self::Ignored | Self::Gone)
     }
 
     /// The order the Status sort takes: what needs a person first, then what is open, then closed.
@@ -87,7 +87,7 @@ impl State {
             Self::NotStarted => 2,
             Self::Unknown => 3,
             Self::Fixed => 4,
-            Self::Dropped => 5,
+            Self::Ignored => 5,
             Self::Gone => 6,
         }
     }

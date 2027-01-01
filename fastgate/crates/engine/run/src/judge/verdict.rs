@@ -148,7 +148,7 @@ pub fn decide(e: &Evidence) -> Verdict {
     report_fault(e, &mut diags);
     attempt_faults(e, &mut diags);
     if let Pressure::Unread(why) = &e.pressure {
-        diags.push(why.clone());
+        diags.push((**why).clone());
     }
     let (cases, skipped) = match &e.selection {
         Listing::Cases(selected) => selected_cases(e, selected, &mut diags),

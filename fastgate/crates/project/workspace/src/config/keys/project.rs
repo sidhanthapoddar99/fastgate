@@ -96,9 +96,6 @@ pub struct ProjectFile {
     /// `.fastgate/boundaries/<name>.yaml`.
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}, "minProperties" = 1)))]
     pub boundary: BTreeMap<String, Sourced<BoundaryDef>>,
-    /// Warnings about the starting folder and files outside the declared boundaries.
-    #[serde(default)]
-    pub warnings: Warnings,
     /// The checks fastgate can run, by name. Each stands in the file of the boundary it tests.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
@@ -120,47 +117,6 @@ pub struct ProjectFile {
     /// one says so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip: Vec<Sourced<SkipDef>>,
-}
-
-/// Which boundary warnings a run prints. Each switch defaults to true.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct Warnings {
-    /// Check the starting folder, both outside all boundaries and inside another one.
-    pub project_dir_check: bool,
-    /// Warn on a non-root starting folder outside every boundary.
-    pub outside_boundaries: bool,
-    /// Warn when a run selects only boundaries other than the starting folder's.
-    pub other_boundary: bool,
-    /// Warn when a tracked code file belongs to no boundary.
-    pub unowned_code: bool,
-    /// Warn about files tracked despite the built-in ignores.
-    pub tracked_ignored: bool,
-    /// Warn when a line of `.fastignore` restores a file ignored by default.
-    pub force_include: bool,
-    /// Warn when a test opens an ignored file that no input names, which joins the pass.
-    pub ignored_read: bool,
-    /// Warn when some ignored files could not be watched while a test runs.
-    pub unwatched_folder: bool,
-    /// Explain when the platform cannot observe opens outside a boundary.
-    pub runtime_watch: bool,
-}
-
-impl Default for Warnings {
-    fn default() -> Self {
-        Self {
-            project_dir_check: true,
-            outside_boundaries: true,
-            other_boundary: true,
-            unowned_code: true,
-            tracked_ignored: true,
-            force_include: true,
-            ignored_read: true,
-            unwatched_folder: true,
-            runtime_watch: true,
-        }
-    }
 }
 
 /// The form of the name of a target, a boundary or a service: ASCII letters, digits, `-` and `_`,
@@ -187,7 +143,6 @@ pub const PROJECT_KEYS: &[&str] = &[
     "go",
     "ignore",
     "boundary",
-    "warnings",
     "target",
     "resource",
     "step",

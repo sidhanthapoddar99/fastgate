@@ -87,6 +87,7 @@ pub(super) fn hidden_warning(root: &Path) -> Option<Diagnostic> {
             &code::CANNOT_START,
             format!("{what}. Programs there are not found. {rename}"),
         )
+        .about("PATH")
     })
 }
 

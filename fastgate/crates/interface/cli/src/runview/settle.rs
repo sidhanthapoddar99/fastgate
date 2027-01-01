@@ -4,7 +4,7 @@
 use super::costs::Costs;
 use super::record::{History, Kept};
 use fastgate_analytics::commands::{self, DiskReading, Ended};
-use fastgate_analytics::insights::{self, Observation};
+use fastgate_analytics::insights::{self, Observation, track::Warned};
 use fastgate_analytics::store::{self, Store};
 use fastgate_store::{Home, ProjectId};
 use std::path::Path;
@@ -23,6 +23,8 @@ pub(crate) struct Leaves {
     /// The times of its runs, without those that say nothing.
     pub history: Option<History>,
     pub costs: Option<Costs>,
+    /// The warnings that it gave.
+    pub warned: Option<Warned>,
     /// What only its end knows, for whoever looks for suggestions later.
     pub seen: Observation,
 }
@@ -57,6 +59,7 @@ impl Leaves {
         let Self {
             mut history,
             mut costs,
+            warned,
             mut seen,
         } = self;
         seen.memory.extend(history.iter().flat_map(History::memory));
@@ -80,6 +83,7 @@ impl Leaves {
         let done = Ended {
             runs: &runs,
             listed: &listed,
+            warned: warned.as_ref(),
             ..Ended::default()
         };
         write(&mut Store::open_brief(&home, wait)?, done, costs, exit)

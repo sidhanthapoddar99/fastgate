@@ -81,7 +81,7 @@ fn unknown_vars(names: impl Iterator<Item = OsString>, known: &[&str]) -> Vec<Di
                 format!("`{n}` is set, but fastgate reads no variable by that name"),
             );
             w.severity = Severity::Warning;
-            w
+            w.about(n)
         })
         .collect()
 }

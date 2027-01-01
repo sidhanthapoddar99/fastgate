@@ -1,14 +1,19 @@
-//! Each suggestion followed over time: after which commands a look first and last held it and by
-//! which version of fastgate, how many looks held it, and where it stands. The store keeps it, one
-//! row per project and key, because a person's status is a choice no later refresh could make again.
+//! Each suggestion and each warning followed over time: after which commands a look first and last
+//! held it and by which version of fastgate, how many looks held it, and where it stands. The store
+//! keeps it, one row per project and key, because a person's status is a choice no later refresh
+//! could make again.
 
 mod rows;
+mod told;
 
-pub(crate) use rows::{observed, set_in};
+pub(crate) use rows::{found, observed, said, set_in};
 pub use rows::{read, read_all};
+pub use told::{CODE, FINDING, Held, Source, Told, WARNING, Warned, ignored_code, source};
 
-use super::{Insight, UnitKind, to_do};
-use crate::commands::ShownBy;
+use super::{Insight, UnitKind};
+use crate::commands::{Command, ShownBy};
+use fastgate_diag::level::{self, Level};
+use fastgate_diag::{Cost, Ignored};
 use sha2::{Digest, Sha256};
 
 /// The word for one that stopped after another version of fastgate looked. That version may not
@@ -30,7 +35,7 @@ pub enum Status {
     NotStarted,
     InProgress,
     Fixed,
-    Dropped,
+    Ignored,
 }
 
 impl Status {
@@ -40,7 +45,7 @@ impl Status {
             Self::NotStarted => "not-started",
             Self::InProgress => "in-progress",
             Self::Fixed => "fixed",
-            Self::Dropped => "dropped",
+            Self::Ignored => "ignored",
         }
     }
 
@@ -50,7 +55,7 @@ impl Status {
             Self::NotStarted,
             Self::InProgress,
             Self::Fixed,
-            Self::Dropped,
+            Self::Ignored,
         ]
         .into_iter()
         .find(|status| status.word() == word)
@@ -85,6 +90,23 @@ pub struct Refresh {
     pub runs: u32,
 }
 
+impl Refresh {
+    /// The look that a run or a gate was for the warnings of its project.
+    pub fn of(command: &Command) -> Self {
+        let took = command.whole.as_millis();
+        let started = u64::try_from(command.started_ms).unwrap_or(0);
+        Self {
+            at_ms: started + u64::try_from(took).unwrap_or(0),
+            by: ShownBy {
+                command: command.id.clone(),
+                fastgate: command.fastgate.clone(),
+                short_id: None,
+            },
+            runs: 1,
+        }
+    }
+}
+
 /// How a suggestion got the status it has.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Set {
@@ -113,6 +135,10 @@ pub struct Tracked {
     pub status: Status,
     /// Who set the status, when and with which version. `None` when nobody set it.
     pub set: Option<Set>,
+    /// Why it is ignored. `None` when it is not, and when that was said before reasons were kept.
+    pub ignored: Option<Ignored>,
+    /// What it said when it was last seen. `None` for a suggestion that each look works out anew.
+    pub told: Option<Told>,
 }
 
 /// What happened to a suggestion.
@@ -122,12 +148,40 @@ pub enum Event<'a> {
     Seen(&'a Refresh),
     /// A refresh missed it.
     Missed(&'a Refresh),
-    /// A person set its status at this time with this version of fastgate.
-    Set(Status, u64, &'a str),
+    /// A person set its status.
+    Set(Choice<'a>),
+}
+
+/// The status that a person gives an entry.
+#[derive(Debug, Clone)]
+pub struct Choice<'a> {
+    pub status: Status,
+    /// Why, for [`Status::Ignored`].
+    pub ignored: Option<Ignored>,
+    pub at_ms: u64,
+    /// The version of fastgate that the person used.
+    pub fastgate: &'a str,
 }
 
 impl Tracked {
-    fn new(key: String, now: u64) -> Self {
+    /// A whole kind of entry, which somebody ignores by its FG code.
+    pub fn kind(code: &str, ignored: Ignored) -> Self {
+        Self::new(ignored_code(code), 0).ignored_by(ignored)
+    }
+
+    /// How serious it is.
+    pub fn level(&self) -> Level {
+        match source(&self.key) {
+            Some(Source::Run | Source::Code) => Level::Warning,
+            Some(Source::Finding) => {
+                parts(&self.key).map_or(Level::Suggestion, |parts| level::of_finding(parts.code))
+            }
+            Some(Source::Insight) | None => Level::Suggestion,
+        }
+    }
+
+    /// An entry that nobody has seen or set yet.
+    pub fn new(key: String, now: u64) -> Self {
         Self {
             key,
             first_ms: now,
@@ -138,6 +192,8 @@ impl Tracked {
             missing: 0,
             status: Status::NotStarted,
             set: None,
+            ignored: None,
+            told: None,
         }
     }
 
@@ -174,12 +230,13 @@ impl Tracked {
                 }
             }
             Event::Missed(_) => {}
-            Event::Set(status, at_ms, fastgate) => {
-                self.status = status;
+            Event::Set(choice) => {
+                self.status = choice.status;
+                self.ignored = choice.ignored;
                 self.set = Some(Set {
                     by: SetBy::Person,
-                    at_ms,
-                    fastgate: Some(fastgate.to_owned()),
+                    at_ms: choice.at_ms,
+                    fastgate: Some(choice.fastgate.to_owned()),
                 });
             }
         }
@@ -189,8 +246,11 @@ impl Tracked {
     /// The status as people read it. A suggestion a person called fixed that a refresh held since
     /// is `not-addressed`, because the change did not end it. What the person set stays. One that
     /// stopped is [`GONE`] when the version that looked last is another than the one that last
-    /// held it.
+    /// held it. An ignored one that costs twice as much by now has not been started.
     pub fn shown(&self) -> &'static str {
+        if self.outgrown().is_some() {
+            return Status::NotStarted.word();
+        }
         let (Status::Fixed, Some(set)) = (self.status, &self.set) else {
             return self.status.word();
         };
@@ -210,6 +270,28 @@ impl Tracked {
             }
             _ => self.status.word(),
         }
+    }
+
+    /// What it cost when somebody ignored it and what it costs now, when that is at least twice as
+    /// much, which opens it again.
+    pub fn outgrown(&self) -> Option<(Cost, Cost)> {
+        let ignored = self.ignored.as_ref().filter(|_| self.is_set_aside())?;
+        ignored.outgrown(self.told.as_ref()?.cost)
+    }
+
+    fn is_set_aside(&self) -> bool {
+        self.status == Status::Ignored
+    }
+
+    /// Whether it still asks for something.
+    pub fn open(&self) -> bool {
+        !matches!(self.shown(), "fixed" | "ignored" | GONE)
+    }
+
+    /// As it stands when the project's own file ignores it for this reason.
+    pub fn ignored_by(mut self, ignored: Ignored) -> Self {
+        (self.status, self.ignored) = (Status::Ignored, Some(ignored));
+        self
     }
 
     fn set_by(&self) -> Option<SetBy> {
@@ -271,14 +353,11 @@ pub fn parts(key: &str) -> Option<Parts<'_>> {
     })
 }
 
-/// Whether this fastgate makes a suggestion with this key: a code that has words, then the unit's
-/// word. Another version can have left one that it does not make: every reader takes that as absent,
-/// and the next write forgets it. An export shows a key only when this holds.
+/// Whether this fastgate makes an entry with this key. Another version can have left one that it
+/// does not make: every reader takes that as absent, and the next write forgets it. An export shows
+/// a key only when this holds.
 pub fn made(key: &str) -> bool {
-    parts(key).is_some_and(|parts| {
-        matches!(parts.kind, "test" | "lint" | "typecheck" | GATE)
-            && to_do(parts.code, parts.subject).is_some()
-    })
+    source(key).is_some()
 }
 
 /// Eight hex digits of the key's hash: short to type, and the same in every refresh.
@@ -290,25 +369,68 @@ pub fn id(key: &str) -> String {
 /// `tracked` after a refresh that held `suggestions`, with old entries forgotten, the most
 /// recently seen or set first.
 pub(super) fn observe(tracked: &mut Vec<Tracked>, suggestions: &[Insight], refresh: &Refresh) {
+    let held = suggestions.iter().map(|one| Held {
+        key: key(one),
+        told: None,
+    });
+    let mine = |entry: &Tracked| source(&entry.key) == Some(Source::Insight);
+    observe_held(tracked, held.collect(), refresh, &mine);
+}
+
+/// As [`observe`], of entries that say something themselves. An entry that is not held was missed
+/// only when this look could have held it, which `looked_for` says.
+fn observe_held(
+    tracked: &mut Vec<Tracked>,
+    mut held: Vec<Held>,
+    refresh: &Refresh,
+    looked_for: &dyn Fn(&Tracked) -> bool,
+) {
     let now = refresh.at_ms;
-    let mut held: Vec<String> = suggestions.iter().map(key).collect();
-    held.sort_unstable();
-    held.dedup();
-    for entry in std::mem::take(tracked) {
-        let event = match held.iter().position(|key| *key == entry.key) {
-            Some(at) => {
-                held.swap_remove(at);
-                Event::Seen(refresh)
+    held.sort_by(|a, b| a.key.cmp(&b.key));
+    held.dedup_by(|a, b| a.key == b.key);
+    for mut entry in std::mem::take(tracked) {
+        let found = held.iter().position(|one| one.key == entry.key);
+        tracked.push(match found.map(|at| held.swap_remove(at)) {
+            Some(one) => {
+                entry.told = one.told;
+                entry.moved(Event::Seen(refresh))
             }
-            None => Event::Missed(refresh),
-        };
-        tracked.push(entry.moved(event));
+            None if looked_for(&entry) => entry.moved(Event::Missed(refresh)),
+            None => entry,
+        });
     }
-    for key in held {
-        tracked.push(Tracked::new(key, now).moved(Event::Seen(refresh)));
+    for one in held {
+        let mut entry = Tracked::new(one.key, now);
+        entry.told = one.told;
+        tracked.push(entry.moved(Event::Seen(refresh)));
     }
-    tracked.retain(|entry| now.saturating_sub(entry.touched()) <= FORGET_MS);
+    // A whole kind that a person ignores is never seen, so nothing but the person ends it.
+    let kept = |entry: &Tracked| {
+        source(&entry.key) == Some(Source::Code) && entry.status == Status::Ignored
+    };
+    tracked.retain(|entry| kept(entry) || now.saturating_sub(entry.touched()) <= FORGET_MS);
     tracked.sort_by_key(|entry| std::cmp::Reverse(entry.touched()));
+}
+
+/// `tracked` after a run that gave these warnings. The run misses those that it could have given and
+/// did not: a warning of a check only when it started that check, and any other one. A finding that
+/// it disproved has ended.
+pub fn after_run(tracked: &mut Vec<Tracked>, warned: &Warned, refresh: &Refresh) {
+    let mine = |entry: &Tracked| {
+        let check = entry.told.as_ref().and_then(|told| told.check.as_ref());
+        let started = check.is_none_or(|check| warned.ran.contains(check));
+        source(&entry.key) == Some(Source::Run) && started
+    };
+    observe_held(tracked, warned.held.clone(), refresh, &mine);
+    let ended = Refresh {
+        runs: FIXED_AFTER,
+        ..refresh.clone()
+    };
+    for entry in tracked {
+        if warned.ended.contains(&entry.key) {
+            *entry = entry.clone().moved(Event::Missed(&ended));
+        }
+    }
 }
 
 /// Which entry a person names: by its key, which may be new, or by its short id, which must be
@@ -319,24 +441,19 @@ pub enum Named<'a> {
     Id(&'a str),
 }
 
-/// `tracked` with `named` set to `status` by a person at `now` with the version `fastgate`; the
-/// entry it set, or `None` when no entry has that id.
-fn set(
-    tracked: &mut Vec<Tracked>,
-    named: Named<'_>,
-    status: Status,
-    (now, fastgate): (u64, &str),
-) -> Option<Tracked> {
+/// `tracked` with `named` set as a person chose; the entry it set, or `None` when no entry has
+/// that id.
+fn set(tracked: &mut Vec<Tracked>, named: Named<'_>, choice: Choice<'_>) -> Option<Tracked> {
     let at = tracked.iter().position(|entry| match named {
         Named::Key(key) => entry.key == key,
         Named::Id(id) => entry.id() == id,
     });
     let entry = match (at, named) {
         (Some(at), _) => tracked.remove(at),
-        (None, Named::Key(key)) => Tracked::new(key.to_owned(), now),
+        (None, Named::Key(key)) => Tracked::new(key.to_owned(), choice.at_ms),
         (None, Named::Id(_)) => return None,
     };
-    let entry = entry.moved(Event::Set(status, now, fastgate));
+    let entry = entry.moved(Event::Set(choice));
     tracked.insert(0, entry.clone());
     Some(entry)
 }

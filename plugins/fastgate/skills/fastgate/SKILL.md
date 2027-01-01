@@ -38,6 +38,7 @@ Find your task in the table. Open its file before your first command or edit, be
 | A check runs every time, or a pass looks wrong | `references/04_reuse.md` § A check runs every time? |
 | Make the config fast: you wrote or changed `.fastgate/`, or a small edit runs more than it should | `optimizations/00_index.md`: its check, then the page of the trap that it finds |
 | Read a failed run or an FG code | `references/10_fg-codes.md` |
+| A run or a gate ended with a line `warning FG…`, or the user wants to ignore a warning | `references/19_analyze.md` § Ignore a warning |
 | A test is flaky, slow or hangs, or ran over its time limit | `references/07_flaky-and-slow.md` |
 | A run waits, or stops for memory | `references/06_queue-and-status.md` |
 | Say where the time of runs went, why one run took so long, whether something got faster, what goes red again and again: `fastgate analyze` | `references/19_analyze.md` |
@@ -100,6 +101,7 @@ fastgate gate --all                          # the whole project
 - **Answer each `fastgate drift` finding** in your reply: say why a test changed, or undo the change.
 - **Leave out `--no-cache`**, because a reused pass counts. Two cases need a fresh run: when you look for a flaky test, and before a release each check with `reuse: false`, by name.
 - `fastgate run --all` includes the groups with `when: asked`. Read their commands first, because they are often slow or reach real services.
+- **Tell the user about each open `warning FG…`** above the verdict: what it is, what it costs and what you suggest. It turns no run red (`references/19_analyze.md` § Ignore a warning).
 - **Report green only for exit 0 over named changes.** Name the command that proved it, so the user can run it again.
 
 ## What you decide
@@ -122,6 +124,7 @@ fastgate gate --all                          # the whole project
 - an edit of `~/.fastgate/fastgate.yaml`, and `--set reserve…` outside CI, because these change every project on the machine;
 - `FASTGATE_GUARD=off` outside CI, because it removes the memory guard, and `fastgate doctor --fix`, because it changes the user's systemd settings;
 - `fastgate queue cancel` on a run that you did not start;
+- `fastgate improve set <ID> ignored`, because nobody sees that warning again until it costs twice as much (`references/19_analyze.md` § Ignore a warning);
 - `fastgate report send`, because it posts a public issue. A user who asked you to report it has already said yes (`references/11_report.md`);
 - a state-machine scan, the explicit form that a project uses, and a conversion that changes a saved format, live data or an app boundary (`references/17_state-machines.md`).
 

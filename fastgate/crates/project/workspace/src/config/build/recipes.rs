@@ -118,10 +118,9 @@ pub(in crate::config) fn unnamed(file: &ProjectFile) -> Vec<Diagnostic> {
         let why = format!(
             "the recipe `{name}` has no `writes`, so it and each check behind it run every time"
         );
-        def.source.place(
-            Diagnostic::warning(&codes::run::MAKES_NOTHING, why),
-            &def.key,
-        )
+        let warning = Diagnostic::warning(&codes::run::MAKES_NOTHING, why);
+        let warning = warning.about(format!("recipe {name}"));
+        def.source.place(warning, &def.key)
     };
     silent.map(warning).collect()
 }

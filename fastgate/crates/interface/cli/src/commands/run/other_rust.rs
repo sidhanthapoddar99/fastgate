@@ -124,7 +124,8 @@ fn replaced(aside: &Aside) -> Said {
              which {chose} chose. To test with {used} on purpose, write `env: {{ {VARIABLE}: \
              \"{name}\" }}` in the boundary's file"
         ),
-    );
+    )
+    .about("the Rust that this shell chose");
     Said {
         warning,
         words: format!("pinned Rust {pinned}, not {used}"),
@@ -147,7 +148,8 @@ fn wrapped_in(((pinned, chosen), targets): (&(String, String), &Vec<&str>)) -> S
              write `env: {{ {VARIABLE}: \"{chosen}\" }}` in the boundary's file",
             names(targets)
         ),
-    );
+    )
+    .about(targets.join(", "));
     Said {
         warning,
         words: format!("Rust {chosen}, not the pinned {pinned}"),
@@ -168,7 +170,8 @@ fn not_known(((pinned, why), targets): (&(String, &str), &Vec<&str>)) -> Said {
              rust-toolchain.toml pins {pinned}, and this result can stand for another release",
             names(targets)
         ),
-    );
+    )
+    .about(targets.join(", "));
     Said {
         warning,
         words: format!("unknown Rust, {pinned} is pinned"),
@@ -192,7 +195,8 @@ fn kept(((pinned, used), targets): (&(String, String), &Vec<&str>)) -> Said {
              {chose}. This result says nothing about {pinned}, which Clippy and rustfmt use",
             names(targets)
         ),
-    );
+    )
+    .about(targets.join(", "));
     Said {
         warning,
         words: format!("Rust {used}, not the pinned {pinned}"),

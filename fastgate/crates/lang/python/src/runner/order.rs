@@ -198,7 +198,7 @@ fn second_rows(again: &Ran, file: &str, tally: &mut Tally<'_>) {
 fn warn(bench: &Bench<'_>, tally: &mut Tally<'_>, text: &str) {
     let text = format!("target `{}`: {text}", bench.ctx.target);
     let warning = Diagnostic::warning(&code::FLAKY_CASE, text);
-    tally.warnings.push(warning);
+    tally.warnings.push(warning.of_check(bench.ctx.target));
 }
 
 /// Takes the files out of `cured` that failed only because the early check ran beside their group:

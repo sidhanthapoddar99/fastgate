@@ -99,7 +99,7 @@ pub(super) fn report(target: &str, counts: &Counts, run: &mut super::Run, note: 
         run.faults.push(Diagnostic::error(&code::EXTRA_CASES, text));
     } else {
         run.warnings
-            .push(Diagnostic::warning(&code::FLAKY_CASE, text));
+            .push(Diagnostic::warning(&code::FLAKY_CASE, text).of_check(target));
     }
 }
 

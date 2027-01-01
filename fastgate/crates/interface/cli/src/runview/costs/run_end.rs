@@ -152,7 +152,7 @@ pub(crate) fn notice_lines(doc: &Value) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(line(&json!({})), None);
     }
 
-    fn sample_unopened_command(ms: u64) -> Command {
+    pub(crate) fn sample_unopened_command(ms: u64) -> Command {
         use fastgate_analytics::commands::{Busy, Cases, Held, Parts, Phases, TargetCost, Waits};
         use fastgate_base::rerun_cause::{RecipeCause, RerunCause};
         use fastgate_base::starter::Starter;

@@ -601,7 +601,7 @@ fn pressure(
     match watch.window().over_full_probed() {
         Probed::Known(None) => Pressure::NotApplicable,
         Probed::Known(Some(over_full)) => Pressure::Measured(over_full),
-        Probed::Unread(why) => Pressure::Unread(unread(&why)),
+        Probed::Unread(why) => Pressure::Unread(unread(&why).boxed()),
     }
 }
 
@@ -959,6 +959,7 @@ fn spare_filter_miss(t: &mut TargetReport) {
     for d in &mut t.diagnostics {
         if d.code.id == code::FILTER_MATCHES_NOTHING.id {
             d.severity = fastgate_diag::Severity::Warning;
+            d.followed.get_or_insert_default().about = Some(t.name.clone());
         }
     }
 }

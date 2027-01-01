@@ -249,7 +249,7 @@ fn each_observation_failure_precludes_a_pass() {
         match name {
             "report" => e.end.as_mut().expect("end").report = Report::Unreadable(name.to_owned()),
             "list" | "inventory" | "config" => e.selection = Listing::Unknown(why),
-            "pressure" => e.pressure = Pressure::Unread(why),
+            "pressure" => e.pressure = Pressure::Unread(why.boxed()),
             "version" | "version status" => e.tool = ToolObservation::Failed(why),
             _ => e.faults.push(why),
         }

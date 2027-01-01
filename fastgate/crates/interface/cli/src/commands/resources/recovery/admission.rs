@@ -75,6 +75,7 @@ impl Report {
                     severity: Severity::Warning,
                     ..error.clone()
                 };
+                let told = told.about(format!("service {}", entry.name));
                 let told = told.note("`fastgate resources gc` tries it again");
                 self.not_ended.insert(token.to_owned(), told);
             }

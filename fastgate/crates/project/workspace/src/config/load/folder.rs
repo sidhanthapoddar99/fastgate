@@ -23,6 +23,10 @@ pub const BOUNDARIES: &str = ".fastgate/boundaries";
 /// The paths every boundary leaves out, one per line as in a `.gitignore`.
 pub const FASTIGNORE: &str = ".fastignore";
 
+/// The warnings and suggestions that the project ignores. Git keeps the file, but it is no config
+/// and no input of any check, so no list of the project's files and no list of changes names it.
+pub const IGNORED: &str = ".fastgate/ignored.yaml";
+
 /// Whether `path`, from the project root, can be a config file, even one that was deleted.
 pub fn is_config_file(path: &Path) -> bool {
     path.ends_with(FASTIGNORE) || files::declares(path)

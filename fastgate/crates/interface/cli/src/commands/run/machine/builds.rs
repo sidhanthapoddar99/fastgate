@@ -337,10 +337,13 @@ fn surplus(grant: u64, peak: Option<u64>) -> Result<u64, String> {
 /// Measures the folder after the last build and test in it, and warns when that failed.
 pub(in crate::commands::run) fn settle(cache: &Cache, passed: bool) -> Option<Diagnostic> {
     let error = cache.complete(passed).err()?;
-    Some(Diagnostic::warning(
-        &CANNOT_START,
-        format!("the RAM build cache measurement could not be kept: {error}"),
-    ))
+    Some(
+        Diagnostic::warning(
+            &CANNOT_START,
+            format!("the RAM build cache measurement could not be kept: {error}"),
+        )
+        .about("the RAM build cache"),
+    )
 }
 
 /// Save writes belong to the coordinator. The compiler charge already counts

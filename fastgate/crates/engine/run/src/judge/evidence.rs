@@ -41,7 +41,7 @@ pub struct Evidence {
 pub enum Pressure {
     NotApplicable,
     Measured(bool),
-    Unread(Diagnostic),
+    Unread(Box<Diagnostic>),
 }
 
 impl Pressure {

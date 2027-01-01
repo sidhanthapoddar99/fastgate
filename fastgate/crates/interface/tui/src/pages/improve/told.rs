@@ -3,13 +3,14 @@
 
 use super::reuse;
 use super::rows::{Stored, Wins};
+use super::state::State;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::pages::lists::facts::{Fact, Group};
 use crate::pages::lists::{More, Part};
 use crate::say::first_up;
 use fastgate_analyze::{Advice, Finding, NoTime, Rule, Sure, to_do};
-use fastgate_status::ShownBy;
+use fastgate_status::{ShownBy, Tracked};
 use std::path::PathBuf;
 
 pub(super) struct Details {
@@ -95,7 +96,7 @@ fn name(way: &Stored<'_>) -> String {
 }
 
 /// The first sentence, and the rest.
-fn sentences(message: &str) -> (&str, &str) {
+pub(super) fn sentences(message: &str) -> (&str, &str) {
     let (first, rest) = message.split_once(". ").unwrap_or((message, ""));
     (first.trim_end_matches('.'), rest)
 }
@@ -202,7 +203,7 @@ fn way_facts(cx: &Cx<'_>, way: &Stored<'_>, is_chosen: bool) -> Vec<Group> {
     vec![
         wins,
         evidence.into_iter().chain(gone).collect(),
-        history(cx, way, is_chosen),
+        history(cx, way.tracked, is_chosen),
     ]
 }
 
@@ -213,6 +214,7 @@ fn time(wins: Wins) -> Fact {
         Wins::Time(ms) => fmt::took(ms),
         Wins::Bytes(bytes) => fmt::disk(bytes),
         Wins::Comparison(amount) => amount.label(),
+        Wins::Cost(cost) => cost.map_or_else(|| fmt::UNKNOWN.into(), fastgate_base::format::cost),
         Wins::Reading => "being read".into(),
         Wins::Unread => "not known: the runs could not be read".into(),
         Wins::Unknown(NoTime::Closed) => "none, because it is closed".into(),
@@ -222,8 +224,8 @@ fn time(wins: Wins) -> Fact {
 }
 
 /// Its status with the key that moves it, and the runs that first and last held it.
-fn history(cx: &Cx<'_>, way: &Stored<'_>, is_chosen: bool) -> Group {
-    let (tracked, state) = (way.tracked, way.state());
+pub(super) fn history(cx: &Cx<'_>, tracked: &Tracked, is_chosen: bool) -> Group {
+    let state = State::of(&tracked.status);
     let by = |by: Option<&ShownBy>| match by {
         Some(by) => {
             let run = by.short_id.as_deref().unwrap_or("no longer kept");

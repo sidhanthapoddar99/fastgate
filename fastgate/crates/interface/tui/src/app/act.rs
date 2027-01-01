@@ -101,6 +101,8 @@ pub(crate) enum Act {
     Against,
     /// What Improve leaves out of its list.
     LeftOut,
+    /// Improve: the whole list, the warnings alone, or what is ignored.
+    Shows,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,6 +218,7 @@ impl App {
             Act::Source => self.pick_source(),
             Act::Against => self.pick_against(),
             Act::LeftOut => self.left_out(),
+            Act::Shows => self.turn_shows(),
             Act::Measure => self.look(|look| look.measure = look.measure.next()),
             Act::Colour => self.look(|look| look.colour = look.colour.next()),
         }
@@ -238,6 +241,7 @@ impl App {
                 edit.apply(&mut opened.find);
                 opened.find_from_top();
             }
+            Mode::Reasoning(reason) => edit.apply(&mut reason.text),
             Mode::Picking(picker) => {
                 edit.apply(&mut picker.typed);
                 picker.at = 0;
@@ -250,6 +254,7 @@ impl App {
     fn keep(&mut self) -> Vec<Effect> {
         let picker = match &self.mode {
             Mode::Setting(_) => return self.save_pick(),
+            Mode::Reasoning(_) => return self.ignore(),
             Mode::Picking(picker) => picker,
             _ => {
                 self.step(Step::EndFind);

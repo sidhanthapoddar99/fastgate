@@ -2,12 +2,13 @@
 //! made of the finding of `fastgate analyze` and the suggestions that answer it. The build folders
 //! that nobody uses stand between them.
 
+use super::entries::{self, Entries, Tag};
 use super::state::State;
 use super::{told, unused};
 use crate::analysis::{Improved, Worth};
 use crate::cx::{Cx, Gap};
 use crate::fmt;
-use crate::model::worth::Ways;
+use crate::model::worth::{Shows, Ways};
 use crate::pages::lists::facts::{Fact, Group};
 use crate::pages::lists::{Goes, More, Part};
 use fastgate_analyze::{Advice, Finding, MissAdvice, NoTime, Suggested, Sure, WriteAdvice};
@@ -22,6 +23,8 @@ pub(super) enum Wins {
     Bytes(u64),
     /// A comparison over seven days, separate from removable folders.
     Comparison(fastgate_analyze::CacheAmount),
+    /// What the entry says it costs, when it says so.
+    Cost(Option<fastgate_diag::Cost>),
     /// Nothing says how much.
     Unknown(NoTime),
     /// The runs that say it are being read.
@@ -47,6 +50,19 @@ pub(super) struct Followed {
     pub(super) project: String,
     pub(super) key: String,
     pub(super) state: State,
+    /// Why it can never be ignored.
+    pub(super) always: Option<&'static str>,
+}
+
+impl Followed {
+    pub(super) fn of(of: &InsightProject, tracked: &Tracked) -> Self {
+        Self {
+            project: of.project.clone(),
+            key: tracked.key.clone(),
+            state: State::of(&tracked.status),
+            always: fastgate_diag::level::always_shown(tracked.code()),
+        }
+    }
 }
 
 pub(super) struct Suggestion {
@@ -65,6 +81,8 @@ pub(super) struct Suggestion {
     pub(super) open: bool,
     /// Where it stands, when it is not at the start.
     pub(super) state: Option<State>,
+    /// That it is a warning, or that somebody ignores it.
+    pub(super) tag: Option<Tag>,
     /// The list leaves it out at first.
     pub(super) aside: bool,
     /// The way that is chosen, and all of them.
@@ -74,6 +92,20 @@ pub(super) struct Suggestion {
     pub(super) parts: Vec<Part>,
     pub(super) more: More,
     pub(super) goes: Goes,
+}
+
+impl Suggestion {
+    /// Its part of the list: the open warnings, what is open, what is closed, what somebody
+    /// ignores, and what the list leaves out at first.
+    fn place(&self) -> u8 {
+        match self.tag {
+            _ if self.aside => 4,
+            Some(Tag::Ignored) => 3,
+            Some(Tag::Warning) => 0,
+            None if self.open => 1,
+            None => 2,
+        }
+    }
 }
 
 /// The rows, and how many more the list leaves out at first with the reasons.
@@ -90,7 +122,6 @@ pub(super) fn rows(cx: &Cx<'_>, improved: Result<&Improved, &Gap>) -> Rows {
     let findings = improved.map_or(&none, |improved| &improved.worth.first);
     let found: Vec<&Finding> = findings.iter().map(|(finding, _)| finding).collect();
     let advice = fastgate_analyze::advice(&found, &suggested);
-    let left_out = fastgate_analyze::left_out(&advice);
     let keys = improved.map_or_else(|_| Vec::new(), |improved| keys(&improved.worth));
     let all = cx.scope.worth.all;
     let listed = advice.iter().filter(|one| all || one.aside.is_none());
@@ -103,20 +134,16 @@ pub(super) fn rows(cx: &Cx<'_>, improved: Result<&Improved, &Gap>) -> Rows {
     // The room of a folder comes after every time, and before what has none.
     let timed = |s: &Suggestion| s.open && !s.aside && matches!(s.wins, Wins::Time(1..));
     let end = rows.iter().position(|s| !timed(s)).unwrap_or(rows.len());
-    let writes = improved
-        .into_iter()
-        .flat_map(|a| WriteAdvice::briefs(&a.writes));
-    let writes = writes.map(|(row, brief)| super::writes::one(cx, row, brief));
-    let builds = improved.into_iter().flat_map(|answer| &answer.rebuilds);
-    let builds = builds.map(|row| super::writes::programs(cx, row));
-    let misses = improved
-        .into_iter()
-        .flat_map(|a| MissAdvice::briefs(&a.misses));
-    let misses = misses.map(|(row, brief)| super::writes::miss(cx, row, brief));
-    let ram = improved.into_iter().flat_map(|answer| &answer.ram);
-    let ram = ram.map(|row| super::writes::ram(cx, row));
-    let compared = writes.chain(builds).chain(misses).chain(ram);
-    rows.splice(end..end, compared.chain(unused::all(cx)));
+    let mut entries = Entries::of(cx);
+    let compared = improved.map_or_else(|_| Vec::new(), |found| compared(cx, found, &mut entries));
+    rows.splice(end..end, compared.into_iter().chain(unused::all(cx)));
+    let rest = entries.rest(cx, improved.is_ok());
+    let over = rest.iter().filter(|s| s.aside).count();
+    rows.extend(rest.into_iter().filter(|s| all || !s.aside));
+    rows.retain(|s| entries::shown(cx.scope.worth.shows, s.tag));
+    rows.sort_by_key(Suggestion::place);
+    let left_out = left_out(fastgate_analyze::left_out(&advice), over);
+    let left_out = left_out.filter(|_| cx.scope.worth.shows == Shows::All);
     if let Some((many, why)) = &left_out {
         let end = rows.iter().position(|s| s.aside).unwrap_or(rows.len());
         rows.insert(end, line(cx, *many, why));
@@ -124,6 +151,31 @@ pub(super) fn rows(cx: &Cx<'_>, improved: Result<&Improved, &Gap>) -> Rows {
     Rows {
         all: rows,
         left_out,
+    }
+}
+
+/// What the recorded runs show of builds and reused passes, each with where its entry stands.
+fn compared(cx: &Cx<'_>, found: &Improved, entries: &mut Entries<'_>) -> Vec<Suggestion> {
+    let writes = WriteAdvice::briefs(&found.writes).into_iter();
+    let writes = writes.map(|(row, brief)| (super::writes::one(cx, row, brief), row.key()));
+    let builds = found.rebuilds.iter();
+    let builds = builds.map(|row| (super::writes::programs(cx, row), row.key()));
+    let misses = MissAdvice::briefs(&found.misses).into_iter();
+    let misses = misses.map(|(row, brief)| (super::writes::miss(cx, row, brief), row.key()));
+    let ram = found.ram.iter();
+    let ram = ram.map(|row| (super::writes::ram(cx, row), row.key()));
+    let all = writes.chain(builds).chain(misses).chain(ram);
+    all.map(|(row, key)| entries.answered(cx, row, &key))
+        .collect()
+}
+
+/// What the list leaves out with the `over` entries that the last run did not give any more.
+fn left_out(known: Option<(usize, String)>, over: usize) -> Option<(usize, String)> {
+    let words = format!("{over} that the last run did not give any more");
+    match (known, over) {
+        (known, 0) => known,
+        (None, _) => Some((over, words)),
+        (Some((many, why)), _) => Some((many + over, format!("{why} and {words}"))),
     }
 }
 
@@ -147,13 +199,14 @@ fn key_of(cause: &str, project: &str, (kind, target): (Option<&str>, Option<&str
     format!("improve:{cause}:{project}:{kind}:{target}")
 }
 
-/// Every suggestion that `fastgate improve` follows, also those that are closed.
+/// Every suggestion of an analysis that `fastgate improve` follows, also those that are closed.
 fn stored<'a>(cx: &Cx<'a>, improved: Result<&Improved, &Gap>) -> Vec<Stored<'a>> {
     let Ok(stored) = cx.insights() else {
         return Vec::new();
     };
     let shown = stored.projects.iter().filter(|p| cx.shows(&p.project));
     let each = shown.flat_map(|of| of.tracked.iter().map(move |tracked| (of, tracked)));
+    let each = each.filter(|(_, tracked)| !entries::alone(tracked));
     let one = |(of, tracked): (&'a InsightProject, &'a Tracked)| Stored {
         of,
         tracked,
@@ -189,7 +242,11 @@ impl Stored<'_> {
             wins: match self.wins {
                 Wins::Time(ms) => Some(Ok(ms)),
                 Wins::Unknown(why) => Some(Err(why)),
-                Wins::Bytes(_) | Wins::Comparison(_) | Wins::Reading | Wins::Unread => None,
+                Wins::Bytes(_)
+                | Wins::Comparison(_)
+                | Wins::Cost(_)
+                | Wins::Reading
+                | Wins::Unread => None,
             },
         }
     }
@@ -244,12 +301,9 @@ fn row(
         sure: one.sure,
         open: one.open,
         state: (states.min_by_key(|state| state.rank())).filter(|s| *s != State::NotStarted),
+        tag: None,
         aside: one.aside.is_some(),
-        followed: way.map(|way| Followed {
-            project: way.of.project.clone(),
-            key: way.tracked.key.clone(),
-            state: way.state(),
-        }),
+        followed: way.map(|way| Followed::of(way.of, way.tracked)),
         ways: Ways {
             keys: keys().map(str::to_owned).collect(),
             chosen,
@@ -293,6 +347,7 @@ fn line(cx: &Cx<'_>, many: usize, why: &str) -> Suggestion {
         sure: None,
         open: false,
         state: None,
+        tag: None,
         aside: false,
         followed: None,
         ways: Ways::default(),

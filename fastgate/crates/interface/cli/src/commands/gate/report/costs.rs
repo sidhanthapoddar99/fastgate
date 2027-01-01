@@ -7,6 +7,7 @@ use crate::runview::{
     record::History,
     settle::Leaves,
 };
+use crate::warnings;
 use fastgate_analytics::outcome;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -23,6 +24,7 @@ impl Report {
         let Some(origin) = Origin::of_ended(self.origin.take(), self.exit()) else {
             return Leaves::default();
         };
+        self.place = Some(warnings::Place::of(&origin));
         let rows = std::mem::take(&mut self.pending_timings);
         let history = (!rows.is_empty()).then(|| History {
             home: origin.home.clone(),
@@ -35,6 +37,7 @@ impl Report {
         Leaves {
             history,
             costs,
+            warned: None,
             seen,
         }
     }

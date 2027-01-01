@@ -25,6 +25,7 @@ pub(crate) fn omitted(target: &str, limit: &str) -> fastgate_diag::Diagnostic {
         &fastgate_diag::codes::home::TIMINGS_OMITTED,
         format!("timing history for target `{target}` exceeded the {limit}"),
     )
+    .about(target)
 }
 
 /// The timing data carried through the private worker packet until the coordinator settles it.

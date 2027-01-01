@@ -9,7 +9,7 @@ pub mod track;
 mod view;
 
 pub use detect::{Insight, Most, UnitKind, Wins, most_wins, to_do, wins};
-pub use view::{Current, ReadConfig, View};
+pub use view::{Current, ReadConfig, View, checkout};
 
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
@@ -165,18 +165,38 @@ pub fn refresh(home: &Home, project: &ProjectId, configured: Configured) -> Opti
     look::refresh(home, project, configured)
 }
 
-/// Sets the status of one of `project`'s suggestions in the home's store, as a person chose it
-/// with the version `fastgate`. `None` when no suggestion has the id given.
+/// Keeps the findings that a look at `project`'s recorded runs `held`, each after the newest of
+/// those runs. A finding rests on many days, so one that this look misses has ended. Nothing is
+/// written when the runs were looked at before.
+pub fn found(
+    home: &Home,
+    project: &ProjectId,
+    held: Vec<track::Held>,
+) -> fastgate_diag::Result<()> {
+    let reader = crate::timings::open_reader_within(home.root(), look::LOCKED)?;
+    let Some(reader) = reader else { return Ok(()) };
+    let Some(newest) = look::Newest::find(&reader, project.as_str(), 0)? else {
+        return Ok(());
+    };
+    drop(reader);
+    let refresh = track::Refresh {
+        runs: track::FIXED_AFTER,
+        ..newest.refresh()
+    };
+    let mut store = crate::store::Store::open(home)?;
+    store.batch(|tx| track::found(tx, project.as_str(), held, &refresh))
+}
+
+/// Sets the status of one of `project`'s entries in the home's store, as a person chose it. `None`
+/// when no entry has the id given.
 pub fn set_status(
     home: &Home,
     project: &ProjectId,
     named: track::Named<'_>,
-    status: track::Status,
-    fastgate: &str,
+    choice: track::Choice<'_>,
 ) -> fastgate_diag::Result<Option<track::Tracked>> {
     let mut store = crate::store::Store::open(home)?;
-    let now = fastgate_base::time::now_ms();
-    track::set_in(&mut store, project.as_str(), named, status, (now, fastgate))
+    track::set_in(&mut store, project.as_str(), named, choice)
 }
 
 /// What the last look of [`refresh`] found, without opening the store or writing anything.

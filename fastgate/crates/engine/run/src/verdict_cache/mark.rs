@@ -68,7 +68,7 @@ impl Run<'_> {
     fn tell_end(&mut self, target: &str, ended: bool) -> bool {
         if !ended {
             let cause = format!("an older pass of {target} could not be withdrawn");
-            self.warn_once(&PASS_NOT_WITHDRAWN, &cause);
+            self.warn_once(&PASS_NOT_WITHDRAWN, Some(target), &cause);
         }
         ended
     }

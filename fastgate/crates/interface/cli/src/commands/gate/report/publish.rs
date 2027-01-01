@@ -9,6 +9,7 @@ use crate::frame::{
     spec::Outcome,
 };
 use crate::runview::{self, costs::Costs, retained::READ_LIMIT, settle::Leaves, verdict};
+use crate::warnings;
 use fastgate_base::RunId;
 use fastgate_base::starter::Starter;
 use fastgate_diag::{Diagnostic, codes::home as code};
@@ -62,23 +63,30 @@ impl Report {
         mut self,
         json: bool,
         warnings: Vec<Diagnostic>,
-        leaves: Leaves,
+        mut leaves: Leaves,
     ) -> Outcome {
         self.add(warnings);
         let exit = self.exit();
-        let document = self.document(exit, leaves.costs.as_ref());
+        let mut document = self.document(exit, leaves.costs.as_ref());
+        let at_root = || self.root.as_deref().map(warnings::Place::at);
+        let place = self.place.take().or_else(at_root);
+        let command = leaves.costs.as_ref().map(|costs| &costs.command);
+        leaves.warned = Some(warnings::after(&mut document, place.as_ref(), command));
         if let Some(costs) = &leaves.costs {
             costs.tell_end(exit);
         }
-        let end = runview::costs::run_end_line(&document);
-        let unopened = runview::costs::run_notice_lines(&document);
-        let mut text = self.text(exit, false, end.as_deref(), &unopened);
+        let last = Last {
+            end: runview::costs::run_end_line(&document),
+            unopened: runview::costs::run_notice_lines(&document),
+            warnings: warnings::of_document(&document),
+        };
+        let mut text = self.text(exit, false, &last);
         let kept = self.kept.take().map(|kept| {
             let tests = self.rungs[Step::Test]
                 .details
                 .as_ref()
                 .unwrap_or(&Value::Null);
-            let whole = self.text(exit, true, end.as_deref(), &unopened);
+            let whole = self.text(exit, true, &last);
             kept.save(whole, document.clone(), tests)
         });
         let mut warned = None;
@@ -96,7 +104,8 @@ impl Report {
         if json {
             text = serde_json::to_string_pretty(&document).expect("gate report serializes") + "\n";
         } else {
-            let told = self.diagnostics.iter();
+            let errors_only = |told: &&Value| told["severity"] != "warning";
+            let told = self.diagnostics.iter().filter(errors_only);
             errors.extend(told.filter_map(|diag| diag["rendered"].as_str()));
         }
         errors.extend(warned);
@@ -175,20 +184,23 @@ impl Report {
         self.again.as_ref()?.borne_out(self.rungs.iter())
     }
 
-    /// With `whole`, the test step shows every failure, as the log of a run does. `end` says what
-    /// set the end of the gate.
-    fn text(&self, exit: u8, whole: bool, end: Option<&str>, unopened: &[String]) -> String {
+    /// With `whole`, the test step shows every failure and each step its own warnings in full, as the
+    /// log of a run does.
+    fn text(&self, exit: u8, whole: bool, last: &Last) -> String {
         let mut text = String::new();
         let own = |rung: &Row| match &rung.details {
             Some(tests) if whole && tests["verdict"].is_object() => events::report_text(tests),
             _ => rung.text.clone(),
         };
         let own: Vec<_> = self.rungs.iter().map(|rung| (rung, own(rung))).collect();
-        let shown = own.iter().flat_map(|(rung, text)| warnings(rung, text));
+        let shown = own.iter().flat_map(|(rung, text)| warnings_of(rung, text));
         let mut once = Once::of(shown.map(|(warning, _)| warning));
         for (rung, own) in own {
             timing::rung(&mut text, rung);
-            text.push_str(&said_once(own, rung, &mut once));
+            text.push_str(&match whole {
+                true => said_once(own, rung, &mut once),
+                false => without_warnings(own, rung),
+            });
         }
         text.push_str(&self.no_tool.text());
         for line in self.side_checks().filter_map(|(_, j)| j.line.as_deref()) {
@@ -206,15 +218,15 @@ impl Report {
         if let Some(again) = self.ran_again() {
             let _ = writeln!(text, "{}", again.text());
         }
-        if let Some(line) = end {
-            let _ = writeln!(text, "{line}");
-        }
-        for line in unopened {
+        for line in last.end.iter().chain(&last.unopened) {
             let _ = writeln!(text, "{line}");
         }
         if exit == 0
             && let Some(line) = self.tests_ran()
         {
+            let _ = writeln!(text, "{line}");
+        }
+        for line in &last.warnings {
             let _ = writeln!(text, "{line}");
         }
         let verdict = match exit {
@@ -306,6 +318,16 @@ impl Report {
     }
 }
 
+/// The lines between the steps and the verdict.
+#[derive(Default)]
+struct Last {
+    /// What set the end of the gate.
+    end: Option<String>,
+    unopened: Vec<String>,
+    /// The block of the open warnings.
+    warnings: Vec<String>,
+}
+
 /// Whether a rung checked nothing because the config has no unit for it.
 fn no_unit(row: &Row) -> bool {
     row.details
@@ -314,7 +336,7 @@ fn no_unit(row: &Row) -> bool {
 }
 
 /// The warnings of `rung` and of its command units that stand in `text`, each with its words there.
-fn warnings<'a>(rung: &'a Row, text: &str) -> impl Iterator<Item = (&'a Value, &'a str)> {
+fn warnings_of<'a>(rung: &'a Row, text: &str) -> impl Iterator<Item = (&'a Value, &'a str)> {
     let parts = rung.details.iter().flat_map(|own| [own, &own["commands"]]);
     let all = parts.flat_map(|part| rows(part, "diagnostics"));
     all.filter(|entry| entry["severity"] == "warning")
@@ -322,11 +344,20 @@ fn warnings<'a>(rung: &'a Row, text: &str) -> impl Iterator<Item = (&'a Value, &
         .filter(|(_, told)| text.contains(*told))
 }
 
+/// `text` of a rung without its warnings, which stand together before the verdict.
+fn without_warnings(mut text: String, rung: &Row) -> String {
+    let shown: Vec<_> = warnings_of(rung, &text).map(|(_, told)| told).collect();
+    for told in shown {
+        text = text.replacen(told, "", 1);
+    }
+    text
+}
+
 /// `text` of a rung without the warnings that another rung gives word for word, and without a wait
 /// that another one knows to be longer. Each rung reads the config by itself, so a warning about the
 /// config would stand under every one of them.
 fn said_once(mut text: String, rung: &Row, once: &mut Once) -> String {
-    let shown: Vec<_> = warnings(rung, &text).collect();
+    let shown: Vec<_> = warnings_of(rung, &text).collect();
     for (warning, told) in shown {
         if !once.tells(warning) {
             text = text.replacen(told, "", 1);
@@ -362,10 +393,14 @@ mod tests {
             Some(details),
             String::new(),
         ));
-        let text = report.text(0, false, None, &[]);
+        let text = report.text(0, false, &Last::default());
         assert_eq!(text.matches("6 tests ran, 7 reused").count(), 1, "{text}");
         assert!(text.contains("1 skipped"), "{text}");
-        assert!(!report.text(1, false, None, &[]).contains("tests ran"));
+        assert!(
+            !report
+                .text(1, false, &Last::default())
+                .contains("tests ran")
+        );
     }
 
     /// The verdict line of a person says why a rung checked nothing, and tells what was left out on
@@ -402,7 +437,7 @@ mod tests {
                 let row = Row::new(step, status, none, details, String::new());
                 report.rungs.tell(row);
             }
-            let text = report.text(exit, false, None, &[]);
+            let text = report.text(exit, false, &Last::default());
             let line = format!("fastgate gate {said}");
             assert!(text.contains(&line), "{line} in {text}");
         }

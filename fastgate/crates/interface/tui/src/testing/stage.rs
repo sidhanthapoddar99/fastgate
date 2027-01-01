@@ -255,7 +255,8 @@ impl Stage {
                     project,
                     key,
                     status,
-                }) => self.mark(project, key, status),
+                    reason,
+                }) => self.mark(project, key, (status, reason.as_deref())),
                 Effect::Work(Work::SaveTheme(_)) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
                     self.saved(Msg::ThemeSaved(Ok(file)));
@@ -297,7 +298,7 @@ impl Stage {
     }
 
     /// As the program sets a status: the store's row changes, and the next document carries it.
-    fn mark(&mut self, project: &str, key: &str, status: &str) {
+    fn mark(&mut self, project: &str, key: &str, (status, reason): (&str, Option<&str>)) {
         let mut doc = self.whole.clone().expect("a document");
         let fastgate_status::Part::Read(stored) = &mut doc.insights else {
             return self.saved(Msg::Marked {
@@ -309,6 +310,12 @@ impl Stage {
         let found = all.find_map(|p| p.tracked.iter_mut().find(|t| t.key == key));
         let saved = found.map(|tracked| {
             tracked.status = status.to_owned();
+            tracked.ignored = reason.map(|reason| fastgate_diag::Ignored {
+                reason: reason.to_owned(),
+                by: Some("Robin".into()),
+                on: "2026-12-19".into(),
+                cost: tracked.told.as_ref().and_then(|told| told.cost),
+            });
             tracked.set = Some(fastgate_status::StatusSet {
                 by: "person".into(),
                 at_ms: doc.at_ms,

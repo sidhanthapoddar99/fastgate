@@ -213,7 +213,9 @@ exit: Some(0)
       }
     ],
     "left_out": 0
-  }
+  },
+  "warnings": [],
+  "warnings_ignored": 0
 }
 --- stderr
 

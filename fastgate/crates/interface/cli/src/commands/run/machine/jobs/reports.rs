@@ -169,7 +169,8 @@ impl Packet {
         });
         let name = doc["targets"][0]["name"].as_str().unwrap_or("target");
         let warning =
-            Diagnostic::warning(code, format!("target `{name}` matched no selected case"));
+            Diagnostic::warning(code, format!("target `{name}` matched no selected case"))
+                .about(name);
         append_warnings(doc, &mut self.worker.diagnostics, vec![warning])?;
         self.exit = 0;
         doc["targets"][0]["status"] = json!("no_tests");

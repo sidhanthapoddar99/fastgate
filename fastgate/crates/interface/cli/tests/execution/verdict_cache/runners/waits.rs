@@ -173,13 +173,11 @@ fn a_green_run_says_in_its_text_what_it_waited_for_in_vain() {
         let text = stdout(&out);
         assert_eq!(code(&out), 0, "{text}");
         assert!(text.contains("fastgate run: green"), "{text}");
-        let lines = text
-            .lines()
-            .filter(|line| line.starts_with("warning[FG4026]: "));
-        let lines: Vec<_> = lines.collect();
-        let [line] = lines[..] else {
-            panic!("one line: {text}");
+        let blocks: Vec<_> = text.split("warning FG4026  ").skip(1).collect();
+        let [block] = blocks[..] else {
+            panic!("one warning: {text}");
         };
+        let line = block.lines().nth(1).expect("its cause");
         for part in [
             "did not answer in time under the `wrap`",
             "each run waits for it",

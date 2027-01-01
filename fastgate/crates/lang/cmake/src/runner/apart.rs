@@ -291,7 +291,8 @@ fn warning(target: &str, cured: &[CaseResult]) -> Option<Diagnostic> {
          fastgate runs them one at a time, apart from the others. Where tests share something, such as \
          a file, set `RESOURCE_LOCK` or `RUN_SERIAL` on them in CMake"
     );
-    (!cured.is_empty()).then(|| Diagnostic::warning(&code::FLAKY_CASE, text))
+    let warning = || Diagnostic::warning(&code::FLAKY_CASE, text).of_check(target);
+    (!cured.is_empty()).then(warning)
 }
 
 fn names<'i>(ids: impl Iterator<Item = &'i CaseId>) -> String {

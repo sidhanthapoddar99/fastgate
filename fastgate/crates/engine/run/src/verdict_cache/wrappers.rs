@@ -108,7 +108,8 @@ impl super::Run<'_> {
     /// so nothing can go unseen.
     pub(super) fn warn_wrapped(&mut self, target: &str, wrapped: Option<&String>) {
         if let Some(cause) = wrapped.filter(|_| !self.always_runs(target)) {
-            self.warn_once(&fastgate_diag::codes::select::WRAPPER_UNSEEN, cause);
+            let code = &fastgate_diag::codes::select::WRAPPER_UNSEEN;
+            self.warn_once(code, None, cause);
         }
     }
 }

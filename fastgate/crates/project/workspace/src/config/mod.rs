@@ -12,6 +12,7 @@ pub mod build;
 pub mod de;
 pub mod edit;
 pub mod form;
+mod ignored;
 pub mod keys;
 pub mod load;
 pub mod plain;
@@ -47,6 +48,7 @@ pub use build::skips::{Skip, SkipEntry};
 pub use build::vulnerabilities::{Accepted, Vulnerabilities};
 pub use form::keys::rules::InspectLevel;
 pub use form::lower::{Absent, Lack};
+pub use ignored::{Entry as IgnoredEntry, IgnoreList};
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
 pub use keys::recipe::{Language as CodeLanguage, Requested};
@@ -60,7 +62,7 @@ pub use keys::test_profile::{
 pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
-    ConfigFile, Find, LOCAL_FOLDER, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal,
+    ConfigFile, Find, IGNORED, LOCAL_FOLDER, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal,
     MachineFolder, OLDEST_CONFIG, PROJECT_FOLDER, check_updates, find, folder_is_home,
     in_project_folder, is_config_file, is_private_file, load, load_global, project_id_hint,
     root_of,

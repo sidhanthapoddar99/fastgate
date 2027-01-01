@@ -160,7 +160,7 @@ A failing run can say `api.unit: login passed before on the same recorded inputs
 
 ## What the tests themselves cost
 
-`fastgate improve` and the Improve page also read seven days of whole runs for seven causes that spoil reuse or write to the disk. Each shows only when it was measured and came back. They have no id and no status, because they are worked out anew each time and go away by themselves. `../optimizations/12_tests-that-keep-their-pass.md` has the repairs, and `../optimizations/02_recipes-that-copy-everything.md` the one for FG6926. FG6927 to FG6929 are answered in the config, and each says how.
+`fastgate improve` and the Improve page also read seven days of whole runs for seven causes that spoil reuse or write to the disk. Each shows only when it was measured and came back. Each has an ID and a status like the other entries, and goes away by itself once the runs stop showing it. `../optimizations/12_tests-that-keep-their-pass.md` has the repairs, and `../optimizations/02_recipes-that-copy-everything.md` the one for FG6926. FG6927 to FG6929 are answered in the config, and each says how.
 
 | Code | JSON | It says | It stays silent when |
 |---|---|---|---|
@@ -191,6 +191,29 @@ The first column is a time or a size, and at most what one change wins. `message
 - Only the owner of the computer sets `ram.budget`, so show FG6928 and FG6929 to the user before you change it. The saving in FG6929 is an estimate (`06_queue-and-status.md` § Rust test builds in RAM on Linux).
 - FG6924 needs some days of runs after an update, because older records hold no program sizes.
 
+## Ignore a warning
+
+`fastgate improve` is one list. An entry is a suggestion or a warning. A suggestion shows only there. A warning also stands after every run and gate, just above the verdict, until its cause is gone:
+
+```text
+warning FG2046  3f0c9a1e  code lies outside every boundary: 3 files
+  code lies outside every boundary: `scripts/seed.py`, `scripts/load.py`, `tools/dump.py`. Add missing paths to a boundary
+  next: fastgate config show
+to ignore a warning, ask the user first, then run: fastgate improve set <ID> ignored --reason "…"
+```
+
+A warning never makes a run red. So tell the user about each open one in your report: what it is, what it costs, and what you suggest. Repair it when the repair belongs to your task. Never ignore one on your own, because the next agent and the whole team stop seeing it.
+
+- **The ID** comes from the code and what the warning is about, such as a package, a check, a file or a setting. So the same warning has the same ID on every computer, in every worktree and after every release. The cost and the date are no part of it.
+- **Ignore one:** `fastgate improve set 3f0c9a1e ignored --reason "one-off scripts"`. The reason is required. Write why the warning does not matter here, so that somebody can judge it in a year.
+- **Ignore a kind:** `fastgate improve set FG2046 ignored --reason "…"` holds for every warning with that code in this project, also for later ones.
+- **Show it again:** `fastgate improve set 3f0c9a1e not-started`, or the same with the code.
+- **See what is ignored:** `fastgate improve --all` lists each with who, when and why. `--json` always has them.
+- **It comes back by itself** when it costs twice as much as on the day it was ignored: `ignored at 2.0 GiB, now 4.3 GiB`. Tell the user the new number. To keep it ignored, set it again.
+- **Some can't be ignored,** because they say that a result or a pass may be wrong, such as FG2058 and FG6037. `set` refuses them and says why. An error can't be ignored either.
+
+The ignored entries stand in `.fastgate/ignored.yaml`, with the reason, the name that Git knows, the day and the cost. Commit the file with the change, so it holds for everybody. It is no input of any check: a new line in it starts no test and no build. What is about this computer only, such as its RAM budget (FG6928, FG6929), is kept in fastgate's home and holds for no one else.
+
 ## The same in the live view
 
 The live view (`fastgate tui`) shows a person these answers, made by the same code as the commands, so its numbers are the ones you read:
@@ -202,7 +225,7 @@ The live view (`fastgate tui`) shows a person these answers, made by the same co
 | Analytics, Waits | `fastgate analyze machine` |
 | Analytics, Reuse | `fastgate analyze reuse` |
 | Analytics, Failures | `fastgate analyze failures` |
-| Improve | `fastgate improve`, always for the last 7 days, and the build folders that no run used for a week |
+| Improve | `fastgate improve`, always for the last 7 days, and the build folders that no run used for a week. Warnings stand first. `x` changes the status and asks for a reason before it ignores one, and `W` shows all, the warnings or what is ignored |
 | Code quality, Hard places and Together | `fastgate analyze code --since 30d --json` for one project's folder. Press `v` to switch tabs and Enter to open a file or pair |
 
 Analytics and Improve start with a list of projects over the last 7 days. Enter opens one. The first row of Analytics, `All projects`, opens the answers for all of them. There `t` changes the days and `e` reads a zip that `fastgate export` wrote, with `p` for one project of it.

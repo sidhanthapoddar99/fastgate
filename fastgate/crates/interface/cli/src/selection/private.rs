@@ -39,5 +39,6 @@ fn warning(loaded: &Loaded, path: &str, what: &str, fix: &str) -> Diagnostic {
         &codes::config::TRACKED_LOCAL,
         format!("{what} {path}; {fix}"),
     )
+    .about(path)
     .at(Location::file(loaded.root.join(path)))
 }

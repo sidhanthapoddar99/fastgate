@@ -681,10 +681,10 @@ impl<'a> Run<'a> {
                 && let Some(cause) = pending.before.warning.as_deref()
                 && self.store.claim_input_warning(&self.place.repo.top)
             {
-                self.wrong.push(Diagnostic::warning(
-                    &fastgate_diag::codes::select::TEST_INPUTS_UNKNOWN,
-                    self.redactor().apply(cause),
-                ));
+                let code = &fastgate_diag::codes::select::TEST_INPUTS_UNKNOWN;
+                let cause = self.redactor().apply(cause);
+                let warning = Diagnostic::warning(code, cause);
+                self.wrong.push(warning.of_check(&target.name));
             }
             let held = self.withheld(target, &mut pending);
             // A run that changed files is looked at again, because the look says what else it wrote.
@@ -1101,10 +1101,9 @@ impl<'a> Run<'a> {
                 format!("1 ignored file was removed while `{target}` ran. The pass was not stored.")
             }
         };
-        self.wrong.push(Diagnostic::warning(
-            &fastgate_diag::codes::run::RUN_WRITES_INPUT,
-            self.redactor().apply(&message),
-        ));
+        let code = &fastgate_diag::codes::run::RUN_WRITES_INPUT;
+        let warning = Diagnostic::warning(code, self.redactor().apply(&message));
+        self.wrong.push(warning.of_check(target));
     }
 
     /// Says which counted ignored files a run that stored its pass left behind, when its pass does
@@ -1122,10 +1121,9 @@ impl<'a> Run<'a> {
             return;
         };
         let shown = self.redactor().apply(&text);
-        self.wrong.push(Diagnostic::warning(
-            &fastgate_diag::codes::run::RUN_LEAVES_INPUT,
-            shown,
-        ));
+        let code = &fastgate_diag::codes::run::RUN_LEAVES_INPUT;
+        let warning = Diagnostic::warning(code, shown);
+        self.wrong.push(warning.of_check(target));
     }
 
     /// The folders of declared reads whose stamp differs between the starting snapshot of

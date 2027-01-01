@@ -101,6 +101,7 @@ fn warnings(target: &str, options: &Options, results: &Results) -> Vec<Diagnosti
                  its cases; name one with `--case` or some with `--filter`"
             ),
         )
+        .about(format!("-{flag}"))
     });
     let silent = results.silent.first().map(|first| {
         let more = results.silent.len() - 1;
@@ -128,5 +129,6 @@ fn warnings(target: &str, options: &Options, results: &Results) -> Vec<Diagnosti
             ),
         )
     });
-    overruled.into_iter().chain(silent).chain(cut).collect()
+    let all = overruled.into_iter().chain(silent).chain(cut);
+    all.map(|warning| warning.of_check(target)).collect()
 }

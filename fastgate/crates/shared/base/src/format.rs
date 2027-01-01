@@ -17,6 +17,17 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
+/// What a warning costs, such as `2.0 GiB`, `4.2s` or `1 file`.
+pub fn cost(cost: fastgate_diag::Cost) -> String {
+    use fastgate_diag::Cost;
+    match cost {
+        Cost::Bytes(n) => bytes(n),
+        Cost::Ms(n) => duration(n),
+        Cost::Files(1) => "1 file".to_owned(),
+        Cost::Files(n) => format!("{n} files"),
+    }
+}
+
 /// A duration in milliseconds for people: `850ms` below a second, `4.2s` below ten seconds, `38s`
 /// below a minute, `1m02s` below an hour, else `2h05m`. Seconds and minutes are cut, never rounded
 /// up, so a duration never reads longer than it was.
@@ -40,6 +51,15 @@ mod tests {
         assert_eq!(super::bytes(384 << 20), "384.0 MiB");
         assert_eq!(super::bytes(3 << 29), "1.5 GiB");
         assert_eq!(super::bytes(16 << 30), "16.0 GiB");
+    }
+
+    #[test]
+    fn a_cost_reads_in_its_own_unit() {
+        use fastgate_diag::Cost;
+        assert_eq!(super::cost(Cost::Bytes(3 << 29)), "1.5 GiB");
+        assert_eq!(super::cost(Cost::Ms(4_200)), "4.2s");
+        assert_eq!(super::cost(Cost::Files(1)), "1 file");
+        assert_eq!(super::cost(Cost::Files(7)), "7 files");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! because a misspelled one would silently count for nothing.
 
 use super::keys::words::Language;
-use crate::config::load::PROJECT_FOLDER;
+use crate::config::load::{IGNORED, PROJECT_FOLDER};
 use fastgate_base::config_files::MAIN;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -100,6 +100,8 @@ impl Listings {
     }
 }
 
+/// What `folder` holds, sorted. The list of ignored warnings is no config, so the project's folder
+/// does not name it.
 fn names(folder: &Path) -> io::Result<Option<Vec<OsString>>> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -111,6 +113,10 @@ fn names(folder: &Path) -> io::Result<Option<Vec<OsString>>> {
     let mut names = entries
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect::<io::Result<Vec<_>>>()?;
+    if folder.ends_with(PROJECT_FOLDER) {
+        let ignored = Path::new(IGNORED).file_name();
+        names.retain(|name| Some(name.as_os_str()) != ignored);
+    }
     names.sort_unstable();
     Ok(Some(names))
 }
@@ -118,8 +124,10 @@ fn names(folder: &Path) -> io::Result<Option<Vec<OsString>>> {
 /// Whether `path`, from the main folder, can be a config file of the project, even one that was
 /// deleted.
 pub(crate) fn declares(path: &Path) -> bool {
-    path.strip_prefix(PROJECT_FOLDER)
-        .is_ok_and(|inside| !inside.starts_with(SCRIPTS) && !left_alone(inside))
+    path != Path::new(IGNORED)
+        && path
+            .strip_prefix(PROJECT_FOLDER)
+            .is_ok_and(|inside| !inside.starts_with(SCRIPTS) && !left_alone(inside))
 }
 
 /// Every file of the project's own programs in `.fastgate/scripts/`, from the main folder.
@@ -269,6 +277,21 @@ fn stray(name: &str, folder: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_of_ignored_warnings_is_no_config_and_moves_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(PROJECT_FOLDER);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(MAIN), "").unwrap();
+        let listed = list(&folder).unwrap();
+        std::fs::write(dir.path().join(IGNORED), "").unwrap();
+        assert!(listed.folders.unchanged());
+        assert_eq!(list(&folder).unwrap(), listed);
+        assert!(!declares(Path::new(IGNORED)));
+        // A boundary can have that name.
+        assert!(declares(Path::new(".fastgate/boundaries/ignored.yaml")));
+    }
 
     #[test]
     fn a_file_that_a_program_has_there_for_a_while_is_no_mistake() {

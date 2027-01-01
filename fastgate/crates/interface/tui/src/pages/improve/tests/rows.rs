@@ -78,8 +78,8 @@ fn tab_chooses_the_next_way_and_x_keeps_the_same_one() {
     stage.press("tab");
     assert_eq!(status(&mut stage), "7e20b6a4");
     // It goes behind the open one once it is closed, and x still moves it.
-    for _ in 0..4 {
-        stage.press("x");
+    for keys in ["x", "x", "x known enter", "x"] {
+        stage.press(keys);
         assert_eq!(status(&mut stage), "7e20b6a4");
     }
     stage.press("V");

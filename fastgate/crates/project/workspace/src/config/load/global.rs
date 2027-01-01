@@ -52,7 +52,7 @@ pub(super) fn retired_graph(setting: &str, value: Option<&str>) -> Diagnostic {
     let why = format!("the run graph always decides reuse now, remove {setting}");
     let code = &fastgate_diag::codes::config::UNKNOWN_KEY;
     if value == Some("decide") {
-        Diagnostic::warning(code, why)
+        Diagnostic::warning(code, why).about(setting)
     } else {
         Diagnostic::error(code, why)
     }

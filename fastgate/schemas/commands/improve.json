@@ -10,12 +10,14 @@
       "properties": {
         "project": {
           "type": "string",
-          "description": "The project whose suggestions these are."
+          "description": "The project whose warnings and suggestions these are."
         },
         "period": {
           "$ref": "envelope.json#/$defs/analyzed_period",
           "description": "The runs whose time the suggestions are measured on: the last seven days."
         },
+        "warnings": {"$ref": "envelope.json#/$defs/open_warnings"},
+        "warnings_ignored": {"$ref": "envelope.json#/$defs/warnings_ignored"},
         "changes": {
           "type": "array",
           "items": {
@@ -48,7 +50,7 @@
           "items": {
             "$ref": "envelope.json#/$defs/tracked_row"
           },
-          "description": "Each suggestion the store follows for the project, also one that stopped: those still open first, and of each the one that can win the most time first."
+          "description": "Each warning and suggestion the store follows for the project, also one that is ignored or that stopped: those still open first, and of each the one that can win the most time first."
         },
         "set": {
           "type": "null",

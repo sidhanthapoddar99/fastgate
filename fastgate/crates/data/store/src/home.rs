@@ -180,6 +180,7 @@ fn not_durable(root: &Path, written: Written) -> Option<Diagnostic> {
                     root.display()
                 ),
             )
+            .about("fastgate's home")
             .at(Location::file(root)),
         ),
     }

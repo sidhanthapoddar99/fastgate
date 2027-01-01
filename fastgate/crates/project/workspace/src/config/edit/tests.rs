@@ -91,18 +91,18 @@ fn a_removal_takes_the_line_and_each_group_that_it_leaves_empty() {
 
 #[test]
 fn the_items_of_a_list_that_stay_keep_their_lines() {
-    let text = "quiet:\n  - runtime-watch   # a Mac\n  # soon gone\n  - unowned-code\n  - ignored-read\nb: 1\n";
+    let text = "words:\n  - runtime-watch   # a Mac\n  # soon gone\n  - unowned-code\n  - ignored-read\nb: 1\n";
     let new = change(
         text,
-        "quiet",
+        "words",
         json!(["new", "runtime-watch", "ignored-read", "last"]),
     );
     assert_eq!(
         new,
-        "quiet:\n  - new\n  - runtime-watch   # a Mac\n  # soon gone\n  - ignored-read\n  - last\nb: 1\n"
+        "words:\n  - new\n  - runtime-watch   # a Mac\n  # soon gone\n  - ignored-read\n  - last\nb: 1\n"
     );
-    let new = change("quiet:\n  - a\nb: 1\n", "quiet", json!([]));
-    assert_eq!(new, "quiet: []\nb: 1\n");
+    let new = change("words:\n  - a\nb: 1\n", "words", json!([]));
+    assert_eq!(new, "words: []\nb: 1\n");
     let new = change("paths: [a/**]  # mine\n", "paths", json!(["a/**", "*.rs"]));
     assert_eq!(new, "paths: [a/**, \"*.rs\"]  # mine\n");
 }

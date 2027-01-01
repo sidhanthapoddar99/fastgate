@@ -220,14 +220,13 @@ pub(super) fn one_case(
     }
     let whole = CaseId(ctx.target.to_owned());
     let mut executed = Executed::new(Listing::Cases(vec![whole]), Some(end), Vec::new());
-    executed.warnings.push(Diagnostic::warning(
-        &code::FOREIGN_KEY,
-        format!(
-            "target `{}`: its tests count as one case, because a TRX report names each test and \
-             {why}. Add the package `Microsoft.Testing.Extensions.TrxReport` to each test project",
-            ctx.target
-        ),
-    ));
+    let text = format!(
+        "target `{}`: its tests count as one case, because a TRX report names each test and \
+         {why}. Add the package `Microsoft.Testing.Extensions.TrxReport` to each test project",
+        ctx.target
+    );
+    let warning = Diagnostic::warning(&code::FOREIGN_KEY, text);
+    executed.warnings.push(warning.of_check(ctx.target));
     executed
 }
 

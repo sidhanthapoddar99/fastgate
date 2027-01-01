@@ -42,9 +42,6 @@ pub struct Project {
     /// By default, the check finds keys with a shape of their own, not passwords.
     #[serde(default)]
     pub secrets: SecretsSection,
-    /// Warnings to switch off. Normal: none.
-    #[serde(default)]
-    pub quiet: Vec<Sourced<Warning>>,
     /// Warnings that make the gate red. Normal: none.
     #[serde(default)]
     pub strict: Vec<Sourced<Strict>>,
@@ -128,29 +125,4 @@ pub enum Strict {
     /// A changed file that belongs to no boundary, of any kind but a document. It goes into a
     /// boundary or into `.fastignore`.
     UnownedCode,
-}
-
-/// A warning that `quiet` switches off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum Warning {
-    /// Any warning about the folder in which fastgate was started.
-    ProjectDirCheck,
-    /// fastgate was started in a folder that no boundary owns.
-    OutsideBoundaries,
-    /// The run checks only boundaries other than the one of the folder.
-    OtherBoundary,
-    /// A code file belongs to no boundary.
-    UnownedCode,
-    /// Git tracks a file that fastgate leaves out by itself.
-    TrackedIgnored,
-    /// A line in `.fastignore` brings back a file that fastgate leaves out by itself.
-    ForceInclude,
-    /// A test opened an ignored file that nothing names.
-    IgnoredRead,
-    /// Some ignored files could not be watched while a test ran.
-    UnwatchedFolder,
-    /// This computer can't show which files a test opens outside its boundary.
-    RuntimeWatch,
 }

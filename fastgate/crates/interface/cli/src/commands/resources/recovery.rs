@@ -391,7 +391,9 @@ impl Report {
                 entry.name,
                 fastgate_base::format::bytes(entry.memory)
             );
-            self.errors.push(Diagnostic::warning(&COMMAND_NOT_RUN, why));
+            let warning = Diagnostic::warning(&COMMAND_NOT_RUN, why);
+            self.errors
+                .push(warning.about(format!("service {}", entry.name)));
         }
         true
     }

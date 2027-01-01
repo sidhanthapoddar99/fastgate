@@ -6,11 +6,13 @@ Holds the one error type every fastgate crate returns, the registry of its stabl
 
 | Item | What it gives |
 |---|---|
-| `Diagnostic` | one occurrence of a problem: its `Code`, `Severity`, cause, optional `Location`, next command and notes. Built with `error`, `warning` and `io`, then `at`, `next` and `note`; `exit_code` and `next_command` read it back |
+| `Diagnostic` | one occurrence of a problem: its `Code`, `Severity`, cause, optional `Location`, next command and notes. Built with `error`, `warning` and `io`, then `at`, `next`, `note`, `about`, `of_check` and `costs`; `exit_code` and `next_command` read it back |
 | `Result<T>` | the result every crate returns, with the diagnostic boxed |
 | `Code` | one registered code: its `FG` id, `ExitClass`, title, the long form `fastgate explain` prints, and an optional next command |
 | `ExitClass`, `Severity` | the exit class of a code (1 failed, 2 usage, 3 could not run, 70 crashed) and whether a diagnostic is an error or a warning |
 | `Location` | a file, with an optional line, column and dotted config key |
+| `level` | `Level`, and the one place that says which findings of recorded runs are warnings (`of_finding`), what is about this computer only (`of_this_computer`) and which warnings nobody can ignore, with the reason (`always_shown`) |
+| `Cost`, `Ignored` | what a warning costs, in bytes, milliseconds or files, and when it doubled; who ignored an entry, when, why and at what cost |
 | `exit_code` | the worst exit code among a list of diagnostics, or 0 when there are only warnings |
 | `codes` | one module per area, each with its own range: `cli` `FG1xxx`, `config` `FG2xxx`, `git` `FG3xxx`, `select` `FG4xxx`, `home` `FG5xxx`, `run` `FG6xxx`, `db` `FG7xxx`, `queue` `FG8xxx`, `lint` `FG9xxx`. Each module lists its codes in `ALL`; `all` lists every code, and `find` gives the one with an id. A code nothing raises any more goes, and only its id stays, in the private `retired` module, so the id is never reused. `is_retired` asks for one, so `fastgate explain` can tell a retired id from a wrong one |
 | `findings::finding` | `Finding`, `Level`, `Fix` and `Place`: the one shape every tool's report is read into; `lexical` and `slashed` normalise the paths a tool reports |

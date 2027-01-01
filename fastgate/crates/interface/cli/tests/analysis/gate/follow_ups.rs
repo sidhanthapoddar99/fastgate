@@ -1,6 +1,6 @@
 use super::{APP, PASSES, Sample, app_with, code, fifo, fixture, gate, guard_off, word};
 use crate::common::busy::{piped, until_beside};
-use crate::common::{LIGHT_JOBS, conforms, stdout};
+use crate::common::{LIGHT_JOBS, commit, conforms, stdout};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -199,4 +199,28 @@ fn a_gate_leaves_its_suggestions_to_whoever_asks_for_them() {
     let mut keys = found["tracked"].as_array().unwrap().iter();
     let about = "FG6916:test:noisy.cat:";
     assert!(keys.any(|row| row["key"] == about), "{found}");
+}
+
+/// Each step of a gate can give a warning, and the text has them all in one block over the verdict.
+#[test]
+fn a_gate_shows_each_open_warning_once_before_its_verdict() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    sample.write("outside/extra.rs", "");
+    commit(sample.dir.path(), "a file of no boundary");
+    let doc = gate(&sample, &["--all"], 0);
+    conforms(&sample, &["gate"], &doc);
+    let rows = doc["warnings"].as_array().expect("the open warnings");
+    let row = rows.iter().find(|row| row["code"] == "FG2046");
+    let id = row.unwrap_or_else(|| panic!("{doc}"))["id"]
+        .as_str()
+        .unwrap();
+
+    let text = stdout(&sample.run_env(&["gate", "--all"], &[LIGHT_JOBS]));
+    let told = format!("warning FG2046  {id}  ");
+    assert_eq!(text.matches(&told).count(), 1, "{text}");
+    let (warning, verdict) = (text.find(&told), text.find("fastgate gate passed"));
+    assert!(warning < verdict, "{text}");
 }

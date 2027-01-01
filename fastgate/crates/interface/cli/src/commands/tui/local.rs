@@ -5,7 +5,7 @@ use crate::commands::{analyze, improve};
 use fastgate_queue::launch::Interrupt;
 use fastgate_tui::analysis::{Answer, Ask};
 use fastgate_tui::updates::Updates;
-use fastgate_tui::{LogText, Scheme};
+use fastgate_tui::{LogText, Scheme, StatusChoice};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
@@ -246,24 +246,28 @@ impl fastgate_tui::Actions for Local {
         answer.map_err(said)
     }
 
-    fn set_suggestion(&self, project: &str, key: &str, status: &str) -> Result<String, String> {
+    fn set_suggestion(
+        &self,
+        project: &str,
+        key: &str,
+        choice: StatusChoice<'_>,
+    ) -> Result<String, String> {
+        use crate::warnings::{self, Named};
         use fastgate_analytics::insights::{self, track};
         let located = self.located.as_ref().map_err(Clone::clone)?;
-        let status =
-            track::Status::of_word(status).ok_or_else(|| format!("no status `{status}`"))?;
+        let status = track::Status::of_word(choice.status);
+        let status = status.ok_or_else(|| format!("no status `{}`", choice.status))?;
         let project = fastgate_store::ProjectId::explicit(project).map_err(|d| d.cause)?;
         let home = fastgate_store::Home::open(located).map_err(|d| d.cause)?;
-        match insights::set_status(
-            &home,
-            &project,
-            track::Named::Key(key),
+        let reader = fastgate_analytics::timings::open_reader(&home).map_err(|d| d.cause)?;
+        let checkout = reader.and_then(|reader| insights::checkout(&reader, project.as_str()));
+        let root = checkout.and_then(|folder| fastgate_status::ignored::root_at(&folder));
+        let choice = warnings::Choice {
             status,
-            crate::version::shown(),
-        ) {
-            Ok(Some(entry)) => Ok(entry.id()),
-            Ok(None) => Err("fastgate no longer tracks this suggestion".into()),
-            Err(d) => Err(d.cause),
-        }
+            reason: choice.reason,
+        };
+        let set = warnings::set((&home, &project, root.as_deref()), Named::Key(key), choice);
+        set.map(|entry| entry.id).map_err(|d| d.cause)
     }
 
     fn save_theme(&self, scheme: Scheme) -> Result<String, String> {
@@ -373,8 +377,9 @@ mod tests {
             stop: Arc::new(Interrupt::manual()),
             watch: crate::commands::update::Watch::new(),
         };
+        let to = |status, reason| StatusChoice { status, reason };
         let id = local
-            .set_suggestion("demo", key, "in-progress")
+            .set_suggestion("demo", key, to("in-progress", None))
             .expect("set");
         assert_eq!(id.len(), 8, "{id}");
         let reader = fastgate_analytics::timings::open_reader_at(&dir.path().join("fastgate"))
@@ -384,15 +389,17 @@ mod tests {
         assert_eq!(rows[0].status.word(), "in-progress");
         // A key the store forgot since the view drew it is kept as a person's choice.
         local
-            .set_suggestion("demo", "FG6910:test:api:", "dropped")
+            .set_suggestion("demo", "FG6910:test:api:", to("fixed", None))
             .expect("kept");
         let rows = fastgate_analytics::insights::track::read(&reader, "demo").expect("the rows");
         let kept = rows
             .iter()
             .find(|r| r.key == "FG6910:test:api:")
             .expect("added");
-        assert_eq!(kept.status.word(), "dropped");
-        let word = local.set_suggestion("demo", key, "not-addressed");
+        assert_eq!(kept.status.word(), "fixed");
+        let word = local.set_suggestion("demo", key, to("not-addressed", None));
         assert!(word.is_err(), "only a person's statuses are set");
+        let silent = local.set_suggestion("demo", key, to("ignored", None));
+        assert!(silent.is_err(), "nobody ignores one without a reason");
     }
 }

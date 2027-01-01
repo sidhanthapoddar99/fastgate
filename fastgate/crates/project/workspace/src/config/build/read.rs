@@ -39,7 +39,6 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         go: section(top, "go", sink),
         ignore: section(top, "ignore", sink),
         boundary: each_in_table(top, "boundary", sink),
-        warnings: section(top, "warnings", sink),
         target: each_in_table(top, "target", sink),
         resource: each_in_table(top, "resource", sink),
         step: each_in_table(top, "step", sink),

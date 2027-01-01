@@ -10,7 +10,7 @@ use crate::config::keys::project::{
     BoundaryDef, CacheSection, CategorySection, GeneralSection, GoSection, LanguageTestSection,
     PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection, RustClippySection,
     RustFormatSection, RustSection, RustTestSection, SelectionSection, StepDef, TargetDef,
-    TestSection, TypeScriptSection, TypeScriptTypecheckSection, Warnings,
+    TestSection, TypeScriptSection, TypeScriptTypecheckSection,
 };
 use crate::config::keys::secrets::{AcceptSecret, SecretsSection};
 use crate::config::keys::skip::SkipDef;
@@ -55,7 +55,6 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "log" => check_fields::<crate::config::keys::project::LogSection>(node, name, &sink),
             "rust" => rust_section(node, &sink, &mut faults),
             "skip" => each_element::<SkipDef>(node, name, &sink),
-            "warnings" => check_fields::<Warnings>(node, name, &sink),
             "ignore" => {
                 let _ = read::<Vec<String>>(node, name, &sink);
             }

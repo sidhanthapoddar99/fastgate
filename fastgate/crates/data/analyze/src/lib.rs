@@ -17,6 +17,7 @@ mod failures;
 mod filter;
 mod findings;
 mod followed;
+mod held;
 mod hours;
 mod machine;
 mod misses;
@@ -46,11 +47,12 @@ pub use findings::{
     unopened::{TargetAdvice, UnopenedCause, UnopenedTarget, causes as unopened_causes},
 };
 pub use followed::NoTime;
+pub use held::OfOneProject;
 pub use hours::{By, Clock, Hours, Row, What, hours, rest};
 pub use machine::{AtOnce, Beside, MANY, Machine, Memory, MemoryOf, Waited, machine};
 pub use misses::{MissAdvice, recurring_misses};
 pub use numbers::{Bytes, Cost, ENOUGH, Part, Stage, Sum, Time, middle, share, stages};
-pub use ram::{RamAdvice, RamBudget, ram_advice};
+pub use ram::{RamAdvice, RamBudget, ram_advice, used_ram};
 pub use rebuilds::{ProgramSize, RebuildAdvice, recurring_builds};
 pub use reuse::{Chosen, Named, Reason, Repeats, Reuse, ReusedOf, Runs, reuse};
 pub use story::{

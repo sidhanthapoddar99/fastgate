@@ -515,12 +515,12 @@
  │                    │ │ Lists             u reads them again from the internet, beside the     │ │ z          the graph of a run: each node alone, or the   │
  │ Memory         65% │ │                   view. fastgate does so by itself after a run when    │ │            many in one line again                        │
  │ ━━━━━━━━━━━╸────── │ │                   they are old.                                        │ │ x          Improve: set the status of the way in view:   │
- │ 18.6/41.3/64.0 GiB │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │            in progress, fixed, dropped, open again       │
+ │ 18.6/41.3/64.0 GiB │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │            in progress, fixed, ignored, open again       │
  │                    │ │                   CC0, cut down for fastgate.                          │ │ l          Improve: show or hide what its list leaves    │
  │ Writes    212 MB/s │ ╰────────────────────────────────────────────────────────────────────────╯ │            out                                           │
- │                    │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │ d          Global: take the recommended option of the    │
- │ fastgate slot-3    │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │            row                                           │
- ╰────────────────────╯ │ ━━━╸────  how much of the whole, or of the usual time                  │ │ D          Global: list every recommended option not     │
+ │                    │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │ W          Improve: show the warnings alone, what is     │
+ │ fastgate slot-3    │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │            ignored, or the whole list                    │
+ ╰────────────────────╯ │ ━━━╸────  how much of the whole, or of the usual time                  │ │ d          Global: take the recommended option of the    │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit
 === a leaked key ===

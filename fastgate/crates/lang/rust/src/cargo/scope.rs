@@ -84,7 +84,8 @@ pub fn scope_changed(
             format!(
                 "Cargo could not supply the dependency graph offline, so `{name}` keeps its full package selection"
             ),
-        ));
+        )
+        .about("Cargo's dependency graph"));
     }
     Ok((plan, scopes))
 }

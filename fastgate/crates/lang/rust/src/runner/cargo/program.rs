@@ -56,10 +56,9 @@ impl Replacements {
                  Results may mix different builds. Run again to test the current code.",
                 ctx.target
             );
-            run.warnings.push(Diagnostic::warning(
-                &PROGRAM_REPLACED,
-                ctx.launcher.redact(&message),
-            ));
+            let message = ctx.launcher.redact(&message);
+            let warning = Diagnostic::warning(&PROGRAM_REPLACED, message);
+            run.warnings.push(warning.about(ctx.target));
         }
     }
 }

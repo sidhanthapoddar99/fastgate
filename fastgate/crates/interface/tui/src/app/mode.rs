@@ -85,6 +85,14 @@ impl FileBox {
     }
 }
 
+/// The entry that gets ignored once its reason is typed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Reason {
+    pub(crate) project: String,
+    pub(crate) key: String,
+    pub(crate) text: String,
+}
+
 #[derive(Debug)]
 pub(crate) enum Mode {
     /// The menu: the arrows go through the pages, and the page shows no selection.
@@ -93,6 +101,8 @@ pub(crate) enum Mode {
     /// The text is kept with its page.
     Finding,
     Picking(Picker),
+    /// Why an entry of Improve is ignored, being typed.
+    Reasoning(Reason),
     Opened(Box<Opened>),
     FindingInLog(Box<Opened>),
     /// A setting's pop-up over its list.
@@ -116,6 +126,7 @@ pub(crate) enum Step {
     StartFind,
     EndFind,
     Pick(Picker),
+    Reason(Reason),
     Open(Box<Opened>),
     /// The log alone.
     Deeper,
@@ -139,7 +150,8 @@ impl Mode {
         let (next, done) = match (now, step) {
             (Self::Menu, step) => from_menu(step),
             (Self::Page, step) => from_page(step),
-            (Self::Finding, Step::EndFind) | (Self::Picking(_), Step::Close) => Ok(Self::Page),
+            (Self::Finding, Step::EndFind)
+            | (Self::Picking(_) | Self::Reasoning(_), Step::Close) => Ok(Self::Page),
             (Self::FindingInLog(run), Step::EndFind) => Ok(Self::Opened(run)),
             (Self::Setting(_), Step::Close | Step::Leave) => Ok(Self::Page),
             (Self::Setting(_), Step::Explain) => Ok(help(Over::Page)),
@@ -201,6 +213,7 @@ fn from_page(step: Step) -> Result<Mode, Mode> {
     match step {
         Step::StartFind => Ok(Mode::Finding),
         Step::Pick(picker) => Ok(Mode::Picking(picker)),
+        Step::Reason(reason) => Ok(Mode::Reasoning(reason)),
         Step::Open(run) => Ok(Mode::Opened(run)),
         Step::Explain => Ok(help(Over::Page)),
         Step::Leave => Ok(Mode::Page),
@@ -232,7 +245,7 @@ mod tests {
     use super::*;
     use crate::testing::opened_run;
 
-    const STEPS: [&str; 11] = [
+    const STEPS: [&str; 12] = [
         "start find",
         "end find",
         "pick",
@@ -244,6 +257,7 @@ mod tests {
         "into",
         "out",
         "set",
+        "reason",
     ];
 
     fn step(name: &str) -> Step {
@@ -258,6 +272,7 @@ mod tests {
             "into" => Step::Into,
             "out" => Step::Out,
             "set" => Step::Set(SettingPage::Words),
+            "reason" => Step::Reason(Reason::default()),
             _ => Step::Leave,
         }
     }
@@ -273,6 +288,7 @@ mod tests {
             "page" => Mode::Page,
             "finding" => Mode::Finding,
             "picking" => Mode::Picking(Picker::default()),
+            "reasoning" => Mode::Reasoning(Reason::default()),
             "opened" => Mode::Opened(run(Pane::Whole)),
             "log" => Mode::Opened(run(Pane::LogOnly)),
             "finding in log" => Mode::FindingInLog(run(Pane::Whole)),
@@ -292,6 +308,7 @@ mod tests {
             Mode::Page => "page",
             Mode::Finding => "finding",
             Mode::Picking(_) => "picking",
+            Mode::Reasoning(_) => "reasoning",
             Mode::Opened(run) if run.pane == Pane::LogOnly => "log",
             Mode::Opened(_) => "opened",
             Mode::FindingInLog(_) => "finding in log",
@@ -322,20 +339,41 @@ mod tests {
                     "page",
                     "",
                     "",
+                    "",
                 ],
             ),
             (
                 "page",
                 [
-                    "finding", "", "picking", "opened", "", "help", "", "page", "", "menu",
+                    "finding",
+                    "",
+                    "picking",
+                    "opened",
+                    "",
+                    "help",
+                    "",
+                    "page",
+                    "",
+                    "menu",
                     "setting",
+                    "reasoning",
                 ],
             ),
-            ("finding", ["", "page", "", "", "", "", "", "", "", "", ""]),
-            ("picking", ["", "", "", "", "", "", "page", "", "", "", ""]),
+            (
+                "finding",
+                ["", "page", "", "", "", "", "", "", "", "", "", ""],
+            ),
+            (
+                "reasoning",
+                ["", "", "", "", "", "", "page", "", "", "", "", ""],
+            ),
+            (
+                "picking",
+                ["", "", "", "", "", "", "page", "", "", "", "", ""],
+            ),
             (
                 "setting",
-                ["", "", "", "", "", "help", "page", "page", "", "", ""],
+                ["", "", "", "", "", "help", "page", "page", "", "", "", ""],
             ),
             (
                 "opened",
@@ -348,6 +386,7 @@ mod tests {
                     "help over log",
                     "page",
                     "page",
+                    "",
                     "",
                     "",
                     "",
@@ -367,23 +406,24 @@ mod tests {
                     "",
                     "",
                     "",
+                    "",
                 ],
             ),
             (
                 "finding in log",
-                ["", "opened", "", "", "", "", "", "", "", "", ""],
+                ["", "opened", "", "", "", "", "", "", "", "", "", ""],
             ),
             (
                 "help",
-                ["", "", "", "", "", "page", "page", "page", "", "", ""],
+                ["", "", "", "", "", "page", "page", "page", "", "", "", ""],
             ),
             (
                 "help over menu",
-                ["", "", "", "", "", "menu", "menu", "menu", "", "", ""],
+                ["", "", "", "", "", "menu", "menu", "menu", "", "", "", ""],
             ),
             (
                 "help over log",
-                ["", "", "", "", "", "log", "log", "page", "", "", ""],
+                ["", "", "", "", "", "log", "log", "page", "", "", "", ""],
             ),
         ];
         for (from, wants) in table {

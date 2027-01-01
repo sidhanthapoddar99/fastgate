@@ -320,7 +320,9 @@ exit: Some(0)
     "findings": {},
     "unknown": 0,
     "line": null
-  }
+  },
+  "warnings": [],
+  "warnings_ignored": 0
 }
 --- stderr
 
@@ -642,7 +644,9 @@ exit: Some(0)
     "findings": {},
     "unknown": 0,
     "line": null
-  }
+  },
+  "warnings": [],
+  "warnings_ignored": 0
 }
 --- stderr
 
@@ -1062,7 +1066,9 @@ exit: Some(1)
     "findings": [],
     "unread": [],
     "line": "rules: 1 rule, 1 place, 0 broken"
-  }
+  },
+  "warnings": [],
+  "warnings_ignored": 0
 }
 --- stderr
 
@@ -1142,7 +1148,9 @@ exit: Some(3)
       "elapsed_ms": null,
       "details": null
     }
-  ]
+  ],
+  "warnings": [],
+  "warnings_ignored": 0
 }
 --- stderr
 

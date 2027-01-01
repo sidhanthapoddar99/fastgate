@@ -69,6 +69,15 @@ pub trait Source: Send + 'static {
     fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>);
 }
 
+/// Where a person says that an entry of Improve stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusChoice<'a> {
+    /// `not-started`, `in-progress`, `fixed` or `ignored`.
+    pub status: &'a str,
+    /// Why, which only `ignored` has.
+    pub reason: Option<&'a str>,
+}
+
 /// What the view may ask of the program. Everything but `stop_asked` and what takes the
 /// terminal runs on a thread of its own, so it may be slow.
 pub trait Actions: Send + Sync + 'static {
@@ -80,10 +89,14 @@ pub trait Actions: Send + Sync + 'static {
     fn log(&self, path: &Path, max: usize) -> Result<LogText, String>;
     /// Saves the theme and gives back the file it is in.
     fn save_theme(&self, scheme: Scheme) -> Result<String, String>;
-    /// Sets the status of one of `project`'s tracked suggestions, by its key, to `status`
-    /// (`not-started`, `in-progress`, `fixed` or `dropped`), as a person chose it. It gives back
-    /// the suggestion's short id.
-    fn set_suggestion(&self, project: &str, key: &str, status: &str) -> Result<String, String>;
+    /// Sets where one of `project`'s entries stands, by its key, as a person chose it. It gives back
+    /// the entry's short id.
+    fn set_suggestion(
+        &self,
+        project: &str,
+        key: &str,
+        to: StatusChoice<'_>,
+    ) -> Result<String, String>;
     /// Every choice `fastgate setup` offers on this machine, each on what is saved now.
     fn setup_choices(&self) -> Result<Vec<setup::Choice>, String>;
     /// Saves one choice at option `picked` as `fastgate setup` would, and gives back the files

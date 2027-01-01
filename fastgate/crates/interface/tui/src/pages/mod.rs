@@ -414,16 +414,23 @@ pub(crate) trait PageModel {
     fn repair(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
         None
     }
+    /// Whether the list can show a part of its rows alone: the warnings, or what is ignored.
+    fn sets_apart(&self) -> bool {
+        false
+    }
     /// What `?` says of the selected row: each unknown with its reason, each estimate's working.
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)>;
 }
+
+/// The status that asks why.
+pub(crate) const IGNORED: &str = "ignored";
 
 /// A status to set on one project's tracked suggestion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Mark {
     pub(crate) project: String,
     pub(crate) key: String,
-    /// As the program takes it, such as `in-progress`.
+    /// As the program takes it, such as `in-progress`. `ignored` asks for a reason first.
     pub(crate) status: &'static str,
 }
 

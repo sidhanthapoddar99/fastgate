@@ -206,7 +206,7 @@ fn left(ms: Option<u64>, unknown: &str) -> String {
     )
 }
 
-/// What stays when the run ends: a line per target, the verdict, `next` and the log.
+/// What stays when the run ends: a line per target, the open warnings, the verdict, `next` and the log.
 pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     let fails = failures::from_document(doc);
     let mut ended: Vec<Ended> = rows(doc, "targets")
@@ -228,10 +228,6 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
             Some((label.to_owned(), text.to_owned()))
         })
         .collect();
-    let warnings = rows(doc, "diagnostics")
-        .filter_map(|d| Some((d["code"].as_str()?, d["cause"].as_str()?)))
-        .filter(|(code, _)| agent::OF_A_PASS.contains(code));
-    tail.extend(warnings.map(|(code, cause)| (code.to_owned(), single_line(cause))));
     tail.extend(agent::cache_information(doc).map(|line| ("cache".to_owned(), line)));
     let end = crate::runview::costs::chain_line(doc);
     tail.extend(end.map(|line| ("end".to_owned(), line)));
@@ -249,6 +245,7 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     tail.extend(log.map(|path| ("log".to_owned(), path.to_owned())));
     Summary {
         targets: ended,
+        warnings: crate::warnings::of_document(doc),
         verdict: verdict(doc),
         tail,
     }

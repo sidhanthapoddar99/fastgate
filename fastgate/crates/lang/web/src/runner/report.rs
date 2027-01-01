@@ -128,11 +128,10 @@ pub(super) fn executed(
     let mut executed = Executed::new(inventory, Some(end), faults);
     executed.built = results.built;
     executed.tool = ToolObservation::Read(results.tool.unwrap_or_else(|| tool.to_owned()));
-    executed.warnings.extend(
-        results.warning.map(|(code, why)| {
-            Diagnostic::warning(code, format!("target `{}`: {why}", ctx.target))
-        }),
-    );
+    executed.warnings.extend(results.warning.map(|(code, why)| {
+        let why = format!("target `{}`: {why}", ctx.target);
+        Diagnostic::warning(code, why).of_check(ctx.target)
+    }));
     executed
 }
 

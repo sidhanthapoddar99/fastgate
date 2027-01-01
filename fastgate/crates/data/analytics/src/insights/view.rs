@@ -9,7 +9,7 @@ use crate::{Reader, commands};
 use fastgate_diag::Diagnostic;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One project's suggestions as its newest run or gate leaves them.
 #[derive(Clone, Debug)]
@@ -18,6 +18,8 @@ pub struct Current {
     pub snapshot: Snapshot,
     /// The history of its suggestions, with this look.
     pub tracked: Vec<Tracked>,
+    /// The folder where its newest command ran, when the store keeps one.
+    pub worktree: Option<PathBuf>,
 }
 
 /// What the project's config says of its targets, from the folder where its newest command ran.
@@ -60,10 +62,14 @@ impl View {
             let newest = reader
                 .as_ref()
                 .and_then(|reader| self.newest((home, reader), &saved, &mut tracked, config));
+            let worktree = reader
+                .as_ref()
+                .and_then(|reader| checkout(reader, &project));
             all.extend(newest.or_else(|| saved.looked()).map(|snapshot| Current {
                 project,
                 snapshot,
                 tracked,
+                worktree,
             }));
         }
         all.sort_by_key(|one| (Reverse(one.snapshot.read_at_ms), one.project.clone()));
@@ -99,6 +105,12 @@ impl View {
             snapshot
         })
     }
+}
+
+/// The folder where `project`'s newest run or gate ran.
+pub fn checkout(reader: &Reader, project: &str) -> Option<PathBuf> {
+    let newest = Newest::find(reader, project, 0).ok()??;
+    Some(newest.worktree)
 }
 
 fn cause(why: &Diagnostic) -> String {

@@ -192,7 +192,7 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     assert_eq!(code(&out), 2, "{doc}");
     assert!(
         doc.to_string()
-            .contains("no suggestion of this project has the id"),
+            .contains("no entry of this project has the id"),
         "{doc}"
     );
 }
@@ -266,7 +266,7 @@ fn a_suggestion_that_this_fastgate_does_not_make_is_absent_and_the_next_write_fo
     only_the_split_is_visible(&sample, &id);
     let (doc, out) = sample.json(&["improve", "set", &id, "fixed"]);
     assert_eq!(code(&out), 2, "{doc}");
-    let why = "no suggestion of this project has the id";
+    let why = "no entry of this project has the id";
     assert!(doc.to_string().contains(why), "{doc}");
     let out = sample.run(&["improve", "set", SPLIT_ID, "fixed"]);
     assert_eq!(code(&out), 0);
@@ -338,7 +338,7 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
     let kept = [
         ("FG6910:lint:cli-tests:", "not-started"),
         ("FG6916:test:cli-tests:", "in-progress"),
-        ("FG6910:test:cli-tests:", "dropped"),
+        ("FG6910:test:cli-tests:", "ignored"),
     ];
     fastgate_analytics::Store::open(&home)
         .unwrap()
@@ -369,8 +369,44 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
     for said in [
         " unknown  cli-tests: write less output",
         "  in-progress    write less output",
-        "  dropped        split the case that it waits for",
+        "  ignored        split the case that it waits for",
     ] {
         assert!(text.contains(said), "{said}: {text}");
     }
+}
+
+/// An entry that somebody ignores keeps its reason in every document, and the files of the project
+/// hold it, so the same ID is ignored on every computer.
+#[test]
+fn an_ignored_entry_is_counted_and_keeps_who_and_why() {
+    let (sample, _) = tracked_sample();
+    fastgate_base::test_git::git(sample.dir.path(), &["config", "user.name", "Ada"]);
+    let (doc, out) = sample.json(&["improve", "set", SPLIT_ID, "ignored"]);
+    assert_eq!(code(&out), 2, "{doc}");
+    assert!(
+        doc.to_string().contains("`ignored` needs a reason"),
+        "{doc}"
+    );
+
+    let set = ["improve", "set", SPLIT_ID, "ignored", "--reason", "one day"];
+    let (doc, out) = sample.json(&set);
+    assert_eq!(code(&out), 0, "{doc}");
+    check(&validator(&bundled("improve-set.json")), &doc, "ignored");
+    for entry in [&doc["set"], &doc["tracked"][0]] {
+        assert_eq!(entry["status"], "ignored", "{entry}");
+        assert_eq!(entry["ignored"]["reason"], "one day", "{entry}");
+        assert_eq!(entry["ignored"]["by"], "Ada", "{entry}");
+    }
+    let file = fs::read_to_string(sample.dir.path().join(".fastgate/ignored.yaml")).unwrap();
+    assert!(
+        file.contains(SPLIT_ID) && file.contains("one day"),
+        "{file}"
+    );
+
+    let (doc, _) = sample.json(&["status", "--machine"]);
+    check(&validator(&bundled("status.json")), &doc, "ignored");
+
+    let (doc, _) = sample.json(&["improve", "set", SPLIT_ID, "not-started"]);
+    assert_eq!(doc["set"]["status"], "not-started", "{doc}");
+    assert!(!sample.dir.path().join(".fastgate/ignored.yaml").exists());
 }

@@ -19,9 +19,6 @@ pub(crate) fn lower(model: &mut Model<'_>, merged: &Node) {
     out.set(&["general", "id"], project.id.as_ref());
     checks(out, &project.checks);
     out.list(&["cache", "pass-env"], &project.checks.variables.keep);
-    for warning in &project.quiet {
-        out.word(&["warnings", &word(warning.value)], &place(warning), false);
-    }
     // The model has the same sections, so their values keep the places that they have.
     for section in ["gate", "merge", "vulnerabilities", "secrets"] {
         whole(out, merged, &[section], &[section]);
@@ -34,14 +31,8 @@ pub(crate) fn lower(model: &mut Model<'_>, merged: &Node) {
 /// A warning that makes the gate red is one of the gate's own rules.
 fn strict(model: &mut Model<'_>) {
     let project = &model.form.project.value;
-    let quiet: Vec<String> = project.quiet.iter().map(|at| word(at.value)).collect();
     for at in &project.strict {
-        let name = word(at.value);
-        if quiet.contains(&name) {
-            let why = format!("`{name}` stands in `quiet` too; keep it in one of the two");
-            model.fault(at, why);
-        }
-        model.out.word(&["gate", &name], &place(at), true);
+        model.out.word(&["gate", &word(at.value)], &place(at), true);
     }
 }
 

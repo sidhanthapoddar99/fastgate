@@ -96,6 +96,14 @@ fn before(word: &str, allowed: &[String]) -> Option<String> {
     })
 }
 
+/// What became of each word that `quiet` had.
+const QUIET: &str = "`quiet` is gone: remove it, and ignore each kind of warning with \
+                     `fastgate improve set <FG code> ignored --reason \"…\"`. The codes are FG2044 \
+                     for `outside-boundaries`, FG2045 for `other-boundary`, FG2044 and FG2045 for \
+                     `project-dir-check`, FG2046 for `unowned-code`, FG2048 for `ignored-read`, \
+                     FG2049 for `tracked-ignored`, FG2051 for `unwatched-folder` and FG2052 for \
+                     `runtime-watch`";
+
 /// The keys of the home's file that a project's file has not.
 const OF_THE_COMPUTER: [&str; 6] = [
     "check-updates",
@@ -113,6 +121,7 @@ fn unknown(word: &str, above: &[&str]) -> Option<String> {
         ("tier" | "default-tier", _) => {
             "there are no tiers: give a group of tests `when: asked`, and it runs only by its name"
         }
+        ("quiet", "") => QUIET,
         ("run-graph", "") => "remove `run-graph`, the graph always decides reuse",
         (key, "") if OF_THE_COMPUTER.contains(&key) => {
             return Some(format!(

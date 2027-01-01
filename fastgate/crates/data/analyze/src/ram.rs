@@ -178,6 +178,12 @@ fn served<'a>(projects: &'a [(String, Vec<Build<'a>>)]) -> Option<(Seen<'a>, &'a
     Some((all, most?.1))
 }
 
+/// Whether a build of this run kept compiler files in RAM, which disproves every finding here.
+pub fn used_ram(run: &Command) -> bool {
+    let builds = run.targets.iter().filter_map(|t| Build::of(run, t));
+    builds.into_iter().any(|build| build.used_ram())
+}
+
 impl<'a> Build<'a> {
     fn of(run: &'a Command, target: &'a TargetCost) -> Option<Self> {
         let (place, reason) = target.placement.as_ref()?;

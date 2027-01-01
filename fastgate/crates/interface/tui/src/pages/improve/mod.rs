@@ -1,6 +1,7 @@
 //! Improve: what to change first, and what each change wins. The time comes from `fastgate analyze`
 //! and `fastgate improve`; the page adds nothing up by itself.
 
+mod entries;
 mod explain;
 mod reuse;
 mod rows;
@@ -18,14 +19,15 @@ pub(in crate::pages) use told::{facts, more};
 use crate::analysis::{Answer, Ask, Improved};
 use crate::cx::{Cx, Gap};
 use crate::fmt;
-use crate::model::worth::Ways;
+use crate::model::worth::{Shows, Ways};
 use crate::pages::analytics::three_numbers;
 use crate::pages::lists::{Cell, Head, List, Lists, Number, Row};
 use crate::pages::{
-    Copied, Detail, Drawn, Enter, Fixed, Mark, PageModel, Room, Section, Sort, Tile, Val,
+    Copied, Detail, Drawn, Enter, Fixed, IGNORED, Mark, PageModel, Room, Section, Sort, Tile, Val,
 };
 use crate::theme::Role;
 use crate::widgets::wrapped;
+use entries::Tag;
 use fastgate_analyze::{NoTime, Sure};
 use ratatui::text::Line;
 use rows::{Followed, Suggestion, Wins};
@@ -40,6 +42,7 @@ struct Improve {
     /// Why the runs say nothing.
     gap: Option<Gap>,
     left_out: Option<(usize, String)>,
+    sets_apart: bool,
 }
 
 const SORTS: &[Sort] = &[Sort::up(STATUS)];
@@ -90,7 +93,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         all: rows,
         left_out,
     } = read.rows;
-    let lists = Lists::new(vec![list(&rows)]);
+    let lists = Lists::new(vec![list(cx.scope.worth.shows, &rows)]);
     let mut items = lists.items(cx);
     for (item, s) in items.iter_mut().zip(&rows) {
         item.vals = vec![s.state.map_or(Val::Missing, |state| Val::Num(state.rank()))];
@@ -107,6 +110,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         nothing: read.nothing,
         gap: read.gap,
         left_out,
+        sets_apart: cx.scope.worth.shows != Shows::All || rows.iter().any(|s| s.tag.is_some()),
         followed: rows.into_iter().map(|s| (s.followed, s.ways)).collect(),
     };
     (fixed, Box::new(improve))
@@ -171,8 +175,9 @@ pub(super) fn least_list() -> u16 {
     72
 }
 
-fn list(rows: &[Suggestion]) -> List {
-    let marks = rows.iter().any(|s| s.state.is_some());
+fn list(shows: Shows, rows: &[Suggestion]) -> List {
+    let tags = rows.iter().any(|s| s.tag.is_some());
+    let marks = tags || rows.iter().any(|s| s.state.is_some());
     let row = |s: &Suggestion| {
         let is_line = s.key == LEFT_OUT;
         let none = || match is_line {
@@ -186,10 +191,11 @@ fn list(rows: &[Suggestion]) -> List {
         };
         let mut cells = vec![title];
         if marks {
-            let sign = s.state.map_or_else(
-                || Cell::new(""),
-                |state| Cell::new(state.sign()).colour(state.role()),
-            );
+            let sign = match (s.tag, s.state) {
+                (Some(tag), _) => Cell::new(tag.word()).colour(tag.role()),
+                (None, Some(state)) => Cell::new(state.sign()).colour(state.role()),
+                (None, None) => Cell::new(""),
+            };
             cells.insert(0, sign);
         }
         cells.push(s.sure.map_or_else(none, |sure| Cell::dim(sure.word())));
@@ -206,30 +212,58 @@ fn list(rows: &[Suggestion]) -> List {
     };
     let mut columns = vec![Head::sentence("Suggestion")];
     if marks {
-        columns.insert(0, Head::words(SIGN, 1, 0));
+        let (name, cells) = if tags { (TAG, 7) } else { (SIGN, 1) };
+        columns.insert(0, Head::words(name, cells, 0));
     }
     columns.push(Head::words("Sure", 8, 2));
-    let comparisons = rows.iter().any(|s| matches!(s.wins, Wins::Comparison(_)));
+    let amount = |s: &Suggestion| matches!(s.wins, Wins::Comparison(_) | Wins::Cost(Some(_)));
+    let comparisons = rows.iter().any(amount);
     columns.push(Head::number(
         if comparisons { "Amount" } else { "Wins" },
         if comparisons { 10 } else { 9 },
         0,
     ));
-    let listed = || rows.iter().filter(|s| !s.aside && s.key != LEFT_OUT);
-    let open = listed().filter(|s| s.open).count();
-    let title = match listed().count() - open {
-        0 => "What to change first".to_owned(),
-        closed => format!("What to change first, {open} open and {closed} closed"),
-    };
     List {
-        title,
+        title: title(shows, rows),
         columns,
         rows: rows.iter().map(row).collect(),
     }
 }
 
+/// What the list holds, and how many of it nobody has to follow.
+fn title(shows: Shows, rows: &[Suggestion]) -> String {
+    let listed = || rows.iter().filter(|s| !s.aside && s.key != LEFT_OUT);
+    let ignored = listed().filter(|s| s.tag == Some(Tag::Ignored)).count();
+    let open = listed().filter(|s| s.open).count();
+    let closed = listed().count() - open - ignored;
+    let what = match shows {
+        Shows::All => "What to change first",
+        Shows::Warnings => return format!("Open warnings, {open}"),
+        Shows::Ignored => return format!("What is ignored, {ignored}"),
+    };
+    let counts = [(closed, "closed"), (ignored, "ignored")];
+    let mut parts = vec![format!("{open} open")];
+    let counted = counts.iter().filter(|(n, _)| *n > 0);
+    parts.extend(counted.map(|(n, word)| format!("{n} {word}")));
+    match parts.len() {
+        1 => what.to_owned(),
+        _ => format!("{what}, {}", crate::say::list(&parts)),
+    }
+}
+
+/// What `W` says once the list holds these rows.
+pub(crate) fn shows_words(shows: Shows) -> &'static str {
+    match shows {
+        Shows::All => "The whole list is shown. W shows the warnings alone.",
+        Shows::Warnings => "Only the open warnings are shown. W shows what is ignored.",
+        Shows::Ignored => "Only what is ignored is shown. W shows the whole list again.",
+    }
+}
+
 /// The head of the column with the signs of the statuses that somebody set. It has no name.
 const SIGN: &str = "";
+/// The head of the same column where a row says in words that it is a warning or ignored.
+const TAG: &str = "Is";
 
 fn wins(s: &Suggestion) -> Cell {
     match s.wins {
@@ -237,6 +271,8 @@ fn wins(s: &Suggestion) -> Cell {
         Wins::Time(ms) => Cell::new(fmt::took(ms)),
         Wins::Bytes(bytes) => Cell::new(fmt::disk(bytes)),
         Wins::Comparison(amount) => Cell::new(amount.label()),
+        Wins::Cost(None) => Cell::none(),
+        Wins::Cost(Some(cost)) => Cell::new(fastgate_base::format::cost(cost)),
         Wins::Reading => Cell::dim("reading…"),
         Wins::Unread => Cell::dim("not read"),
         Wins::Unknown(NoTime::Closed) => Cell::none(),
@@ -294,6 +330,8 @@ fn numbers(
         }
     };
     let with_time = timed.count();
+    let warnings = open().filter(|s| s.tag == Some(Tag::Warning)).count();
+    let warnings = fmt::count(warnings as u64, "warning", "warnings");
     let owned = str::to_owned;
     let many = Number::new(
         "Suggestions",
@@ -304,6 +342,11 @@ fn numbers(
         &match improved {
             Err(Gap::Reading) => ["more are being read", "still reading", "reading…"].map(owned),
             Err(_) => ["the runs could not be read", "more unread", "unread"].map(owned),
+            Ok(_) if !warnings.starts_with("0 ") => [
+                format!("{warnings}, {} can win time", count(with_time)),
+                warnings.clone(),
+                warnings,
+            ],
             Ok(_) => [
                 format!("{} can win time", count(with_time)),
                 format!("{} win time", count(with_time)),
@@ -347,6 +390,14 @@ fn nothing(cx: &Cx<'_>, improved: Option<&Improved>, gap: Option<&Gap>) -> Strin
         gap => Some(format!("{what} ({})", gap.why())),
     });
     let unread: Vec<String> = unread.collect();
+    let other = match cx.scope.worth.shows {
+        Shows::All => None,
+        Shows::Warnings => Some("No open warning"),
+        Shows::Ignored => Some("Nothing is ignored"),
+    };
+    if let Some(other) = other {
+        return format!("{other} here. W shows the whole list again.");
+    }
     match improved {
         _ if !unread.is_empty() => format!(
             "Nothing to change was found so far. Not read: {}.",
@@ -407,16 +458,25 @@ impl PageModel for Improve {
             "No suggestion stands in this row, so it has no status. The row goes when the last 7 \
              days no longer show it.",
         )?;
+        // What nobody can ignore goes on to the start instead.
+        let status = match (followed.state.next(), followed.always) {
+            (IGNORED, Some(_)) => "not-started",
+            (status, _) => status,
+        };
         Ok(Mark {
             project: followed.project.clone(),
             key: followed.key.clone(),
-            status: followed.state.next(),
+            status,
         })
     }
 
     fn ways(&self, at: usize) -> Ways {
         let ways = self.followed.get(at).map(|(_, ways)| ways.clone());
         ways.unwrap_or_default()
+    }
+
+    fn sets_apart(&self) -> bool {
+        self.sets_apart
     }
 
     fn explain(&self, cx: &Cx<'_>, _: Option<usize>) -> Vec<(String, String)> {

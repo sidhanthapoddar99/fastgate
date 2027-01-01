@@ -249,7 +249,7 @@ fn a_run_names_the_wrapper_that_it_does_not_follow_once_in_its_text() {
     for (names, reused) in [(&both[..1], false), (&both, false), (&both, true)] {
         let text = said(names);
         assert_eq!(text.contains("nothing ran"), reused, "{text}");
-        assert_eq!(text.matches("warning[FG4027]: ").count(), 1, "{text}");
+        assert_eq!(text.matches("warning FG4027  ").count(), 1, "{text}");
         let file = tools.dir().join("mise.toml");
         let says = format!(
             "mise starts `{TOOL}` through a wrapper, by the `[wrappers]` in `{}`.",

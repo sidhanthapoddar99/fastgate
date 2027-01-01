@@ -10,6 +10,7 @@ Gathers the machine status document that `fastgate status --machine` prints and 
 | `Gatherer`, `Setup`, `Disk` | reads every part on its own clock and assembles the document. `Setup::whole` also reads what only a one-shot document lists: the finished runs, the times of every target and the numbers of each project. The calls: `new`, `first` (only what needs no wait, with the rest marked as not read yet), `gather`, `refresh_all`, `want_cases`, `want_activity`, `want_runs` and `want_runs_window`. `want_runs` selects projects to omit and extra lists to read. `want_runs_window` selects the visible part of a run list. The build folders are skipped, measured before returning, or measured on a thread |
 | `wait` | `of`, `QueueWait`, `Holder`, `WaitReader`: where one run stands in the queue, for its own progress view while it waits |
 | `advice` | `configured`, `configured_at`: what a project's config says to its suggestions, for the document and for `fastgate improve` |
+| `ignored` | `with_list`, `root_at`: the entries of a project as they stand with its own list of what is ignored |
 | `builds` | `worktrees`, `build_folders`, `allocated`, `measure`: the disk a checkout's build folders hold |
 
 ## Depends on

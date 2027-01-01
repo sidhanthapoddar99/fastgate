@@ -23,7 +23,6 @@ const PROJECT: &[&str] = &[
     "merge",
     "vulnerabilities",
     "secrets",
-    "quiet",
     "strict",
 ];
 

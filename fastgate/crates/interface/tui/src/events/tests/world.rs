@@ -69,7 +69,12 @@ impl Actions for Does {
         Ok("tui.toml".into())
     }
 
-    fn set_suggestion(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
+    fn set_suggestion(
+        &self,
+        _: &str,
+        _: &str,
+        _: crate::StatusChoice<'_>,
+    ) -> Result<String, String> {
         Err("the world tracks no suggestions".into())
     }
     fn setup_choices(&self) -> Result<Vec<crate::setup::Choice>, String> {

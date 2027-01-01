@@ -24,8 +24,8 @@ mod versions;
 pub use discover::{find, root_of};
 pub use enter::{Enter, Named};
 pub use folder::{
-    BOUNDARIES, FASTIGNORE, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_config_file,
-    is_home as folder_is_home, is_private_file,
+    BOUNDARIES, FASTIGNORE, IGNORED, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder,
+    is_config_file, is_home as folder_is_home, is_private_file,
 };
 pub(in crate::config) use found::read_regular;
 pub use global::{LoadedGlobal, check_updates, load_global, load_global_given};

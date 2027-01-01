@@ -7,6 +7,7 @@ mod isolation;
 
 use crate::frame::confirm;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::warnings;
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as code};
 
@@ -139,10 +140,17 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     text.push_str(&disk.text());
     let isolation = isolation_block();
     text.push_str(&isolation.text());
+    let (open, ignored) = warnings::here();
+    for line in warnings::lines(&open) {
+        text.push_str(&line);
+        text.push('\n');
+    }
     Ok(Outcome::new()
         .text(text)
         .field("io", &report)
         .field("ram_builds", &budget)
         .field("disk", &disk)
-        .field("isolation", &isolation))
+        .field("isolation", &isolation)
+        .field("warnings", &open)
+        .field("warnings_ignored", ignored))
 }

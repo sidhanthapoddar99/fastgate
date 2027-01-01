@@ -58,7 +58,12 @@ impl Actions for Nothing {
         Err("the story saves nothing".to_owned())
     }
 
-    fn set_suggestion(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
+    fn set_suggestion(
+        &self,
+        _: &str,
+        _: &str,
+        _: crate::StatusChoice<'_>,
+    ) -> Result<String, String> {
         Err("the story saves nothing".to_owned())
     }
 

@@ -12,6 +12,7 @@ use crate::runview::model::Model;
 use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::model::{Snapshot, TargetSnapshot};
 use crate::runview::{rows, verdict::single_line};
+use crate::warnings;
 use fastgate_base::progress::{Late, State, longest_late, waits_for_room};
 use fastgate_base::wait_for::WaitFor;
 use fastgate_workspace::git::Place;
@@ -294,8 +295,8 @@ fn more_cause(f: &Failure) -> impl Iterator<Item = &String> {
         .take(MORE_CAUSE + usize::from(folded))
 }
 
-/// The agent's end: the verdict line, the failures that fit under `max` lines with the start line
-/// counted, `next`, and the log. Diagnostics stay on stderr only when no log keeps them.
+/// The agent's end: the open warnings, the verdict line, the failures that fit under `max` lines with
+/// the start line counted, `next`, and the log. The warnings take no room from the failures. Diagnostics stay on stderr only when no log keeps them.
 pub(super) fn end(
     printed: &mut Printed,
     doc: &Value,
@@ -306,21 +307,41 @@ pub(super) fn end(
     if kept.is_some() {
         printed.stderr.clear();
     }
+    let mut text = warnings::of_document(doc).join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
     // With a log kept, stderr is cleared, so an error's notes are printed here; without one, stderr
-    // prints every diagnostic whole.
-    printed.stdout = with_limits(doc, max, (kept, kept.is_some()), limits);
+    // prints every error whole.
+    let says = Says {
+        log: kept,
+        notes: kept.is_some(),
+        warnings: false,
+    };
+    text.push_str(&with_limits(doc, max, says, limits));
+    printed.stdout = text;
 }
 
-/// What `end` prints, and with `noted` the notes of an error, which often hold its cause. `gate`
-/// shows the same for its test step.
-pub(crate) fn result(doc: &Value, max: usize, log: (Option<&str>, bool)) -> String {
+/// What a result says beside its verdict and its failures.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Says<'a> {
+    /// The log, when one was kept.
+    pub(crate) log: Option<&'a str>,
+    /// The notes of an error, which often hold its cause.
+    pub(crate) notes: bool,
+    /// The warnings, of a command that has no block of its own for them.
+    pub(crate) warnings: bool,
+}
+
+/// What `end` prints under the warnings. `gate` shows the same for its test step.
+pub(crate) fn result(doc: &Value, max: usize, says: Says<'_>) -> String {
     let cores = doc
         .get("cores")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
     with_limits(
         doc,
         max,
-        log,
+        says,
         RunLimits {
             cores,
             serial: None,
@@ -328,12 +349,8 @@ pub(crate) fn result(doc: &Value, max: usize, log: (Option<&str>, bool)) -> Stri
     )
 }
 
-fn with_limits(
-    doc: &Value,
-    max: usize,
-    (kept, noted): (Option<&str>, bool),
-    limits: RunLimits,
-) -> String {
+fn with_limits(doc: &Value, max: usize, says: Says<'_>, limits: RunLimits) -> String {
+    let (kept, noted) = (says.log, says.notes);
     let mut lines = stale_guard_lines(doc);
     lines.push(verdict_line(doc, limits));
     if noted {
@@ -341,7 +358,9 @@ fn with_limits(
     }
     lines.extend(crate::runview::skip_list::lines(doc));
     lines.extend(crate::runview::untested::lines(doc));
-    lines.extend(warning_lines(doc));
+    if says.warnings {
+        lines.extend(warning_lines(doc));
+    }
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
     lines.extend(crate::runview::costs::chain_line(doc));
@@ -423,27 +442,21 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The warnings of a pass, which each run tells a person and an agent alike.
-pub(super) const OF_A_PASS: [&str; 6] = {
-    use fastgate_diag::codes::select::{COMPUTED_PROGRAM, TOOL_UNANSWERED, WRAPPER_UNSEEN};
-    [
-        COMPUTED_PROGRAM.id,
-        TOOL_UNANSWERED.id,
-        WRAPPER_UNSEEN.id,
-        fastgate_diag::codes::run::OVER_BUDGET.id,
-        fastgate_diag::codes::run::OPEN_HANDLES.id,
-        fastgate_diag::codes::run::PROGRAM_REPLACED.id,
-    ]
-};
-
-/// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
+/// The warnings that a command of its own, such as `lint`, tells under its verdict.
 fn warning_lines(doc: &Value) -> Vec<String> {
     use fastgate_diag::codes::config::SKIP_OVER;
     use fastgate_diag::codes::run::{
-        BUILDS_NOT_SHARED, RUN_LEAVES_INPUT, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED,
-        SKIP_MATCHES_NOTHING, STORED_PASS_WRONG,
+        BUILDS_NOT_SHARED, OPEN_HANDLES, OVER_BUDGET, PROGRAM_REPLACED, RUN_LEAVES_INPUT,
+        RUN_WRITES_INPUT, SHARED_BUILD_CHANGED, SKIP_MATCHES_NOTHING, STORED_PASS_WRONG,
     };
-    const SHOWN: [&str; 8] = [
+    use fastgate_diag::codes::select::{COMPUTED_PROGRAM, TOOL_UNANSWERED, WRAPPER_UNSEEN};
+    const SHOWN: [&str; 14] = [
+        COMPUTED_PROGRAM.id,
+        TOOL_UNANSWERED.id,
+        WRAPPER_UNSEEN.id,
+        OVER_BUDGET.id,
+        OPEN_HANDLES.id,
+        PROGRAM_REPLACED.id,
         SHARED_BUILD_CHANGED.id,
         BUILDS_NOT_SHARED.id,
         STORED_PASS_WRONG.id,
@@ -458,7 +471,7 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(|d| Some((d["code"].as_str()?, d["cause"].as_str()?)))
-        .filter(|(code, _)| OF_A_PASS.contains(code) || SHOWN.contains(code))
+        .filter(|(code, _)| SHOWN.contains(code))
         .map(|(code, cause)| format!("warning[{code}]: {}", single_line(cause)))
         .collect()
 }

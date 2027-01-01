@@ -21,6 +21,7 @@ mod shallow;
 mod uncommitted;
 mod worktree;
 
+use crate::config::IGNORED;
 use crate::select::{Reason, Why};
 pub use diff::Hidden;
 use fastgate_base::{fs::own_output, started::Mark};
@@ -87,9 +88,9 @@ pub struct Changed {
     /// Those of `paths` whose every diff record was a regular content edit with the same path and
     /// file mode (not added, removed, renamed, type-changed, mode-changed or untracked).
     pub content_only: BTreeSet<String>,
-    /// Untracked files, relative to the top level, left out because this process's own output
-    /// leads to them: a run's report is no change of the project, but a caller that commits what
-    /// it finds must count it.
+    /// Files, relative to the top level, left out because they are no change of the project: the
+    /// untracked ones that this process's own output leads to, such as a run's report, and the
+    /// list of ignored warnings. A caller that commits what it finds must count them.
     pub own_output: Vec<String>,
 }
 
@@ -173,6 +174,14 @@ impl Repo {
             return Ok(None);
         }
         Ok(Some(value(ran.stdout, "HEAD's commit")?))
+    }
+
+    /// The name that Git has for the person who works here. `None` without one, and for one that
+    /// holds an email address.
+    pub fn user_name(&self) -> Option<String> {
+        let ran = self.git(&["config", "--get", "user.name"], &[1]).ok()?;
+        let name = line(&ran.stdout);
+        (!name.is_empty() && !name.contains('@')).then_some(name)
     }
 
     /// The merge base of `reference` and HEAD.
@@ -271,7 +280,7 @@ impl Repo {
     fn below_root(&self, names: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
         let mut paths: Vec<String> = names
             .into_iter()
-            .filter_map(|name| self.relative(name.as_ref()).map(str::to_owned))
+            .filter_map(|name| self.read_by_checks(name.as_ref()).map(str::to_owned))
             .collect();
         paths.sort();
         paths.dedup();
@@ -313,12 +322,19 @@ impl Repo {
         listed: bool,
     ) -> fastgate_diag::Result<Compared> {
         let Listed {
-            tracked,
-            untracked,
-            own_output,
+            mut tracked,
+            mut untracked,
+            mut own_output,
             tracked_records,
             hidden,
         } = self.changed_paths(&base, listed)?;
+        let ignored = self.prefix.clone() + IGNORED;
+        let all = tracked.len() + untracked.len();
+        tracked.retain(|change| change.path != ignored);
+        untracked.retain(|path| *path != ignored);
+        if tracked.len() + untracked.len() < all {
+            own_output.push(ignored);
+        }
         let tracked_link = tracked
             .iter()
             .filter(|change| change.symlink)
@@ -530,7 +546,7 @@ impl Repo {
                 let (tag, path) = entry.split_once(' ')?;
                 let untracked = tag == "?";
                 (!untracked || !own_output::is_at(&self.top, path))
-                    .then(|| self.relative(path).map(String::from))
+                    .then(|| self.read_by_checks(path).map(String::from))
                     .flatten()
             })
             .collect();
@@ -662,6 +678,11 @@ impl Repo {
     /// A top-level path relative to the project root, or `None` when it is outside it.
     fn relative<'a>(&self, path: &'a str) -> Option<&'a str> {
         path.strip_prefix(self.prefix.as_str())
+    }
+
+    /// The same, or `None` for the list of ignored warnings too, which no check reads.
+    fn read_by_checks<'a>(&self, path: &'a str) -> Option<&'a str> {
+        self.relative(path).filter(|own| *own != IGNORED)
     }
 }
 

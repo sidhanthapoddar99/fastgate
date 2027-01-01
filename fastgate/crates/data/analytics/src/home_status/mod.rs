@@ -217,6 +217,7 @@ fn open_to_others(root: &Path) -> Option<Diagnostic> {
                 mode & 0o777
             ),
         )
+        .about("fastgate's home")
         .at(Location::file(root))
     })
 }

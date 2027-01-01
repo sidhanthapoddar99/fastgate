@@ -250,7 +250,8 @@ pub(in crate::commands) fn unkept(steps: &[StepReport]) -> impl Iterator<Item = 
             "the record of the recipe `{name}` could not be kept: {why}. So the recipe may run \
              again though nothing that it reads has changed"
         );
-        Some(Diagnostic::warning(&RECIPE_UNKEPT, text))
+        let warning = Diagnostic::warning(&RECIPE_UNKEPT, text);
+        Some(warning.about(format!("recipe {name}")))
     })
 }
 

@@ -4,6 +4,7 @@ use crate::child_tests;
 #[cfg(unix)]
 use crate::git::common::isolated;
 use crate::git::common::{changes, commit, git, hook_index, none, repo, write};
+use fastgate_workspace::config::IGNORED;
 use fastgate_workspace::git::{Changed, Repo};
 use std::fs;
 use std::path::Path;
@@ -36,6 +37,26 @@ child_tests! {
         let changed = changed(tmp.path());
         assert!(changed.paths.is_empty() && changed.outside.is_empty());
         assert_eq!(changed.base, git(tmp.path(), &["rev-parse", "main"]));
+    }
+
+    /// The list says which warnings nobody wants to see. Were it a change, each entry would select
+    /// the checks that read the whole project.
+    fn the_list_of_ignored_warnings_is_no_change_and_no_file_of_the_project() {
+        let tmp = repo(&["sub/proj/a.txt"]);
+        let root = tmp.path().join("sub/proj");
+        write(&root, IGNORED, "one");
+        let r = Repo::open(&root).unwrap();
+        let none_of_it = |what: &str| {
+            let (changed, inventory) = r.changed_inventory("main", none).unwrap();
+            assert!(changed.paths.is_empty() && changed.outside.is_empty(), "{what}: {changed:?}");
+            // Whoever commits what Git finds still has to know of it.
+            assert_eq!(changed.own_output, [format!("sub/proj/{IGNORED}")], "{what}");
+            assert_eq!(inventory.tracked, ["a.txt"], "{what}");
+            assert_eq!(r.files().unwrap(), ["a.txt"], "{what}");
+        };
+        none_of_it("untracked");
+        git(&root, &["add", "-A"]);
+        none_of_it("staged");
     }
 
     fn a_file_named_like_fastgates_own_is_a_change_like_any_other() {

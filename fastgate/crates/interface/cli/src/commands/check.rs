@@ -112,7 +112,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     };
     let (around, import_notes, rest_notes, hints) = check_passes(&loaded)?;
     diagnostics.extend(around);
-    diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
+    diagnostics.extend(fastgate_run::verdict_cache::platform_warning());
     let every = loaded.config.runs.keys();
     diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
     diagnostics.extend(import_notes);

@@ -329,6 +329,7 @@ fn no_tests(ctx: &RunCtx<'_>, dir: &std::path::Path) -> Diagnostic {
         &code::NO_TESTS,
         format!("target `{}`: CTest lists no test; {why}", ctx.target),
     )
+    .of_check(ctx.target)
 }
 
 fn fault(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {

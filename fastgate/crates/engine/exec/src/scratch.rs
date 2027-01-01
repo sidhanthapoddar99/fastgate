@@ -430,7 +430,7 @@ fn claimed(path: &Path) -> bool {
 }
 
 fn warning(why: &str) -> Diagnostic {
-    Diagnostic::warning(&code::CANNOT_START, why)
+    Diagnostic::warning(&code::CANNOT_START, why).about("the scratch folders of ended runs")
 }
 
 fn cannot(why: io::Error) -> Box<Diagnostic> {

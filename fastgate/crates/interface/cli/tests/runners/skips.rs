@@ -118,7 +118,12 @@ fn an_entry_that_is_over_says_that_its_case_runs_again() {
     );
     let out = sample.kept_command().args(["run", "--agent"]).output();
     let said = stdout(&out.expect("run"));
-    assert!(said.contains("warning[FG2042]: `specs/b.txt`"), "{said}");
+    for part in [
+        "warning FG2042  ",
+        "  app.files, specs/b.txt\n  `specs/b.txt`",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
 }
 
 #[test]

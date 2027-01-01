@@ -112,7 +112,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     );
     let mut warnings = loaded.warnings.clone();
     if target.as_ref().is_some_and(|target| target.cache.is_some()) {
-        warnings.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
+        warnings.extend(fastgate_run::verdict_cache::platform_warning());
     }
     let mut outcome = Outcome::new();
     if run.is_none() {

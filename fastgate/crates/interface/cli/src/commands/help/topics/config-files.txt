@@ -104,9 +104,10 @@ runs it. From the end day on it runs, and a warning says that the entry is over.
 (without doctests), pytest and CMake take it, and a `custom` with `each`. The others cannot leave
 out exactly one test, so there the entry is an error.
 
-`quiet` in fastgate.yaml is a list of warnings to switch off: project-dir-check,
-outside-boundaries, other-boundary, unowned-code, tracked-ignored, force-include, ignored-read,
-unwatched-folder and runtime-watch. No warning that is switched off ever makes a check green.
+A warning has an ID, and every run shows it until it is gone. `fastgate improve set <ID> ignored
+--reason "..."` ignores it for everybody who works on the project, in `.fastgate/ignored.yaml`,
+which belongs in Git. A code such as FG2046 in place of the ID ignores that kind. An ignored warning
+never makes a check green.
 
 `min-version` in fastgate.yaml names the oldest fastgate that may read the config. An older one
 stops with FG2035.
