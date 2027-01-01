@@ -5,16 +5,20 @@ use crate::model::{Growth, Start};
 
 const MIB: u64 = 1 << 20;
 
-/// 32 threads of which the run keeps 4 busy and nobody else any, as measured over three seconds.
+/// 32 threads of which the run keeps 4 busy and nobody else any, as measured over three seconds. Other
+/// programs hold most of the memory.
 fn quiet() -> Machine {
     Machine {
+        memory_available: 10 * GIB,
         busy_threads: 4.0,
         cpu_window_ms: Some(3_000),
         ..machine()
     }
 }
 
-/// A run on 4 of 24 threads. Each has 2 GiB by fastgate's count, and its four tests use 512 MiB each.
+/// A run on 4 of 24 threads, as one that began beside another run and is alone now. Each thread has
+/// 2 GiB by fastgate's count, and its four tests use 512 MiB each. Its memory may grow by half of what
+/// is free, which pays for no fifth thread.
 fn kept_on_few() -> Live {
     let mut run = live(ticket("a", "p", Class::Suite, (1, u32::MAX), 4, 0), 4);
     run.lease.grant.memory = 8 * GIB;
@@ -23,6 +27,8 @@ fn kept_on_few() -> Live {
         most: 32 * GIB,
         ..Default::default()
     });
+    run.lease.ticket.ask = run.lease.ticket.ask.clone().granted(8 * GIB);
+    run.slice = Some(PathBuf::from("/slice"));
     (run.held, run.cpu_threads) = (2 * GIB, Some(4.0));
     run
 }
@@ -36,7 +42,7 @@ fn a_run_alone_on_few_threads_with_room_for_more_of_its_tests_is_kept_back_by_th
     let expected = Spare {
         most: 24,
         idle_cores: 28.0,
-        free_memory: 128 * GIB,
+        free_memory: 10 * GIB,
         each: 512 * MIB,
     };
     assert_eq!(of(&quiet(), &[kept_on_few()]), Some(expected));
@@ -131,6 +137,10 @@ fn a_computer_without_the_room_keeps_a_run_back_by_itself() {
         (
             "the memory is used",
             changed(|machine| machine.memory_available = 512 * MIB),
+        ),
+        (
+            "there is memory for the count, so the run grows",
+            changed(|machine| machine.memory_available = 20 * GIB),
         ),
     ] {
         assert_eq!(found, None, "{why}");
