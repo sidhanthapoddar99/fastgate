@@ -17,6 +17,8 @@ const SMALLEST_GIB: u64 = 8;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Report {
+    #[serde(skip)]
+    pub reserve: serde_json::Value,
     pub shutdown_unit: Option<&'static str>,
     pub mode: &'static str,
     pub configured_bytes: Option<u64>,
@@ -37,6 +39,7 @@ pub(super) struct Report {
 impl Report {
     fn empty(config: &RamSection, checkouts: u32) -> Self {
         Self {
+            reserve: serde_json::Value::Null,
             shutdown_unit: None,
             mode: if config.budget.is_some() {
                 "configured"
@@ -66,6 +69,7 @@ impl Report {
         let ram = &global.global.ram;
         let checkouts = args.get_one::<u32>("ram-checkouts").copied().unwrap_or(1);
         let mut result = Self::empty(ram, checkouts);
+        result.reserve = crate::runview::output::reserve(&global.global.reserve);
         if let Some(why) = builds::NOT_OFFERED {
             result.mode = "disk";
             result.note = Some(why.into());

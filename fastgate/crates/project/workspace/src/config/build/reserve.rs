@@ -19,20 +19,65 @@ pub struct ReserveLimits {
     pub starve_after: Duration,
 }
 
+/// Effective values and their origins, before percentages are applied.
+#[derive(serde::Serialize)]
+pub struct Settings<'a> {
+    pub cpu: &'a str,
+    pub memory: Option<&'a str>,
+    pub memory_floor: &'a str,
+    pub source: String,
+}
+
 impl Reserve {
+    pub fn settings(&self) -> Settings<'_> {
+        self.settings_for(fastgate_base::starter::in_ci())
+    }
+
+    fn settings_for(&self, ci: bool) -> Settings<'_> {
+        use crate::config::Source;
+        let origin = |source: &Source| match source {
+            Source::Default if ci => "CI",
+            Source::Default => "default",
+            Source::File { .. } => "settings file",
+            Source::Flag { .. } => "command line",
+            Source::Env { .. } => "environment",
+        };
+        let ci_cpu = ci && matches!(self.cpu.source, Source::Default);
+        let cpu = origin(&self.cpu.source);
+        let memory = origin(self.memory.as_ref().map_or(&Source::Default, |v| &v.source));
+        Settings {
+            cpu: if ci_cpu { "0%" } else { &self.cpu.value },
+            memory: self
+                .memory
+                .as_ref()
+                .map(|v| v.value.as_str())
+                .or(ci.then_some("0%")),
+            memory_floor: &self.memory_floor.value,
+            source: if ci_cpu && self.memory.is_none() {
+                "CI: nothing kept free".into()
+            } else {
+                format!("CPU from {cpu}, memory from {memory}")
+            },
+        }
+    }
+
     /// The parsed values. The config loader has already checked every form, so a parse failure
     /// here means a caller built a `Reserve` by hand, and it is an error, never a default.
     pub fn limits(&self) -> fastgate_diag::Result<ReserveLimits> {
+        self.limits_for(fastgate_base::starter::in_ci())
+    }
+
+    fn limits_for(&self, ci: bool) -> fastgate_diag::Result<ReserveLimits> {
+        let settings = self.settings_for(ci);
         let parse = |text: &str, unit, key: &str| {
             amount::parse(text, unit).map_err(|why| bad(key, text, &why))
         };
         let starve = &self.starve_after.value;
         Ok(ReserveLimits {
-            cpu: parse(&self.cpu.value, Unit::Threads, "reserve.cpu")?,
-            memory: self
+            cpu: parse(settings.cpu, Unit::Threads, "reserve.cpu")?,
+            memory: settings
                 .memory
-                .as_ref()
-                .map(|setting| parse(&setting.value, Unit::Memory, "reserve.memory"))
+                .map(|setting| parse(setting, Unit::Memory, "reserve.memory"))
                 .transpose()?,
             memory_floor: parse(
                 &self.memory_floor.value,
@@ -66,7 +111,9 @@ mod tests {
 
     #[test]
     fn the_defaults_parse() {
-        let limits = Reserve::default().limits().expect("defaults parse");
+        let limits = Reserve::default()
+            .limits_for(false)
+            .expect("defaults parse");
         assert_eq!(
             limits,
             ReserveLimits {

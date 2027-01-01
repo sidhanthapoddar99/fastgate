@@ -137,6 +137,10 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
             .map_err(|error| Diagnostic::error(&code::DOCTOR_FIX, error.to_string()))?;
     }
     let mut text = io_text(&report);
+    text.push_str(&format!(
+        "Reserve  {}\n",
+        budget.reserve["source"].as_str().unwrap_or_default()
+    ));
     text.push_str(&budget.text());
     text.push_str(&disk.text());
     let isolation = isolation_block();
@@ -149,6 +153,7 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     Ok(Outcome::new()
         .text(text)
         .field("io", &report)
+        .field("reserve", &budget.reserve)
         .field("ram_builds", &budget)
         .field("disk", &disk)
         .field("isolation", &isolation)

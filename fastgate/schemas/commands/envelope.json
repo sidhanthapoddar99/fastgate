@@ -182,6 +182,18 @@
     }
   },
   "$defs": {
+    "reserve_settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu", "memory", "memory_floor"],
+      "description": "Configured reserve for this invocation. A null memory amount uses the automatic reserve.",
+      "properties": {
+        "source": {"type":"string"},
+        "cpu": { "type": "string" },
+        "memory": { "type": ["string", "null"] },
+        "memory_floor": { "type": "string" }
+      }
+    },
     "memory_detail": {
       "type": "object",
       "description": "Machine memory accounting for this ticket. All memory fields are bytes. The minimum and preferred totals each include services.",

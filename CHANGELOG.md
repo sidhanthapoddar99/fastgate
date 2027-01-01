@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI uses all CPUs and memory by default, with 1.5 GiB kept available for safety. Explicit settings still win.
+
 - `fastgate queue why` and the Now page show who holds memory, how much a waiting run can reuse and what prevents a smaller start. The same numbers are in `--json`.
 
 ## 0.11.0

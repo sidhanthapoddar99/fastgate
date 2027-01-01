@@ -89,14 +89,20 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 /// For a command that only reads: the user's queue with the home's global config's limits, or
 /// `None` with the limits alone when there is no queue yet, and the warnings. Nothing is created.
-fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
+type Observed = (Option<Queue>, Limits, Vec<Diagnostic>, serde_json::Value);
+fn observe() -> Result<Observed, Failure> {
     let located = fastgate_store::locate()?;
     let home = Home::existing(&located)?;
     let root = home.as_ref().map_or(located.path.as_path(), Home::root);
     let global = fastgate_workspace::config::load_global(root).map_err(Failure)?;
     let limits = limits(&global.global.reserve)?;
     let queue = Store::existing(&Area::Queue.path(root))?.map(|s| Queue::new(s, limits));
-    Ok((queue, limits, global.warnings))
+    Ok((
+        queue,
+        limits,
+        global.warnings,
+        crate::runview::output::reserve(&global.global.reserve),
+    ))
 }
 
 /// The home, opened, and the queue in it with the global config's limits, and the warnings both
@@ -164,9 +170,11 @@ mod tests {
 
     #[test]
     fn an_empty_reserve_gives_the_queue_s_test_defaults() {
-        assert_eq!(
-            limits(&Default::default()).expect("defaults parse"),
-            Limits::test_defaults()
-        );
+        let mut expected = Limits::test_defaults();
+        if fastgate_base::starter::in_ci() {
+            expected.reserve_cpu = fastgate_base::amount::Amount::Percent(0);
+            expected.reserve_memory = Some(fastgate_base::amount::Amount::Percent(0));
+        }
+        assert_eq!(limits(&Default::default()).unwrap(), expected);
     }
 }

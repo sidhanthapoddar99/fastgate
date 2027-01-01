@@ -45,6 +45,8 @@ pub(super) const REPORT_LIMIT: usize = 4 * emit::JOB_REPORT_LIMIT;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Report {
+    #[serde(skip)]
+    pub(super) reserve: Option<Value>,
     mode: String,
     base_ref: Option<String>,
     pub(super) base: Option<String>,
@@ -140,6 +142,7 @@ impl Report {
 
     pub(super) fn new(mode: &Mode<'_>) -> Self {
         Self {
+            reserve: None,
             mode: mode.name().into(),
             base_ref: mode.reference().map(str::to_owned),
             base: None,
