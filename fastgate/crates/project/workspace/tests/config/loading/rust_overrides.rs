@@ -178,3 +178,20 @@ fn share_builds_takes_a_word_or_a_flag_and_is_auto_when_no_file_sets_it() {
         assert_eq!((faults[0].code.id, &*faults[0].cause), (code, &*want));
     }
 }
+
+#[test]
+fn only_a_project_can_allow_moving_its_test_programs() {
+    for (setting, allowed) in [("", false), ("false", false), ("true", true)] {
+        let line = if setting.is_empty() {
+            String::new()
+        } else {
+            format!("ram-test-programs: {setting}\n")
+        };
+        assert_eq!(
+            project(&line).loaded().config.rust.ram_test_programs,
+            allowed
+        );
+    }
+    let home = project("").home(&[("languages/rust.yaml", "ram-test-programs: true\n")]);
+    assert!(home.load().is_err());
+}

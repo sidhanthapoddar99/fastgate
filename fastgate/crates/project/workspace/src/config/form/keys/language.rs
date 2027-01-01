@@ -46,6 +46,9 @@ pub struct Rust {
     /// Whether the project's worktrees take turns on Cargo build folders in fastgate's home, so a
     /// new worktree compiles no outside crate again: `true`, `false` or `auto`. Normal: `auto`.
     pub share_builds: Option<Sourced<ShareBuilds>>,
+    /// Allow a Linux checkout to keep test programs in RAM. Tests that find files relative to their
+    /// executable can look in the wrong folder. Normal: `false`.
+    pub ram_test_programs: Option<Sourced<bool>>,
     /// How the tests are compiled, in place of Cargo's own values for the profile.
     #[serde(default)]
     pub profile: ProfileSection,

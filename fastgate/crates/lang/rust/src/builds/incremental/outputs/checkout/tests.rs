@@ -1,5 +1,7 @@
+use super::restore::save;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::AtomicU64;
 
 fn fixture() -> (tempfile::TempDir, tempfile::TempDir, PathBuf, PathBuf) {
     let disk = tempfile::tempdir().unwrap();
@@ -72,4 +74,44 @@ fn an_output_that_outgrows_its_reservation_finishes_on_disk() {
     assert!(!disk.is_symlink());
     assert_eq!(fs::read(&disk).unwrap(), b"larger output");
     assert_eq!(fs::read(ram.join("app")).unwrap(), b"built");
+}
+
+#[test]
+fn a_rejected_link_does_not_lose_a_finished_build() {
+    let (_disk, _memory, package, ram) = fixture();
+    let disk = package.join("1234567890abcdef/out/app");
+    let link = Link {
+        _pin: File::open(&ram).unwrap(),
+        stage: temporary(&ram).unwrap(),
+        disk: disk.clone(),
+        visible: PathBuf::from("x".repeat(8192)),
+        index: 0,
+        available: u64::MAX,
+        metadata: std::cell::Cell::new(false),
+    };
+    fs::write(link.staged(), "new output").unwrap();
+    link.publish().unwrap();
+    assert!(!disk.is_symlink());
+    assert_eq!(fs::read(&disk).unwrap(), b"new output");
+}
+
+#[test]
+fn a_root_archive_that_cargo_hard_linked_is_saved_once_under_both_names() {
+    let (disk, _memory, package, ram) = fixture();
+    let out = package.join("1234567890abcdef/out");
+    let name = "libapp-1234567890abcdef.rlib";
+    fs::rename(ram.join("app"), ram.join(name)).unwrap();
+    fs::remove_file(out.join("app")).unwrap();
+    symlink(ram.join(name), out.join(name)).unwrap();
+    let root = disk.path().join("debug/libapp.rlib");
+    fs::hard_link(out.join(name), &root).unwrap();
+    let written = AtomicU64::new(0);
+    save(&ram, &package, &written).unwrap()().unwrap();
+    fs::remove_dir_all(ram).unwrap();
+    assert_eq!(fs::read(&root).unwrap(), b"built");
+    assert_eq!(
+        root.metadata().unwrap().ino(),
+        out.join(name).metadata().unwrap().ino()
+    );
+    assert_eq!(written.into_inner(), 5);
 }

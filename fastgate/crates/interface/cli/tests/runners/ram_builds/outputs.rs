@@ -22,6 +22,11 @@ fn tools_can_copy_both_outputs_and_plain_cargo_rebuilds_after_memory_loss() {
         return;
     };
     let root = sample.dir.path();
+    super::write(
+        root,
+        ".fastgate/languages/rust.yaml",
+        "ram-test-programs: true\n",
+    );
     with_extra(&sample, "3");
     let (doc, exit) = finish(command(&sample, None, &["run", "rust.alpha"]));
     assert_eq!(exit, 0, "{doc:#}");
@@ -64,6 +69,11 @@ fn clearing_idle_ram_preserves_the_current_generation_for_other_tools() {
         return;
     };
     let root = sample.dir.path();
+    super::write(
+        root,
+        ".fastgate/languages/rust.yaml",
+        "ram-test-programs: true\n",
+    );
     for edit in ["3", "4"] {
         with_extra(&sample, edit);
         let (doc, exit) = finish(command(&sample, None, &["run", "rust.alpha"]));
@@ -84,4 +94,41 @@ fn clearing_idle_ram_preserves_the_current_generation_for_other_tools() {
         assert_eq!(fs::read(file).unwrap(), contents[i]);
         assert_eq!(file.metadata().unwrap().modified().unwrap(), times[i]);
     }
+}
+
+#[test]
+fn the_default_harness_still_finds_its_neighbour_through_current_exe() {
+    let Some((sample, folder)) = super::with_own_folder() else {
+        return;
+    };
+    let units = folder.join("debug/build/beta");
+    for unit in fs::read_dir(units).unwrap() {
+        fs::write(unit.unwrap().path().join("out/flag.txt"), "expected").unwrap();
+    }
+    let test = r#"
+        #[test] fn reads_neighbour() {
+            let me = std::env::current_exe().unwrap();
+            assert_eq!(std::fs::read_to_string(me.with_file_name("flag.txt")).unwrap(), "expected");
+        }
+    "#;
+    assert_eq!(super::edited(&sample, test, 0), "ram");
+}
+
+#[test]
+fn removing_the_opt_in_restores_even_a_fresh_test_program() {
+    let Some(sample) = with_a_feature() else {
+        return;
+    };
+    let root = sample.dir.path();
+    let settings = ".fastgate/languages/rust.yaml";
+    super::write(root, settings, "ram-test-programs: true\n");
+    with_extra(&sample, "3");
+    let run = || finish(command(&sample, None, &["run", "rust.alpha"]));
+    let (doc, exit) = run();
+    assert_eq!(exit, 0, "{doc:#}");
+    let program = linked(root, "alpha", false);
+    super::write(root, settings, "ram-test-programs: false\n");
+    let (doc, exit) = run();
+    assert_eq!(exit, 0, "{doc:#}");
+    assert!(program.is_file() && !program.is_symlink());
 }

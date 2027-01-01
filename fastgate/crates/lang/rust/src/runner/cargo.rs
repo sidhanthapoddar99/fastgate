@@ -908,6 +908,17 @@ impl BuildMessages {
                         env.push((format!("CARGO_BIN_EXE_{name}"), path_text(ctx, path)?));
                     }
                 }
+                #[cfg(target_os = "linux")]
+                if !ctx.config.rust.ram_test_programs
+                    && crate::builds::incremental::outputs::checkout::restore::local_program(
+                        &executable,
+                    )
+                    .map_err(|e| {
+                        incomplete(ctx, format!("could not restore the test program: {e}"))
+                    })?
+                {
+                    files.remove(&executable);
+                }
                 let original = files
                     .remove(&executable)
                     .and_then(|stamp| serde_json::from_value(stamp).ok())

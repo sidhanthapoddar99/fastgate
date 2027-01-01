@@ -19,7 +19,7 @@ pub fn available(_: &Path, _: &[&Run], _: Option<&Lane>) -> Result<Seeds, String
 }
 
 impl Seeds {
-    pub fn start(self, _: Cache) -> Result<Cache, String> {
+    pub fn start(self, _: Cache, _: bool) -> Result<Cache, String> {
         match self {}
     }
 }

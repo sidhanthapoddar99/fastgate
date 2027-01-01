@@ -146,7 +146,10 @@ Every build folder inside the checkout, also one that the project names itself:
 ```yaml
 # .fastgate/languages/rust.yaml
 target-dir: target/tests
+ram-test-programs: true  # only if tests can run from a different folder
 ```
+
+`ram-test-programs` defaults to `false`. Set it only in the project's Rust language file. It allows test programs in the checkout's own build folder to move to RAM. A test that locates files relative to `current_exe()` will look in the RAM folder, and an isolated runner may not see that folder at all. Leave it off in either case. The setting does not change shared build lanes.
 
 A `build-type` of the project's own can use it too, and so can builds with values such as `CARGO_PROFILE_TEST_DEBUG`. Only incremental builds have files for RAM. A `release` build is not incremental unless `Cargo.toml` says `incremental = true` for it.
 
@@ -168,7 +171,7 @@ The checks of a run and a plain `cargo` call can share the folder, as they share
 ### What stays in RAM
 
 - The first build without a measurement stays on disk. Rust test builds in `run`, `gate` and `merge` share measurements. The queue takes the nearest measured job count at or above the requested count, or the highest measured count if all are lower. It leaves room for the highest recent peak at that count plus 25%.
-- Later builds can keep incremental compiler files in RAM, both for a checkout’s own build folder and for a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. In a checkout's own build folder, fastgate can keep a local crate's Rust archive and test program in RAM. This needs a private user runtime directory and a known Cargo unit layout. Programs also need an executable RAM disk. Metadata, external dependencies and standalone binaries stay on disk.
+- Later builds can keep incremental compiler files in RAM, both for a checkout’s own build folder and for a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. In a checkout's own build folder, fastgate can keep a local crate's Rust archive in RAM, and its test program with `ram-test-programs: true`. This needs a private user runtime directory and a known Cargo unit layout. Programs also need an executable RAM disk. Metadata, external dependencies and standalone binaries stay on disk.
 - Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. When other checks are named, Cargo can build a crate once more with other features below it. Such a new build asks by the size of the crate's largest other build of the same kind in that build folder. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
 
 ### When idle builds leave

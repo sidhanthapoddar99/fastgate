@@ -361,6 +361,9 @@ pub struct RustTestSection {
     /// checkout's own folder, and its report says why. Linux only.
     #[serde(default)]
     pub share_builds: Sourced<ShareBuilds>,
+    /// Only the project knows whether its tests can run from a different folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_test_programs: Option<Sourced<bool>>,
     /// Override selected fields of Cargo's default test profile.
     #[serde(default)]
     pub profile: super::test_profile::ProfileSection,

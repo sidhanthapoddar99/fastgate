@@ -249,7 +249,7 @@ fn claim(
     let cache = lease
         .ram_builds(budget, surplus(grant, peak)?)
         .map(|cache| cache.with_expiry(home, after))?;
-    seeds.start(cache)
+    seeds.start(cache, loaded.config.rust.ram_test_programs)
 }
 
 /// Disk placement before admission when this run takes neither a build lane nor RAM.

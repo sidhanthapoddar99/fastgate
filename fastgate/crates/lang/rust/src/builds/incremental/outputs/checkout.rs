@@ -6,14 +6,14 @@ use crate::builds::{
     incremental::{argument, crate_name},
     old,
 };
-use fastgate_queue::builds::packages::{self, Publish};
+use fastgate_queue::builds::packages;
 use rustix::fs::{self as rx, StatVfsMountFlags};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+pub(crate) mod restore;
 
 pub(in crate::builds::incremental) struct Link {
     _pin: File,
@@ -188,72 +188,26 @@ impl Link {
         if meta.blocks().saturating_mul(512) > self.available {
             return self.install(&from);
         }
+        let target = folder.join(from.file_name().expect("link output"));
+        if self.link(&from, &target).is_err() {
+            // Even a filesystem without symlinks can keep a completed build.
+            // The last rename can fail after the file reached its RAM slot.
+            let finished = if from.try_exists()? { &from } else { &target };
+            self.install(finished)?;
+            if finished == &target {
+                let _ = fs::remove_file(finished);
+            }
+        }
+        Ok(())
+    }
+
+    fn link(&self, from: &Path, target: &Path) -> io::Result<()> {
         let stage = temporary(parent(&self.disk)?)?;
         let link = stage.path().join("link");
         symlink(&self.visible, &link)?;
-        let name = from.file_name().expect("link output");
-        fs::rename(&from, folder.join(name))?;
+        fs::rename(from, target)?;
         fs::rename(&link, &self.disk)
     }
-}
-
-// A plain Cargo call may overwrite an earlier link, even while we stage
-// a copy. Only hold its locks for the final check and atomic replacement.
-pub(super) fn save(ram: &Path, package: &Path, written: &AtomicU64) -> io::Result<Publish> {
-    let hash = ram
-        .file_name()
-        .and_then(OsStr::to_str)
-        .and_then(|s| s.strip_prefix("link-"))
-        .filter(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or(rustix::io::Errno::INVAL)?;
-    let out = package.join(hash).join("out");
-    if !directory(ram, true) {
-        return Err(rustix::io::Errno::STALE.into());
-    }
-    if !out.try_exists()? {
-        return Ok(Box::new(|| Ok(())));
-    }
-    if !directory(&out, false) {
-        return Err(rustix::io::Errno::STALE.into());
-    }
-    for item in fs::read_dir(ram)? {
-        let item = item?;
-        if item.file_type()?.is_file() {
-            let path = out.join(item.file_name());
-            if current(&path, &item.path())? {
-                return stage(item.path(), path, written);
-            }
-        }
-    }
-    Ok(Box::new(|| Ok(())))
-}
-
-fn current(path: &Path, ram: &Path) -> io::Result<bool> {
-    match path.canonicalize() {
-        Ok(now) => Ok(now == ram),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-fn stage(ram: PathBuf, path: PathBuf, written: &AtomicU64) -> io::Result<Publish> {
-    let out = parent(&path)?;
-    let profile = out
-        .ancestors()
-        .nth(4)
-        .ok_or(rustix::io::Errno::INVAL)?
-        .to_owned();
-    let copy = copy_file(&ram, out)?;
-    written.fetch_add(copy.as_file().metadata()?.len(), Ordering::Relaxed);
-    copy.as_file().sync_all()?;
-    Ok(Box::new(move || {
-        let _locks = old::hold(&profile).ok_or(io::ErrorKind::WouldBlock)?;
-        if current(&path, &ram)? {
-            copy.persist(&path).map_err(|e| e.error)?;
-            File::open(parent(&path)?)?.sync_all()?;
-        }
-        Ok(())
-    }))
 }
 
 fn copy_file(source: &Path, dir: &Path) -> io::Result<tempfile::NamedTempFile> {
