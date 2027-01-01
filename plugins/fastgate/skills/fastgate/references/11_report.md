@@ -63,7 +63,7 @@ fastgate report draft --title "<one line that names the problem>" --what "<what 
 
 ## Step 2: send
 
-When the user asked you to report it, such as "report it" or "file a bug for this", that request is the yes. Send the file `draft` printed at once, with no second question:
+When the user asked you to report it, such as "report it" or "file a bug for this", that request is the yes. Read the draft against § Keep private things out, then send the file with no second question:
 
 ```sh
 fastgate report send <file> --yes
