@@ -426,6 +426,32 @@ mod tests {
     use fastgate_schedule::model::Start;
     use fastgate_schedule::{Class, Priority};
 
+    #[test]
+    fn overlapping_run_limits_do_not_raise_the_machine_budget() {
+        let machine = fastgate_schedule::model::Machine::fixed(32, 64 << 30, 64 << 30);
+        let mut budget = fastgate_schedule::Limits::test_defaults()
+            .budget(&machine)
+            .unwrap();
+        budget.threads = 32;
+        for (widths, total) in [(&[32, 15][..], 47), (&[15, 8, 8, 9, 1][..], 41)] {
+            let rows: Vec<_> = widths
+                .iter()
+                .map(|&threads| Running {
+                    threads,
+                    ..running(0)
+                })
+                .collect();
+            let (all, _) = fastgate_queue::view::of_all(&budget, &rows);
+            assert_eq!((all.maximum, all.allowed_now), (32, total));
+            let words = uses::threads(&all);
+            assert!(
+                words.contains(&format!("32 budget, {total} in run limits, busy unknown")),
+                "{words}"
+            );
+            assert!(words.contains(&format!("{} above the budget", total - 32)));
+        }
+    }
+
     fn running(running_ms: u64) -> Running {
         Running {
             run: RunId::new("run-a").expect("id"),

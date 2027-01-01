@@ -8,14 +8,27 @@ pub(super) fn threads(it: &ThreadUse) -> String {
     let busy = it
         .busy
         .map_or_else(|| "busy unknown".to_owned(), |n| format!("{n:.1} busy"));
-    let mut text = format!(
-        "{} maximum, {} allowed now, {busy}",
-        it.maximum, it.allowed_now
-    );
+    let mut text = if it.allowed_now > it.maximum {
+        format!(
+            "{} budget, {} in run limits, {busy}",
+            it.maximum, it.allowed_now
+        )
+    } else {
+        format!(
+            "{} maximum, {} allowed now, {busy}",
+            it.maximum, it.allowed_now
+        )
+    };
     // Where no run has a thread, there is nothing to have used.
     if it.allowed_now > 0 {
         let used = it.used.map(|part| format!(", {:.0}% used", part * 100.0));
         text.push_str(used.as_deref().unwrap_or(", used unknown"));
+    }
+    if it.allowed_now > it.maximum {
+        text.push_str(&format!(
+            "\n  Run limits total {} above the budget. Runs can share idle threads.",
+            it.allowed_now - it.maximum
+        ));
     }
     if let Some(why) = it.held_back() {
         text.push_str(&format!(", held back by {}", why.words()));

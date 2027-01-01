@@ -68,7 +68,7 @@ The last amount adds up what the services could still use. When fastgate’s own
 | used | `used` | busy divided by allowed over the whole run so far: 0.71 is 71%. null when a part is not known |
 | held back by | `held_back_by` | why it has no more now: `memory`, `other-runs` or `own-tests` (its tests have no use for more). Absent when nobody knows why |
 
-`memory_use` has `maximum`, `allowed_now` and `in_use` in bytes. `queue.thread_use` and `queue.memory_use` are all runs together. A run that ends says `threads 4 to 12 of 28, 71% used`: the fewest and the most it was allowed, and its maximum.
+`memory_use` has `maximum`, `allowed_now` and `in_use` in bytes. `queue.thread_use` and `queue.memory_use` are all runs together. For all runs, `maximum` is the machine budget. `allowed_now` adds the individual limits. For example, two runs with limits of 32 and 15 on a 32-thread machine can share idle threads. Their limits add to 47. Read `busy` for actual CPU use. A run that ends says `threads 4 to 12 of 28, 71% used`: the fewest and the most it was allowed, and its maximum.
 
 Do nothing about these numbers in a normal run, because fastgate divides the threads itself and gives a run more when it can. Don't stop a run, start it again or change its config for more threads. Only a run that stays slow with a low `used` is worth a look: its tests wait for something, or few of them can run at once (`15_test-speed.md`).
 

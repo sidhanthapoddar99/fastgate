@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `fastgate queue` shows the thread budget separately when runs share idle threads and their limits add up to more than that budget.
+
 - Changing the computer’s reserve updates the queue and the width of running suites. Work already in progress keeps its memory limit.
 - Settings and Setup show the recommended and full limits for cores, test memory and Rust builds. Doctor explains how to enlarge a memory disk that cannot hold the configured budget.
 

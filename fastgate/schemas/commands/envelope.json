@@ -287,8 +287,8 @@
       "required": ["maximum", "allowed_now", "busy", "used"],
       "additionalProperties": false,
       "properties": {
-        "maximum": { "type": "integer", "minimum": 0, "description": "The most threads it may ever get." },
-        "allowed_now": { "type": "integer", "minimum": 0, "description": "The threads it may use at this moment. fastgate changes the number while the run goes on." },
+        "maximum": { "type": "integer", "minimum": 0, "description": "For one run, its maximum. For all runs, the current machine thread budget." },
+        "allowed_now": { "type": "integer", "minimum": 0, "description": "The current run limit. Across all runs this sums their limits, which can exceed the budget when runs share idle threads." },
         "busy": { "type": ["number", "null"], "minimum": 0, "description": "The threads that work at this moment. Null when nobody measured it, as in the first seconds of a run." },
         "used": { "type": ["number", "null"], "minimum": 0, "description": "The busy threads as a part of the allowed ones over the whole run so far, where 1 is all of them. Null when it is not known." },
         "held_back_by": { "enum": ["memory", "other-runs", "own-tests"], "description": "Why it has no more threads now. Absent when nothing holds it back, when nobody knows why, and for all runs together." }
