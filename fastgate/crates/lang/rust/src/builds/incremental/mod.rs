@@ -286,7 +286,7 @@ fn reserve(
     program: bool,
 ) -> Option<(Option<fs::File>, Option<fs::File>)> {
     use fastgate_queue::builds::packages::policy::Outputs;
-    let notes = seed::folder(dir, src, key, own.map(|own| &own.units))
+    let notes = seed::folder(dir, src, (key, program), own.map(|own| &own.units))
         .ok()
         .map(|(_, pin)| pin);
     let artifact = if notes.is_some() && own.is_some_and(|s| s.outputs == Outputs::NotesFirst) {

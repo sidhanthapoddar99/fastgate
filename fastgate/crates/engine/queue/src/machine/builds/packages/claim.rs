@@ -7,6 +7,19 @@ use std::path::Path;
 const FILE_CLOCK_MS: u64 = 10;
 
 impl Pool {
+    /// How large the next files of `key` are expected to be, 0 where nothing tells. `last` is what
+    /// the disk tells, and `there` says whether the unit still has its folder in memory.
+    pub(super) fn expected(&self, key: &Path, last: u64, kind: &Kind, there: bool) -> u64 {
+        match self.slots.get(key) {
+            // A compile that failed leaves only links to the seed, which the disk measures better.
+            Some(slot) if slot.pending > 0 || slot.bytes > 0 => slot.estimate.max(last),
+            // The notes had to leave the memory, and the disk has none. In memory again, they could
+            // be lost again and again, each time for a compile from the start.
+            Some(_) if !there && matches!(kind, Kind::New(_)) => 0,
+            _ => last,
+        }
+    }
+
     pub(super) fn pending(&self) -> io::Result<u64> {
         self.slots
             .values()
@@ -48,7 +61,7 @@ impl Pool {
     ) -> io::Result<()> {
         let output = matches!(kind, Kind::Output { .. });
         let (package, program) = match kind {
-            Kind::Notes(name) => (name, false),
+            Kind::Notes(name) | Kind::New(name) => (name, false),
             Kind::Output { program } => (
                 source
                     .file_name()

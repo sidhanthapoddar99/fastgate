@@ -69,7 +69,7 @@ pub(super) fn old(mut versions: Vec<Version>, now: u64, rule: Rule) -> Vec<Versi
 }
 
 /// The crate in the name of a version, `<crate>-<hash>`.
-pub(super) fn krate(name: &str) -> Option<&str> {
+pub(in crate::builds) fn krate(name: &str) -> Option<&str> {
     let (krate, hash) = name.rsplit_once('-')?;
     let of_hash = |byte: u8| byte.is_ascii_digit() || byte.is_ascii_lowercase();
     let of_crate = |letter: char| letter.is_alphanumeric() || letter == '_';

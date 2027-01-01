@@ -71,6 +71,50 @@ fn finished_growth_is_measured_before_the_next_claim_and_a_hot_hit_reserves_agai
 }
 
 #[test]
+fn a_new_unit_takes_memory_at_the_size_of_another_build_and_loses_its_notes_only_once() {
+    let (temp, cache, dir) = fixture();
+    let bucket = parent(&cache.dir).unwrap();
+    let unit = dir.join("app");
+    let unknown = reserve_new(&unit, temp.path(), 0).unwrap_err();
+    assert_eq!(unknown.to_string(), "no earlier build of it on the disk");
+    let compiler = reserve_new(&unit, temp.path(), 8192).unwrap();
+    let entry = disk::entry(bucket, &cache.boot).unwrap();
+    assert_eq!(entry.growth, CONTROL + 12288);
+    // It fails, and leaves a folder without notes.
+    fs::create_dir(&unit).unwrap();
+    finish_compiler(compiler);
+    let compiler = reserve_new(&unit, temp.path(), 8192).unwrap();
+    fs::write(unit.join("notes"), [1; 4096]).unwrap();
+    finish_compiler(compiler);
+
+    // Another build needs the room, and the disk gets no copy.
+    let (_, mut entry) = usage(bucket, &cache.boot).unwrap();
+    let key = Path::new("workspace/app");
+    save::remove(bucket, entry.payload, key).unwrap();
+    let pool = entry.packages.as_mut().unwrap();
+    pool.slots.get_mut(key).unwrap().bytes = 0;
+    disk::save(bucket, &entry).unwrap();
+    assert!(reserve_new(&unit, temp.path(), 8192).is_err());
+    assert_eq!(cache.placement_summary().units_in_ram, 0);
+    // The next notes are on the disk, and seed a session in memory.
+    assert!(reserve(&unit, temp.path(), 8192).is_ok());
+}
+
+#[test]
+fn after_a_compile_that_failed_the_session_on_the_disk_tells_the_size() {
+    let (temp, cache, dir) = fixture();
+    let unit = dir.join("app");
+    let compiler = reserve(&unit, temp.path(), 8192).unwrap();
+    fs::create_dir(&unit).unwrap();
+    // A link with a long path takes a page.
+    fs::write(unit.join("link"), [1; 4096]).unwrap();
+    finish_compiler(compiler);
+    let _again = reserve(&unit, temp.path(), 8192).unwrap();
+    let entry = disk::entry(parent(&cache.dir).unwrap(), &cache.boot).unwrap();
+    assert_eq!(entry.growth, CONTROL + 12288);
+}
+
+#[test]
 fn each_compiler_reserves_only_its_unit_with_the_old_generation_already_counted() {
     let (temp, cache, dir) = fixture();
     let bucket = parent(&cache.dir).unwrap();
