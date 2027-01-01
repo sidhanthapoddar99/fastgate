@@ -31,7 +31,7 @@
         "rebuilds": {
           "type": "array",
           "items": {"$ref": "envelope.json#/$defs/rebuild_advice"},
-          "description": "Repeated rebuilds of the same Rust test programs over seven days, largest total executable sizes first."
+          "description": "Rust packages that Cargo built again and again in seven days, after edits or because they watch Git. The most written first."
         },
         "misses": {
           "type": "array",

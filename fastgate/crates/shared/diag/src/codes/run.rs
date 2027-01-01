@@ -402,13 +402,14 @@ and failure dumps. Record traces only in a run that looks for a failure.",
 pub const REBUILT_PROGRAMS: Code = Code {
     id: "FG6924",
     exit: ExitClass::Warning,
-    title: "edits repeatedly rebuilt the same Rust test programs",
-    explain: "At least five edits in one package coincided with rebuilding the same test programs \
-in seven days. Together their executable sizes reached 1 GB. These sizes give an upper bound on \
-the program output that could be avoided. Disk writes are unknown. Only real Cargo rebuilds \
-with known sizes count, once per edit. Fresh artifacts and shared replays do not count. \
-Selection must identify one edited workspace package, apart from Markdown. Cases independent of that \
-package can live in a package that does not depend on it.",
+    title: "edits of one Rust package repeatedly rebuilt the packages that use it",
+    explain: "In seven days at least five edits of one workspace package made Cargo build it and \
+packages that use it again, and each edit wrote 1 GB or more on average. A build counts when \
+nothing else had changed: the files of every package that it compiled are compared with those of \
+the build before. The first build in a folder and builds that wrote an unknown amount do not \
+count, so a Mac and Windows never show this. Move what changes often into a package of its own \
+that few others use, and keep the part that many use small and steady. Tests that do not need the \
+package can move to one that does not depend on it.",
     next: Some("fastgate improve"),
 };
 
@@ -474,6 +475,22 @@ count. Write `budget: 0GiB` to do without RAM, which also ends this advice.",
     next: Some("fastgate doctor"),
 };
 
+pub const BUILT_FOR_GIT: Code = Code {
+    id: "FG6930",
+    exit: ExitClass::Warning,
+    title: "Cargo built a Rust package again only because it watches Git",
+    explain: "In at least three runs of seven days Cargo built this package and those that use it \
+again, and no file of the project had changed. A build script or a macro of the package told Cargo \
+to watch a file of Git, mostly to put the commit ID into the program. Each commit changes \
+`logs/HEAD`, `index` and the branch's file in `refs/heads`, and a switch of branch changes `HEAD`. \
+`(missing)` means that nothing is at the path, as with `.git/HEAD` in a linked worktree, where \
+`.git` is a file: Cargo then builds the package in every run. The builds took a minute or wrote \
+1 GB together. Give test builds a fixed value, and the same one in every build that shares the \
+folder, because Cargo builds again when it differs. Or keep the stamp in a small package that only \
+the final program uses. A release build can still read the real commit.",
+    next: Some("fastgate improve"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -517,4 +534,5 @@ pub const ALL: &[&Code] = &[
     &NO_PASS_COUNTS,
     &RAM_BUDGET_UNUSED,
     &RAM_BUDGET_UNSET,
+    &BUILT_FOR_GIT,
 ];

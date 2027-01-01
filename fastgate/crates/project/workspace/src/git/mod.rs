@@ -27,7 +27,7 @@ use fastgate_base::{fs::own_output, started::Mark};
 use fastgate_diag::codes;
 pub use inherited::Inherited;
 pub use listing::{ForLook, LsFiles, Reading, Turn};
-pub use place::{Place, checkout_top, left_behind, top as checkout_root};
+pub use place::{Place, checkout_top, git_folders, left_behind, top as checkout_root};
 pub use refreshed::keep_indexes_in;
 pub use run::{Ran, command, git as run_git, ignored_whole, workload_vars, would_ignore};
 use run::{fail, git, git_with, line, nul_paths, value};

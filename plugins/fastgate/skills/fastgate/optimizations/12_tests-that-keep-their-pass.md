@@ -15,11 +15,11 @@ fastgate run --all                  # twice: what ran the second time?
 | one group never reuses a pass, and its reason names Docker, a remote or `reuse: false` | a few tests need something live, and all others wait in the same group | Keep live tests apart |
 | the same check is red and green at the same commit | the result depends on time, order or chance | Same files, same result |
 | FG6923: a group writes a lot in its runs | fixtures copied for each test, traces of every test, a dump for each failure | Write little |
-| FG6924: edits of one package build the same test programs again | tests stand in a package that depends on the edited code, and don't use it | Rust: tests where their code is |
+| FG6924: each edit of one package builds many others again | tests stand in a package that depends on the edited code, and don't use it | Rust: tests where their code is. The package itself: `08_rust-builds.md` § A package that many use |
 | a pass ends when a file changes that no test uses | a test lists or reads a whole folder | Open only what you test |
 | FG6925: a check misses its pass and no file changed | a variable, a tool or a setting is new each time | Take nothing from the shell |
 
-FG6926 names a recipe whose files no test opened. That one is repaired in the config: `02_recipes-that-copy-everything.md`. FG6927 to FG6929 are repaired there too, and each names the line to write or to take out.
+FG6926 names a recipe whose files no test opened. That one is repaired in the config: `02_recipes-that-copy-everything.md`. FG6927 to FG6929 are repaired there too, and each names the line to write or to take out. FG6930 is repaired in the package that it names: `08_rust-builds.md` § A package that watches Git.
 
 Repair only what one of these shows. A test that nobody waits for needs no rewrite.
 

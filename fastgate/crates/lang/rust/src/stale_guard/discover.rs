@@ -46,6 +46,8 @@ pub(super) struct FirstParty {
     uses: HashMap<PathBuf, Vec<(String, String)>>,
     /// The folder and the name of each package with `links`, whose build script others can read.
     linked: HashMap<PathBuf, String>,
+    /// The listed packages that use a package by its folder, and whether only their tests do.
+    users: HashMap<PathBuf, Vec<(PathBuf, bool)>>,
 }
 
 /// One package as the metadata lists it.
@@ -95,13 +97,16 @@ impl FirstParty {
                     (name.replace('-', "_"), dep.name.clone())
                 });
                 found.uses.insert(dir.clone(), uses.collect());
+                for dep in member.dependencies {
+                    let Some(path) = &dep.path else { continue };
+                    let used = canonical_member(raw_ws, &ws_canon, path);
+                    let tests_only = dep.kind.as_deref() == Some("dev");
+                    let users = found.users.entry(used.clone()).or_default();
+                    users.push((dir.clone(), tests_only));
+                    pending.push(used);
+                }
                 visited.insert(dir);
             }
-            let paths = member
-                .dependencies
-                .iter()
-                .filter_map(|dep| dep.path.as_deref());
-            pending.extend(paths.map(|path| canonical_member(raw_ws, &ws_canon, path)));
         }
         while let Some(dir) = pending.pop() {
             found.roots.insert(dir.clone());
@@ -130,6 +135,24 @@ impl FirstParty {
     /// script printed.
     pub(super) fn linked(&self, root: &Path) -> Option<&String> {
         self.linked.get(root)
+    }
+
+    /// The folders of the listed packages that Cargo compiles again after an edit of the one at
+    /// `root`: those that use it, directly or through others. What only tests use goes no further.
+    pub(super) fn users(&self, root: &Path) -> BTreeSet<PathBuf> {
+        let mut users = BTreeSet::new();
+        let mut seen = HashSet::from([root]);
+        let mut pending = vec![root];
+        while let Some(used) = pending.pop() {
+            for (user, tests_only) in self.users.get(used).into_iter().flatten() {
+                users.insert(user.clone());
+                if !tests_only && seen.insert(user) {
+                    pending.push(user);
+                }
+            }
+        }
+        users.remove(root);
+        users
     }
 
     /// Whether the package at `dependent` uses one of `packages`, under the name `name` if given.

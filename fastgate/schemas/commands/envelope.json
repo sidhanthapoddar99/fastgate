@@ -394,21 +394,29 @@
     "rebuild_advice": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "project", "package", "edits", "programs", "average_bytes", "ceiling_bytes", "message", "next"],
+      "required": ["code", "project", "package", "runs", "edits", "users", "watches", "also", "packages", "written_bytes", "average_bytes", "time_ms", "average_ms", "programs", "message", "next"],
       "properties": {
-        "code": {"const": "FG6924"},
+        "code": {"enum": ["FG6924", "FG6930"], "description": "FG6924: edits of the package built it and the packages that use it again. FG6930: no file had changed, and the package watches Git."},
         "project": {"type": "string"},
-        "package": {"type": "string"},
-        "edits": {"type": "integer", "minimum": 5},
+        "package": {"type": "string", "description": "The package to change. The same in every run."},
+        "runs": {"type": "integer", "minimum": 1, "description": "The runs that built it again. At least 3 for FG6930."},
+        "edits": {"type": ["integer", "null"], "minimum": 5, "description": "How many different edits of it there were. Null for FG6930."},
+        "users": {"type": ["integer", "null"], "minimum": 2, "description": "The workspace packages that use it, directly or through others. Null for FG6930."},
+        "watches": {"type": "array", "items": {"type": "string"}, "description": "The files of Git that it watches, such as logs/HEAD, with (missing) after one that is not there. Empty for FG6924."},
+        "also": {"type": "array", "items": {"type": "string"}, "description": "Other packages that watch Git in the same builds. Each has a row with the same builds, so do not add the rows up. Empty for FG6924."},
+        "packages": {"type": "integer", "minimum": 1, "description": "The most workspace packages that one of these builds compiled, this one included."},
+        "written_bytes": {"type": ["integer", "null"], "minimum": 0, "description": "What these builds wrote to the disk. Null where the computer does not count it."},
+        "average_bytes": {"type": ["integer", "null"], "minimum": 0, "description": "The same for each edit, or for each run of FG6930."},
+        "time_ms": {"type": "integer", "minimum": 0, "description": "How long these builds took, without the tests."},
+        "average_ms": {"type": "integer", "minimum": 0, "description": "The same for each edit, or for each run of FG6930."},
         "programs": {
-          "type": "array", "minItems": 1,
+          "type": "array",
+          "description": "The test programs that the edits built again, with their sizes added up, the largest first. Empty for FG6930.",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["name", "total_bytes"],
             "properties": {"name": {"type": "string"}, "total_bytes": {"type": "integer", "minimum": 0}}
           }
         },
-        "average_bytes": {"type": "integer", "minimum": 0},
-        "ceiling_bytes": {"type": "integer", "minimum": 1000000000, "description": "Sum of executable sizes over the edits. Disk writes and actual savings are unknown."},
         "message": {"type": "string"},
         "next": {"type": "array", "items": {"type": "string"}}
       }

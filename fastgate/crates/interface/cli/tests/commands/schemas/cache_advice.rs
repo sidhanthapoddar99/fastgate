@@ -5,7 +5,7 @@ use crate::common::code;
 
 fn cache_history(project: &str, n: i64) -> fastgate_analytics::commands::Command {
     use fastgate_analytics::commands::WhyRan;
-    use fastgate_base::rebuilt::Rebuilt;
+    use fastgate_base::rebuilt::{Cause, Rebuilt};
     use fastgate_base::rerun_cause::{RecipeCause, RerunCause};
 
     let id = format!("aaa{n:09}");
@@ -19,12 +19,24 @@ fn cache_history(project: &str, n: i64) -> fastgate_analytics::commands::Command
         "io.stat".into(),
     ));
     t.rebuilt.push(Rebuilt {
-        edited_package: Some("core".into()),
-        programs: [
-            ("api".into(), 40_000_000),
-            ("shop::cart".into(), 160_000_000),
-        ]
-        .into(),
+        cause: Some(Cause::Edit {
+            package: "core".into(),
+            users: 12,
+            content: n.to_string(),
+        }),
+        packages: 9,
+        written_bytes: Some(2_000_000_000),
+        wall_ms: 20_000,
+        programs: [("api".into(), 40_000_000)].into(),
+    });
+    t.rebuilt.push(Rebuilt {
+        cause: Some(Cause::Git {
+            watches: [("version".into(), vec!["logs/HEAD".into()])].into(),
+        }),
+        packages: 3,
+        written_bytes: Some(100_000_000),
+        wall_ms: 15_000,
+        ..Rebuilt::default()
     });
     if n <= 2 {
         t.why_ran = Some(WhyRan {
@@ -57,7 +69,9 @@ fn check_three_lines(text: &str, id: &str) {
         .expect("advice heading");
     assert_eq!(heading.find(id), Some(12), "{heading}");
     let action = lines.next().expect("what to change");
-    assert!(action.to_lowercase().contains("at most"), "{action}");
+    let action = action.to_lowercase();
+    let limits = ["at most", "on average", "fixed value"];
+    assert!(limits.iter().any(|said| action.contains(said)), "{action}");
     assert!(lines.next().unwrap().trim_start().starts_with("see more: "));
 }
 
@@ -114,7 +128,7 @@ fn repeated_changes(parts: &[String]) -> Vec<fastgate_analyze::MissAdvice> {
 }
 
 #[test]
-fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_json() {
+fn improve_reports_five_cache_suggestions_in_three_lines_each_with_details_in_json() {
     let (sample, project) = tracked_sample();
     let runs: Vec<_> = (1..=5).map(|n| cache_history(&project, n)).collect();
     sample.keep(&runs);
@@ -128,6 +142,7 @@ fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_js
     for (key, id) in [
         ("writes", "FG6923"),
         ("rebuilds", "FG6924"),
+        ("rebuilds", "FG6930"),
         ("misses", "FG6925"),
         ("changes", "FG6926"),
     ] {
@@ -147,7 +162,11 @@ fn improve_reports_four_cache_suggestions_in_three_lines_each_with_details_in_js
 
 fn check_compact_output(text: &str, doc: &serde_json::Value) {
     assert!(text.contains("1.1 GiB  FG6923  shop.unit: green runs wrote 381.5 MiB (median)"));
-    assert!(text.contains("953.7 MiB  FG6924  core: 5 edits rebuilt the same 2 test programs"));
+    assert!(
+        text.contains("9.3 GiB  FG6924  core: 5 edits built it and up to 8 other packages again")
+    );
+    assert!(text.contains("476.8 MiB  FG6930  version: 5 runs built it and up to 2 other packages again, and no file had changed"));
+    assert!(text.contains("It watches Git's `logs/HEAD`."));
     assert!(text.contains("48s  FG6925  PATH changed: 1 check missed its pass 2 times"));
     assert!(text.contains("At most 48s of check time across shop.unit."));
     assert!(!text.contains("would save") && !text.contains("counter includes"));
@@ -159,7 +178,16 @@ fn check_compact_output(text: &str, doc: &serde_json::Value) {
     );
     assert_eq!(doc["writes"][0]["potential_bytes"], 1_200_000_000);
     assert!(doc["writes"][0].get("time_ms").is_none());
-    assert_eq!(doc["rebuilds"][0]["ceiling_bytes"], 1_000_000_000);
+    let [edited, git] = [0, 1].map(|at| &doc["rebuilds"][at]);
+    assert_eq!(edited["average_bytes"], 2_000_000_000);
+    assert_eq!(
+        (&edited["users"], &edited["edits"]),
+        (&12.into(), &5.into())
+    );
+    assert_eq!(
+        (&git["package"], &git["time_ms"]),
+        (&"version".into(), &75_000.into())
+    );
     assert_eq!(doc["misses"][0]["misses"], 2);
 }
 

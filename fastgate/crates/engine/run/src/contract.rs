@@ -312,7 +312,8 @@ pub struct Built {
     pub shared: Option<SharedBuild>,
     /// The names of the programs built for the run graph.
     pub binaries: Vec<String>,
-    /// Measurements from the build owner only. Empty for reused or unmeasured builds.
+    /// What its Cargo builds compiled of the workspace, and why. Empty for a build that compiled
+    /// nothing of it, and for a target that only used the build of another one.
     pub rebuilt: Vec<fastgate_base::rebuilt::Rebuilt>,
     /// What the stale-build guard emptied and rebuilt, when any fresh unit was untrusted.
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,

@@ -55,7 +55,14 @@ pub(super) fn told() -> Command {
     t.ram_bytes = Some(9);
     t.ram_skipped = Some("ram.budget is full".into());
     t.rebuilt.push(fastgate_base::rebuilt::Rebuilt {
-        edited_package: Some("core".into()),
+        cause: Some(fastgate_base::rebuilt::Cause::Edit {
+            package: "core".into(),
+            users: 4,
+            content: "0a1b".into(),
+        }),
+        packages: 5,
+        written_bytes: Some(6),
+        wall_ms: 7,
         programs: [("api::orders".into(), 123)].into(),
     });
     t.cases = Some(Cases {

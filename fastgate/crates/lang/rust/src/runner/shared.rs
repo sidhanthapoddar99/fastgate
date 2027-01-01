@@ -308,6 +308,7 @@ fn fresh(
         compiler: None,
         stale_guard: None,
         observed_inputs: None,
+        rebuilt: None,
         made: None,
     })
 }
@@ -439,6 +440,8 @@ fn read(
         compiler: record.compiler,
         stale_guard: record.stale_guard,
         observed_inputs: record.observed_inputs,
+        // The target that made it reports it.
+        rebuilt: None,
         made: record.made,
     })
 }
