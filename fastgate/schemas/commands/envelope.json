@@ -49,6 +49,39 @@
         }
       }
     },
+    "fault": {
+      "type": "object",
+      "description": "A fault of fastgate itself that a run or a gate shows by its own measurements, the gravest one when there are several. Absent when there is none, and when a measurement is missing or another cause is possible. It holds no name, path or output of the project.",
+      "required": ["kind", "title", "happened", "ask"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "$ref": "#/$defs/fault_kind" },
+        "title": { "type": "string", "description": "The fault in one line, which is also the title of its report." },
+        "happened": { "type": "string", "description": "What happened, with the numbers of the run. Its report starts with these words." },
+        "ask": {
+          "description": "The question to put to the user once, as yes or no. null when nobody is to be asked: the user said no to this kind, a question came up in the last day or for this kind in this version, `ask-to-report` is false, no report of the run was kept, or the run was in CI or inside another run. Always null in a kept report.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["question", "yes", "no"],
+              "additionalProperties": false,
+              "properties": {
+                "question": { "type": "string", "description": "The question itself." },
+                "yes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": { "type": "string" },
+                  "description": "The two commands after a yes, in their order. The first one writes the report and prints its file, which takes the place of `<file>` in the second one."
+                },
+                "no": { "type": "string", "description": "The command after a no. Nobody is asked about this kind again on this computer." }
+              }
+            }
+          ]
+        }
+      }
+    },
     "diagnostics": {
       "type": "array",
       "items": {
@@ -182,6 +215,10 @@
     }
   },
   "$defs": {
+    "fault_kind": {
+      "enum": ["internal-error", "stopped-with-room", "waits-alone", "slow-itself"],
+      "description": "`internal-error`: fastgate crashed or hit an internal error. `stopped-with-room`: fastgate's own memory limit stopped the tests while the computer had room for more. `waits-alone`: it waited a minute or more for memory or threads while no other run was live. `slow-itself`: its own work took more than 30 s and more than a quarter of the whole time."
+    },
     "short_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{12}$",

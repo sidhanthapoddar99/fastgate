@@ -13,6 +13,8 @@
 #   limit: 60m
 #   case-limit: 30s
 
-# Look once a day for a newer fastgate, and show hints after a run.
+# Look once a day for a newer fastgate, show hints after a run, and ask once whether to report a
+# fault of fastgate itself.
 # check-updates: true
 # show-insights: true
+# ask-to-report: true

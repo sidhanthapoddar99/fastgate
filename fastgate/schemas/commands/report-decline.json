@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate report decline --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "envelope.json#/$defs/fault_kind"
+        },
+        "declined": {
+          "const": true,
+          "description": "The no is remembered: no run on this computer asks about this kind again."
+        }
+      }
+    }
+  ]
+}

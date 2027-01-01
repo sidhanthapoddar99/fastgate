@@ -26,6 +26,8 @@ pub struct Home {
     pub check_updates: Option<Sourced<bool>>,
     /// Show hints after a run, such as a check whose time varies widely. Normal: `true`.
     pub show_insights: Option<Sourced<bool>>,
+    /// Ask once, at the end of a run, whether to report a fault of fastgate itself. Normal: `true`.
+    pub ask_to_report: Option<Sourced<bool>>,
     /// What stays free for other programs, and how the runs share the rest.
     pub reserve: Reserve,
     /// Builds in memory.

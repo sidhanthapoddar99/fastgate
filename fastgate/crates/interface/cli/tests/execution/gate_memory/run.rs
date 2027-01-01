@@ -28,11 +28,15 @@ fn a_run_stopped_at_its_limit_asks_once_more_and_ends_green() {
     assert!(whole.contains("\"warning\""), "{whole}");
     let had: Vec<u64> = grants(&sample).iter().map(|(had, _)| had / MIB).collect();
     assert_eq!(had, [256, 512], "{doc}");
+    assert_eq!(doc["fault"]["kind"], "stopped-with-room", "{doc}");
+    assert_eq!(doc["fault"]["ask"], Value::Null, "no test asks anybody");
+    crate::common::conforms(&sample, &["run"], &doc);
     // The pass of the second round counts as any other.
     let (doc, exit) = run(&sample, &[], COLD);
     assert_eq!(exit, 0, "{doc}");
     crate::common::assert_reused(&doc, &["api.work"]);
     assert!(said(&doc, "FG8038").is_empty(), "{doc}");
+    assert_eq!(doc["fault"], Value::Null, "{doc}");
 }
 
 /// There is no more memory for it, so it does less at once. What the second round used says how many
@@ -54,6 +58,7 @@ fn a_run_stopped_with_all_it_may_have_runs_once_more_on_half_its_threads() {
                          limits allow, so it ran once more on at most 2 of its 4 threads";
         assert_eq!(cause, once_more);
         assert!(said(&doc, "FG8039").is_empty(), "{doc}");
+        assert_eq!(doc["fault"], Value::Null, "the computer had no room: {doc}");
         let (doc, exit) = run(&sample, &["--no-cache"], ALL);
         assert_eq!(exit, 0, "{doc}");
         assert_eq!(

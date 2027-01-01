@@ -132,6 +132,7 @@ fn each_key_has_its_kind_its_group_and_its_name() {
         ("min-version", "text 0.9.0", "top level", "min-version"),
         ("strict", "list", "top level", "strict"),
         ("check-updates", "flag", "top level", "check-updates"),
+        ("ask-to-report", "flag", "top level", "ask-to-report"),
         (
             "vulnerabilities.accept",
             "other",

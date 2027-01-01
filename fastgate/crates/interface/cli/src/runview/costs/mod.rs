@@ -28,6 +28,7 @@ pub(crate) use saved::LastSave;
 
 use super::listed::{Cases, Ended};
 use super::rows;
+use crate::fault::{self, Found};
 use fastgate_analytics::commands::{
     self, Command, LANE_WAIT, Listed, Measured, Records, Span, spent_in, split,
 };
@@ -142,6 +143,8 @@ pub(crate) struct Costs {
     tracked: Option<saved::Saved>,
     /// The code of its first error.
     pub code: Option<String>,
+    /// The faults of fastgate itself that its times show.
+    pub faults: Vec<Found>,
 }
 
 impl Costs {
@@ -284,6 +287,12 @@ impl Stages {
         known.then(|| spent_in(&self.spans(None), name)).flatten()
     }
 
+    /// Every stage, and when the report's clock started on theirs. `None` where one could be lost.
+    fn all(&self) -> Option<(&[fastgate_base::trace::StageSpan], f64)> {
+        let known = self.lost.is_none();
+        known.then_some((self.trace.stages.as_slice(), self.lead_ms))
+    }
+
     fn extent(&self, target: &str) -> Option<(Duration, Duration)> {
         fastgate_analytics::commands::extent(&self.spans(Some(target)))
     }
@@ -349,6 +358,7 @@ pub(crate) fn of(
             .and_then(|row| row["code"].as_str())
             .map(str::to_owned),
         records,
+        faults: Vec::new(),
         tracked: uncommitted.tracked,
         command: Command {
             id,
@@ -390,6 +400,14 @@ pub(crate) fn of(
         origin,
     };
     costs.command.short_id = Some(costs.command.made_short_id());
+    costs.faults = fault::measured(&fault::Measured {
+        command: name,
+        waits: &doc["admission_waits"],
+        widths: costs.command.widths.as_ref(),
+        most_threads: costs.origin.threads_maximum,
+        stages: stages.all(),
+        whole,
+    });
     Some(costs)
 }
 

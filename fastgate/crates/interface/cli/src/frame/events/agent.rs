@@ -296,7 +296,9 @@ fn more_cause(f: &Failure) -> impl Iterator<Item = &String> {
 }
 
 /// The agent's end: the open warnings, the verdict line, the failures that fit under `max` lines with
-/// the start line counted, `next`, and the log. The warnings take no room from the failures. Diagnostics stay on stderr only when no log keeps them.
+/// the start line counted, `next`, the log, and the question about a fault of fastgate itself. The
+/// warnings and the question take no room from the failures. Diagnostics stay on stderr only when no
+/// log keeps them.
 pub(super) fn end(
     printed: &mut Printed,
     doc: &Value,
@@ -319,6 +321,10 @@ pub(super) fn end(
         warnings: false,
     };
     text.push_str(&with_limits(doc, max, says, limits));
+    if let Some(ask) = crate::fault::for_agent(doc) {
+        text.push_str(&ask);
+        text.push('\n');
+    }
     printed.stdout = text;
 }
 

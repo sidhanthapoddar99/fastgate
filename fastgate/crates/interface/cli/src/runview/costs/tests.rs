@@ -785,6 +785,49 @@ fn a_report_says_how_many_threads_the_run_used_and_was_allowed_on_average() {
     assert_eq!(untold["threads_maximum"], Value::Null, "{untold}");
 }
 
+/// The two faults that the times of a command can show, each from what the command itself recorded.
+#[test]
+fn the_faults_of_fastgate_come_from_the_waits_the_widths_and_the_stages_of_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let look = |at: u64| {
+        json!({"elapsed_ms": at, "reason": {
+            "kind": "floor", "need": 4, "floor": 2, "machine_available": 9, "charged": 5,
+        }})
+    };
+    let samples: Vec<_> = (0..=25).map(|n| look(n * 3_000)).collect();
+    let doc = json!({
+        "run_id": "r1", "targets": [target("api", "passed")],
+        "admission_waits": {"l": {"samples": samples, "last": look(75_000), "omitted_samples": 0}},
+    });
+    let began = fastgate_base::time::boot_ms().saturating_sub(200_000);
+    let entry = |kind: &str, after: u64| {
+        json!({
+            "kind": kind, "at_ms": began + after, "threads": 4, "memory_bytes": 1,
+            "queue_saw": {"granted": 0.0, "busy": 0.0, "starting": 0.0, "others": 1.0},
+        })
+    };
+    let widths = json!({"entries": [entry("waited", 0), entry("started", 75_000)], "left_out": 0});
+    let origin = Origin {
+        widths: serde_json::from_value(widths).expect("its widths"),
+        ..origin(dir.path())
+    };
+    let spans = stages(
+        200_000,
+        &[
+            ("queue_admission", None, 10.0, 75_010.0),
+            ("cache_decide_all", None, 75_010.0, 135_010.0),
+        ],
+    );
+    let whole = Duration::from_secs(200);
+    let costs = of("run", origin, &doc, &[], (&spans, whole, 0)).expect("kept");
+    let titles: Vec<_> = costs.faults.iter().map(|found| &found.title).collect();
+    let expected = [
+        "A run waited 1m15s for memory while no other run was live",
+        "fastgate's own work took 1m00s of a run of 3m20s",
+    ];
+    assert_eq!(titles, expected);
+}
+
 #[test]
 fn long_admission_waits_reach_the_gate_summary_agent_and_run_log() {
     use crate::frame::events::{agent_result, report_text};

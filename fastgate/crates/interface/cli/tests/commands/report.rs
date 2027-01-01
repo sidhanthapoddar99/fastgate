@@ -1,6 +1,7 @@
 //! `fastgate report draft` and `send`, against a fake `gh` that logs its calls and never reaches
 //! GitHub.
 
+mod faults;
 mod leaks;
 
 use crate::common::{Sample, code, stdout, write_script};

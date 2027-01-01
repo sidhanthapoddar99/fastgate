@@ -22,6 +22,7 @@ pub(crate) use view::View;
 
 use super::emit::{self, Printed};
 use crate::commands::vulnerabilities::{self, Judged};
+use crate::fault;
 use crate::frame::render;
 use crate::runview::{
     costs,
@@ -47,7 +48,7 @@ use wire::{base, json_document, write_live};
 const MAX_WAITS: usize = 64;
 /// The most lines of failures a report shows when `--max-output` does not say.
 pub(crate) const MAX_OUTPUT: usize = 30;
-pub(super) const INTERRUPTED: u8 = 130;
+pub(crate) const INTERRUPTED: u8 = 130;
 /// The lines waiting for the writer: every case of a busy run goes to the log, and a line that
 /// does not fit is dropped rather than holding the run.
 const QUEUED_LINES: usize = 1 << 16;
@@ -274,6 +275,11 @@ impl Stream {
         }
         let command = costs.as_ref().map(|costs| &costs.command);
         let warned = warnings::after(doc, place.as_ref(), command);
+        let end = fault::End {
+            kept: doc["log"]["report"].is_string(),
+            read: !matches!(self.live.mode, Mode::Headless | Mode::Usage),
+        };
+        fault::add(doc, costs.as_ref(), end);
         if matches!(self.live.mode, Mode::Live | Mode::Agent) {
             warnings::untold(&mut printed.stderr, doc);
         }
@@ -291,6 +297,7 @@ impl Stream {
             ),
             Mode::Headless => agent::silent(printed, log_path.as_deref()),
         }
+        fault::asked(doc);
         (costs, warned)
     }
 
