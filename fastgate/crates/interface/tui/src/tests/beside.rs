@@ -4,7 +4,7 @@
 
 use crate::pages::Page;
 use crate::shell::layout::{Body, beside};
-use crate::testing::{Stage, committed, story};
+use crate::testing::{Stage, committed, quiet, story};
 use ratatui::crossterm::event::MouseEventKind;
 use ratatui::layout::Rect;
 
@@ -81,7 +81,10 @@ fn inside(screen: &str, area: Rect) -> String {
 #[test]
 fn under_the_list_the_wheel_scrolls_the_box_under_the_pointer() {
     let size = (100, 40);
-    let mut stage = opened("3 >harbor", size);
+    // Without the box of what runs, so the detail is longer than its own box.
+    let mut stage = Stage::new(quiet(story()));
+    stage.styled(size.0, size.1);
+    stage.press("3 >harbor");
     let (list, detail) = parts(&mut stage);
     assert!(detail.y > list.y, "the detail stands under the list");
     let middle = |r: Rect| (r.x + r.width / 2, r.y + r.height / 2);

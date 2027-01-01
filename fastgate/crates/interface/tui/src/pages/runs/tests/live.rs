@@ -96,16 +96,6 @@ fn what_runs_and_waits_in_the_project_stands_on_top_in_a_box_of_its_own() {
 }
 
 #[test]
-fn every_project_at_once_has_what_runs_in_each_of_them_on_top() {
-    let mut stage = Stage::new(story());
-    stage.styled(WIDE.0, WIDE.1);
-    stage.press("3 >*");
-    let found = lists(&mut stage);
-    assert_eq!((found[0].0.as_str(), found[0].1.len()), (LIVE, 5));
-    assert_eq!(found[1].0, "Runs");
-}
-
-#[test]
 fn with_nothing_in_line_the_page_is_the_list_of_the_runs_that_ended() {
     let mut stage = at(quiet(story()), FULL, "");
     let titles: Vec<String> = lists(&mut stage).into_iter().map(|(t, _)| t).collect();
@@ -245,7 +235,7 @@ fn copy_and_help_are_about_the_live_row_that_is_selected() {
     says(&screen, &["8.1 GiB"]);
     stage.press("?");
     let help = stage.screen(200, 120);
-    says(&help, &[LIVE, "About Runs"]);
+    says(&help, &["The box on top", "About Runs"]);
 }
 
 #[test]

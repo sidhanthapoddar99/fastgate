@@ -175,7 +175,7 @@ fn a_fact_that_a_run_does_not_have_leaves_no_gap() {
         .runs
         .iter_mut()
         .for_each(|r| r.project = "plain".into());
-    for (_, lines) in facts(&own, "3 >harbor", (70, Room::ALL)) {
+    for (_, lines) in facts(&quiet(own), "3 >harbor", (70, Room::ALL)) {
         assert!(!lines.contains(&"Project ID".to_owned()), "{lines:#?}");
     }
 }
