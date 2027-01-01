@@ -47,11 +47,19 @@ pub(crate) const RAM_SKIPPED: &str = "ram_skipped";
 /// What a target's compilers wrote to its folder in RAM, by the account of the RAM cache.
 pub(crate) const RAM_WRITE_BYTES: &str = "ram_write_bytes";
 
+/// Whether the target did work of its own in this run.
+pub(crate) fn worked(t: &TargetReport) -> bool {
+    t.reused.is_none() && !t.wall.is_zero()
+}
+
 impl Facts {
-    /// Those of a target of this run. `ran`: it started a workload of its own.
-    pub(crate) fn of(t: &TargetReport, ran: bool) -> Self {
+    /// Those of a target of this run. `after`: another target of the run worked before it.
+    pub(crate) fn of(t: &TargetReport, after: bool) -> Self {
         let ms = |wait: Duration| wait.as_millis() as u64;
-        let reason = if ran { WaitFor::Serial } else { WaitFor::Setup };
+        let reason = match after {
+            true => WaitFor::Serial,
+            false => WaitFor::Setup,
+        };
         Self {
             in_run_queue: t.in_run_queue_ms.map(|ms| (ms, json!(reason.word()))),
             others_wait_ms: t.waits.others.map(ms),
@@ -63,7 +71,7 @@ impl Facts {
             shared_builds: shared_build(t).into_iter().collect(),
             rebuilt: t.rebuilt.clone(),
             ram_skipped: (t.build_placement.ram_skipped())
-                .filter(|_| ran)
+                .filter(|_| worked(t))
                 .map(str::to_owned),
             cpu_ms: t.busy.map(|busy| millis(busy.cpu)),
             waiting_ms: t.busy.map(|busy| millis(busy.waiting)),

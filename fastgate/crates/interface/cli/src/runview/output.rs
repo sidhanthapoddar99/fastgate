@@ -3,7 +3,7 @@
 //! names what selection left out and why.
 
 use super::Picked;
-use super::facts::Facts;
+use super::facts::{Facts, worked};
 use super::failures::{self, Failure};
 use super::overlap::{self, Ran};
 use super::proof;
@@ -185,14 +185,14 @@ fn fields(
     fails: &[Failure],
     truncated: bool,
 ) -> Vec<(&'static str, Value)> {
-    let mut ran = false;
+    let mut after = false;
     let mut targets: Value = s
         .report
         .targets
         .iter()
         .map(|target| {
-            let row = target_json(s, target, ran);
-            ran |= target.reused.is_none() && !target.wall.is_zero();
+            let row = target_json(s, target, after);
+            after |= worked(target);
             row
         })
         .collect();
@@ -297,7 +297,7 @@ fn omitted<'a>(
         .filter(|id| !target.cases.iter().any(|row| row.result.id == **id))
 }
 
-fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
+fn target_json(shown: &Shown<'_>, t: &TargetReport, after: bool) -> Value {
     let report = shown.report;
     let mut doc = json!({
         "name": t.name,
@@ -315,7 +315,7 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
-    let facts = Facts::of(t, ran);
+    let facts = Facts::of(t, after);
     facts.write_waits(&mut doc);
     if let Some(build) = t.build_mode {
         doc["rust_build"] = json!(build);

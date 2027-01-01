@@ -128,6 +128,10 @@ fn a_run_whose_checkout_builds_elsewhere_puts_every_check_on_disk() {
     assert_eq!(exit, 0, "{second:#}");
     let why = "RAM cache placement could not be proved: this checkout's RAM target is still pinned";
     assert_eq!(placements(&second), [("disk", why); 2], "{second:#}");
+    for check in second["targets"].as_array().expect("the checks") {
+        let skipped = check["ram_skipped"].as_str().unwrap_or_default();
+        assert!(!skipped.is_empty() && why.ends_with(skipped), "{check:#}");
+    }
 }
 
 #[test]
