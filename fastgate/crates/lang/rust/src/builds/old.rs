@@ -11,7 +11,7 @@ pub(crate) mod days;
 mod measure;
 pub(crate) mod recent;
 mod scan;
-mod versions;
+pub(super) mod versions;
 
 pub use measure::folder_bytes;
 

@@ -1,7 +1,8 @@
 //! Let rustc read its last complete disk session and create its next session in
 //! RAM. Cargo already holds the disk build lock. Never link a writable parent.
 
-use super::directory;
+use super::{directory, save::latest};
+use crate::builds::old::versions::krate;
 use fastgate_base::fs::flock::{self, FileLock};
 use fastgate_base::fs::tree::{DIRECTORY, WITHIN};
 use fastgate_queue::builds::packages;
@@ -13,22 +14,31 @@ use std::os::unix::fs::symlink;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Makes the folder in memory for the next session of the unit `key`, a library's or a `program`'s,
+/// and links the unit's last session on the disk into it.
 pub(super) fn folder(
     dir: &Path,
     source: &Path,
-    key: &str,
+    (key, program): (&str, bool),
     units: Option<&BTreeSet<PathBuf>>,
 ) -> io::Result<(PathBuf, File)> {
     let dest = dir.join(key);
     let lock = dir.join(format!(".{key}.lock"));
     let lock = flock::open_private_lock(&lock, "invalid seed lock")?;
     let _guard = FileLock::exclusive(lock)?;
-    let plan = (!dest.try_exists()?)
+    let made = dest.try_exists()?;
+    // A compile that failed leaves the folder, and no session of its own in it.
+    let hot = made && latest(&dest.join(key)).is_ok_and(|own| own.is_some());
+    let plan = (!hot)
         .then(|| Plan::for_unit(source, key, units))
         .transpose()?;
     let bytes = plan.as_ref().map_or(0, |plan| plan.bytes);
-    let pin = packages::reserve(&dest, source, bytes)?;
-    match prepare(dir, source, dest, plan) {
+    let pin = if hot || bytes > 0 {
+        packages::reserve(&dest, source, bytes)?
+    } else {
+        packages::reserve_new(&dest, source, other_build(source, key, program))?
+    };
+    match prepare(dir, source, dest, plan.filter(|_| !made)) {
         Ok(path) => Ok((path, pin)),
         Err(error) => {
             let dest = dir.join(key);
@@ -37,6 +47,43 @@ pub(super) fn folder(
             Err(error)
         }
     }
+}
+
+/// What the largest last session took that another build of this unit's crate left on the disk, 0
+/// without one. Cargo gives a crate a new unit as soon as a feature below it changes, and its notes
+/// stay about as large. Packages can share a crate's name, as build scripts do.
+fn other_build(source: &Path, key: &str, program: bool) -> u64 {
+    let units = fs::read_dir(source).into_iter().flatten().flatten();
+    let others = units.filter(|unit| {
+        let name = unit.file_name();
+        krate(key).is_some() && name.to_str().and_then(krate) == krate(key)
+    });
+    others
+        .filter_map(|unit| last_session(&unit.path(), program).ok().flatten())
+        .max()
+        .unwrap_or(0)
+}
+
+/// The size of the last session in `unit`, when a build of a library, or of a `program`, left it.
+/// rustc keeps a library's metadata beside the notes, and a mere check leaves no object file.
+fn last_session(unit: &Path, program: bool) -> io::Result<Option<u64>> {
+    let Some(session) = latest(unit)? else {
+        return Ok(None);
+    };
+    let (mut bytes, mut library, mut built) = (0u64, false, false);
+    for file in fs::read_dir(unit.join(session))? {
+        let file = file?;
+        let name = PathBuf::from(file.file_name());
+        library |= name.extension().is_some_and(|ext| ext == "rmeta");
+        built |= name.extension().is_some_and(|ext| ext == "o");
+        bytes = bytes.saturating_add(allocated(file.metadata()?.len()));
+    }
+    Ok((built && library != program).then_some(bytes))
+}
+
+/// What a file of this length takes in memory, in whole pages.
+fn allocated(len: u64) -> u64 {
+    len.div_ceil(4096).saturating_mul(4096)
 }
 
 fn prepare(dir: &Path, source: &Path, dest: PathBuf, plan: Option<Plan>) -> io::Result<PathBuf> {
@@ -181,8 +228,7 @@ impl Plan {
                 self.add(session, 1)?;
             }
         } else if meta.is_file() && depth == 2 {
-            let amount = meta.len().div_ceil(4096).saturating_mul(4096);
-            self.bytes = self.bytes.saturating_add(amount);
+            self.bytes = self.bytes.saturating_add(allocated(meta.len()));
         } else if meta.is_file() && depth == 1 && path.extension().is_some_and(|ext| ext == "lock")
         {
             self.locks.push(path);
@@ -218,6 +264,32 @@ pub(super) fn complete(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_build_of_the_same_crate_and_kind_tells_the_size_of_a_new_unit() {
+        let source = tempfile::tempdir().unwrap();
+        let built = |unit: &str, files: &[(&str, usize)]| {
+            let session = source.path().join(unit).join("s-a-1-hash");
+            fs::create_dir_all(&session).unwrap();
+            for (name, bytes) in files {
+                fs::write(session.join(name), vec![1; *bytes]).unwrap();
+            }
+        };
+        let sizes = || {
+            [false, true].map(|program| other_build(source.path(), "app-0000000000009", program))
+        };
+        let library = ("metadata.rmeta", 1);
+        // A mere check, and a crate whose name only starts alike.
+        built("app-0000000000001", &[library, ("dep-graph.bin", 40960)]);
+        built("app_core-0000000000002", &[library, ("a.o", 40960)]);
+        fs::create_dir_all(source.path().join("app-0000000000003/s-b-2-working")).unwrap();
+        assert_eq!(sizes(), [0, 0]);
+        built("app-0000000000004", &[library, ("a.o", 8192)]);
+        built("app-0000000000005", &[library, ("a.o", 1)]);
+        assert_eq!(sizes(), [12288, 0]);
+        built("app-0000000000006", &[("a.o", 16384)]);
+        assert_eq!(sizes(), [12288, 16384]);
+    }
 
     #[test]
     fn only_complete_owned_sessions_can_seed_a_compiler() {

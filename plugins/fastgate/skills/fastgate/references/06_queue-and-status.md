@@ -140,6 +140,7 @@ Other builds stay on disk. `build_placement_reason` in `fastgate run --json` say
 | Cargo's settings name a compiler or a wrapper for it | take out `rustc`, `rustc-wrapper` or `rustc-workspace-wrapper`, or a variable such as `RUSTC_WRAPPER`. Cargo takes only one wrapper, and RAM needs it |
 | the configured wrapper controls its own Cargo environment | that is `wrap`. Write `wrap: []` on the groups that can do without it |
 | the first build keeps its incremental files on disk for recovery | run again after the next edit. When it stays so, something deletes the build folder, or incremental builds are off |
+| no earlier build of it on the disk | nothing. It counts crates that were never built in this folder, or whose files had to leave the RAM. Their next build can use it |
 
 The checks of a run and a plain `cargo` call can share the folder, as they share `target`. Finished programs stay there on disk, and nothing needs repair when the RAM is gone.
 
@@ -147,7 +148,7 @@ The checks of a run and a plain `cargo` call can share the folder, as they share
 
 - The first build without a measurement stays on disk. Rust test builds in `run`, `gate` and `merge` share measurements. The queue takes the nearest measured job count at or above the requested count, or the highest measured count if all are lower. It leaves room for the highest recent peak at that count plus 25%.
 - Later builds can keep incremental compiler files in RAM, both for a checkout’s own build folder and for a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. Outside dependencies stay on disk.
-- Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
+- Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. When other checks are named, Cargo can build a crate once more with other features below it. Such a new build asks by the size of the crate's largest other build of the same kind in that build folder. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
 
 ### When idle builds leave
 
@@ -165,7 +166,7 @@ If one worktree fills the cache on its own, fastgate makes room for the next edi
 
 Fastgate saves changed compiler files only for packages with at least a minute of compiler time since their last disk copy. It adds the time across the package’s compilers. The same rule applies at shutdown. When you return to an older worktree, the first edit can take longer because Cargo has to redo work that fell below the cutoff.
 
-While RAM holds unsaved work, `fastgate doctor` names the temporary systemd user unit `fastgate-save-ram.service`, which can spend up to 30 seconds saving it at logout or shutdown. After a restart, Cargo reuses the saved files. After a crash, an interrupted save or a restart without a user manager, Cargo rebuilds what is missing.
+While RAM holds unsaved work, `fastgate doctor` names the temporary systemd user unit `fastgate-save-ram.service`, which can spend up to 30 seconds saving it at logout or shutdown. After a restart, Cargo reuses the saved files. After a crash, an interrupted save or a restart without a user manager, Cargo rebuilds what is missing. A crate whose only files were in RAM then compiles from the start once.
 
 ### Check a run
 

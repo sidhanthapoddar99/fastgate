@@ -2,7 +2,7 @@
 
 use super::rust_group::{calls, recording};
 use super::rust_pool::boundary;
-use crate::common::cargo::write_workspace;
+use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, commit, document, fixture, guard_off, has_swap, write};
 use fastgate_base::ram_builds::{FOLDER_FROM_SHELL, FOLDER_OUTSIDE};
 use serde_json::Value;
@@ -254,6 +254,95 @@ fn missing_crate_incremental_folders_report_disk_then_next_edit_reports_ram() {
         third["ram_builds"]["units_in_ram"].as_u64() > Some(0),
         "{third:#}"
     );
+}
+
+/// The checks of a project whose `alpha` and `beta` need the crate `dep`, `beta` with one more
+/// feature of it. `alpha` has run, so `dep` is known, and `beta` needs another build of it.
+fn with_a_feature() -> Option<Sample> {
+    let sample = project()?;
+    let root = sample.dir.path();
+    let usual = "[dependencies]\ndep = { path = '../dep' }\n";
+    let more = "[dependencies]\ndep = { path = '../dep', features = ['extra'] }\n";
+    let alpha = "#[test]\nfn alpha() { assert_eq!(dep::value(), 1); }\n";
+    let beta = "#[test]\nfn beta() { assert_eq!(dep::value(), 2); }\n";
+    let dep = ("dep", "[features]\nextra = []\n", "");
+    write_workspace(root, &[dep, ("alpha", usual, alpha), ("beta", more, beta)]);
+    with_extra(&sample, "2");
+    generate_lockfile(root);
+    let (doc, exit) = finish(command(&sample, None, &["run", "rust.alpha"]));
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(placements(&doc)[0].0, "disk", "{doc:#}");
+    Some(sample)
+}
+
+/// Gives `dep` this value where its feature is on.
+fn with_extra(sample: &Sample, value: &str) {
+    let code = format!("if cfg!(feature = \"extra\") {{ {value} }} else {{ 1 }}");
+    let code = format!("pub fn value() -> u32 {{ {code} }}\n");
+    write(sample.dir.path(), "dep/src/lib.rs", &code);
+}
+
+/// Runs the tests of `beta` after an edit to `dep`.
+fn beta_with(sample: &Sample, value: &str) -> (Value, i32) {
+    with_extra(sample, value);
+    finish(command(sample, None, &["run", "rust.beta"]))
+}
+
+#[test]
+fn a_known_crate_with_another_feature_goes_to_ram_although_it_is_a_new_unit() {
+    let Some(sample) = with_a_feature() else {
+        return;
+    };
+    let of_dep = || {
+        let mut all = sessions(&sample.dir.path().join("target"));
+        all.retain(|path| path.to_string_lossy().contains("/incremental/dep-"));
+        all
+    };
+    let known = of_dep();
+    assert_eq!(known.len(), 1, "{known:?}");
+    let (doc, exit) = beta_with(&sample, "2");
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(placements(&doc)[0].0, "ram", "{doc:#}");
+    let in_ram = &doc["ram_builds"]["units_in_ram"];
+    assert_eq!(in_ram, 1, "`beta` itself was never built: {doc:#}");
+    assert_eq!(of_dep(), known, "`dep` wrote its notes to the disk");
+}
+
+#[test]
+fn a_new_unit_that_did_not_compile_at_first_still_goes_to_ram() {
+    let Some(sample) = with_a_feature() else {
+        return;
+    };
+    let (broken, exit) = beta_with(&sample, "\"no number\"");
+    assert_ne!(exit, 0, "{broken:#}");
+    let (doc, exit) = beta_with(&sample, "2");
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(doc["ram_builds"]["units_in_ram"], 1, "{doc:#}");
+}
+
+#[test]
+fn notes_that_only_ram_had_can_be_lost_and_a_plain_cargo_call_needs_no_repair() {
+    let Some(sample) = with_a_feature() else {
+        return;
+    };
+    assert_eq!(beta_with(&sample, "2").1, 0);
+    let cache = sample.runtime().join("fastgate/queue/v5/ram-builds-v3");
+    fs::remove_dir_all(&cache).expect("the RAM is lost");
+    let (doc, exit) = beta_with(&sample, "3");
+    assert_eq!(exit, 1, "the test sees the edit: {doc:#}");
+    assert_eq!(placements(&doc), [("ram", "")], "{doc:#}");
+
+    with_extra(&sample, "2");
+    let target = sample.dir.path().join("target");
+    let mut cargo = Command::new("cargo");
+    cargo.args(["test", "--offline", "-p", "beta", "--target-dir"]);
+    cargo.arg(&target).current_dir(sample.dir.path());
+    let out = cargo.env_remove("CI").output().expect("cargo");
+    assert!(out.status.success(), "{out:?}");
+    assert!(sessions(&target).iter().all(|path| !path.is_symlink()));
+    let (doc, exit) = beta_with(&sample, "4");
+    assert_eq!(exit, 1, "{doc:#}");
+    assert_eq!(placements(&doc), [("ram", "")], "{doc:#}");
 }
 
 /// Makes `folder` the build folder that the project names for its Rust tests.

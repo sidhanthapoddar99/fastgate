@@ -28,6 +28,8 @@ pub(super) fn stage(ram: &Path, disk: &Path, written: &AtomicU64) -> io::Result<
         return Err(io::Error::other("unverified compiler notes"));
     }
     let base = rx::open(disk, DIRECTORY, Mode::empty())?;
+    // As for any folder that rustc makes, the umask decides who may read it.
+    let mode = Mode::RWXU | Mode::RWXG | Mode::RWXO;
     let mut sessions = Vec::new();
     for entry in fs::read_dir(ram)? {
         let entry = entry?;
@@ -37,6 +39,11 @@ pub(super) fn stage(ram: &Path, disk: &Path, written: &AtomicU64) -> io::Result<
         let Some(name) = latest(&entry.path())? else {
             continue;
         };
+        // The disk has no folder of a unit whose first session went to memory.
+        match rx::mkdirat(&base, entry.file_name(), mode) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(e) => return Err(e.into()),
+        }
         let unit = rx::openat2(&base, entry.file_name(), DIRECTORY, Mode::empty(), WITHIN)?;
         // A compiler refused RAM can already have published a later session.
         // Saving its predecessor would only give rustc an older choice.
@@ -50,7 +57,8 @@ pub(super) fn stage(ram: &Path, disk: &Path, written: &AtomicU64) -> io::Result<
     }))
 }
 
-fn latest(unit: &Path) -> io::Result<Option<PathBuf>> {
+/// The newest finished session that lies in `unit` itself. A link to one doesn't count.
+pub(super) fn latest(unit: &Path) -> io::Result<Option<PathBuf>> {
     let mut newest = None;
     for part in fs::read_dir(unit)? {
         let part = part?;
@@ -145,6 +153,19 @@ mod tests {
         stage(ram.path(), disk.path(), &bytes).unwrap()().unwrap();
         assert_eq!(bytes.load(Ordering::Relaxed), 0);
         assert!(!disk.path().join("lib-123/s-a-1-hash").exists());
+    }
+
+    #[test]
+    fn a_unit_that_only_memory_had_gets_its_folder_on_the_disk() {
+        let ram = tempfile::tempdir_in("/dev/shm").unwrap();
+        let disk = tempfile::tempdir().unwrap();
+        let session = ram.path().join("lib-123/s-a-1-hash");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("output"), b"first").unwrap();
+        fs::write(session.with_file_name("s-a-1.lock"), []).unwrap();
+        stage(ram.path(), disk.path(), &AtomicU64::new(0)).unwrap()().unwrap();
+        let saved = disk.path().join("lib-123/s-a-1-hash/output");
+        assert_eq!(fs::read(saved).unwrap(), b"first");
     }
 
     #[test]

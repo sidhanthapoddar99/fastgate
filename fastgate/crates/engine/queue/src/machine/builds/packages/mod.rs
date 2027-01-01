@@ -336,7 +336,18 @@ fn room(entry: &Entry, pool: &Pool, usage: &Usage, growth: u64) -> io::Result<bo
 /// The caller keeps the returned descriptor through exec. A refused request
 /// leaves the original compiler arguments unchanged.
 pub fn reserve(path: &Path, source: &Path, last: u64) -> io::Result<File> {
-    let package = std::env::var("CARGO_PKG_NAME")
+    borrow(path, source, last, Kind::Notes(package(path)), &writer())
+}
+
+/// The same for a unit of which the disk has no session. `other` is what another build of its crate
+/// took, 0 where none is known.
+pub fn reserve_new(path: &Path, source: &Path, other: u64) -> io::Result<File> {
+    borrow(path, source, other, Kind::New(package(path)), &writer())
+}
+
+/// The package that Cargo compiles.
+fn package(path: &Path) -> String {
+    std::env::var("CARGO_PKG_NAME")
         .ok()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| {
@@ -344,8 +355,7 @@ pub fn reserve(path: &Path, source: &Path, last: u64) -> io::Result<File> {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned()
-        });
-    borrow(path, source, last, Kind::Notes(package), &writer())
+        })
 }
 
 pub fn reserve_output(path: &Path, package: &Path, last: u64, program: bool) -> io::Result<File> {
@@ -359,7 +369,11 @@ fn writer() -> String {
 
 enum Kind {
     Notes(String),
-    Output { program: bool },
+    /// Notes that the disk has no session for.
+    New(String),
+    Output {
+        program: bool,
+    },
 }
 
 fn borrow(path: &Path, source: &Path, last: u64, kind: Kind, writer: &str) -> io::Result<File> {
@@ -373,11 +387,7 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind, writer: &str) -> io
         .packages
         .as_ref()
         .ok_or_else(|| io::Error::other("no RAM claim"))?;
-    let size = pool
-        .slots
-        .get(key)
-        .filter(|s| s.pending > 0 || s.bytes > 0)
-        .map_or(last, |s| s.estimate);
+    let size = pool.expected(key, last, &kind, path.is_dir());
     let mut growth = sum(size, size.div_ceil(2))?;
     let output = matches!(kind, Kind::Output { .. });
     if output {
@@ -385,7 +395,7 @@ fn borrow(path: &Path, source: &Path, last: u64, kind: Kind, writer: &str) -> io
     }
     let allowed = usage.admit(bucket, &entry, pool, size, growth, output);
     let pool = entry.packages.as_mut().expect("verified pool");
-    if let Kind::Notes(package) = &kind {
+    if let Kind::Notes(package) | Kind::New(package) = &kind {
         pool.demand.touched.insert(package.clone());
     }
     let jobs = match allowed.and_then(|jobs| {
