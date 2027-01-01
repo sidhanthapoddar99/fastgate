@@ -59,7 +59,7 @@ impl<'a> Looks<'a> {
         }
         let confirming = work.answered.is_some_and(|a| a.confirming);
         let ask = &lease.record().ticket.ask;
-        let measure = cfg!(target_os = "linux")
+        let measure = fastgate_queue::machine::measures_runner_slice()
             && limits.is_some()
             && ask.service_bytes > 0
             && !ask.no_loan
