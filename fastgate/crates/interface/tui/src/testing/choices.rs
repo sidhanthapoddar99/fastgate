@@ -74,6 +74,9 @@ fn sketch(from: &Value) -> Sketch {
     }
     let meter = &from["meter"];
     Sketch::Meter(Meter {
+        marks: meter["marks"]
+            .as_array()
+            .map(|a| (number(&a[0]), text(&a[1]))),
         filled: number(&meter["filled"]),
         taken: number(&meter["taken"]),
         whole: number(&meter["whole"]),

@@ -1,7 +1,7 @@
 //! Machine checks and explicit offers to repair machine settings.
 
 mod budget;
-pub(super) use budget::proposal_limit as most_for_builds;
+pub(super) use budget::{disk_advice, proposal_limit as most_for_builds};
 mod disk;
 mod io_accounting;
 mod isolation;

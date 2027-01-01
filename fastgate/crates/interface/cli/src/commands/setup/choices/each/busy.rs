@@ -64,6 +64,7 @@ pub(in crate::commands::setup) fn idle_cores(machine: &Machine) -> Def {
 
 fn meter(used: u64, all: u64) -> Sketch {
     Sketch::Meter(Meter {
+        marks: None,
         filled: used,
         taken: 0,
         whole: all,

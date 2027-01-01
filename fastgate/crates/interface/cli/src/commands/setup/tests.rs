@@ -16,8 +16,9 @@ const EVERYTHING: Machine = Machine {
     ram_gib: Some(4),
     ram_most_gib: Some(16),
     threads: Some(16),
+    disk: Some((32 << 30, "/dev/shm")),
     room_gib: Some(32),
-    memory_gib: Some(64),
+    memory_bytes: Some(64 << 30),
     used_gib: Some(20),
     ci: false,
     reserve_cpu: None,
@@ -172,8 +173,9 @@ fn a_system_without_the_feature_is_not_offered_it() {
         ram_gib: None,
         ram_most_gib: None,
         threads: None,
+        disk: None,
         room_gib: None,
-        memory_gib: None,
+        memory_bytes: None,
         used_gib: None,
         ci: false,
         reserve_cpu: None,
@@ -211,7 +213,7 @@ fn every_size_of_rust_builds_in_memory_can_be_picked_and_only_warns_past_the_rec
         ram_gib: None,
         ram_most_gib: Some(0),
         room_gib: Some(7),
-        memory_gib: Some(14),
+        memory_bytes: Some(14 << 30),
         ..EVERYTHING
     });
     assert_eq!(small.len(), 14, "up to all the memory");
@@ -221,6 +223,7 @@ fn every_size_of_rust_builds_in_memory_can_be_picked_and_only_warns_past_the_rec
     assert!(small[7].2.contains("7 GiB free"), "{}", small[7].2);
     let large = sizes(&EVERYTHING);
     assert_eq!(large.len(), 64);
+    assert!(large[63].2.contains("size=64G /dev/shm"));
     let first = large.iter().find(|(_, warns, _)| *warns).expect("one");
     assert_eq!(first.0, "17 GiB");
     assert!(first.2.contains("16 GiB recommended"), "{}", first.2);

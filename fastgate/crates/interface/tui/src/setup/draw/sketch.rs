@@ -159,6 +159,29 @@ fn meter(meter: &Meter, theme: &Theme, width: usize, airy: bool) -> Vec<Line<'st
         key.push(Span::styled(format!("{} ", bar(theme, "░")), rest));
         key.push(Span::styled(meter.rest_is.clone(), theme.style(Role::Dim)));
     }
+    if let Some((limit, unit)) = &meter.marks {
+        let stop = cell(*limit);
+        let mut bar = vec![Span::raw(MARGIN.repeat(2))];
+        for i in 1..=cells {
+            if i == stop.max(1) || i == cells {
+                bar.push(Span::styled("│", theme.style(Role::Text)));
+            } else if i <= filled {
+                bar.push(Span::styled(sign_of(theme, "▆", "█"), full));
+            } else {
+                bar.push(Span::styled(sign_of(theme, "▆", "░"), rest));
+            }
+        }
+        let words = format!(
+            "{}Recommended up to {limit} {unit}    Maximum {} {unit}",
+            MARGIN.repeat(2),
+            meter.whole
+        );
+        return vec![
+            Line::from(bar),
+            Line::styled(words, theme.style(Role::Text)),
+            Line::from(key),
+        ];
+    }
     let drawn = |sign: &str| {
         Line::from(vec![
             Span::raw(MARGIN.repeat(2)),

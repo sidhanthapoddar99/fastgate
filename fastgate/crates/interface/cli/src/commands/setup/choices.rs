@@ -74,10 +74,11 @@ pub(super) struct Machine {
     pub(super) ram_most_gib: Option<u64>,
     /// The threads tests may run on, when they could be counted.
     pub(super) threads: Option<u64>,
+    pub(super) disk: Option<(u64, &'static str)>,
     /// The memory disk's free room in whole GiB, when it could be read.
     pub(super) room_gib: Option<u64>,
-    /// All the machine's memory in whole GiB, when it could be read.
-    pub(super) memory_gib: Option<u64>,
+    /// All the machine's memory in bytes, when it could be read.
+    pub(super) memory_bytes: Option<u64>,
     /// The memory in use now in whole GiB, when it could be read.
     pub(super) used_gib: Option<u64>,
     /// `reserve.cpu` as the home's file holds it now; `None` for fastgate's default.

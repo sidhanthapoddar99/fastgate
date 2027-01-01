@@ -37,6 +37,8 @@ pub struct Holding {
 pub struct Inventory {
     pub occupied_bytes: u64,
     pub checkouts: Vec<Holding>,
+    pub tmpfs_total_bytes: u64,
+    pub mount: &'static str,
     pub tmpfs_free_bytes: u64,
     pub recent_retained_bytes: Option<u64>,
     pub recent_peak_bytes: Option<u64>,

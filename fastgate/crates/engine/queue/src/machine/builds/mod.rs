@@ -595,8 +595,13 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     } else {
         root.parent().unwrap_or(&root)
     };
+    let (tmpfs_free_bytes, tmpfs_total_bytes) = disk::tmpfs_space(parent)?;
     let mut view = Inventory {
-        tmpfs_free_bytes: disk::free_tmpfs(parent)?,
+        mount: fastgate_base::fs::memory::mount()
+            .to_str()
+            .expect("fixed mount name"),
+        tmpfs_total_bytes,
+        tmpfs_free_bytes,
         ..Inventory::default()
     };
     let Some(store) = store else { return Ok(view) };

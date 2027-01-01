@@ -18,21 +18,17 @@ pub(in crate::commands::setup) fn ram(machine: &Machine) -> Def {
             meter(used, machine),
         )
     };
-    let off = offer(
-        "off",
-        None,
-        "Builds stay on your drive, where cargo keeps them.",
-        meter(0, machine),
-    );
+    let off = offer("off", None, "Builds stay on your drive.", meter(0, machine));
     let suggested = machine.ram_gib.map(|gib| {
-        let says = format!(
-            "Suggested: a quarter of the memory disk's free room. Small edits build faster and \
-             the drive wears less; the queue counts these {gib} GiB as taken."
-        );
-        option(gib, &says)
+        let says = "A quarter of the free space on the memory disk.";
+        option(gib, says)
     });
     // The person decides, so every size is there, and one that is not recommended says why.
-    let most = machine.memory_gib.or(machine.room_gib).unwrap_or(0);
+    let most = machine
+        .memory_bytes
+        .map(|b| b >> 30)
+        .or(machine.room_gib)
+        .unwrap_or(0);
     let manual = (1..=most).map(|n| Offer {
         row: Some(Row {
             name: "manual".to_owned(),
@@ -40,21 +36,37 @@ pub(in crate::commands::setup) fn ram(machine: &Machine) -> Def {
         }),
         ..match warning(n, machine) {
             Some(why) => option(n, &why),
-            None => option(n, "Set by hand, in whole GiB, up to all the memory."),
+            None => option(n, "Choose any whole GiB."),
         }
     });
+    let full = machine
+        .memory_bytes
+        .filter(|b| b % (1 << 30) != 0)
+        .map(|bytes| {
+            let why = machine.disk.and_then(|(total, mount)| {
+                crate::commands::doctor::disk_advice(bytes, total, mount)
+            });
+            Offer {
+                row: Some(Row {
+                    name: "manual".into(),
+                    entry: false,
+                }),
+                warns: true,
+                ..offer(
+                    "100%",
+                    text("100%"),
+                    why.as_deref().unwrap_or("Tests may wait for memory."),
+                    meter(bytes.div_ceil(1 << 30), machine),
+                )
+            }
+        });
     Def {
         spot: Spot::Home("ram.budget"),
         title: "Rust builds in memory",
         short: "Memory",
-        helps: "Rust test builds can keep incremental files in memory on Linux, so edits write \
-                less to your drive. This also works in linked worktrees that share build lanes. \
-                The first build and all test programs stay on disk. After a restart rustc \
-                can reuse the disk copy. You choose the size, and what is recommended is only \
-                advice. Use `fastgate doctor` to size the budget from your runs."
-            .to_owned(),
+        helps: "This ceiling leaves memory free until builds use it or need room to write. Only incremental Rust files go here.".into(),
         shows: shows(machine),
-        options: [off].into_iter().chain(suggested).chain(manual).collect(),
+        options: [off].into_iter().chain(suggested).chain(manual).chain(full).collect(),
         recommended: 0,
         names: plain,
         own: no_sketch,
@@ -63,15 +75,16 @@ pub(in crate::commands::setup) fn ram(machine: &Machine) -> Def {
 
 /// What speaks against so many GiB, when something does. The size can be picked all the same.
 fn warning(gib: u64, machine: &Machine) -> Option<String> {
+    if let Some(why) = machine
+        .disk
+        .and_then(|(total, mount)| crate::commands::doctor::disk_advice(gib << 30, total, mount))
+    {
+        return Some(why);
+    }
     let advice = match machine.ram_most_gib {
-        Some(0) => Some(
-            "Not recommended with less than 32 GB of memory: tests cannot use what builds keep, \
-             so runs can wait or get fewer threads."
-                .to_owned(),
-        ),
+        Some(0) => Some("With less than 32 GB, tests may wait for memory.".to_owned()),
         Some(most) if gib > most => Some(format!(
-            "More than the {most} GiB recommended here: tests cannot use what builds keep, so \
-             runs can wait or get fewer threads."
+            "Above the {most} GiB recommended, tests may wait for memory."
         )),
         _ => None,
     };
@@ -86,7 +99,7 @@ fn warning(gib: u64, machine: &Machine) -> Option<String> {
 /// What the machine has, as far as it could be read, and the suggested room.
 fn shows(machine: &Machine) -> String {
     let mut said = Vec::new();
-    if let Some(all) = machine.memory_gib {
+    if let Some(all) = machine.memory_bytes.map(|b| b >> 30) {
         said.push(format!("{all} GiB of memory"));
     }
     if let Some(busy) = machine.used_gib {
@@ -102,16 +115,17 @@ fn shows(machine: &Machine) -> String {
     format!("On this machine: {}", said.join(", "))
 }
 
-/// The machine's memory as [for Rust builds | in use now | free], when it could be read.
+/// An upper limit does not take memory away from other programs.
 fn meter(used: u64, machine: &Machine) -> Option<Sketch> {
-    let (all, busy) = (machine.memory_gib?, machine.used_gib?);
+    let all = machine.memory_bytes?.div_ceil(1 << 30);
     Some(Sketch::Meter(Meter {
         filled: used,
-        taken: busy,
+        marks: machine.ram_most_gib.map(|m| (m, "GiB".into())),
+        taken: 0,
         whole: all,
-        filled_is: format!("{used} GiB for Rust builds"),
-        taken_is: format!("{busy} GiB in use now"),
-        rest_is: format!("{} GiB free", all.saturating_sub(busy + used)),
+        filled_is: format!("Up to {used} GiB for Rust builds"),
+        taken_is: String::new(),
+        rest_is: String::new(),
     }))
 }
 

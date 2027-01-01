@@ -220,3 +220,23 @@ fn until_the_choices_are_read_the_theme_row_stands_in_and_says_why() {
         "{shown}"
     );
 }
+
+#[test]
+fn the_three_machine_bars_name_both_limits_at_eighty_columns() {
+    for (key, keys, max) in [
+        ("reserve.cpu", "enter down down down", "32 cores"),
+        ("reserve.memory", "enter down", "100 %"),
+        ("ram.budget", "enter end", "64 GiB"),
+    ] {
+        let screen = at_row(story(), &format!("choice:{key}"), keys, (80, 24)).screen(80, 24);
+        assert!(
+            screen.contains("Recommended up to") && screen.contains(&format!("Maximum {max}")),
+            "{key}\n{screen}"
+        );
+        if key == "ram.budget" {
+            assert!(screen.contains("remount,size=64G"), "{screen}");
+        } else {
+            assert!(screen.contains("slow down"), "{screen}");
+        }
+    }
+}

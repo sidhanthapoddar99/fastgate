@@ -9,14 +9,11 @@ use fastgate_workspace::config::edit::Setting;
 
 pub(in crate::commands::setup) fn reserve(machine: &Machine) -> Def {
     let cores = machine.threads;
-    Def {
+    let mut def = Def {
         spot: Spot::Home("reserve.cpu"),
         title: "Cores tests may use",
         short: "Cores",
-        helps: "fastgate runs the tests of every project and every agent through one queue on \
-                this machine. The queue uses at most these cores and leaves the rest free, so \
-                your editor and your agents stay quick while tests run."
-            .to_owned(),
+        helps: "All projects share these cores. The rest stay free for other programs.".into(),
         shows: match cores {
             Some(n) => format!("On this machine, {n} cores"),
             None => "On this machine".to_owned(),
@@ -58,7 +55,24 @@ pub(in crate::commands::setup) fn reserve(machine: &Machine) -> Def {
             used.unwrap_or_else(|| format!("{} kept free", label(value)))
         },
         own: |value, machine| cores_meter(&written(value)?, machine.threads?),
+    };
+    if let Some(n) = cores {
+        let normal = if machine.ci {
+            n
+        } else {
+            n - kept("25%", n).unwrap_or(0)
+        };
+        for option in &mut def.options {
+            if let Some(Sketch::Meter(m)) = &mut option.sketch {
+                m.marks = Some((normal, "cores".into()));
+                if m.filled > normal {
+                    option.warns = true;
+                    option.says = "Other programs may slow down.".into();
+                }
+            }
+        }
     }
+    def
 }
 
 /// `used` percent of the cores, which the file keeps as the rest left free.
@@ -67,7 +81,7 @@ fn share(cores: Option<u64>, used: u64, what: &str, after: &str) -> Offer {
     let (label, says) = match cores.and_then(|n| Some((n, kept(&value, n)?))) {
         Some((n, k)) => (
             format!("{} ({used}%)", count(n - k)),
-            format!("{what} Tests use {} of {n} cores; {after}", n - k),
+            format!("Tests use {} of {n} cores.", n - k),
         ),
         None => (
             format!("{used}%"),
@@ -122,6 +136,7 @@ pub(super) fn kept(value: &str, cores: u64) -> Option<u64> {
 fn cores_meter(value: &str, cores: u64) -> Option<Sketch> {
     let kept = kept(value, cores)?;
     Some(Sketch::Meter(Meter {
+        marks: None,
         filled: cores - kept,
         taken: 0,
         whole: cores,
@@ -133,29 +148,62 @@ fn cores_meter(value: &str, cores: u64) -> Option<Sketch> {
 
 pub(in crate::commands::setup) fn memory_share(machine: &Machine) -> Def {
     let normal = if machine.ci {
-        offer(
-            "Leave 20% free",
-            text("20%"),
-            "Keep a fifth of memory for other programs.",
-            None,
-        )
+        100
     } else {
-        offer(
-            "Balanced",
-            None,
-            "Keep 20% free, up to 8 GiB, and always leave the minimum free.",
-            None,
-        )
+        recommended_percent(machine).unwrap_or(80)
     };
+    let choice = |label: &str, used: u64, value| {
+        let warns = used > normal;
+        let says = if warns {
+            "Other programs may slow down."
+        } else {
+            "The minimum free memory still applies."
+        };
+        Offer {
+            warns,
+            ..offer(label, value, says, Some(memory_meter(used, normal)))
+        }
+    };
+    let balanced = if machine.ci {
+        choice("Leave 20% free", 80, text("20%"))
+    } else {
+        choice("Balanced", normal, None)
+    };
+    let all = choice("All of this computer", 100, text("0%"));
+    let manual = (1..=100).map(|used| Offer {
+        row: Some(Row {
+            name: "manual".into(),
+            entry: used == normal,
+        }),
+        ..choice(&format!("{used}%"), used, text(&format!("{}%", 100 - used)))
+    });
     Def {
-        spot:Spot::Home("reserve.memory"),
-        title:"Memory tests may use",
-        short:"Test memory",
-        helps:"All projects share this memory. A test can use more when others finish. The minimum free memory still applies.".into(),
-        shows:"Memory available to tests".into(),
-        options:vec![normal,offer("All of this computer",text("0%"),"Let tests use all memory above the minimum free amount.",None)],
-        recommended:usize::from(machine.ci),
-        names:crate::commands::setup::choices::plain,
-        own:super::no_sketch,
+        spot: Spot::Home("reserve.memory"),
+        title: "Memory tests may use",
+        short: "Test memory",
+        helps: "All projects share this memory.".into(),
+        shows: "Memory available to tests".into(),
+        options: [balanced, all].into_iter().chain(manual).collect(),
+        recommended: usize::from(machine.ci),
+        names: crate::commands::setup::choices::plain,
+        own: super::no_sketch,
     }
+}
+
+fn recommended_percent(machine: &Machine) -> Option<u64> {
+    let total = machine.memory_bytes?;
+    let limits = crate::commands::queue::limits(&Default::default()).ok()?;
+    (total.saturating_sub(limits.reserve_bytes(total)) * 100).checked_div(total)
+}
+
+fn memory_meter(used: u64, normal: u64) -> Sketch {
+    Sketch::Meter(Meter {
+        marks: Some((normal, "%".into())),
+        filled: used,
+        whole: 100,
+        taken: 0,
+        filled_is: format!("{used}% for tests"),
+        rest_is: format!("{}% kept free", 100 - used),
+        taken_is: String::new(),
+    })
 }

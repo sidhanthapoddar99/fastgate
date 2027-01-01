@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Changing the computer’s reserve updates the queue and the width of running suites. Work already in progress keeps its memory limit.
+- Settings and Setup show the recommended and full limits for cores, test memory and Rust builds. Doctor explains how to enlarge a memory disk that cannot hold the configured budget.
+
 - CI uses all CPUs and memory by default, with 1.5 GiB kept available for safety. Explicit settings still win.
 
 - `fastgate queue why` and the Now page show who holds memory, how much a waiting run can reuse and what prevents a smaller start. The same numbers are in `--json`.

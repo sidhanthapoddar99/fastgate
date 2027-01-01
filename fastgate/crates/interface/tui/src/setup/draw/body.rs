@@ -282,6 +282,16 @@ fn head(row: &Shown, label_width: usize, theme: &Theme) -> Vec<Span<'static>> {
 /// What the row's option means; a shared row first names the option in view between arrows.
 fn meaning(choice: &Choice, row: &Shown) -> String {
     let option = &choice.options[row.shown];
+    if option.warns
+        && !row.picked
+        && matches!(option.sketch,Some(super::super::form::Sketch::Meter(ref m)) if m.marks.is_some())
+    {
+        return if row.shared {
+            format!("‹ {} ›", option.label)
+        } else {
+            String::new()
+        };
+    }
     if row.shared {
         format!("‹ {} ›  {}", option.label, option.says)
     } else {
