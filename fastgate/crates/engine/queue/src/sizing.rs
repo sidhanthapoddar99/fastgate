@@ -58,7 +58,7 @@ impl crate::Queue {
             .is_none()
             .then_some(fastgate_schedule::run_table::Allowance::THREAD_MEMORY));
         if let Some(per_thread) = per_thread.filter(|_| self.child_memory_budget().is_none()) {
-            let most = self.most_memory(request)?;
+            let most = self.growth_memory(request)?;
             request.ask.grow = Some(Growth {
                 per_thread,
                 most,

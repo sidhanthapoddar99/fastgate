@@ -279,8 +279,8 @@ impl Queue {
     fn read_snapshot(&self, explain: bool) -> fastgate_diag::Result<Snapshot> {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
-        let tickets = self.tickets(&mut scan);
         let machine = self.looked(&admission, &mut scan)?;
+        let tickets = self.tickets(&mut scan);
         drop(admission);
         let machine = self.shown_busy(machine)?;
         let disk = crate::disk::ProbeReader::default();
@@ -298,8 +298,8 @@ impl Queue {
         disk: &crate::DiskProbes,
     ) -> fastgate_diag::Result<Snapshot> {
         let mut scan = self.store.scan()?;
-        let tickets = self.tickets(&mut scan);
         let mut machine = self.machine_beside(&mut scan)?;
+        let tickets = self.tickets(&mut scan);
         if matches!(self.probe, crate::Probe::Live) && crate::machine::CPU_COUNTERS {
             (machine.busy_threads, machine.cpu_window_ms) = window.sample(&mut scan.leases)?;
         }

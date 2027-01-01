@@ -117,7 +117,7 @@ impl Reserved {
             return None;
         }
         let wanted = fastgate_run::width::leaf_width(kind);
-        (wanted > self.width).then_some((self.allowance?, wanted))
+        (wanted > self.width || self.width > 1).then_some((self.allowance?, wanted))
     }
 }
 
@@ -156,7 +156,12 @@ impl Grows<'_> {
             );
             self.peak.fetch_max(self.width, Ordering::AcqRel);
             // Even at the ceiling the work may not have heard about the last grant.
-            if full(self.width, self.most, self.events.lends(), adjusted.is_ok()) {
+            if full(
+                self.width,
+                self.most,
+                self.events.watches_width(),
+                adjusted.is_ok(),
+            ) {
                 break;
             }
         }
@@ -165,7 +170,7 @@ impl Grows<'_> {
     /// The threads that work still uses beyond the run's width. Only a run that borrows gives some
     /// back.
     fn over(&self) -> u32 {
-        if !self.events.lends() {
+        if !self.events.watches_width() {
             return 0;
         }
         let used = self.turns.width(None);

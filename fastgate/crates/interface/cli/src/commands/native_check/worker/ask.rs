@@ -29,7 +29,7 @@ pub(super) fn grows(
     units: &[&Unit],
 ) -> fastgate_diag::Result<()> {
     let own = queue.child_memory_budget().is_none() && request.ask.memory == largest(units);
-    if own && let Some(growth) = growth(units, queue.most_memory(request)?) {
+    if own && let Some(growth) = growth(units, queue.growth_memory(request)?) {
         request.ask.grow = Some(growth);
     }
     Ok(())

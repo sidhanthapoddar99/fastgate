@@ -653,7 +653,11 @@ pub fn memory_room(
     limits: fastgate_schedule::Limits,
     machine: &fastgate_schedule::model::Machine,
 ) -> fastgate_diag::Result<u64> {
-    let scan = store.map(Store::scan).transpose()?.unwrap_or_default();
+    let mut scan = store.map(Store::scan).transpose()?.unwrap_or_default();
+    if let Some(store) = store {
+        let current = store.current_limits()?.unwrap_or(limits);
+        store.apply_reserve(&mut scan, machine, current)?;
+    }
     if !scan.damaged.is_empty() {
         return Ok(0);
     }

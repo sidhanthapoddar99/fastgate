@@ -124,6 +124,7 @@ pub(super) fn open_for(home: &Home, reserve: &AdmissionReserve) -> Result<Queue,
         Store::open(home)?,
         limits(reserve.machine.as_ref().unwrap_or(&reserve.effective))?,
     );
+    queue.store.follow_reserve(current_limits);
     if reserve.machine.is_some() {
         queue.override_reserve(limits(&reserve.effective)?);
     }
@@ -138,6 +139,12 @@ pub(super) fn open_for(home: &Home, reserve: &AdmissionReserve) -> Result<Queue,
         Area::Logs.path(home.root()),
     ]);
     Ok(queue)
+}
+
+fn current_limits(home: &std::path::Path) -> fastgate_diag::Result<Limits> {
+    let loaded = fastgate_workspace::config::load_global(home)
+        .map_err(|faults| Box::new(faults.into_iter().next().expect("invalid config")))?;
+    limits(&loaded.global.reserve)
 }
 
 /// The queue's limits from the global config's `[reserve]`.

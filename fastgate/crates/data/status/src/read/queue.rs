@@ -168,6 +168,9 @@ fn open<'q>(
             .map_err(|d| d.cause.clone())?
             .map(|store| Queue::new(store, *limits));
     }
+    if let Some(queue) = slot.as_mut() {
+        queue.limits = *limits;
+    }
     Ok(slot.as_ref())
 }
 
