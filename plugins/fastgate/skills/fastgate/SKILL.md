@@ -113,8 +113,7 @@ fastgate gate --all                          # the whole project
 - a higher `limit` or `case-limit`;
 - a new line in `.fastignore`, or `reads` that lists less than a command opens;
 - `when: asked` or `change`, `reuse: false`, a `container-images` list;
-- `except` under `lint`, `format` or `typecheck`, one of them set to `false`, or `gate.without`;
-- a line in `.fastgate/skip.yaml`.
+- `except` under `lint`, `format` or `typecheck`, one of them set to `false`, or `gate.without`.
 
 **Recommend these with their reason, then wait for the user's yes,** because each costs time on every run: a check beyond lint, format, types and tests, a git hook, a browser, integration, property or benchmark suite, a changed lint threshold, and a review pass whose standing rule is `on request`.
 
@@ -123,6 +122,7 @@ fastgate gate --all                          # the whole project
 - installing or upgrading fastgate or its skill, or choosing the version of a new tool, because a version from memory is a guess;
 - an edit of `~/.fastgate/fastgate.yaml`, and `--set reserve…` outside CI, because these change every project on the machine;
 - `FASTGATE_GUARD=off` outside CI, because it removes the memory guard, and `fastgate doctor --fix`, because it changes the user's systemd settings;
+- a line in `.fastgate/skip.yaml`, because a skipped test proves nothing until its day (`references/02_config.md` § Skip one test until a day);
 - `fastgate queue cancel` on a run that you did not start;
 - `fastgate improve set <ID> ignored`, because nobody sees that warning again until it costs twice as much (`references/19_analyze.md` § Ignore a warning);
 - `fastgate report send`, because it posts a public issue. A user who asked you to report it has already said yes (`references/11_report.md`);
