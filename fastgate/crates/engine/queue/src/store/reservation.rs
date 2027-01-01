@@ -160,6 +160,9 @@ impl Store {
         own: &Ticket,
         machine: &Machine,
     ) -> Result<Option<Box<Diagnostic>>> {
+        if let Some(limits) = self.current_limits()? {
+            self.apply_reserve(scan, machine, limits)?;
+        }
         let budget = own
             .policy
             .budget(machine)

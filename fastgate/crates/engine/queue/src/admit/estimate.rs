@@ -16,7 +16,7 @@ pub(super) fn ancestor_job_budget(max: u64) -> u64 {
 impl Queue {
     /// The request's stable ceiling, including the reserved margin under finite ancestors.
     pub fn stable_capacity(&self, req: &Request) -> fastgate_diag::Result<(u32, u64)> {
-        let (threads, memory, _) = self.capacity_bound(req)?;
+        let (threads, memory, _) = self.capacity_bound(req, &self.limits)?;
         Ok((threads, memory))
     }
 
@@ -25,18 +25,40 @@ impl Queue {
     pub fn maximum_threads(&self, lease: &crate::Lease) -> fastgate_diag::Result<u32> {
         let (record, machine) = (lease.record(), self.machine()?);
         let ticket = &record.ticket;
-        let budget = ticket.policy.budget(&machine).strictest(&record.kept);
+        let budget = match self.store.current_limits()? {
+            Some(limits) if ticket.policy.shared.is_none() && ticket.parent.is_none() => {
+                crate::probe::Named::read()
+                    .limits(limits)
+                    .budget(&machine)?
+            }
+            _ => ticket.policy.budget(&machine).strictest(&record.kept),
+        };
         let cap = ticket.cap.strictest(ticket.checkout_cap);
         let (threads, _) = fastgate_schedule::schedule::most(&budget, &machine, cap);
         Ok(threads.min(ticket.ask.threads_max))
     }
 
+    /// A live grant can grow only as far as its original record permits.
+    /// Keep the immutable ceilings here. The room at each offer still enforces
+    /// the user's current reserve before any increase reaches the kernel.
+    pub fn growth_memory(&self, req: &Request) -> fastgate_diag::Result<u64> {
+        let mut limits = self.limits;
+        if self.store.reserve_path().is_some()
+            && self.machine_limits.is_none()
+            && self.parent.is_none()
+        {
+            limits.reserve_memory = Some(fastgate_base::amount::Amount::Count(0));
+        }
+        Ok(self.capacity_bound(req, &limits)?.1)
+    }
+
     fn capacity_bound(
         &self,
         req: &Request,
+        limits: &fastgate_schedule::Limits,
     ) -> fastgate_diag::Result<(u32, u64, Option<std::path::PathBuf>)> {
         let machine = self.machine()?;
-        let (threads, mut maximum) = req.stable_budget(&self.limits, &machine)?;
+        let (threads, mut maximum) = req.stable_budget(limits, &machine)?;
         let mut threads = threads.min(self.probe.own_threads(&machine)?);
         let slice = self.choose_slice(&req.run)?;
         let mut tightest = None;
@@ -82,7 +104,7 @@ impl Queue {
             // A delegated request must fit the authority of its enclosing grant.
             return Ok(None);
         }
-        let (_, maximum, tightest) = self.capacity_bound(req)?;
+        let (_, maximum, tightest) = self.capacity_bound(req, &self.limits)?;
         if maximum == 0 {
             return Err(Box::new(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,

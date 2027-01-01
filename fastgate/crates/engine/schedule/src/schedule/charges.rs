@@ -1,6 +1,7 @@
 //! Count an external service once in each budget enclosing its borrowers.
 //! For a stable service ID and hard limit only the largest reservation counts. Older tickets
 //! without that identity must agree on the exact allowance. A nested claim cannot fund one.
+pub(super) mod detail;
 use crate::model::Ticket;
 use std::collections::BTreeMap;
 type Allowances = BTreeMap<u64, u64>;

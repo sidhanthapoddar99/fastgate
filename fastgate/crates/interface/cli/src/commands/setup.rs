@@ -218,12 +218,11 @@ fn ask_person(
 /// whether it has memory disk room is suggested no size for Rust builds in memory.
 fn machine() -> Machine {
     let memory = fastgate_queue::machine::probe().ok();
-    let free = match fastgate_queue::builds::NOT_OFFERED {
+    let disk = match fastgate_queue::builds::NOT_OFFERED {
         Some(_) => None,
-        None => fastgate_queue::builds::inventory(None)
-            .ok()
-            .map(|seen| seen.tmpfs_free_bytes),
+        None => fastgate_queue::builds::inventory(None).ok(),
     };
+    let free = disk.as_ref().map(|d| d.tmpfs_free_bytes);
     let most = memory
         .as_ref()
         .map(|seen| super::doctor::most_for_builds(seen.memory_total) >> 30);
@@ -237,8 +236,10 @@ fn machine() -> Machine {
         threads: fastgate_base::threads::own()
             .ok()
             .and_then(|n| u64::try_from(n.get()).ok()),
+        disk: disk.map(|d| (d.tmpfs_total_bytes, d.mount)),
         room_gib: free.map(|bytes| bytes >> 30),
-        memory_gib: memory.as_ref().map(|seen| seen.memory_total >> 30),
+        memory_bytes: memory.as_ref().map(|seen| seen.memory_total),
+        ci: fastgate_base::starter::in_ci(),
         reserve_cpu: None,
         used_gib: memory
             .as_ref()

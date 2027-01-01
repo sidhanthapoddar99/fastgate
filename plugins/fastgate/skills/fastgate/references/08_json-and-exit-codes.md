@@ -6,6 +6,14 @@ When `fastgate run --json` finds no configured tests, `no_work` is `no_tests`. A
 
 In `fastgate status --machine --json`, read the version from `.status.fastgate`. History and command records also use `fastgate`. Machine samples use `fastgate_cpu` and `fastgate_memory`. Update readers together with the CLI. These fields have no aliases.
 
+## Read a memory wait
+
+In `fastgate queue why gate-42 --json`, read `why[0].waiting.memory_detail`. The same optional object appears on `queue.waiting[]` in queue and machine status documents. Older versions and unrelated waits can omit it.
+
+All sizes are bytes. Each of `minimum` and `preferred` equals its runner part (`minimum_runner` or `preferred_runner`) plus `services`. Subtract `reusable` once to find the extra memory. Read `limit` for the reason, `per_thread` for the initial estimate when known, and `available` and `floor` for host headroom.
+
+Sum `holders[].counted`. With `budget: false` this is the still-promised amount (`reason.charged` on a floor wait). With `budget: true` it counts full reservations. Each holder has `kind`, `name`, `promised`, `used`, `reusable` and `left_ms`. A null reading or estimate is unknown. A service stays on, an offer is for an earlier ticket, and outside use includes unattributed memory. Never add outside use to the promises.
+
 ## Use the result in a script
 
 Branch on the exit code, or on `exit_code` in the document. They are always the same number.

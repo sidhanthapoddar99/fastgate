@@ -70,7 +70,10 @@ impl Charge {
         if needed == 0 {
             return Ok(());
         }
-        let lends = self.events.as_ref().is_some_and(CapacityEvents::lends);
+        let lends = self
+            .events
+            .as_ref()
+            .is_some_and(CapacityEvents::watches_width);
         // What a run borrowed goes back when others come, so it must go on listening for them. The
         // rungs after a gate's tests use its grant, so a gate gives none of it back for good.
         let borrowed = self.events.as_ref().is_some_and(CapacityEvents::borrows)
@@ -104,7 +107,10 @@ impl Charge {
         let released = std::mem::take(&mut batch.capacity_changed);
         let settled = settled(batch);
         let changed = released || self.settled != Some(settled);
-        let lends = self.events.as_ref().is_some_and(CapacityEvents::lends);
+        let lends = self
+            .events
+            .as_ref()
+            .is_some_and(CapacityEvents::watches_width);
         if lends && (changed || self.over.is_some()) {
             self.settled = Some(settled);
             let held = batch.suites.width(None).map_err(super::fault);
@@ -141,7 +147,7 @@ impl Charge {
             batch.peak_width = batch.peak_width.max(batch.width);
             held = adjusted?;
         }
-        if events.lends() {
+        if events.watches_width() {
             self.over = still_charged(held, width.max(self.over.unwrap_or(0)), batch.width);
         } else if batch.width >= events.ceiling() {
             // It borrowed nothing, so it has nothing to give back and need not listen any longer.

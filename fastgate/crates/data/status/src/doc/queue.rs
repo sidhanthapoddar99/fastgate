@@ -144,6 +144,8 @@ pub struct Moment {
 /// A run that waits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Waiting {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_detail: Option<fastgate_schedule::schedule::MemoryWait>,
     pub run: String,
     pub project: String,
     pub worktree: PathBuf,

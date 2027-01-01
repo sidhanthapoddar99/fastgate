@@ -388,6 +388,7 @@ impl Coordinator<'_, '_> {
         let id = held
             .as_ref()
             .map_or_else(RunId::generate, |held| held.run().clone());
+        report.reserve = Some(crate::runview::output::reserve(&loaded.reserve.effective));
         report.kept = Kept::of(loaded, self.home, self.project, &id);
         let tests = run::Tests {
             args: self.args,

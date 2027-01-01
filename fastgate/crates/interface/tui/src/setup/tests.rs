@@ -31,6 +31,7 @@ fn form() -> Form {
     theme.theme = true;
     let mut cpu = choice("cpu", &["25%", "50%", "10%"], 0, 0);
     cpu.options[0].sketch = Some(Sketch::Meter(Meter {
+        marks: None,
         filled: 12,
         taken: 0,
         whole: 16,

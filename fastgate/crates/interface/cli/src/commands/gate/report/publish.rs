@@ -127,6 +127,9 @@ impl Report {
             .collect();
         let mut document = emit::diagnostics_envelope("gate", &[], exit);
         document["diagnostics"] = json!(self.diagnostics);
+        if let Some(reserve) = &self.reserve {
+            document["reserve"] = reserve.clone();
+        }
         document["mode"] = json!(self.mode);
         document["base_ref"] = json!(self.base_ref);
         document["base"] = json!(self.base);

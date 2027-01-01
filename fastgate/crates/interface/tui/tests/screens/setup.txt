@@ -4,7 +4,7 @@
  │ 1 ●3  │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ───╮ ╭ Machines ───────╮▐
  │ 3     │ │ 0.1.230   │ │ 4 of 5 on      │ │ 1 set here  │ │ none            │▐
- │ 4 ✗2  │ │ 1 older   │ │ ! 1 can be on  │ │ of 10       │ │ runs stay here  │▐
+ │ 4 ✗2  │ │ 1 older   │ │ ! 1 can be on  │ │ of 9        │ │ runs stay here  │▐
  │ 5     │ ╰───────────╯ ╰────────────────╯ ╰─────────────╯ ╰─────────────────╯▐
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
  │ 7     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
@@ -23,14 +23,39 @@
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter change  c copy  d recommended               ? explain  q quit
+=== Above the recommended build budget, 80 by 24 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
+ │ 1 ●3  │
+ │ 2     │ ╭ Setup · Rust builds in memory ───────────────────────────────────╮
+ │ 3     │ │   room to write. Only incremental Rust files go here.            │▐
+ │ 4 ✗2  │ │                                                                  │▐
+ │ 5     │ │     ○ off     recommended  Builds stay on your drive.            │▐
+ │ 6     │ │     ○ 8 GiB                A quarter of the free space on the    │▐
+ │ 7     │ │                            memory disk.                          │
+ │ ·     │ │   › ● manual               ‹ 17 GiB › Above the 16 GiB           │
+ │ 8     │ │                            recommended, tests may wait for       │
+ │ · !2  │ │                            memory.                               │
+ │ ·     │ │                            1 GiB  ━━━━━●───────────────  64 GiB  │
+ │ 9     │ │                                                                  │
+ │▌· !1  │ │   On this machine: 64 GiB of memory, 20 GiB in use now, 32 GiB   │
+ │ ·     │ │   free on the memory disk, 8 GiB suggested                       │
+ │ ·     │ │     ▆▆▆▆▆▆▆▆▆▆▆▆▆▆│▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆│   │
+ │ ·     │ │     Recommended up to 16 GiB    Maximum 64 GiB                   │
+ │       │ │     ▆ Up to 17 GiB for Rust builds                               │
+ │ ?     │ │                                                                  │
+ │ ·     │ │ ↑↓ pick   ←→ change   PgUp/PgDn faster   Enter save   Esc close  │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ pick  Enter save  Esc close                                  ? help  q quit
 === Global, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮▐
- │ Runs             3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 1 set here    │ │ none                 │▐
- │ Errors        ✗2 4 │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 10         │ │ runs stay here       │▐
- │                    │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰───────────────╯ ╰──────────────────────╯▐
+ │ Recent           2 │ ╭ Version ────────────╮ ╭ Abilities ─────────────╮ ╭ Settings ─────────╮ ╭ Machines ──────────╮▐
+ │ Runs             3 │ │ 0.1.230             │ │ 4 of 5 on              │ │ 1 set here        │ │ none               │▐
+ │ Errors        ✗2 4 │ │ 1 older this week   │ │ ! 1 can be turned on   │ │ of 9 it can set   │ │ runs stay here     │▐
+ │                    │ ╰─────────────────────╯ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────────╯▐
  │ Resources          │ ╭ General ────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Speed            5 │ │ SETTING                                        HERE              RECOMMENDED    IN FORCE, … │▐
  │ Disk             6 │ │▌Colours of the live view                       violet            ✓ recommended              │▐
@@ -48,11 +73,11 @@
  │ In force         9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │▌Global        !1 · │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────╮
  │ Project          · │ │ Cores tests may use                            24 cores (75%)    ✓ recommended  …  global   │
- │ Project local    · │ │ The cores kept free, while one run is alone    keep              ✓ recommended              │
- │ Export           · │ │ Priority of builds and tests                   normal            ✓ recommended              │
- │                    │ │ Rust builds in memory                          off               ✓ recommended              │
- │ Help             ? │ │ Release idle Rust builds from memory           4 hours           ✓ recommended              │
- │ Integrations     · │ │ memory                                         ·                 ✓ recommended  unset       │
+ │ Project local    · │ │ Memory tests may use                           Balanced          ✓ recommended  unset       │
+ │ Export           · │ │ The cores kept free, while one run is alone    keep              ✓ recommended              │
+ │                    │ │ Priority of builds and tests                   normal            ✓ recommended              │
+ │ Help             ? │ │ Rust builds in memory                          off               ✓ recommended              │
+ │ Integrations     · │ │ Release idle Rust builds from memory           4 hours           ✓ recommended              │
  │                    │ │ resources.container-memory                     ·                 ✓ recommended  unset       │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Machine            │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
@@ -68,10 +93,10 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ────────────────╮ ╭ Other machines ─────────────────╮▐
- │ Runs             3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 1 set here               │ │ none                            │▐
- │ Errors        ✗2 4 │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 10 it can set         │ │ runs stay on this one           │▐
- │                    │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯▐
+ │ Recent           2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ───────────────╮ ╭ Other machines ──────────────────╮▐
+ │ Runs             3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 1 set here              │ │ none                             │▐
+ │ Errors        ✗2 4 │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 9 it can set         │ │ runs stay on this one            │▐
+ │                    │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────────╯ ╰──────────────────────────────────╯▐
  │ Resources          │ ╭ General ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Speed            5 │ │ SETTING                                                  HERE              RECOMMENDED    IN FORCE, FROM                            │▐
  │ Disk             6 │ │▌Colours of the live view                                 violet            ✓ recommended                                            │▐
@@ -89,11 +114,11 @@
  │ In force         9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │▌Global        !1 · │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Project          · │ │ Cores tests may use                                      24 cores (75%)    ✓ recommended  90%  global                               │▐
- │ Project local    · │ │ The cores kept free, while one run is alone              keep              ✓ recommended                                            │▐
- │ Export           · │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
- │                    │ │ Rust builds in memory                                    off               ✓ recommended                                            │
- │ Help             ? │ │ Release idle Rust builds from memory                     4 hours           ✓ recommended                                            │
- │ Integrations     · │ │ memory                                                   ·                 ✓ recommended  unset                                     │
+ │ Project local    · │ │ Memory tests may use                                     Balanced          ✓ recommended  unset                                     │▐
+ │ Export           · │ │ The cores kept free, while one run is alone              keep              ✓ recommended                                            │
+ │                    │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
+ │ Help             ? │ │ Rust builds in memory                                    off               ✓ recommended                                            │
+ │ Integrations     · │ │ Release idle Rust builds from memory                     4 hours           ✓ recommended                                            │
  │                    │ │ resources.container-memory                               ·                 ✓ recommended  unset                                     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
@@ -160,7 +185,7 @@
  │ 1 ?   │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ──╮ ╭ Settings ───╮ ╭ Machines ──────────╮▐
  │ 3     │ │ 0.1.230   │ │ unknown     │ │ 1 set here  │ │ none               │▐
- │ 4 ?   │ │ unknown   │ │ unknown     │ │ of 10       │ │ runs stay here     │▐
+ │ 4 ?   │ │ unknown   │ │ unknown     │ │ of 9        │ │ runs stay here     │▐
  │ 5     │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯▐
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
  │ 7     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
@@ -274,10 +299,10 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮
- │ Runs             3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 1 set here    │ │ none                 │
- │ Errors        ✗2 4 │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 10         │ │ runs stay here       │
- │                    │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰───────────────╯ ╰──────────────────────╯
+ │ Recent           2 │ ╭ Version ────────────╮ ╭ Abilities ─────────────╮ ╭ Settings ─────────╮ ╭ Machines ──────────╮
+ │ Runs             3 │ │ 0.1.230             │ │ 4 of 5 on              │ │ 1 set here        │ │ none               │
+ │ Errors        ✗2 4 │ │ 1 older this week   │ │ ! 1 can be turned on   │ │ of 9 it can set   │ │ runs stay here     │
+ │                    │ ╰─────────────────────╯ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────────╯
  │ Resources          │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
  │ Speed            5 │ │▌Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
  │ Disk             6 │ ╰───╭ Setup · Stored passes, and their room per project ──────────────────────────────────╮───╯
@@ -315,10 +340,10 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ────────────────╮ ╭ Other machines ─────────────────╮
- │ Runs             3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 1 set here               │ │ none                            │
- │ Errors        ✗2 4 │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 10 it can set         │ │ runs stay on this one           │
- │                    │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯
+ │ Recent           2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ───────────────╮ ╭ Other machines ──────────────────╮
+ │ Runs             3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 1 set here              │ │ none                             │
+ │ Errors        ✗2 4 │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 9 it can set         │ │ runs stay on this one            │
+ │                    │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────────╯ ╰──────────────────────────────────╯
  │ Resources          │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ Speed            5 │ │▌Clean old Rust builds: after how many days               2 days            ✓ recommended  3 >harbor  global                         │
  │ Disk             6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

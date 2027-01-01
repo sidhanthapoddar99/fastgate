@@ -38,6 +38,8 @@ pub struct CapacityEvents {
     ceiling: u32,
     /// The threads of the usual budget, which every growth but a loan stays within.
     usual: u32,
+    follows_home: bool,
+    total_threads: u32,
     /// What [`Self::borrows`] says.
     borrowed: AtomicBool,
     /// Whether more threads bring more memory of the run's own.
@@ -57,7 +59,7 @@ impl Lease {
             true => self.width_ceiling(),
             false => self.width_limit(),
         };
-        if ceiling <= self.threads() {
+        if ceiling <= self.threads() && !self.follows_home() {
             return None;
         }
         let limits = limits.lending(limits.lends && self.may_borrow());
@@ -65,6 +67,13 @@ impl Lease {
         let mut events = self.subscribe(queue, ceiling, wake)?;
         events.more_memory = more_memory;
         Some(events)
+    }
+
+    fn follows_home(&self) -> bool {
+        self.store.reserve_path().is_some()
+            && self.record.ticket.policy.shared.is_none()
+            && self.record.ticket.parent.is_none()
+            && self.record.ticket.ask.threads_max > 1
     }
 
     /// The most threads the run may get while it runs. Where its memory grows with them, only its ask
@@ -115,12 +124,12 @@ impl Lease {
         let machine = queue.machine().ok()?;
         let budget = self.record.ticket.policy.budget(&machine);
         let lends = queue.limits.lends;
-        let most = match lends {
+        let most = match lends || self.follows_home() {
             true => machine.threads,
             false => budget.threads,
         };
         let ceiling = ceiling.min(most);
-        if ceiling <= self.threads() {
+        if ceiling <= self.threads() && !self.follows_home() {
             return None;
         }
         self.watch(queue, (ceiling, budget.threads), lends, wake)
@@ -139,9 +148,13 @@ impl Lease {
         let own = self.store.launch_path(self.run());
         let pending = Arc::new(AtomicBool::new(false));
         let sent = pending.clone();
+        let settings = self.store.reserve_path().map(std::path::Path::to_owned);
         let handler = move |event: notify::Result<Event>| {
-            if event.map_or(true, |event| changed(&event, &own, arrivals))
-                && !sent.swap(true, Ordering::AcqRel)
+            if event.map_or(true, |event| {
+                settings.as_ref().is_some_and(|file| {
+                    event.paths.contains(file) && !matches!(event.kind, EventKind::Access(_))
+                }) || changed(&event, &own, arrivals)
+            }) && !sent.swap(true, Ordering::AcqRel)
             {
                 wake();
             }
@@ -151,6 +164,11 @@ impl Lease {
         for dir in [leases, tickets] {
             watch.watch(&dir, crate::machine::ENTRY_WATCH).ok()?;
         }
+        if let Some(home) = self.store.reserve_path().and_then(std::path::Path::parent) {
+            // The ordinary capacity checks still pick up edits if a watch is unavailable.
+            let _ = watch.watch(home, notify::RecursiveMode::NonRecursive);
+        }
+        let total_threads = self.record.ticket.policy.kept.threads.saturating_add(usual);
         Some(CapacityEvents {
             _watch: watch,
             pending,
@@ -158,6 +176,8 @@ impl Lease {
             registration: self.registration(),
             ceiling,
             usual,
+            follows_home: self.follows_home(),
+            total_threads,
             borrowed: AtomicBool::new(false),
             more_memory: true,
         })
@@ -202,7 +222,19 @@ impl CapacityEvents {
 
     /// The threads of the usual budget, which every growth but a loan stays within.
     pub fn usual(&self) -> u32 {
+        if self.follows_home
+            && let Ok(Some(limits)) = self.queue.store.current_limits()
+        {
+            let limits = crate::probe::Named::read().limits(limits);
+            let reserved = model::reserved_threads(limits.reserve_cpu, self.total_threads.into());
+            return self.total_threads.saturating_sub(reserved as u32).max(1);
+        }
         self.usual
+    }
+
+    /// A new home setting may give back threads even after the run reached its ceiling.
+    pub fn watches_width(&self) -> bool {
+        self.follows_home || self.lends()
     }
 
     /// The width of the run within the usual budget, at least the one it has now, with the memory for

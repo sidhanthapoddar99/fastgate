@@ -58,7 +58,7 @@ impl Limits {
         }
     }
 
-    pub(crate) fn reserve_bytes(&self, total: u64) -> u64 {
+    pub fn reserve_bytes(&self, total: u64) -> u64 {
         const DEFAULT_CAP: u64 = 8 << 30;
         self.reserve_memory.map_or_else(
             || {

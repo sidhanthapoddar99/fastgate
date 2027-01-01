@@ -47,6 +47,8 @@ pub(super) struct Walk<'a> {
     pub passing: bool,
     /// Whether the waiter just decided on may start before the ones behind it, though it waits.
     pub starts_first: bool,
+    /// Offers charged before their verdict changes from waiting to granted.
+    pub early: BTreeMap<RunId, u64>,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, Charges>,
     pub child_rooms: &'a BTreeMap<crate::model::Registration, Result<u64, String>>,
@@ -101,6 +103,7 @@ impl Walk<'_> {
                     let memory = width.memory;
                     self.start(w, width.threads, memory);
                     self.starts_first = true;
+                    self.early.insert(t.run.clone(), memory);
                 }
                 if !super::nested_claim(t) {
                     self.waits(w, starved, &reason);

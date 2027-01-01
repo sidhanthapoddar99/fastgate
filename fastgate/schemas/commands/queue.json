@@ -8,6 +8,7 @@
     {
       "type": "object",
       "properties": {
+        "reserve": {"$ref":"envelope.json#/$defs/reserve_settings"},
         "queue": {
           "type": "object",
           "required": [
@@ -407,6 +408,7 @@
           "items": {"type": "string"},
           "description": "Waiting or offered runs ahead in the plan."
         },
+        "memory_detail": {"$ref": "envelope.json#/$defs/memory_detail"},
         "holding": {
           "type": "array",
           "items": {"type": "string"},

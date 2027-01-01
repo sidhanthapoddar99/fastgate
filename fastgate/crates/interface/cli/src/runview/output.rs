@@ -81,7 +81,7 @@ pub(crate) fn admission(lease: &fastgate_queue::Lease) -> Value {
 
 /// Configured admission settings. An absent memory amount uses the machine-dependent default.
 pub(crate) fn reserve(settings: &fastgate_workspace::config::global::Reserve) -> Value {
-    json!({"cpu":settings.cpu.value,"memory":settings.memory.as_ref().map(|m| &m.value),"memory_floor":settings.memory_floor.value})
+    json!(settings.settings())
 }
 
 /// Case counts of one target or of the run.

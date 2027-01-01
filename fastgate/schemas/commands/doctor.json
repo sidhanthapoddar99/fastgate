@@ -7,6 +7,7 @@
     },
     {
       "properties": {
+        "reserve": {"$ref":"envelope.json#/$defs/reserve_settings"},
         "warnings": {"$ref": "envelope.json#/$defs/open_warnings"},
         "warnings_ignored": {"$ref": "envelope.json#/$defs/warnings_ignored"},
         "io": {

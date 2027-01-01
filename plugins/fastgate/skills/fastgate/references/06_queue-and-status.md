@@ -28,6 +28,29 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 - Once a run has waited for 10 minutes, no newer run may pass it (`reserve.starve-after`).
 - `<check>: <test> has run 2m03s, usually within 400ms` means that the run waits for that test and not for the machine. Read `07_flaky-and-slow.md` § A test that hangs.
 
+### Who holds memory
+
+Run `fastgate queue why gate` with the waiting run’s ID, or select it on Now. Here the tests can start because the services already have their 4 GiB.
+
+```text
+run gate can start at its next check
+
+  Needs at least   7.8 GiB   3.8 GiB for its tests, 4.0 GiB for its services
+  Would like      10.4 GiB   6.4 GiB for its tests, 4.0 GiB for its services
+  Free now        11.2 GiB   1.5 GiB of it always stays free
+  Can use itself   4.0 GiB   its services hold this already
+  Why not less               fastgate needs at least 75% of the request
+
+  WHO HOLDS MEMORY  PROMISED    IN USE   NOT YET USED  HOW LONG
+  service db         2.5 GiB   512 MiB        2.0 GiB  stays on, usable here
+  service mail       768 MiB   150 MiB        618 MiB  stays on, usable here
+  service files      768 MiB   126 MiB        642 MiB  stays on, usable here
+  other programs               2.7 GiB                 fastgate can't see which
+  together                                    3.2 GiB
+```
+
+The last amount adds up what the services could still use. When fastgate’s own budget is full, the table shows each promise in full instead.
+
 ## Threads and memory
 
 `fastgate queue` answers how many threads a run has, and why not more, for each run and for all runs together:
@@ -102,7 +125,17 @@ For example, four worktrees starting `fastgate run web.unit` on 16 CPUs can each
 
 A run that holds no threads yet can skip a quarter-second CPU measurement when no other run holds threads and the CPU use measured during startup and the current runnable count both fit in the reserve. For example, with two threads reserved, one busy thread outside fastgate need not delay the grant. If startup was too short to tell, fastgate checks again partway through the wait. A busy machine can still need the full measurement.
 
-By default fastgate leaves a quarter of the threads free, and the smaller of 8 GiB and a fifth of the memory. `reserve` in `~/.fastgate/fastgate.yaml` sets it. It changes the runs of every project, so the user chooses. A project can't set it (FG2038).
+In CI, fastgate uses all CPUs and memory by default. Each explicit setting wins independently. On a dedicated server outside CI, the user can give fastgate the same maximum in `~/.fastgate/fastgate.yaml`.
+
+```yaml
+reserve: {cpu: 0%, memory: 0%}
+```
+
+This still leaves 1.5 GiB available before starting new work. Set `memory-floor: 0%` under `reserve` only if the user also wants to remove that protection. Other programs can slow down or run out of memory. To leave just one CPU free, use `cpu: 1`. Check `fastgate queue` or `fastgate doctor` for the source of the settings. The run log and `reserve.source` in JSON also show it.
+
+To use the whole workstation, choose **All of this computer** for both **Cores tests may use** and **Memory tests may use** in `fastgate setup` or in the live settings. The two choices are independent. The bars show the recommended amount and the maximum. A saved change applies to the queue and running suites in that home. Busy workers finish before a smaller share takes effect. A running process keeps its memory limit. An older fastgate in the queue may still use the reserve recorded at the start.
+
+On a workstation, fastgate normally leaves a quarter of the threads free, and the smaller of 8 GiB and a fifth of the memory. `reserve` in `~/.fastgate/fastgate.yaml` sets it. It changes the runs of every project, so the user chooses. A project can't set it (FG2038).
 
 ```yaml
 # ~/.fastgate/fastgate.yaml
@@ -136,6 +169,8 @@ ram:
   budget: 8GiB
   empty-after: 4h
 ```
+
+The budget is a ceiling. The queue counts retained files and room for active writes. Linux often gives `/dev/shm` half of RAM. If a 90 GiB budget exceeds the disk’s capacity, Setup and Doctor show the command the user can run to enlarge it until reboot, `sudo mount -o remount,size=90G /dev/shm`. It may ask for a password. Never run it for the user.
 
 Set `ram.budget` to `0GiB` to turn it off. All worktrees share the budget. Each keeps its own compiler files.
 

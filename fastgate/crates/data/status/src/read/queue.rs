@@ -168,6 +168,9 @@ fn open<'q>(
             .map_err(|d| d.cause.clone())?
             .map(|store| Queue::new(store, *limits));
     }
+    if let Some(queue) = slot.as_mut() {
+        queue.limits = *limits;
+    }
     Ok(slot.as_ref())
 }
 
@@ -261,6 +264,7 @@ fn changed(it: &fastgate_queue::view::Allowed) -> Moment {
 
 fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
     Waiting {
+        memory_detail: w.memory_detail.clone(),
         run: w.run.to_string(),
         project: w.project.clone(),
         worktree: w.worktree.clone(),

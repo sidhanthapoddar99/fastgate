@@ -105,6 +105,16 @@ fn every_screen_is_as_committed() {
         "setup",
         &[
             at("Global", story(), GLOBAL, "", 80, 24),
+            (
+                "Above the recommended build budget, 80 by 24".into(),
+                at_row(
+                    story(),
+                    "choice:ram.budget",
+                    "enter down down pgup right",
+                    (80, 24),
+                )
+                .screen(80, 24),
+            ),
             at("Global", story(), GLOBAL, "", 120, 40),
             at("Global", story(), GLOBAL, "", 160, 48),
             at("Global, at its end", story(), GLOBAL, "end", 120, 40),
