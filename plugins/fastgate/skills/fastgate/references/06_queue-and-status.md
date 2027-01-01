@@ -30,11 +30,26 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 
 ### Who holds memory
 
-Run `fastgate queue why gate-42` with the ID from `fastgate queue`, or select the waiter on Now. For a machine memory wait, compare the minimum with the preferred grant. Both include the runner and its services. The words beside the minimum explain why a smaller start would be unsafe. The per-thread estimate helps choose the initial width and does not cap individual tests.
+Run `fastgate queue why gate` with the waiting run’s ID, or select it on Now. Here the tests can start because the services already have their 4 GiB.
 
-For example, three services promise 4 GiB and use 788 MiB. About 3.2 GiB is still promised. If the same gate can reuse all three, its preferred 10.4 GiB needs only 6.4 GiB extra. With 11.2 GiB available and a 1.5 GiB floor, that fits. A kept service stays on after the last borrower finishes.
+```text
+run gate can start at its next check
 
-Each holder shows its promise, use and the part counted against this wait. For a budget wait the full promise counts. For the machine floor, pages already missing from available memory get credit. Outside or unmeasured use is already missing and adds no promise. The queue cannot say which outside program owns those pages or when it will finish. An earlier offer is room set aside for the next run in line.
+  Needs at least   7.8 GiB   3.8 GiB for its tests, 4.0 GiB for its services
+  Would like      10.4 GiB   6.4 GiB for its tests, 4.0 GiB for its services
+  Free now        11.2 GiB   1.5 GiB of it always stays free
+  Can use itself   4.0 GiB   its services hold this already
+  Why not less               fastgate needs at least 75% of the request
+
+  WHO HOLDS MEMORY  PROMISED    IN USE   NOT YET USED  HOW LONG
+  service db         2.5 GiB   512 MiB        2.0 GiB  stays on, usable here
+  service mail       768 MiB   150 MiB        618 MiB  stays on, usable here
+  service files      768 MiB   126 MiB        642 MiB  stays on, usable here
+  other programs               2.7 GiB                 fastgate can't see which
+  together                                    3.2 GiB
+```
+
+The last amount adds up what the services could still use. When fastgate’s own budget is full, the table shows each promise in full instead.
 
 ## Threads and memory
 

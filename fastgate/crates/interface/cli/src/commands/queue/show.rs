@@ -309,29 +309,20 @@ fn damaged(run: &str, reason: &str) -> Diagnostic {
 }
 
 fn memory_why(w: &Why, wait: &Waiting, detail: &fastgate_schedule::schedule::MemoryWait) -> String {
-    let mut out = format!("Run {}\n", w.run);
-    match &wait.reason {
-        Some(fastgate_schedule::schedule::Reason::Floor {
-            need,
-            floor,
-            charged,
-            ..
-        }) => {
-            let total = need.saturating_add(*floor).saturating_add(*charged);
-            let _ = writeln!(
-                out,
-                "Place {} · {} requested ({} extra + {} promised + {} floor)",
-                wait.place,
-                bytes(total),
-                bytes(*need),
-                bytes(*charged),
-                bytes(*floor)
-            );
-        }
-        _ => {
-            let _ = writeln!(out, "{}", wait.why);
-        }
-    }
+    let mut out = if let Some(reason) = &wait.reason {
+        let free = match reason {
+            fastgate_schedule::schedule::Reason::Memory { free, .. } => Some(*free),
+            _ => None,
+        };
+        format!(
+            "run {} waits for memory at place {}. {}\n\n",
+            w.run,
+            wait.place,
+            detail.sentence(free)
+        )
+    } else {
+        format!("run {} can start at its next check\n\n", w.run)
+    };
     for line in detail.lines() {
         let _ = writeln!(out, "{line}");
     }

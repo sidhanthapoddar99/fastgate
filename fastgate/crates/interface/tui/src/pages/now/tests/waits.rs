@@ -266,7 +266,7 @@ fn memory_holders_in_the_waiting_detail() {
     });
     let screen = Stage::new(doc).screen(160, 48);
     assert!(
-        screen.contains("39.9 GiB") && screen.contains("11.2 GiB"),
+        screen.contains("It is 3.9 GiB short.") && screen.contains("11.2 GiB in use"),
         "{screen}"
     );
     crate::testing::committed("memory-holders", &[("Budget wait".into(), screen)]);

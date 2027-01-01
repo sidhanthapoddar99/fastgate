@@ -29,7 +29,15 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
     };
     let rows = usize::from(room.rows);
     let mut lines = block(cx, q, room);
-    if w.kind.is_some() {
+    let budget_free = w
+        .memory_detail
+        .as_ref()
+        .filter(|_| w.kind.as_deref() == Some("memory"))
+        .map(|d| q.budget.memory.saturating_sub(d.total()));
+    if let Some(detail) = &w.memory_detail {
+        let why = detail.sentence(budget_free);
+        lines.extend(told_in(t, ("Why", &why), (room.width, NAME), 1));
+    } else if w.kind.is_some() {
         let why = say::reason(cx, q, &w.why);
         let most = if rows > 3 { 3 } else { 1 };
         lines.extend(told_in(t, ("Why", &why), (room.width, NAME), most));
@@ -48,7 +56,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
         .max(1);
     if let Some(detail) = &w.memory_detail {
         let limit = lines.len() + free;
-        for line in detail.lines() {
+        for line in detail.panel(budget_free) {
             if lines.len() >= limit {
                 break;
             }

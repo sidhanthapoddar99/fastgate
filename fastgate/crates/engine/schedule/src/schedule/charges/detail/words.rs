@@ -1,121 +1,187 @@
-//! One description for the queue command and the live view.
+//! The command has room for a table. Now shows one line per holder.
 use super::{Holder, Kind, MemoryWait};
 use fastgate_base::format::{bytes, duration};
 
+fn size(n: u64) -> String {
+    bytes(n).replace(".0 MiB", " MiB").replace(".0 KiB", " KiB")
+}
+
+fn row(label: &str, n: u64, why: &str) -> String {
+    format!("  {label:<15}{:>9}   {why}", size(n))
+        .trim_end()
+        .to_owned()
+}
+
 impl MemoryWait {
-    fn split(&self, n: u64) -> String {
-        if self.services == 0 {
-            return bytes(n);
-        }
-        format!(
-            "{} ({} runner + {} services)",
-            bytes(n),
-            bytes(n.saturating_sub(self.services)),
-            bytes(self.services)
-        )
+    fn needs(&self, label: &str, total: u64, tests: u64) -> String {
+        let split = if self.services == 0 {
+            String::new()
+        } else {
+            format!(
+                "{} for its tests, {} for its services",
+                size(tests),
+                size(self.services)
+            )
+        };
+        row(label, total, &split)
     }
 
-    /// Both the terminal details and the command show the same figures.
-    pub fn lines(&self) -> Vec<String> {
-        let label = if self.minimum == self.preferred {
-            "Minimum and preferred"
-        } else {
-            "Minimum"
-        };
-        let mut lines = vec![format!(
-            "{label} {} · {}",
-            self.split(self.minimum),
-            self.limit
-        )];
-        if self.preferred != self.minimum {
-            lines.push(format!("Preferred {}", self.split(self.preferred)));
+    fn limit_text(&self) -> &str {
+        match self.limit.as_str() {
+            "fixed request" => "its size is fixed by the project",
+            "earlier runs needed this much" => "earlier runs of it needed this much",
+            "one job and its required resources" => "one test and its services need this much",
+            "no smaller runner size is known" => "fastgate cannot tell if one test fits in less",
+            "75% of the request" => "fastgate needs at least 75% of the request",
+            other => other,
         }
-        if let Some(each) = self.per_thread {
-            lines.push(format!("Starting estimate {} per thread", bytes(each)));
-        }
-        let what = if self.budget {
-            "Reserved"
+    }
+
+    /// A budget wait has a different free amount from the host reading.
+    pub fn sentence(&self, budget_free: Option<u64>) -> String {
+        let free = budget_free.unwrap_or_else(|| {
+            self.available
+                .saturating_sub(self.floor.saturating_add(self.total()))
+        });
+        let extra = self.minimum.saturating_sub(self.reusable);
+        let short = if self.budget {
+            extra.saturating_sub(free)
         } else {
-            "Still promised"
-        };
-        lines.push(format!(
-            "{what} {} · reusable {}",
-            bytes(self.total()),
-            bytes(self.reusable)
-        ));
-        if !self.budget {
-            let extra = self.minimum.saturating_sub(self.reusable);
-            let short = extra
+            extra
                 .saturating_add(self.floor)
                 .saturating_add(self.total())
-                .saturating_sub(self.available);
-            lines.push(format!(
-                "{} available · {} floor · {} extra to start",
-                bytes(self.available),
-                bytes(self.floor),
-                bytes(extra)
-            ));
-            if short > 0 {
-                lines.push(format!("Even the minimum is {} short", bytes(short)));
-            }
+                .saturating_sub(self.available)
+        };
+        if short == 0 {
+            "It can start at its next check.".into()
+        } else {
+            format!("It is {} short.", size(short))
         }
-        if self.holders.iter().any(|h| h.promised > 0) {
-            lines.push("Holder · promised / used / counted · how long".into());
-        }
-        lines.extend(self.holders.iter().map(Holder::line));
-        lines.into_iter().flat_map(wrap).collect()
     }
+
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![self.needs("Needs at least", self.minimum, self.minimum_runner)];
+        if self.preferred != self.minimum {
+            lines.push(self.needs("Would like", self.preferred, self.preferred_runner));
+        }
+        if !self.budget {
+            lines.push(row(
+                "Free now",
+                self.available,
+                &format!("{} of it always stays free", size(self.floor)),
+            ));
+        }
+        if self.reusable > 0 {
+            lines.push(row(
+                "Can use itself",
+                self.reusable,
+                "its services hold this already",
+            ));
+        }
+        lines.push(format!("  {:<27}{}", "Why not less", self.limit_text()));
+        if !self.holders.is_empty() {
+            lines.push(String::new());
+            let column = if self.budget {
+                "COUNTED IN FULL"
+            } else {
+                "NOT YET USED"
+            };
+            lines.push(table(
+                "WHO HOLDS MEMORY",
+                "PROMISED",
+                "IN USE",
+                column,
+                "HOW LONG",
+            ));
+            for h in &self.holders {
+                h.rows(&mut lines);
+            }
+            lines.push(table("together", "", "", &size(self.total()), ""));
+        }
+        lines
+    }
+
+    pub fn panel(&self, free: Option<u64>) -> Vec<String> {
+        let mut lines = vec![
+            format!("Needs {}", size(self.minimum)),
+            format!("Free now {}", size(free.unwrap_or(self.available))),
+        ];
+        lines.extend(self.holders.iter().map(Holder::brief));
+        lines.push(format!("Why not less  {}", self.limit_text()));
+        lines
+    }
+}
+
+fn table(name: &str, promise: &str, used: &str, left: &str, end: &str) -> String {
+    format!("  {name:<16}{promise:>10}{used:>10}{left:>15}  {end}")
+        .trim_end()
+        .into()
 }
 
 impl Holder {
-    fn line(&self) -> String {
-        let used = self.used.map(bytes).unwrap_or_else(|| "unknown".into());
+    fn label(&self) -> String {
         let kind = match self.kind {
-            Kind::Outside => return format!("{} {} · end unknown", self.name, used),
-            Kind::Run => "Run",
-            Kind::Build => "Build",
-            Kind::Service => "Service",
-            Kind::Offered => "Next",
+            Kind::Outside => return "other programs".into(),
+            Kind::Run => "run",
+            Kind::Build => "build",
+            Kind::Service => "service",
+            Kind::Offered => "next",
         };
-        let end = if self.kind == Kind::Service {
+        format!("{kind} {}", self.name)
+    }
+
+    fn used_text(&self) -> String {
+        self.used.map(size).unwrap_or_else(|| "unknown".into())
+    }
+
+    fn rows(&self, lines: &mut Vec<String>) {
+        let mut name = self.label();
+        let used = self.used_text();
+        if self.kind == Kind::Outside {
+            lines.push(table(&name, "", &used, "", "fastgate can't see which"));
+            return;
+        }
+        if name.chars().count() > 16 {
+            lines.push(format!("  {name}"));
+            name.clear();
+        }
+        let mut end = if self.kind == Kind::Service {
             "stays on".into()
         } else {
             self.left_ms.map_or_else(
-                || "end unknown".into(),
-                |n| format!("~{} left", duration(n)),
+                || "unknown".into(),
+                |ms| format!("about {} left", duration(ms)),
             )
         };
-        let reuse = if self.reusable == 0 {
-            String::new()
-        } else if self.reusable == self.promised {
-            " · reusable".into()
+        if self.reusable == self.promised {
+            end.push_str(", usable here");
+        }
+        lines.push(table(
+            &name,
+            &size(self.promised),
+            &used,
+            &size(self.counted),
+            &end,
+        ));
+        if self.reusable > 0 && self.reusable < self.promised {
+            lines.push(format!("    {} usable here", size(self.reusable)));
+        }
+    }
+
+    fn brief(&self) -> String {
+        if self.kind == Kind::Outside {
+            return format!("other programs  {} in use", self.used_text());
+        }
+        let usable = if self.reusable > 0 {
+            ", usable here"
         } else {
-            format!(" · {} reusable", bytes(self.reusable))
+            ""
         };
         format!(
-            "{kind} {} · {} / {used} / {} · {end}{reuse}",
-            self.name,
-            bytes(self.promised),
-            bytes(self.counted)
+            "{}  {}, {} in use{usable}",
+            self.label(),
+            size(self.promised),
+            self.used_text()
         )
     }
-}
-
-fn wrap(line: String) -> Vec<String> {
-    if line.chars().count() <= 80 {
-        return vec![line];
-    }
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in line.split_whitespace() {
-        if !current.is_empty() && current.chars().count() + word.chars().count() >= 80 {
-            lines.push(std::mem::take(&mut current));
-        }
-        if !current.is_empty() {
-            current.push(' ');
-        }
-        current.push_str(word);
-    }
-    lines.push(current);
-    lines
 }

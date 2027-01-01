@@ -233,7 +233,7 @@ fn queue_why_names_the_run_and_accounts_for_the_whole_memory_wait() {
     assert_eq!(h["counted"], w["reason"]["charged"]);
     let text = stdout(&s.run_env(&why, &env));
     assert!(
-        text.contains("first") && text.contains("fixed request"),
+        text.contains("first") && text.contains("its size is fixed") && text.contains("short."),
         "{text}"
     );
     drop(full);
