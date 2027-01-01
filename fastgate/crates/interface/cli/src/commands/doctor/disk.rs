@@ -1,7 +1,7 @@
 //! Read-only inventory of the known sources of disk usage.
 
 use crate::frame::spec::Failure;
-use fastgate_base::amount::Amount;
+use fastgate_base::amount::DiskFloor;
 use fastgate_base::format::bytes;
 use fastgate_base::fs::size::allocated;
 use fastgate_queue::Store;
@@ -81,7 +81,7 @@ impl Report {
         Ok(report)
     }
 
-    fn probe(&mut self, path: &Path, floor: Amount) {
+    fn probe(&mut self, path: &Path, floor: DiskFloor) {
         match Space::read(path, floor) {
             Ok(Some(space)) if self.devices.insert(space.filesystem_device) => {
                 self.filesystems.push(space);

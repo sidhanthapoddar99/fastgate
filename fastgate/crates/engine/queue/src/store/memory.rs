@@ -463,7 +463,7 @@ impl Store {
             return Ok(selection);
         }
         let floors = disk
-            .check(crate::disk::policies_for(&scan.leases, registration, true))
+            .launches(crate::disk::policies_for(&scan.leases, registration, true))
             .and_then(|()| self.start_floors(watch, &scan));
         if let Err(d) = floors {
             if d.code.id != code::WOULD_WAIT.id {

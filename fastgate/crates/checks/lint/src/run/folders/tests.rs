@@ -45,9 +45,9 @@ fn cleaned(cache: &Path, how: How) -> Pruned {
         Notes::default(),
         (now_ms() - DAY_MS, KEPT),
     );
-    clean(cache, &mut first);
+    clean(cache, false, &mut first);
     let mut second = Look::new(cache, how, first.into_notes(), (now_ms(), KEPT));
-    clean(cache, &mut second)
+    clean(cache, false, &mut second)
 }
 
 fn gone(pruned: &Pruned) -> Vec<&str> {
@@ -129,4 +129,23 @@ fn a_use_deep_in_an_older_folder_or_an_open_file_there_keeps_it() {
     }
     drop(open);
     assert_eq!(gone(&cleaned(cache.path(), How::Whole)), [&*rust]);
+}
+
+/// On a full disk nobody waits for the age of a folder that no fastgate of today reads.
+#[test]
+fn with_all_of_them_an_older_folder_of_today_goes_but_not_one_in_use() {
+    let (rust, mypy) = (format!("rust-checkout-{KEY}"), format!("mypy-{KEY}"));
+    let cache = cache(&[&rust, &mypy]);
+    age(&cache.path().join(&rust), 0);
+    let own = cache.path().join(format!("{CHECKOUT}-{KEY}"));
+    drop(upkeep::share(&own, cache.path()).expect("a check of today"));
+    let lock = cache.path().join(&mypy).with_extension("lock");
+    let check = FileLock::exclusive(open_lock_file(&lock).expect("its lock")).expect("a check");
+    let notes = Notes::default();
+    let mut look = Look::new(cache.path(), How::Whole, notes, (now_ms(), KEPT));
+    let pruned = clean(cache.path(), true, &mut look);
+    assert_eq!(gone(&pruned), [&*rust]);
+    assert!(pruned.busy && cache.path().join(&mypy).exists());
+    assert!(own.exists(), "today's folders go by their own rule");
+    drop(check);
 }

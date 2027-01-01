@@ -22,6 +22,13 @@ const OLDER: [&str; 3] = ["rust-checkout", "mypy", "bun-check"];
 /// its own.
 const DEPTH: u32 = 4;
 
+/// The rule of a folder of an older fastgate, which has no lock of its own.
+const OF_OLDER: Rule<'static> = Rule {
+    used: &used,
+    hold: &hold,
+    all: false,
+};
+
 /// Every build folder in the lint cache at `cache`.
 fn folders(cache: &Path) -> Vec<PathBuf> {
     let mut all = upkeep::folders(cache);
@@ -34,6 +41,14 @@ pub fn owned(cache: &Path) -> Vec<PathBuf> {
     let mut all = folders(cache);
     all.retain(|dir| !is_older(dir));
     all
+}
+
+/// The build folders of an older fastgate in the lint cache at `cache`, each with the rule by which
+/// it goes.
+pub fn older(cache: &Path) -> Vec<(PathBuf, Rule<'static>)> {
+    let older = upkeep::folders(cache).into_iter();
+    let older = older.filter(|dir| is_older(dir));
+    older.map(|dir| (dir, OF_OLDER)).collect()
 }
 
 /// Whether the name of `dir` is one of `starts`, a hyphen and 32 digits.
@@ -65,16 +80,17 @@ pub fn list(cache: &Path) -> Vec<Info> {
     all
 }
 
-/// Cleans the lint cache at `cache`.
-pub fn clean(cache: &Path, look: &mut Look) -> Pruned {
-    let (older, own) = folders(cache).into_iter().partition(|dir| is_older(dir));
-    let mut pruned = upkeep::clean(own, &Rule::OWNED, look);
-    let rule = Rule {
-        used: &used,
-        hold: &hold,
-        all: false,
-    };
-    pruned.add(upkeep::clean(older, &rule, look));
+/// Cleans the lint cache at `cache`. With `all_older`, each folder of an older fastgate goes that no
+/// program uses, however new it is.
+pub fn clean(cache: &Path, all_older: bool, look: &mut Look) -> Pruned {
+    let mut pruned = upkeep::clean(owned(cache), &Rule::OWNED, look);
+    for (dir, rule) in older(cache) {
+        let rule = Rule {
+            all: all_older,
+            ..rule
+        };
+        pruned.add(upkeep::clean(vec![dir], &rule, look));
+    }
     pruned
 }
 

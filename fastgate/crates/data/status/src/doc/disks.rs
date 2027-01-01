@@ -88,7 +88,7 @@ pub enum SpaceLevel {
 
 impl DiskFolder {
     /// Admission blocks strictly below the floor. A disk at the floor has no margin.
-    pub(crate) fn assess(&mut self, floor: Option<fastgate_base::amount::Amount>) {
+    pub(crate) fn assess(&mut self, floor: Option<fastgate_base::amount::DiskFloor>) {
         let size = self.total.filter(|size| *size != 0);
         self.floor_bytes = size.zip(floor).map(|(size, floor)| floor.of(size));
         self.level = self
@@ -128,12 +128,12 @@ fn disk_storage_levels_need_the_floor_capacity_and_current_room() {
         (0, SpaceLevel::Critical),
     ] {
         folder.free = Some(free);
-        folder.assess(Some(Amount::Percent(2)));
+        folder.assess(Some(Amount::Percent(2).into()));
         assert_eq!(folder.level, Some(level));
     }
     folder.assess(None);
     assert_eq!(folder.level, None);
     folder.total = None;
-    folder.assess(Some(Amount::Count(20)));
+    folder.assess(Some(Amount::Count(20).into()));
     assert_eq!(folder.level, None);
 }

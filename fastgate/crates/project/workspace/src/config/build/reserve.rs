@@ -5,7 +5,7 @@ mod admission;
 pub use admission::AdmissionReserve;
 
 use crate::config::global::Reserve;
-use fastgate_base::amount::{self, Amount, Unit};
+use fastgate_base::amount::{self, Amount, DiskFloor, Unit};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ pub struct ReserveLimits {
     pub cpu: Amount,
     pub memory: Option<Amount>,
     pub memory_floor: Amount,
-    pub disk_floor: Amount,
+    pub disk_floor: DiskFloor,
     pub starve_after: Duration,
 }
 
@@ -39,7 +39,12 @@ impl Reserve {
                 Unit::Memory,
                 "reserve.memory-floor",
             )?,
-            disk_floor: parse(&self.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
+            disk_floor: self
+                .disk_floor
+                .as_ref()
+                .map(|setting| parse(&setting.value, Unit::Memory, "reserve.disk-floor"))
+                .transpose()?
+                .map_or(DiskFloor::NORMAL, DiskFloor::from),
             starve_after: fastgate_base::duration::parse(starve)
                 .map_err(|why| bad("reserve.starve-after", starve, &why))?,
         })
@@ -68,7 +73,7 @@ mod tests {
                 cpu: Amount::Percent(25),
                 memory: None,
                 memory_floor: Amount::Count(3 << 29),
-                disk_floor: Amount::Percent(5),
+                disk_floor: DiskFloor::NORMAL,
                 starve_after: Duration::from_secs(600),
             }
         );
@@ -84,6 +89,25 @@ mod tests {
             let limits = loaded.global.reserve.limits().unwrap();
             assert_eq!(limits.memory, Some(expected));
             assert_eq!(limits.memory_floor, Amount::Count(3 << 29));
+        }
+    }
+
+    /// Who writes the normal share of 5% gets all of it, also on a large disk.
+    #[test]
+    fn a_disk_floor_that_is_set_counts_as_written() {
+        const TIB: u64 = 1 << 40;
+        let dir = tempfile::tempdir().unwrap();
+        for (reserve, floor) in [
+            ("{}", 40 << 30),
+            ("{ disk-floor: 5% }", (2 * TIB).div_ceil(20)),
+            ("{ disk-floor: 60GiB }", 60 << 30),
+            ("{ disk-floor: 0KiB }", 0),
+        ] {
+            let text = format!("reserve: {reserve}\n");
+            std::fs::write(dir.path().join("fastgate.yaml"), text).unwrap();
+            let loaded = crate::config::load_global(dir.path()).unwrap();
+            let limits = loaded.global.reserve.limits().unwrap();
+            assert_eq!(limits.disk_floor.of(2 * TIB), floor, "{reserve}");
         }
     }
 

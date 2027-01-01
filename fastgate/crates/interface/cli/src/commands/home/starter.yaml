@@ -2,7 +2,8 @@
 # shown are the normal ones. `fastgate setup` sets the most used ones, and `fastgate help home-folder`
 # describes this folder.
 
-# What stays free for other programs. No run starts below the free disk space of disk-floor.
+# What stays free for other programs. No run starts below the free disk space of disk-floor. Until
+# you set it, that is never more than 40 GiB.
 # reserve:
 #   cpu: 25%
 #   disk-floor: 5%

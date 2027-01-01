@@ -2,16 +2,18 @@
 
 use super::by_days;
 use super::daily::{self, Turn};
-use super::old_builds::{self, Builds, Gone};
+use super::old_builds::{self, Also, Builds, Gone};
 use super::{fault, policy};
 use crate::frame::spec::{Failure, Outcome};
-use fastgate_base::fs::upkeep::{self, How, Look, Rule};
+use fastgate_base::fs::upkeep::{self, How, Look};
 use fastgate_base::time::now_ms;
 use fastgate_cache::maintenance;
 use fastgate_lang_cmake::folders;
 use fastgate_lang_rust::builds::lane::Info;
 use fastgate_lint::run::folders as lint;
+use fastgate_queue::disk;
 use fastgate_store::{Area, CacheShare, Home, ProjectId};
+use fastgate_workspace::config::global::Reserve;
 use serde_json::{Value, json};
 use std::{
     fmt::Write,
@@ -179,6 +181,7 @@ pub(super) fn prune(
         notes,
         (now_ms(), by_days::kept(&global.global.retention)),
     );
+    let also = by_hand(home, &global.global.reserve)?;
     for (id, old) in &projects {
         let traces = match old.traces {
             0 => String::new(),
@@ -200,7 +203,7 @@ pub(super) fn prune(
             cmake,
             shared,
             lint,
-        } = builds.clean(&ANY, &mut look);
+        } = builds.clean(also, &mut look);
         let own = |folder| {
             Some(Info {
                 busy: None,
@@ -258,11 +261,15 @@ pub(super) fn prune(
         .diagnostics(stayed))
 }
 
-/// Every build lane that no run has goes when a person asks for it.
-pub(super) const ANY: Rule<'static> = Rule {
-    all: true,
-    ..Rule::OWNED
-};
+/// What a prune takes that a person asks for.
+fn by_hand(home: Option<&Home>, reserve: &Reserve) -> fastgate_diag::Result<Also> {
+    let floor = reserve.limits()?.disk_floor;
+    let takes = |home: &Home| disk::takes(&home.path(Area::Cache), floor, 0);
+    Ok(match home.and_then(takes) {
+        Some(false) => Also::LanesAndOlder,
+        _ => Also::Lanes,
+    })
+}
 
 fn with_empty_status(mut text: String) -> String {
     if text.is_empty() {

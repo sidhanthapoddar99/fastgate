@@ -22,7 +22,6 @@
       "default": {
         "cpu": "25%",
         "memory-floor": "1.5GiB",
-        "disk-floor": "5%",
         "starve-after": "10m",
         "idle-cores": "keep",
         "priority": "normal"
@@ -130,7 +129,7 @@
         },
         "disk-floor": {
           "type": "string",
-          "description": "Free space kept on each known output filesystem, excluding tmpfs. A percentage is\nresolved against that filesystem's capacity. Zero disables the floor.",
+          "description": "Free space that stays on every disk that a run writes to: a size, such as `20GiB`, or a\npercentage of that disk. No new run starts below it, and zero turns it off. Normal: `5%`,\nand never more than 40 GiB. A value that stands here counts as written.",
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
           "default": "5%"
         },

@@ -138,8 +138,8 @@ pub(crate) fn plan_budget(
             }
         };
         if let Some(reason) = disk.holding(&ticket) {
-            if own && let Some(error) = crate::disk::unusable(&reason) {
-                return Err(error);
+            if own && let Some(error) = crate::disk::stopped::unusable(&reason) {
+                return Err(error.boxed());
             }
             refused.push((run, super::Verdict::Waits { reason, place: 0 }));
             continue;
@@ -231,7 +231,7 @@ mod tests {
     use super::super::{Probe, Queue, Request};
     use crate::Store;
     use fastgate_base::RunId;
-    use fastgate_base::amount::Amount;
+    use fastgate_base::amount::{Amount, DiskFloor};
     use fastgate_diag::codes::queue as code;
     use fastgate_schedule::model::Machine;
     use fastgate_schedule::schedule;
@@ -505,8 +505,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let mut queue = queue(dir.path(), 0);
         for (named, kept) in [
-            (Limits::test_defaults().disk_floor, Amount::Count(1)),
-            (Amount::Percent(99), Amount::Percent(99)),
+            (DiskFloor::NORMAL, Amount::Count(1).into()),
+            (Amount::Percent(99).into(), Amount::Percent(99).into()),
         ] {
             queue.limits.disk_floor = named;
             let policy = queue.disk_policy(dir.path()).expect("absolute paths");
@@ -518,7 +518,7 @@ mod tests {
     fn an_impossible_disk_floor_fails_before_the_ordinary_wait() {
         let dir = tempfile::tempdir().expect("temp");
         let mut queue = queue(dir.path(), 0);
-        queue.limits.disk_floor = Amount::Count(u64::MAX);
+        queue.limits.disk_floor = Amount::Count(u64::MAX).into();
         let request = request("disk-blocked", 1, Path::new("/"));
         let blocked = queue
             .admit(
@@ -537,7 +537,7 @@ mod tests {
     fn an_unprovable_disk_destination_returns_once_with_its_reason() {
         let dir = tempfile::tempdir().expect("temp");
         let mut queue = queue(dir.path(), 0);
-        queue.limits.disk_floor = Amount::Count(1);
+        queue.limits.disk_floor = Amount::Count(1).into();
         let output = dir.path().join("unavailable-output");
         std::os::unix::fs::symlink(dir.path().join("missing"), &output)
             .expect("missing mount path");
@@ -562,7 +562,7 @@ mod tests {
         let q = queue(dir.path(), 0);
         let first = dir.path().join("a-temporary");
         let second = dir.path().join("z-permanent");
-        let floor = Amount::Count(75);
+        let floor = Amount::Count(75).into();
         let mut ticket = q
             .ticket(request("two-volumes", 1, dir.path()), None)
             .expect("ticket");
@@ -617,7 +617,7 @@ mod tests {
     fn a_waiting_disk_ticket_is_rechecked_without_charging_a_lease() {
         let dir = tempfile::tempdir().expect("temp");
         let mut q = queue(dir.path(), 0);
-        q.limits.disk_floor = Amount::Count(1);
+        q.limits.disk_floor = Amount::Count(1).into();
         let output = dir.path().join("output");
         let missing = dir.path().join("missing");
         std::os::unix::fs::symlink(&missing, &output).expect("output link");
@@ -656,7 +656,7 @@ mod tests {
         let cpu = healthy
             .admit(request("cpu-holder", 8, dir.path()), Wait::No, &mut |_| {})
             .expect("all CPU is leased");
-        healthy.limits.disk_floor = Amount::Count(1);
+        healthy.limits.disk_floor = Amount::Count(1).into();
         let local = dir.path().join("healthy-output");
         healthy.disk_paths.push(local.clone());
 

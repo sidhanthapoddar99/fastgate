@@ -362,6 +362,19 @@ service with its home and the command that ends it.",
     next: Some("fastgate resources status"),
 };
 
+pub const DISK_TOO_LOW: Code = Code {
+    id: "FG8041",
+    exit: ExitClass::CouldNotRun,
+    title: "the run was not started, because a disk has too little free space",
+    explain: "fastgate starts no new run while a disk that it writes to has less free space than \
+`reserve.disk-floor` in `~/.fastgate/fastgate.yaml`. Without that setting it is 5% of the disk, and \
+never more than 40 GiB. Before a run, a check or a gate stops here, fastgate removes its builds \
+that nobody needs, and then those that were unused longest. It does not wait, because a wait would \
+free nothing. The message names each disk, what is free, the floor, and what takes the most there \
+as far as fastgate knows. Free some space and run again.",
+    next: Some("fastgate doctor"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -394,4 +407,5 @@ pub const ALL: &[&Code] = &[
     &ASKED_ONCE_MORE,
     &FEWER_THREADS,
     &LEFT_FOR_ANOTHER_HOME,
+    &DISK_TOO_LOW,
 ];

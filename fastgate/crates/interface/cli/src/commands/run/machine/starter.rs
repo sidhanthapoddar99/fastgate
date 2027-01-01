@@ -12,7 +12,6 @@ use crate::commands::run::{Confirmation, Stands, disks};
 use fastgate_lang_rust::builds::lane::Held;
 use fastgate_queue::{Finished, history::WorkloadHistory, launch::Interrupt};
 use fastgate_schedule::Wait;
-use fastgate_schedule::reason::reason_text;
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::time::Instant;
 
@@ -134,11 +133,8 @@ fn scoped_queue(
         }
         return Ok(selected);
     }
-    if let Some(policy) = policy
-        && let Some(reason) = fastgate_queue::disk::blocked(&policy)
-    {
-        let low = Diagnostic::error(&code::COMMAND_NOT_RUN, reason_text(&reason));
-        return Err(low.next(fastgate_queue::disk::SHOWS_BUILDS).into());
+    if let Some(policy) = policy {
+        selected.check_disks(&policy).map_err(queue_fault)?;
     }
     Ok(scoped)
 }

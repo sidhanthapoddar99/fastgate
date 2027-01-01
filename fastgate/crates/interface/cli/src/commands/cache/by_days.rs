@@ -3,10 +3,10 @@
 //! projects` says beforehand what that will take of each project.
 
 use super::daily;
-use super::old_builds::{Builds, automatic, rest};
+use super::old_builds::{Also, Builds, automatic, rest};
 use fastgate_analytics::{Store, commands, timings};
 use fastgate_base::format;
-use fastgate_base::fs::upkeep::{DAY_MS, How, Look, Rule};
+use fastgate_base::fs::upkeep::{DAY_MS, How, Look};
 use fastgate_base::time::now_ms;
 use fastgate_cache::ordinary::MAX_AGE;
 use fastgate_projects::{Project, unused_graphs};
@@ -104,7 +104,8 @@ pub(crate) struct Preview<'a> {
     /// The commands of each project that go.
     runs: Option<BTreeMap<String, u64>>,
     builds: Look,
-    manual: Option<Look>,
+    /// What a prune by hand takes, when the disk is so full that one is worth it.
+    manual: Option<(Also, Look)>,
     pub(crate) last_cleanup_ms: Option<u64>,
 }
 
@@ -112,10 +113,10 @@ impl<'a> Preview<'a> {
     /// `None` when the global settings cannot be read, because then nothing is cleared.
     pub(crate) fn of(home: &'a Home) -> Option<Self> {
         let set = fastgate_workspace::config::load_global(home.root()).ok()?;
-        Some(Self::with(home, set.global.retention, false))
+        Some(Self::with(home, set.global.retention, None))
     }
 
-    pub(crate) fn with(home: &'a Home, set: RetentionSection, pressure: bool) -> Self {
+    pub(crate) fn with(home: &'a Home, set: RetentionSection, by_hand: Option<Also>) -> Self {
         let (last_cleanup_ms, notes) = daily::last_look(home);
         let runs = timings::open_reader(home).and_then(|reader| {
             let runs = reader.map(|it| commands::would_clear(&it, set.history_days, now()));
@@ -127,7 +128,10 @@ impl<'a> Preview<'a> {
             home,
             last_cleanup_ms,
             runs: runs.ok(),
-            manual: pressure.then(|| Look::new(&cache, How::Preview, notes.clone(), look)),
+            manual: by_hand.map(|also| {
+                let look = Look::new(&cache, How::Preview, notes.clone(), look);
+                (also, look)
+            }),
             builds: Look::new(&cache, How::Preview, notes, look).at_once(),
             set,
         }
@@ -136,7 +140,7 @@ impl<'a> Preview<'a> {
     /// The manual command includes idle lanes even if today's automatic cleanup
     /// would leave them. Only offer it when a scoped preview found bytes.
     pub(crate) fn can_prune(&mut self, name: &str) -> bool {
-        let Some(look) = &mut self.manual else {
+        let Some((also, look)) = &mut self.manual else {
             return false;
         };
         let Ok(id) = ProjectId::explicit(name) else {
@@ -157,11 +161,7 @@ impl<'a> Preview<'a> {
             return true;
         }
         let cache = self.home.path(Area::Cache).join(id.folder_name());
-        let gone = Builds::at(&cache).clean(&super::inspect::ANY, look);
-        gone.shared.is_some_and(|s| s.bytes > 0)
-            || [gone.lanes, gone.cmake, gone.lint]
-                .into_iter()
-                .any(|g| g.of_parts > 0 || g.folders.iter().any(|f| f.bytes > 0))
+        Builds::at(&cache).prunes(*also, look)
     }
 
     /// What goes of `project`, whose size was measured.
@@ -196,7 +196,7 @@ impl<'a> Preview<'a> {
             return 0;
         }
         let cache = self.home.path(Area::Cache).join(project.folder_name());
-        let gone = Builds::at(&cache).clean(&Rule::OWNED, &mut self.builds);
+        let gone = Builds::at(&cache).clean(Also::Nothing, &mut self.builds);
         let folders = [gone.lanes, gone.cmake, gone.lint].into_iter();
         let bytes = folders.flat_map(|it| it.folders).map(|folder| folder.bytes);
         bytes.sum::<u64>() + gone.shared.map_or(0, |shared| shared.bytes)
