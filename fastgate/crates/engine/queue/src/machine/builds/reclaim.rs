@@ -79,7 +79,11 @@ fn reclaim(
     end: Instant,
 ) -> io::Result<bool> {
     let mut next = u64::MAX;
-    let idle = candidates(store, u64::MAX, limit, &mut next)?;
+    let idle = candidates(store, u64::MAX, &mut next, |entry| {
+        limit
+            .zip(entry.slice.as_ref())
+            .is_none_or(|(dir, writer)| writer.starts_with(dir))
+    })?;
     // Even a partial release helps while the queue waits for a
     // live run to finish. Admission always remeasures before granting.
     let reclaimed = evict(idle, needed, limit, stage, end)?;
@@ -92,16 +96,34 @@ fn reclaim(
 /// Release idle checkouts used at or before the cutoff. The whole checkout
 /// stays in place if a compiler is still using any of its packages.
 pub fn clear_idle(store: &Store, cutoff: u64, stage: Stage) -> io::Result<u64> {
+    clear(store, cutoff, stage, None)
+}
+
+/// A home setting its own budget to zero cannot turn off another home's cache.
+pub fn clear_home(store: &Store, home: &Path, stage: Stage) -> io::Result<u64> {
+    clear(store, u64::MAX, stage, Some(home))
+}
+
+fn clear(store: &Store, cutoff: u64, stage: Stage, home: Option<&Path>) -> io::Result<u64> {
     let mut next = u64::MAX;
-    let freed = clear_before(store, cutoff, stage, &mut next)?;
-    alarm::after_clear(store, None)?;
+    let freed = clear_before(store, cutoff, stage, &mut next, home)?;
+    alarm::after_clear(store, home)?;
     Ok(freed)
 }
 
-fn clear_before(store: &Store, cutoff: u64, stage: Stage, next: &mut u64) -> io::Result<u64> {
+fn clear_before(
+    store: &Store,
+    cutoff: u64,
+    stage: Stage,
+    next: &mut u64,
+    home: Option<&Path>,
+) -> io::Result<u64> {
     let mut freed = 0u64;
     let mut failure = None;
-    for cache in candidates(store, cutoff, None, next)? {
+    let idle = candidates(store, cutoff, next, |entry| {
+        home.is_none() || entry.home.as_deref() == home
+    })?;
+    for cache in idle {
         match cache.remove(Some(stage), None) {
             Ok(()) => freed = freed.saturating_add(cache.bytes),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -116,8 +138,8 @@ fn clear_before(store: &Store, cutoff: u64, stage: Stage, next: &mut u64) -> io:
 fn candidates(
     store: &Store,
     cutoff: u64,
-    limit: Option<&Path>,
     next: &mut u64,
+    include: impl Fn(&Entry) -> bool,
 ) -> io::Result<Vec<Idle>> {
     let root = disk::path(store);
     if !disk::exists(&root)? {
@@ -128,7 +150,11 @@ fn candidates(
     let mut idle = Vec::new();
     for item in root.read_dir()? {
         super::check_deadline()?;
-        if let Some(cache) = candidate(store, &item?.path(), boot, limit, cutoff, next) {
+        let path = item?.path();
+        if let Ok(entry) = disk::entry(&path, boot)
+            && include(&entry)
+            && let Some(cache) = candidate(store, &path, entry, cutoff, next)
+        {
             idle.push(cache);
         }
     }
@@ -193,19 +219,12 @@ fn charged(dir: &Path, needed: u64) -> Option<(u64, u64)> {
 fn candidate(
     store: &Store,
     path: &Path,
-    boot: &str,
-    limit: Option<&Path>,
+    mut entry: Entry,
     cutoff: u64,
     next: &mut u64,
 ) -> Option<Idle> {
-    let mut entry = disk::entry(path, boot).ok()?;
     if entry.used_at > cutoff {
         *next = (*next).min(entry.used_at);
-        return None;
-    }
-    if let (Some(dir), Some(writer)) = (limit, &entry.slice)
-        && !writer.starts_with(dir)
-    {
         return None;
     }
     let State::Idle(bytes) = state(store, path, &mut entry, true).ok()? else {
@@ -231,6 +250,7 @@ impl Idle {
         if entry.used_at != self.entry.used_at
             || entry.payload != self.entry.payload
             || entry.owner != self.entry.owner
+            || entry.home != self.entry.home
         {
             return Err(io::ErrorKind::WouldBlock.into());
         }

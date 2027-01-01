@@ -123,7 +123,9 @@ impl crate::Lease {
     }
 }
 
-pub fn disarm() {}
+pub fn clear_home(_: &Store, _: &std::path::Path, stage: Stage) -> io::Result<u64> {
+    match stage {}
+}
 
 pub fn shutdown_unit() -> Option<&'static str> {
     None

@@ -171,7 +171,7 @@ fn shutdown_discards_cheap_notes_and_leaves_nothing_to_arm() {
     let (temp, cache, dir) = fixture();
     let bucket = parent(&cache.dir).unwrap();
     let root = parent(bucket).unwrap();
-    assert!(!save::dirty(root, &cache.boot).unwrap());
+    assert!(!needs_saver(root, &cache.boot));
     let unit = dir.join("app");
     let pin = reserve(&unit, temp.path(), 4096).unwrap();
     fs::create_dir(&unit).unwrap();
@@ -179,12 +179,12 @@ fn shutdown_discards_cheap_notes_and_leaves_nothing_to_arm() {
     policy::compiled(&unit, Some(std::time::Duration::from_secs(1))).unwrap();
     finish_compiler(pin);
     usage(bucket, &cache.boot).unwrap();
-    assert!(save::dirty(root, &cache.boot).unwrap());
+    assert!(needs_saver(root, &cache.boot));
     let root = root.to_owned();
     let boot = cache.boot.clone();
     drop(cache);
     save::shutdown(&root, &boot, |_, _, _| panic!("saved cheap notes")).unwrap();
-    assert!(!save::dirty(&root, &boot).unwrap());
+    assert!(!needs_saver(&root, &boot));
 }
 
 #[test]

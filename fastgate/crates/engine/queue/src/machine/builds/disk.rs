@@ -222,6 +222,7 @@ pub(super) fn create(
         checkout_identity,
         payload: Identity::of(&private(&payload)?),
         owner: None,
+        home: None,
         slice: None,
         retained: 0,
         growth: 0,

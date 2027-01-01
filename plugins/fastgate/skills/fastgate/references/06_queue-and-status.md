@@ -137,7 +137,7 @@ ram:
   empty-after: 4h
 ```
 
-Set `ram.budget` to `0GiB` to turn it off. All worktrees share the budget. Each keeps its own compiler files.
+Set `ram.budget` to `0GiB` to turn it off. On the next command, fastgate releases idle builds last claimed by this home. Other homes keep their builds and the shared shutdown saver stays on while any build needs saving. All worktrees share the budget. Each keeps its own compiler files.
 
 ### Which builds can use it
 

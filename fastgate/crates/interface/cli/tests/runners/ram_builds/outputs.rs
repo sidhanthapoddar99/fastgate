@@ -132,3 +132,35 @@ fn removing_the_opt_in_restores_even_a_fresh_test_program() {
     assert_eq!(exit, 0, "{doc:#}");
     assert!(program.is_file() && !program.is_symlink());
 }
+
+#[test]
+fn zero_budget_releases_only_that_homes_builds_on_the_shared_queue() {
+    let Some(sample) = with_a_feature() else {
+        return;
+    };
+    let Some(other) = with_a_feature() else {
+        return;
+    };
+    let run = |project| {
+        let mut cmd = command(project, None, &["run", "rust.alpha"]);
+        cmd.env("FASTGATE_PRIVATE_QUEUE", sample.runtime());
+        let (doc, exit) = finish(cmd);
+        assert_eq!(exit, 0, "{doc:#}");
+    };
+    for project in [&sample, &other] {
+        with_extra(project, "3");
+        run(project);
+    }
+    let own = linked(sample.dir.path(), "dep", true);
+    let peer = linked(other.dir.path(), "dep", true);
+    let bytes = fs::read(&own).unwrap();
+    let target = fs::read_link(&own).unwrap();
+    super::home(
+        &sample,
+        &format!("{}ram: {{ budget: 0GiB }}\n", super::RESERVE),
+    );
+    run(&sample);
+    assert!(peer.is_symlink() && peer.is_file());
+    assert!(!own.is_symlink() && !target.exists());
+    assert_eq!(fs::read(&own).unwrap(), bytes);
+}
