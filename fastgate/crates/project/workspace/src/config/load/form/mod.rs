@@ -60,6 +60,11 @@ impl Sources {
         named.flat_map(|(_, names)| names).map(String::as_str)
     }
 
+    /// The folders that another load would find other files in.
+    pub(super) fn moved(&self) -> impl Iterator<Item = &PathBuf> {
+        self.listings.moved()
+    }
+
     /// Whether another load would list the same files and find the same code.
     pub(super) fn unchanged(&self) -> bool {
         self.listings.unchanged() && self.code.unchanged()

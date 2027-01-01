@@ -11,7 +11,7 @@
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
 use super::key::{Built, action, effective_environment, settings, written_environment};
-use super::miss::NO_MATCH;
+use super::miss::{CHECKS, NO_MATCH, say_unused};
 use super::narrowed::{Builds, Keys, Place};
 use super::snapshot::{Snapshot, until};
 use super::{Choice, Pending, Run, Told, boundary, fresh};
@@ -96,7 +96,11 @@ pub(super) fn run_parallel<T: Sync, R: Send>(
     fastgate_base::parallel::ordered(items, max_threads, work)
         .into_iter()
         .map(|outcome| {
-            outcome.unwrap_or_else(|| Err(Unkeyable::new("a snapshot worker panicked".into())))
+            outcome.unwrap_or_else(|| {
+                let why = "fastgate failed on a bug of its own while it looked at the files of the \
+                           target. Report this with the output of `fastgate --version`";
+                Err(Unkeyable::new(why.into()))
+            })
         })
         .collect()
 }
@@ -146,8 +150,10 @@ impl<'a> Run<'a> {
         let _timer = fastgate_base::trace::span("cache_decide_all");
         let mut decided = Decided::default();
         if !self.config_matches() {
+            let named = self.moved_config();
+            let why = format!("the config changed before the run looked for a pass{named}");
             for (target, _) in asked {
-                self.refuse(target, "the config changed before verdict lookup");
+                self.refuse(target, why.clone());
             }
             return decided;
         }
@@ -447,11 +453,16 @@ impl<'a> Run<'a> {
             }
         }
         // One config check after every second look covers each of them.
-        let config = !confirmed.is_empty() && self.config_matches();
+        let unlike = (!confirmed.is_empty() && !self.config_matches()).then(|| {
+            format!(
+                "the config changed during the lookup{}",
+                self.moved_config()
+            )
+        });
         let by_graph = self.graph_confirms(confirmations.stamps());
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
-            if !config {
-                return Err(Unkeyable::new("the config changed during lookup".into()));
+            if let Some(why) = &unlike {
+                return Err(Unkeyable::new(why.clone()));
             }
             by_graph.look(&found.place.by_graph).map_err(Unkeyable::new)
         });
@@ -651,13 +662,7 @@ impl<'a> Run<'a> {
                     );
                     return Ok(None);
                 }
-                if let Some(why) = reply.reason(build_reason) {
-                    if looked.note.compared_with.is_some() {
-                        looked.note.why.push_str(&format!(". {why}"));
-                    } else {
-                        looked.note.why = format!("{}{of} was not used: {why}", no_pass::ONE_PASS);
-                    }
-                }
+                say_unused(&mut looked.note, (&of, build_reason), reply);
                 if !self.confirms
                     && let Some(why) = looked.pending.before.draft.take()
                 {
@@ -718,7 +723,7 @@ impl<'a> Run<'a> {
     /// Runs the target fresh although `pass` matches, to compare the two.
     fn verify(&mut self, mut looked: Looked, pass: VerdictPass) {
         looked.note.state = VerdictState::Sampled;
-        looked.note.why = "a fresh run was selected to verify a matching pass".into();
+        looked.note.why = CHECKS.into();
         looked.note.origin = Some(pass.origin.clone());
         self.wait(looked, Some(pass));
     }

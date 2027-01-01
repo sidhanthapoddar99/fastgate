@@ -130,7 +130,7 @@ fn a_red_check_beside_a_service_has_its_row_in_the_run_graph() {
             assert!(
                 why.as_str()
                     .unwrap()
-                    .contains("this work failed, or its run was lost, since its last green"),
+                    .contains("this work failed, and it has no green result since"),
                 "{doc}"
             );
         }

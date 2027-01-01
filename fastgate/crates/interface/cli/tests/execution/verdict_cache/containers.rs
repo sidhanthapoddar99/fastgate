@@ -6,10 +6,12 @@ mod engines;
 use super::*;
 use std::time::{Duration, Instant};
 
-/// Answers for the images in `ids`, and notes each call.
+/// Answers for the images in `ids`, and notes each call. While the file `down` is there, it knows
+/// nothing of any image.
 const ENGINE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 echo "$*" >> "$here/calls"
+[ "$1" != image ] || [ ! -f "$here/down" ] || exit 1
 [ "$1 $2" = "image inspect" ] || exit 0
 [ ! -f "$here/hang" ] || exec sleep 60
 shift 4
@@ -48,10 +50,16 @@ impl Engine {
 
     /// Runs the target afresh, and gives why it stored or reused nothing.
     fn runs(&self) -> String {
+        self.told().0
+    }
+
+    /// The same, and what the run warns of.
+    fn told(&self) -> (String, String) {
         let before = self.f.count();
         let report = self.f.run("one");
         assert_eq!(self.f.count(), before + 1, "{report}");
-        report["targets"][0]["cache"].to_string()
+        let why = report["targets"][0]["cache"].to_string();
+        (why, report["diagnostics"].to_string())
     }
 }
 
@@ -82,6 +90,8 @@ fn a_target_that_starts_containers_and_names_none_runs_every_time() {
         let why = engine.runs();
         assert!(why.contains("`docker` in `suite.sh` has a state"), "{why}");
         assert!(why.contains("`container-images` can name"), "{why}");
+        let fake = "only calls a fake `docker`, write `container-images: []`";
+        assert!(why.contains(fake), "{why}");
     }
 }
 
@@ -121,19 +131,28 @@ fn an_engine_that_is_slow_or_lacks_an_image_makes_the_target_run_and_says_why() 
     let engine = Engine::new("    container-images: ['db:1']\n");
     engine.f.prime();
     engine.holds("other sha256:one\n");
-    let why = engine.runs();
-    assert!(
-        why.contains("`container-images` are not all known"),
-        "{why}"
-    );
-    assert!(why.contains("docker image inspect"), "{why}");
+    let (why, warned) = engine.told();
+    let lacks = "because the image `db:1` is not on this computer. Pull or build it";
+    assert!(why.contains(lacks), "{why}");
+    assert!(warned.contains(lacks), "{warned}");
 
     engine.holds("db:1 sha256:one\n");
+    let down = engine.bin.path().join("down");
+    fs::write(&down, "").unwrap();
+    let (why, warned) = engine.told();
+    let silent = "because `docker` did not answer: `docker image inspect";
+    assert!(why.contains(silent), "{why}");
+    assert!(warned.contains(silent), "{warned}");
+    fs::remove_file(down).unwrap();
+
     let hang = engine.bin.path().join("hang");
     fs::write(&hang, "").unwrap();
     let started = Instant::now();
     let why = engine.runs();
-    assert!(why.contains("did not finish in time"), "{why}");
+    assert!(
+        why.contains("because `docker` did not answer in time: "),
+        "{why}"
+    );
     assert!(started.elapsed() < Duration::from_secs(30), "{why}");
     fs::remove_file(hang).unwrap();
     engine.f.assert_reused();

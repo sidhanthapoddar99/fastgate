@@ -6,7 +6,8 @@ use crate::session::{Report, TargetReport};
 use crate::verdict_cache::Filters;
 use crate::verdict_cache::check::Checks;
 use fastgate_cache::ordinary::{Told, VerdictNote};
-use fastgate_diag::{Diagnostic, codes::run::TARGET_FAILED};
+use fastgate_diag::Diagnostic;
+use fastgate_diag::codes::run::{TARGET_FAILED, UNJUDGED};
 use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use fastgate_workspace::config::{Reuse, keys::target::CacheInputs};
 use sha2::{Digest, Sha256};
@@ -268,7 +269,9 @@ fn a_green_run_tells_what_became_of_its_pass_and_why() {
     };
     let (_, told) = case.ended(Asks::All, flaky());
     assert!(told.evidence.is_some());
-    assert!(kept(told).unwrap_err().contains("zero-retry"));
+    let why = kept(told).unwrap_err();
+    let again = "a test passed only when it was tried again, so no pass is stored";
+    assert_eq!(why, again);
     let (_, told) = case.ended(Asks::All, case.green());
     assert_eq!(kept(told), Ok(()));
     let (state, told) = case.ended(Asks::All, case.green());
@@ -277,6 +280,34 @@ fn a_green_run_tells_what_became_of_its_pass_and_why() {
     stopped.status = TargetStatus::NotRun;
     let (_, told) = case.ended(Asks::Package, stopped);
     assert_eq!(told.kept, None);
+}
+
+/// Nothing that counts changed between the runs, so only the note of the last one knows the cause.
+#[test]
+fn a_run_over_the_same_inputs_says_why_the_last_one_kept_no_pass() {
+    let case = Case::new();
+    let start = |run: &mut Run<'_>| {
+        run.mark("t.unit", Mark::Start);
+    };
+    let refuse = |run: &mut Run<'_>| {
+        run.forget("t.unit");
+        run.refuse("t.unit", "it has no key. Name its file");
+    };
+    case.note(Asks::All, || case.green(), refuse);
+    let noted = "its last run that ended in this checkout noted";
+    let code = UNJUDGED.id;
+    case.says
+        .set(vec![Diagnostic::error(&UNJUDGED, "a process is left")]);
+    let why = case.note(Asks::All, || case.green(), start).why;
+    let quoted = format!("({noted}: it has no key; name its file). the run ended with {code}");
+    assert!(why.contains(&quoted), "{why}");
+
+    let why = case.note(Asks::All, || case.green(), start).why;
+    let quoted = format!(
+        "the check has no pass over the same inputs, and {noted}: the run ended with {code}, so no \
+         pass is stored; `fastgate explain {code}` says what to do. a verified pass was stored"
+    );
+    assert_eq!(why, quoted);
 }
 
 /// A unit that ends as a part and as a target of its own in one run has one look and one note.

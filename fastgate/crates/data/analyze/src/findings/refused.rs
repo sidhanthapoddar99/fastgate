@@ -53,12 +53,14 @@ fn ended(target: &TargetCost) -> bool {
 }
 
 /// What keeps every pass of the test from counting. `None` when the run does not say it, says it of
-/// one pass alone, or the config asked for it.
+/// one pass or one run alone, or the config asked for it.
 fn refusal(target: &TargetCost) -> Option<&str> {
     let why = target.why_ran.as_ref();
     let why = why.filter(|why| why.is(WhyRan::REFUSED))?.name.as_deref()?;
     let of_the_test = !why.contains(ON_PURPOSE)
-        && !why.starts_with(no_pass::ONE_PASS)
+        && ![no_pass::ONE_PASS, no_pass::NONE]
+            .iter()
+            .any(|start| why.starts_with(start))
         && ![no_pass::PARTS, no_pass::NOT_LOOKED].contains(&why);
     // A gate words it in another way than a run.
     let why = match why.contains(NO_READS) {

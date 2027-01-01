@@ -15,16 +15,17 @@ use fastgate_cache::graph::{
     Asked, Beside, Folder, Found, Over, ReadFiles, Row, RunNumbers, Scope, Work,
 };
 use fastgate_cache::ordinary::{VerdictKey, VerdictState};
+use fastgate_exec::process::owned;
 use fastgate_store::run_graphs::Place;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::RunKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// The file in a run's folder that says what went wrong with the graph.
-const LOG: &str = "run-graph.log";
+pub(super) const LOG: &str = "run-graph.log";
 
 /// The graph of one run, which is opened when it decides its first target.
 pub(super) struct Graph<'a> {
@@ -32,11 +33,13 @@ pub(super) struct Graph<'a> {
     project: &'a ProjectId,
     /// `None` once the machine is known to keep none.
     beside: OnceLock<Option<Beside>>,
+    /// The same one from the first start on, for a stop of this process to find while the run lives.
+    began: OnceLock<Arc<Beside>>,
     /// What the run has proved so far. It is written in one go at the end.
     pub(super) rows: Vec<Row>,
     /// The checkout, resolved once.
     root: OnceLock<PathBuf>,
-    pub(super) read: std::sync::Arc<ReadFiles>,
+    pub(super) read: Arc<ReadFiles>,
     /// The work of each target that a pass matches.
     pub(super) matched: BTreeMap<String, Work>,
 }
@@ -47,9 +50,10 @@ impl<'a> Graph<'a> {
             home,
             project,
             beside: OnceLock::new(),
+            began: OnceLock::new(),
             rows: Vec::new(),
             root: OnceLock::new(),
-            read: std::sync::Arc::default(),
+            read: Arc::default(),
             matched: BTreeMap::new(),
         }
     }
@@ -163,8 +167,25 @@ impl Run<'_> {
                 || (pending.choice.matched
                     && self.filters.on(target).is_none()
                     && !self.scoped.contains_key(target));
+            self.ends_at_stop(beside);
             beside.begin(&self.graph_work(target, &pending.choice), replace);
         }
+    }
+
+    /// Has a stop of this process end what it began, as soon as its programs are gone. Each failure
+    /// is in the graph from the moment it was seen, so what saw none says nothing. Left open, it
+    /// would count as lost, which is a failure.
+    fn ends_at_stop(&self, beside: &Beside) {
+        self.graph.began.get_or_init(|| {
+            let began = Arc::new(beside.clone());
+            let ends = Arc::downgrade(&began);
+            owned::at_stop(move || {
+                if let Some(beside) = ends.upgrade() {
+                    beside.finish(Vec::new());
+                }
+            });
+            began
+        });
     }
 
     /// What tells the graph of a failure of `target` while it still runs.

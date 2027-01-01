@@ -100,7 +100,7 @@ fn a_finding_is_a_result_for_the_run_graph_and_a_build_that_broke_off_is_none() 
     let finding =
         why_after(&MATHLIB.replace("b: i32) -> i32 { a + b }", "b: i32) -> i32 { a + b + 0 }"));
     assert!(
-        finding.contains("this work failed, or its run was lost, since its last green"),
+        finding.contains("this work failed, and it has no green result since"),
         "{finding}"
     );
     let broke = why_after(&MATHLIB.replace("{ 3 }", "{ \"three\" }"));

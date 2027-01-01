@@ -101,9 +101,10 @@ fn a_run_with_another_reason_or_none_ends_it() {
         None,
         "only a changed file kept this pass away"
     );
-    // These reasons are of one pass, of the parts, and of the whole run.
+    // These reasons are of one pass, of the last run, of the parts, and of the whole run.
     let of_one = format!("{} was not used: its result is too old", no_pass::ONE_PASS);
-    for why in [&*of_one, no_pass::PARTS, no_pass::NOT_LOOKED] {
+    let of_last = format!("{} over the same inputs: it was stopped", no_pass::NONE);
+    for why in [&*of_one, &*of_last, no_pass::PARTS, no_pass::NOT_LOOKED] {
         assert_eq!(improve(&all(5, why)), None, "{why}");
     }
 }

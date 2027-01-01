@@ -59,7 +59,7 @@ const MAX_BYTES: u64 = 32 << 20;
 pub(crate) const NO_ANSWER: &str = "did not succeed";
 
 /// How the reason ends when a tool still ran when its time was over.
-const LATE: &str = "did not finish in time";
+pub(super) const LATE: &str = "did not finish in time";
 
 /// [`LIMIT`]. In a test build, `FG_TEST_ASK_LIMIT_MS` says how long one question may take.
 pub fn limit() -> Duration {

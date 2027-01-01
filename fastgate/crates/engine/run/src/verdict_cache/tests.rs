@@ -192,6 +192,31 @@ fn a_new_language_or_boundary_does_not_match() {
 }
 
 #[test]
+fn a_config_names_the_files_and_folders_that_moved_since_it_was_read() {
+    for (file, text) in [
+        (RUST, "share-builds: true\n"),
+        (FILE, "paths: ['other/**']\n"),
+        (".fastignore", "*.tmp\n"),
+        (
+            ".fastgate/languages/python.yaml",
+            "mypy-incremental: true\n",
+        ),
+        (
+            ".fastgate/local/languages/rust.yaml",
+            "share-builds: true\n",
+        ),
+    ] {
+        let project = Project::new();
+        assert_eq!(project.loaded.moved().count(), 0, "{file}");
+        project.write(file, text);
+        let at = project.loaded.root.join(file);
+        let moved: Vec<_> = project.loaded.moved().collect();
+        let holds_it = !moved.is_empty() && moved.iter().all(|it| at.starts_with(it));
+        assert!(holds_it, "{file}: {moved:?}");
+    }
+}
+
+#[test]
 fn a_changed_variable_does_not_match() {
     let project = Project::new();
     let mut options = project.options.clone();

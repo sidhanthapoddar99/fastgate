@@ -1,4 +1,6 @@
+use super::super::tools::NO_ANSWER;
 use super::images;
+use crate::language::ToolQuery;
 use fastgate_cache::ordinary::facts::changed;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -40,13 +42,49 @@ fn each_image_is_one_fact_for_each_engine() {
 
 #[test]
 fn an_engine_that_does_not_name_every_image_proves_no_pass() {
-    for answer in [Err("`docker` did not finish in time"), Ok(""), Ok("a\n")] {
+    let late = (
+        Err("`docker` did not finish in time"),
+        "did not answer in time: `docker` did",
+    );
+    let silent = "gave no ID for each image";
+    for (answer, said) in [late, (Ok(""), silent), (Ok("a\n"), silent)] {
         let why = asked(&["db", "api"], &[], answer).expect_err("nothing to rest on");
-        assert!(
-            why.starts_with("the target runs, because the images"),
-            "{why}"
-        );
+        let start = format!("the target runs, because `docker` {said}");
+        assert!(why.starts_with(&start), "{why}");
     }
+}
+
+/// What the note says of `names` where the engine holds `held` alone, and lists what it holds only
+/// while it `works`.
+fn lacking(names: &[&str], held: &[&str], works: bool) -> String {
+    let ask = |query: &ToolQuery| {
+        let fine = match query.args[1].as_str() {
+            "inspect" => query.args[4..].iter().all(|name| held.contains(&&name[..])),
+            _ => works,
+        };
+        let words = query.args.join(" ");
+        fine.then(|| "id\n".repeat(names.len()))
+            .ok_or_else(|| format!("`{} {words}` {NO_ANSWER}", query.program))
+    };
+    let engines = BTreeSet::from(["podman"]);
+    let found = images(names, &engines, Path::new("/x"), &ask);
+    found.expect_err("nothing to rest on").0
+}
+
+#[test]
+fn an_image_that_is_not_there_is_named_and_an_engine_that_does_not_work_says_nothing_of_one() {
+    let one = lacking(&["api", "db:1"], &["api"], true);
+    let start = "the target runs, because the image `db:1` is not on this computer. ";
+    assert!(one.starts_with(start), "{one}");
+    assert!(one.contains("with `podman`"), "{one}");
+    let both = lacking(&["api", "db:1"], &[], true);
+    assert!(
+        both.contains("because the images `api`, `db:1` are not"),
+        "{both}"
+    );
+    let down = lacking(&["api", "db:1"], &[], false);
+    let start = "the target runs, because `podman` did not answer: `podman image inspect ";
+    assert!(down.starts_with(start), "{down}");
 }
 
 #[test]

@@ -1,9 +1,10 @@
 //! What a run tells of its decision about a target, for a later look at the runs. It decides nothing
 //! itself. It reads no file and asks no tool, because it says only what the decision held anyway.
 
-use super::{Pending, Run, compiled::Extras};
+use super::{Pending, Run, compiled::Extras, graph::LOG};
 use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
+use fastgate_cache::Unkeyable;
 use fastgate_cache::ordinary::VerdictKey;
 use fastgate_diag::codes::run::TARGET_FAILED;
 
@@ -79,6 +80,34 @@ impl Run<'_> {
             TargetStatus::NotRun | TargetStatus::NoTests => return,
         };
         note.told.kept = Some(kept);
+    }
+
+    /// Why the report of `target` proves no pass.
+    pub(super) fn unproved(&self, target: &TargetReport) -> &'static str {
+        let again = || target.cases.iter().any(|it| !it.result.shows_no_retry());
+        match target.status {
+            TargetStatus::Failed => "it failed, so no pass is stored",
+            TargetStatus::NotRun => "it did not run to its end, so no pass is stored",
+            TargetStatus::NoTests => "it has no test to run, so no pass is stored",
+            TargetStatus::Passed if self.checked.contains_key(&target.name) => {
+                "its report does not name the files that it covered, so no pass is stored"
+            }
+            TargetStatus::Passed if again() => {
+                "a test passed only when it was tried again, so no pass is stored"
+            }
+            TargetStatus::Passed => {
+                "its report does not show that each test passed on its first try, so no pass is stored"
+            }
+        }
+    }
+
+    /// Why the graph gets no row of the green run of `target`, so that no pass is stored.
+    pub(super) fn unrecorded(&self, target: &str) -> Unkeyable {
+        let told = self.decisions.get(target).map(|(_, note)| &note.told.graph);
+        Unkeyable::new(match told {
+            Some(Some(Err(why))) => format!("the result could not be recorded: {why}"),
+            _ => format!("the result could not be recorded. `{LOG}` in the run's folder says why"),
+        })
     }
 }
 

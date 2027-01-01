@@ -302,10 +302,13 @@ fn ended(known: &Known) -> &'static str {
     let Some(last) = &known.last else {
         return match known.last_red > Seq::default() {
             true => "this work failed or its run was lost, and it has no result since",
-            false => "no attempt of this work ended with a result",
+            false => Reply::STOPPED,
         };
     };
-    if last.outcome.state != State::Green || known.last_red > last.started {
+    if last.outcome.state != State::Green {
+        return "this work failed, and it has no green result since";
+    }
+    if known.last_red > last.started {
         return "this work failed, or its run was lost, since its last green";
     }
     if known.withdrawn > last.started {

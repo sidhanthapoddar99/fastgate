@@ -15,3 +15,5 @@ pub const PARTS: &str = "each part keeps its own pass";
 pub const NOT_LOOKED: &str = "the run did not look for a pass";
 /// Starts the reason of a check that has a pass, which did not count this time.
 pub const ONE_PASS: &str = "the matching pass";
+/// Starts the reason of a check that has none, because its last run kept none.
+pub const NONE: &str = "the check has no pass";

@@ -612,7 +612,8 @@ impl Reader<'_> {
         let mut facts = containers::images(images, &engines, cwd, &|query| {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
-        })?;
+        })
+        .inspect_err(|why| self.answers.tell_if_untold(&why.0))?;
         let flags = crate::session::go_flags::image_inputs(
             self.languages,
             &self.loaded.root,

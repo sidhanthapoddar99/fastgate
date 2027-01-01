@@ -40,7 +40,8 @@ pub struct VerdictNote {
     /// Private bookkeeping for the next lookup. Never part of a report or receipt.
     #[serde(skip)]
     pub ignored_pass: Option<ignored::Baseline>,
-    /// The reason that the last run in this checkout gave. Private bookkeeping too.
+    /// What the last run that ended in this checkout noted of its end, when nothing that counts
+    /// changed since. Private bookkeeping too.
     #[serde(skip)]
     pub last_why: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

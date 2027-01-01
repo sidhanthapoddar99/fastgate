@@ -57,6 +57,8 @@ mod rust_held;
 mod separate_builds;
 mod shared_part;
 mod stale_guard;
+#[cfg(target_os = "linux")]
+mod stopped_ends;
 mod unseen;
 mod untold;
 #[cfg(unix)]

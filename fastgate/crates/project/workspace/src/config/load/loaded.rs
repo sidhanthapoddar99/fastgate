@@ -252,6 +252,14 @@ impl Loaded {
             && self.sources.unchanged()
     }
 
+    /// The files and folders of the config that are not as the load found them, for a message to
+    /// name. It reads them all again.
+    pub fn moved(&self) -> impl Iterator<Item = &Path> {
+        let files = self.consulted_files.keys();
+        let files = files.filter(|path| !self.is_as_read(path));
+        files.chain(self.sources.moved()).map(PathBuf::as_path)
+    }
+
     /// Whether the consulted file at `path` is what the load found there.
     fn is_as_read(&self, path: &Path) -> bool {
         match self.contents.get(path) {
