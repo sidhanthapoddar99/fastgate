@@ -188,6 +188,31 @@ mod linux {
         };
         MeasuredRun::judged(&finished, 0).unwrap()
     }
+
+    /// A 12 GiB ask can start with 10.5 GiB above the machine floor. The service keeps
+    /// its full 8 GiB and a compiler must still fit, even when the run cannot wait.
+    #[test]
+    fn a_kept_service_leaves_room_for_one_job_on_a_smaller_grant() {
+        let test = "start::linux::a_kept_service_leaves_room_for_one_job_on_a_smaller_grant";
+        if !in_its_own_home(test) {
+            return;
+        }
+        let mut run = Fixture::new(RUST, KEPT, 8);
+        let (request, _) = run.sized();
+        assert_eq!(request.ask.memory, 12 * GIB);
+        assert_eq!(request.ask.external_minimum(), 8 * GIB);
+        let available = 12 * GIB - FLOOR;
+        assert_eq!(run.offered(64 * GIB, available), (None, Some(available)));
+        let least = 10 * GIB;
+        assert_eq!(run.offered(64 * GIB, least), (None, Some(least)));
+        assert_eq!(run.offered(64 * GIB, least - 1), (Some(least), None));
+
+        // A smaller service still leaves the usual three-quarter floor in force.
+        let mut run = Fixture::new(PYTEST, KEPT, 4);
+        assert_eq!(run.offered(64 * GIB, 6 * GIB), (None, Some(6 * GIB)));
+        assert_eq!(run.offered(64 * GIB, 6 * GIB - 1).1, None);
+    }
+
     /// What a run used, and the cap that stopped one, are the runner's alone, so the container
     /// comes on top. Only the container's own part outlasts the wait for them.
     #[test]
@@ -205,7 +230,7 @@ mod linux {
             }
             for free in [11 * GIB, 12 * GIB - 1, 12 * GIB] {
                 let waits = (free < 12 * GIB).then_some(12 * GIB);
-                // An ask with a kept service gets no less than it asks for.
+                // An unknown-size command beside a kept service needs the full ask.
                 let starts = service != KEPT || waits.is_none();
                 let offered = run.offered(64 * GIB, free);
                 let answer = (waits, starts.then_some(free));

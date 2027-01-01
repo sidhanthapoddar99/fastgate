@@ -212,6 +212,7 @@ fn ends(r: &Running, gone: u64) -> (Role, String) {
 
 /// When it may start, or why nobody knows.
 pub(in crate::pages::now) fn starts(q: &QueueView, w: &Waiting, gone: u64) -> String {
+    let mut holders = held_by(q, w).peekable();
     let why = match live::starts(w, gone) {
         Starts::Now => return "at its next look at the queue".into(),
         Starts::Soon => {
@@ -224,10 +225,31 @@ pub(in crate::pages::now) fn starts(q: &QueueView, w: &Waiting, gone: u64) -> St
         Starts::Unknown if !matches!(w.kind.as_deref(), Some("threads" | "memory" | "floor")) => {
             "the queue cannot time this kind of wait"
         }
-        Starts::Unknown if held_by(q, w).any(|r| r.usual_ms.is_none()) => {
+        Starts::Unknown if holders.peek().is_none() => {
+            return match w.kind.as_deref() {
+                Some("threads") => "when enough threads are available".into(),
+                _ => "when enough memory is available".into(),
+            };
+        }
+        Starts::Unknown if holders.any(|r| r.usual_ms.is_none()) => {
             "a run that holds it has no usual time yet"
         }
         Starts::Unknown => "the end of these runs may not free enough",
     };
     format!("nobody knows: {why}")
+}
+
+#[test]
+fn a_memory_wait_without_a_holder_does_not_predict_the_end_of_other_runs() {
+    let fastgate_status::Part::Read(mut q) = crate::testing::story().queue else {
+        panic!("the story has its queue");
+    };
+    q.running.clear();
+    let first = &mut q.waiting[0];
+    first.kind = Some("floor".into());
+    first.estimate_ms = None;
+    first.holding.clear();
+    let text = starts(&q, &q.waiting[0], 0);
+    assert!(text.contains("when enough memory is available"), "{text}");
+    assert!(!text.contains("these runs"), "{text}");
 }

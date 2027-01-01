@@ -3,6 +3,35 @@
 use crate::schedule::{Outside, Reason};
 use fastgate_base::format::{bytes, duration};
 
+/// The initial grant, which need no longer match the running width or memory.
+pub fn start_text(start: crate::model::Start) -> String {
+    use crate::model::Start;
+    match start {
+        Start::Memory {
+            threads: n,
+            runner,
+            each,
+        } => {
+            // A proven width or the minimum can exceed the estimate.
+            let margin = if u64::from(n).saturating_mul(each) > runner {
+                "below the usual "
+            } else {
+                ""
+            };
+            format!(
+                "Started on {} with {} for its tests, {margin}{} per thread.",
+                threads(n),
+                bytes(runner),
+                bytes(each)
+            )
+        }
+        Start::Threads { available, asked } => {
+            format!("Started on {available} of the {asked} requested.")
+        }
+        Start::Tools { threads: n } => format!("At start, its tools asked for {}.", threads(n)),
+    }
+}
+
 fn threads(n: u32) -> String {
     format!("{n} thread{}", if n == 1 { "" } else { "s" })
 }
@@ -139,14 +168,23 @@ pub fn waiting_text(r: &Reason, services: u64) -> String {
     }
 }
 
+/// The usual rounding can hide a real shortfall. Put it beside the request
+/// so even a narrow view shows the difference before the longer explanation.
+fn compared(need: u64, free: u64) -> (String, String) {
+    let (wanted, left) = (bytes(need), bytes(free));
+    if need > free && wanted == left {
+        return (format!("{wanted} ({} short)", bytes(need - free)), left);
+    }
+    (wanted, left)
+}
+
 /// What a run that waits for memory waits for.
 fn memory_text(r: &Reason, services: u64) -> String {
     match r {
-        Reason::Memory { need, free } => format!(
-            "it needs {} and {} of fastgate's budget is free",
-            bytes(*need),
-            bytes(*free)
-        ),
+        Reason::Memory { need, free } => {
+            let (need, free) = compared(*need, *free);
+            format!("it needs {need} and {free} of fastgate's budget is free")
+        }
         Reason::Floor {
             machine_available,
             floor,
@@ -154,32 +192,32 @@ fn memory_text(r: &Reason, services: u64) -> String {
             charged,
             reserve,
             ..
-        } => format!(
-            "waiting for memory: need {}, available {}, reserve {} ({}, still promised to others {}, effective floor {})",
-            bytes(floor.saturating_add(*need).saturating_add(*charged)),
-            bytes(*machine_available),
-            bytes(*reserve),
-            if services > 0 {
+        } => {
+            let total = floor.saturating_add(*need).saturating_add(*charged);
+            let (wanted, available) = compared(total, *machine_available);
+            let job = if services > 0 {
                 format!("{} extra for this run", bytes(*need))
             } else {
                 format!("job {}", bytes(*need))
-            },
-            bytes(*charged),
-            bytes(*floor),
-        ),
-        Reason::Cgroup {
-            dir, need, room, ..
-        } => format!(
-            "the requested cap is {} and ancestor {} has {} of room after existing charges",
-            bytes(*need),
-            dir.display(),
-            bytes(*room)
-        ),
-        Reason::ShareMemory { need, free, .. } => format!(
-            "it needs {} and the limit it was given leaves {}",
-            bytes(*need),
-            bytes(*free)
-        ),
+            };
+            format!(
+                "waiting for memory: need {wanted}, available {available}, reserve {} ({job}, still promised to others {}, effective floor {})",
+                bytes(*reserve),
+                bytes(*charged),
+                bytes(*floor),
+            )
+        }
+        Reason::Cgroup { dir, need, room } => {
+            let (need, room) = compared(*need, *room);
+            format!(
+                "the requested cap is {need} and ancestor {} has {room} of room after existing charges",
+                dir.display()
+            )
+        }
+        Reason::ShareMemory { need, free, .. } => {
+            let (need, free) = compared(*need, *free);
+            format!("it needs {need} and the limit it was given leaves {free}")
+        }
         _ => String::new(),
     }
 }

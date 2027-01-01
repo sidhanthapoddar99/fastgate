@@ -52,7 +52,7 @@ impl Lease {
         let usual = queue.machine().map_or(self.granted_threads, |machine| {
             self.record.ticket.policy.budget(&machine).threads
         });
-        let most = usual.min(self.record.width_limit(runner));
+        let most = usual.min(self.record.recorded_limit(runner));
         let kept = record
             .expanded_threads
             .map(|width| width.min(most))

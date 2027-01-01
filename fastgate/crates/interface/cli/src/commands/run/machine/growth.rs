@@ -6,6 +6,7 @@
 //! starts. On a machine that lends its reserve the run borrows threads in the same way, and gives
 //! them back when another run comes.
 
+use super::idle::During;
 use super::{Place, Reserved, Work, growth_limits, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn;
@@ -50,12 +51,19 @@ impl Reserved {
         &self,
         (work, plan): (&Work<'_>, Option<&WorkerPlan>),
         place: Place<'_>,
+        coordinator: bool,
         targets: impl FnOnce(u32) -> T,
     ) -> T {
+        let looks = if coordinator {
+            self.looks((work, plan), place)
+        } else {
+            None
+        };
         let Some((allowance, wanted)) = self.may_grow(work, plan) else {
-            return targets(self.width);
+            return looks.during(|| {}, || targets(self.width));
         };
         let (send, receive) = mpsc::channel();
+        let room = send.clone();
         let wake = send.clone();
         let limits = growth_limits(&self.lease, plan, self.limits);
         let events = self.lease.capacity_events(&limits, true, move || {
@@ -65,7 +73,7 @@ impl Reserved {
         // says why that fails.
         let Some((events, turns)) = events.zip(turn::open(place, allowance, self.width).ok())
         else {
-            return targets(self.width);
+            return looks.during(|| {}, || targets(self.width));
         };
         // What was free before the watch began wakes nobody, so the first look needs no event.
         let _ = send.send(Told::Capacity);
@@ -86,7 +94,12 @@ impl Reserved {
             let _ = std::thread::Builder::new()
                 .name("fastgate growth".into())
                 .spawn_scoped(scope, move || grows.until_ended(&receive, ended));
-            let out = targets(most);
+            let out = looks.during(
+                || {
+                    let _ = room.send(Told::Capacity);
+                },
+                || targets(most),
+            );
             drop(ends);
             out
         })

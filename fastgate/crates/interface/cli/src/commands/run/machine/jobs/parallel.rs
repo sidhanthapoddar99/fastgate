@@ -346,7 +346,14 @@ impl Driver<'_, '_> {
         let limits = self.owns_grant().then_some(&growth);
         let table = || batch.suites.table();
         let looks = Looks::new((self.lease, limits), self.work, targets, table);
-        let driven = looks.during(|| self.drive(&mut batch, &dir, due));
+        let (send, receive) = mpsc::channel();
+        let wake = send.clone();
+        let driven = looks.during(
+            || {
+                let _ = wake.send(WorkerEvent::Capacity);
+            },
+            || self.drive(&mut batch, &dir, due, (send, receive)),
+        );
         let safe = batch.active.is_empty() && !batch.suites.unproved();
         let retired = if batch.services.active() {
             batch
@@ -427,12 +434,12 @@ impl Driver<'_, '_> {
         batch: &mut Batch,
         dir: &fastgate_base::fs::claimed::Claimed,
         due: Option<Due>,
+        (send, receive): (mpsc::Sender<WorkerEvent>, mpsc::Receiver<WorkerEvent>),
     ) -> Result<(), Failure> {
         let logs = LogDirectory(dir.identity());
         let mut saved = None;
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
-        let (send, receive) = mpsc::channel();
         let mut charge = charge::Charge::new(self, send.clone());
         batch.most = charge.most(batch.width);
         let result = thread::scope(|scope| {

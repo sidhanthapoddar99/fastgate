@@ -192,3 +192,87 @@ fn a_record_without_entries_opens_and_gets_the_next_one() {
     assert_eq!(since.width_since_ms, Some(entry.at_ms));
     assert_eq!(entry.queue_saw.unwrap().granted, Cores::default());
 }
+
+/// A heavy build in the history priced each thread at 4 GiB. The checks
+/// that follow it are small, and the machine can give them 28 threads.
+#[test]
+fn real_use_funds_waiting_checks_above_the_measured_start_without_a_loan() {
+    use fastgate_schedule::run_table::Allowance;
+    let (_temp, store) = store();
+    let (lease, events) = measured_service(&store);
+    let (_dir, _run, turns) = crate::run_table::tests::turns(52 * GIB);
+    let mut width = lease.threads();
+    let mut allowance = Allowance {
+        memory: 52 * GIB,
+        most: None,
+    };
+    turns.width(Some(width)).unwrap();
+    let launch = |i| case(&turns, i);
+    let mut jobs: Vec<_> = (1..=13).map(|i| launch(i).unwrap()).collect();
+    let measure = |used| {
+        turns
+            .measured_look(None, Some(used), Duration::from_secs(5))
+            .unwrap()
+    };
+    assert!(!measure(5 * GIB).1);
+    jobs.pop().unwrap().end().unwrap();
+    jobs.push(launch(13).unwrap());
+    for expected in 14..=28 {
+        assert!(launch(expected).is_none());
+        assert_eq!(measure(5 * GIB), (0, true));
+        events
+            .adjust_table(&lease, 28, &|| true, &turns, &mut width, &mut allowance)
+            .unwrap();
+        assert_eq!(width, expected);
+        jobs.push(launch(expected).unwrap());
+    }
+    assert_eq!(lease.sync_growth().unwrap(), 28);
+    assert_eq!(lease.runner_memory(), 52 * GIB);
+    assert!(!lease.borrowed());
+    assert_eq!(measure(51 * GIB), (0, false));
+    jobs.pop().unwrap().end().unwrap();
+    assert!(launch(29).is_none());
+    for job in jobs {
+        job.end().unwrap();
+    }
+}
+
+fn measured_service(store: &Store) -> (Lease, CapacityEvents) {
+    let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB));
+    q.probe = Probe::Fixed(Machine::fixed(32, 123 * GIB, 123 * GIB));
+    let mut ticket = Ticket::fixture("checks", 28, 55 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.grow = Some(model::Growth {
+        base: 3 * GIB,
+        most: 55 * GIB,
+        measured: 4 * GIB,
+        ..Default::default()
+    });
+    ticket.ask.service_bytes = 3 * GIB;
+    ticket.ask = ticket.ask.granted(55 * GIB);
+    ticket.ask.allow_samples(55 * GIB);
+    let record = model::Lease::fixture(ticket, 13);
+    let mut launch = LaunchRecord::for_ticket(&record.ticket);
+    launch.stage = Stage::Running;
+    launch.external_memory = std::num::NonZeroU64::new(3 * GIB);
+    launch.slice_dir = Some(store.root().join("run.slice"));
+    let file = store
+        .write_lease_with_launch(&store.admission().unwrap(), &record, &launch)
+        .unwrap();
+    let mut lease = Lease::held(&q, record, file, Duration::ZERO, GIB);
+    lease.runner_memory = (52 * GIB).into();
+    lease.external_memory = 3 * GIB;
+    let events = lease.subscribe(q, 28, || {}).unwrap();
+    (lease, events)
+}
+
+fn case(turns: &crate::run_table::Turns, i: u32) -> Option<crate::run_table::Grant> {
+    use fastgate_schedule::run_table::{Next, Takes};
+    let next = Next::Case {
+        failed: false,
+        takes: Takes::Unknown,
+    };
+    turns
+        .launch((&format!("target{i}"), i), next, (3 * GIB / 2, None))
+        .unwrap()
+}

@@ -162,6 +162,7 @@ mod tests {
                 ledger_root: None,
             },
             grant: Grant {
+                start: None,
                 reserve: None,
                 threads: 1,
                 memory: GIB,

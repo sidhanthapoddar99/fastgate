@@ -1,0 +1,83 @@
+//! A service run that can see its runner's real memory use.
+use super::*;
+
+fn full() -> (Table, Room) {
+    let mut run = table(4 * CASE, 4);
+    let first = granted(&mut run, "one", case(1)).unwrap();
+    for _ in 1..4 {
+        assert!(starts(&mut run, "one", case(1)));
+    }
+    assert!(!starts(&mut run, "two", case(2)));
+    (run, first)
+}
+
+#[test]
+fn real_use_waits_for_a_completion_then_funds_one_more_case_per_sample() {
+    let (mut run, first) = full();
+    assert_eq!(
+        run.sample(CASE / 2, 100),
+        None,
+        "a late spike may still come"
+    );
+    assert!(starts(&mut run, "one", Ask::CaseEnded { room: first }));
+    assert!(starts(&mut run, "two", case(2)));
+    assert!(!starts(&mut run, "two", case(2)));
+    assert_eq!(run.sample(CASE / 2, 200), Some(5));
+    assert!(!starts(&mut run, "two", case(2)), "no CPU grant yet");
+    assert!(starts(&mut run, "", Ask::Width { slots: Some(8) }));
+    let extra = granted(&mut run, "two", case(2)).expect("a small measured wave");
+    assert!(!starts(&mut run, "two", case(2)), "only one step");
+    assert_eq!(run.sample(4 * CASE - MIB, 300), None);
+    assert!(starts(&mut run, "two", Ask::CaseEnded { room: extra }));
+    assert!(starts(&mut run, "one", CASE_ENDED));
+    assert!(
+        !starts(&mut run, "two", case(2)),
+        "pressure blocks even a refill"
+    );
+    run.sample(CASE / 2, 400);
+    assert!(starts(&mut run, "two", case(2)), "room again");
+    run.expire(401);
+    assert!(!starts(&mut run, "two", case(2)), "no stale credit");
+}
+
+#[test]
+fn real_use_keeps_the_full_charge_for_compilers() {
+    let (mut run, first) = full();
+    assert_eq!(run.sample(MIB, 50), None);
+    assert!(starts(&mut run, "one", Ask::CaseEnded { room: first }));
+    assert!(starts(&mut run, "two", case(2)));
+    assert!(!starts(&mut run, "two", case(2)));
+    assert_eq!(run.sample(CASE / 4, 100), Some(5));
+    assert!(starts(&mut run, "", Ask::Width { slots: Some(5) }));
+    assert!(!starts(&mut run, "build", build(3, 1)));
+    assert!(
+        !starts(&mut run, "two", case(2)),
+        "waiting build has priority"
+    );
+}
+
+#[test]
+fn real_use_keeps_the_full_charge_beside_a_suite() {
+    let mut mixed = table(4 * CASE, 5);
+    assert!(starts(&mut mixed, "suite", suite(1, 2, 3 * CASE)));
+    assert!(starts(&mut mixed, "cases", case(2)));
+    assert!(starts(&mut mixed, "cases", CASE_ENDED));
+    assert!(starts(&mut mixed, "cases", case(2)));
+    assert!(!starts(&mut mixed, "cases", case(2)));
+    assert_eq!(mixed.sample(MIB, 100), None);
+    assert!(!starts(&mut mixed, "cases", case(2)));
+}
+
+#[test]
+fn real_use_needs_a_fresh_reading_even_after_a_whole_case_has_finished() {
+    let (mut run, first) = full();
+    run.sample(MIB, 100);
+    assert!(starts(&mut run, "one", Ask::CaseEnded { room: first }));
+    assert!(starts(&mut run, "two", case(2)));
+    assert!(!starts(&mut run, "two", case(2)));
+    assert_eq!(run.sample(MIB, 200), Some(5));
+    run.forget_sample();
+    assert_eq!(run.sampled_width(), None);
+    assert!(starts(&mut run, "", Ask::Width { slots: Some(5) }));
+    assert!(!starts(&mut run, "two", case(2)));
+}

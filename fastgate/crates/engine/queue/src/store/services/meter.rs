@@ -306,6 +306,7 @@ mod tests {
         Lease {
             ticket,
             grant: fastgate_schedule::model::Grant {
+                start: None,
                 reserve: None,
                 threads: 0,
                 memory: limit,

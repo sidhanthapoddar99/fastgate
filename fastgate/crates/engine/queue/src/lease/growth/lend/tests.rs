@@ -379,7 +379,7 @@ fn the_usual_part_takes_nothing_of_the_reserve() {
         width: 12,
         wanted: 64,
     };
-    let usual = lone.events.within_usual(&lone.lease, now, &|| true);
+    let usual = lone.events.within_usual(&lone.lease, now, &|| true, None);
     assert_eq!(usual.expect("the lock"), 12);
     assert_eq!(lone.adjust(12, 12), 16);
 }

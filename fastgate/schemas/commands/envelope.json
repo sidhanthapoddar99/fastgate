@@ -187,6 +187,24 @@
       "pattern": "^[0-9a-f]{12}$",
       "description": "The run's short ID, which the live view shows and `fastgate why --run` takes, whole or its first 6 characters or more. Absent when nothing of the run was kept."
     },
+    "thread_start": {
+      "type": "object",
+      "description": "The starting width and what set it, before any growth. Memory excludes the service reservation.",
+      "required": ["kind", "threads"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["threads", "memory", "tools"] },
+        "threads": { "type": "integer", "minimum": 1 },
+        "asked": { "type": "integer", "minimum": 1 },
+        "runner_memory_bytes": { "type": "integer", "minimum": 0 },
+        "bytes_per_thread": { "type": "integer", "minimum": 1 }
+      },
+      "oneOf": [
+        { "properties": { "kind": { "const": "threads" } }, "required": ["asked"] },
+        { "properties": { "kind": { "const": "memory" } }, "required": ["runner_memory_bytes", "bytes_per_thread"] },
+        { "properties": { "kind": { "const": "tools" } } }
+      ]
+    },
     "widths": {
       "type": ["object", "null"],
       "description": "What the command's own grant held of the machine, from its first wait in the queue to its end. Null when it had no grant of its own, as in a run inside another run, or when its record could not be read. Absent when nothing of the command was kept.",
@@ -195,7 +213,6 @@
       "properties": {
         "entries": {
           "type": "array",
-          "maxItems": 100,
           "description": "In the order in which they came. Each holds until the next one.",
           "items": { "$ref": "#/$defs/width" }
         },

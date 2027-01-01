@@ -4,8 +4,8 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::time::Duration;
 
-/// The most changes a run keeps. A run changes a few times, and its record is read at every look at
-/// the queue.
+/// Bound repeated lending and returns, since every queue look reads the record.
+/// A continuous climb is already bounded by the machine's thread count.
 const MOST: usize = 100;
 
 /// The changes in the order in which they came.
@@ -98,7 +98,13 @@ impl Widths {
 
     /// Adds what the run holds now.
     pub fn push(&mut self, width: Width) {
-        match self.entries.len() < MOST {
+        let climbing = self.left_out == 0
+            && width.kind == Kind::Changed
+            && self
+                .entries
+                .last()
+                .is_some_and(|last| last.threads < width.threads);
+        match self.entries.len() < MOST || climbing {
             true => self.entries.push(width),
             false => self.left_out = self.left_out.saturating_add(1),
         }
@@ -291,6 +297,21 @@ mod tests {
             assert!(!widths.is_whole(), "{widths:?}");
             assert_eq!(thread_seconds(&widths, 10), None, "{widths:?}");
         }
+    }
+
+    #[test]
+    fn a_wide_machine_keeps_the_whole_climb_one_thread_at_a_time() {
+        let mut widths = Widths::default();
+        for threads in 1..=256 {
+            widths.push(Width {
+                threads,
+                ..width(u64::from(threads))
+            });
+        }
+        let mut joined = Widths::default();
+        joined.join(widths);
+        assert_eq!(joined.left_out, 0);
+        assert!(joined.entries.iter().map(|w| w.threads).eq(1..=256));
     }
 
     #[test]

@@ -144,7 +144,9 @@ impl super::Ask {
 
 impl super::Growth {
     pub(crate) fn runner_cost(self) -> u64 {
-        if self.measured > 0 {
+        if self.start_cost > 0 {
+            self.start_cost
+        } else if self.measured > 0 {
             self.measured
         } else {
             self.each.max(self.per_thread)
@@ -159,8 +161,7 @@ impl super::Lease {
         let ticket = &self.ticket;
         let ask = &ticket.ask;
         let current = self.grant.threads;
-        if ticket.parent.is_some() || ticket.explicit_share() || !ask.slots.is_empty() || ask.alone
-        {
+        if self.fixed_width() {
             return current;
         }
         if ask.service_bytes > 0 {
@@ -179,5 +180,48 @@ impl super::Lease {
             limit = limit.min(u32::try_from(funded).unwrap_or(u32::MAX));
         }
         current.max(limit)
+    }
+}
+
+impl Ask {
+    /// Only after admission. Older readers check expanded threads against the granted
+    /// plan's measured rate, so encode the widest possible expansion there. Keep
+    /// the price used for admission for every decision without a fresh sample.
+    pub fn allow_samples(&mut self, memory: u64) {
+        if self.service_bytes == 0 || self.no_loan {
+            return;
+        }
+        let Some(plan) = &mut self.grow else { return };
+        let runner = memory.saturating_sub(self.service_bytes);
+        let rate = runner / u64::from(self.threads_max.max(1));
+        if rate > 0 && rate < plan.runner_cost() {
+            plan.start_cost = plan.runner_cost();
+            plan.measured = rate;
+        }
+    }
+}
+
+impl super::Lease {
+    fn fixed_width(&self) -> bool {
+        let ticket = &self.ticket;
+        ticket.parent.is_some()
+            || ticket.explicit_share()
+            || !ticket.ask.slots.is_empty()
+            || ticket.ask.alone
+    }
+
+    /// The upper bound on a published width, including growth the run's own
+    /// memory table funded. Without a sample use width_limit instead.
+    pub fn recorded_limit(&self, runner: u64) -> u32 {
+        let ask = &self.ticket.ask;
+        let limit = self.width_limit(runner);
+        let Some(plan) = ask.grow.filter(|g| g.start_cost > 0) else {
+            return limit;
+        };
+        if self.fixed_width() {
+            return limit;
+        }
+        let fits = runner / plan.measured.max(1);
+        limit.max(u32::try_from(fits).unwrap_or(u32::MAX).min(ask.threads_max))
     }
 }

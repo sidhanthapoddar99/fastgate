@@ -115,7 +115,7 @@ impl Lease {
     pub fn sync_growth(&self) -> fastgate_diag::Result<u32> {
         let record = self.store.registered_launch(&self.registration())?;
         let runner = self.sync_runner_memory(&record)?;
-        let funded = self.record.width_limit(runner);
+        let funded = self.record.recorded_limit(runner);
         Ok(record.charged_width(self.granted_threads).min(funded))
     }
 
@@ -132,11 +132,22 @@ impl Lease {
         Ok(runner)
     }
 
-    /// The threads of the grant, or `None` when the run went below them for another run or its
-    /// record cannot tell.
+    /// The width to pair with a whole run's memory. A service run with a slice can prove a wider
+    /// grant while its tests run. Never learn a loan, a promise, or a width it gave up for a peer.
+    /// Without a slice (including macOS), keep the starting grant.
     pub fn held_threads(&self) -> Option<u32> {
         let record = self.store.registered_launch(&self.registration()).ok()?;
-        (!record.gave_way).then_some(self.granted_threads)
+        if record.gave_way {
+            return None;
+        }
+        if record.slice_dir.is_some()
+            && record.external_memory.is_some()
+            && !record.borrowed
+            && record.promised_memory.is_none()
+        {
+            return record.effective_width(&self.record).ok();
+        }
+        Some(self.granted_threads)
     }
 
     /// The most threads that the run had at once: its grant, and what it got beside that.
@@ -582,7 +593,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     let remaining = launch.remaining_threads;
     // The queue counts more threads for the run as soon as it was promised their memory. Until the
     // run has that memory a command inside it starts on no more than the memory there is pays for.
-    let funded = record.width_limit(runner_memory);
+    let funded = record.recorded_limit(runner_memory);
     launch.apply_width(&mut record)?;
     record.grant.threads = record.grant.threads.min(funded);
     let external_memory = launch.external_memory.map_or(0, std::num::NonZeroU64::get);

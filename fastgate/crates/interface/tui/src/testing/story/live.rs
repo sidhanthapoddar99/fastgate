@@ -103,6 +103,8 @@ fn running(
         filter: None,
         threads,
         threads_max: Some(24),
+        start: None,
+        start_reason: Some(format!("Started on {threads} of the 24 requested.")),
         memory: gib(memory),
         memory_now: Some(gib(held)),
         cpu_threads: Some(busy),

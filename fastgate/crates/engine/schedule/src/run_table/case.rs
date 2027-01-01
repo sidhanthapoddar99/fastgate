@@ -38,7 +38,16 @@ impl Table {
         }
         let beyond = slots == 0 && self.may_go_beyond(member, next, held);
         let free = self.allowance.memory.saturating_add(self.lent);
-        let fits = |bytes| (slots > 0 || beyond) && free.saturating_sub(used) >= bytes;
+        let fits = |next, each, bytes| {
+            let ordinary = free.saturating_sub(used) >= bytes;
+            if slots == 0 && !beyond {
+                return false;
+            }
+            match self.measured(held, next, each) {
+                Some(room) => room && (!beyond || ordinary),
+                None => ordinary,
+            }
+        };
         // A process counts for less than it takes only so that no thread of the run stays idle, and
         // a case beyond the threads has none.
         let charge = |each| match beyond {
@@ -49,9 +58,11 @@ impl Table {
         let turn = self.turn_of(member, place, next);
         let first = !self.waiting.iter().any(|(place, (member, next, each))| {
             let earlier = self.turn_of(member, *place, *next) > turn;
-            earlier && fits(charge(*each)) && !(beyond && self.sits_out(member, *next))
+            earlier
+                && fits(*next, *each, charge(*each))
+                && !(beyond && self.sits_out(member, *next))
         });
-        if self.keeper().is_some() || !first || !fits(bytes) {
+        if self.keeper().is_some() || !first || !fits(next, each, bytes) {
             // Only a case can ask for a loan or hold a place in line.
             if next != Next::Doctest {
                 self.waiting.insert(place, (member.to_owned(), next, each));
@@ -203,7 +214,14 @@ impl Table {
                 false => 0,
             }
         });
-        let bytes = held.bytes.saturating_add(next);
+        // A measured wave may hold more nominal charges than the grant. It
+        // needs no loan for those bytes and must not raise the kernel limit.
+        let bytes = if self.sample.is_some() && held.bytes > self.allowance.memory {
+            held.bytes
+                .min(self.allowance.memory.saturating_add(self.lent))
+        } else {
+            held.bytes.saturating_add(next)
+        };
         Answer::Granted(Room {
             bytes: bytes.saturating_sub(self.allowance.memory),
             ..Room::default()
@@ -228,6 +246,9 @@ impl Table {
     }
 
     pub(super) fn case_ended(&mut self, member: &str, room: Room) -> Result<(), String> {
+        if let Some(sample) = &mut self.sample {
+            sample.completed |= room.before.is_some();
+        }
         let fault = || format!("{} bytes came back that nothing held", room.bytes);
         if let Some(amount) = room.saving {
             let index = self

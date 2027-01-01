@@ -258,9 +258,8 @@ impl Budget {
         if let Some(growth) = &mut request.ask.grow {
             // What its threads bring is the runner's, so all that the services take comes on top.
             growth.base = growth.base.saturating_add(self.bytes);
-            // An ask with a kept service gets no less than it asks for.
-            if !self.has_kept() {
-                growth.min_memory = self.least(ceiling).min(request.ask.memory);
+            if let Some(least) = self.least(ceiling) {
+                growth.min_memory = least.min(request.ask.memory);
                 growth.known = known_least(growth.known, self.bytes, ceiling);
             }
         }
@@ -331,12 +330,23 @@ impl Budget {
         Ok(true)
     }
 
-    /// The least the run can do anything with. The queue may start an ask it sized itself on less
-    /// than the ask, but no container shrinks with it.
-    fn least(&self, ceiling: u64) -> u64 {
-        let beside = |runner: u64| self.minimum().saturating_add(runner);
-        let useful = Some(beside(self.useful)).filter(|least| *least < ceiling);
-        beside(fastgate_queue::MIN_COLD_MEMORY).max(useful.unwrap_or(0))
+    /// A smaller grant must fund all kept services, one valid order of the others and a
+    /// useful runner. Keep the full ask for a kept service when the runner size is unknown
+    /// or the host cannot split off all services from the runner's measured use.
+    fn least(&self, ceiling: u64) -> Option<u64> {
+        let kept = self.has_kept();
+        if kept && (self.useful == 0 || fastgate_exec::isolation::host::COPIES_SHARE_GRANT) {
+            return None;
+        }
+        let services = self.minimum();
+        let cold = services.saturating_add(fastgate_queue::MIN_COLD_MEMORY);
+        let useful = services.saturating_add(self.useful);
+        // Only an ordinary service can fall back to a smaller runner on a tight machine.
+        Some(if !kept && useful >= ceiling {
+            cold
+        } else {
+            cold.max(useful)
+        })
     }
 }
 

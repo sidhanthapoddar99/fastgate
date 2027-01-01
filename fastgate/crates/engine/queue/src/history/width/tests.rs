@@ -79,6 +79,58 @@ fn measured(peak: u64) -> MeasuredRun {
     MeasuredRun::judged(&finished, 0).expect("a measured run")
 }
 
+/// A runner with 8 GiB beside a 3 GiB service, granted four threads and grown to twelve.
+fn expanded(work: &Workload) -> crate::Lease {
+    use crate::store::{LaunchRecord, Stage};
+    use fastgate_schedule::model::{Lease, Limits, Ticket};
+
+    let queue = crate::Queue::new(work.store.clone(), Limits::fixture(GIB));
+    let mut ticket = Ticket::fixture("run", 12, 11 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.service_bytes = 3 * GIB;
+    let mut launch = LaunchRecord::for_ticket(&ticket);
+    launch.stage = Stage::Ended;
+    launch.slice_dir = Some(work.store.root().join("runner.slice"));
+    launch.external_memory = std::num::NonZeroU64::new(3 * GIB);
+    launch.expanded_threads = Some(12);
+    let record = Lease::fixture(ticket, 4);
+    let admission = work.store.admission().unwrap();
+    let file = work
+        .store
+        .write_lease_with_launch(&admission, &record, &launch)
+        .unwrap();
+    crate::Lease::held(&queue, record, file, Default::default(), GIB)
+}
+
+/// Only a confirmed expansion beside a separately funded service teaches a wider start.
+#[test]
+fn a_service_run_remembers_its_confirmed_growth_until_a_stop() {
+    use fastgate_schedule::model::Growth;
+
+    let work = Workload::new();
+    let lease = expanded(&work);
+    let sample = measured(7 * GIB).started_on(lease.threads());
+    work.history()
+        .record_whole(sample, lease.held_threads())
+        .unwrap();
+    let mut growth = Growth::default();
+    work.history().service_width(&mut growth);
+    assert_eq!(growth.proven, Some((12, 7 * GIB)));
+    let admission = work.store.admission().unwrap();
+    let mut launch = work.store.registered_launch(&lease.registration()).unwrap();
+    for (borrowed, promise) in [(true, None), (false, Some(12 * GIB))] {
+        (launch.borrowed, launch.promised_memory) = (borrowed, promise);
+        work.store
+            .write_launch(&admission, lease.run(), &launch)
+            .unwrap();
+        assert_eq!(lease.held_threads(), Some(4), "a loan or a promise");
+    }
+    work.history().stopped(8 * GIB, false, None).unwrap();
+    let mut next = Growth::default();
+    work.history().service_width(&mut next);
+    assert_eq!(next.proven, None);
+}
+
 /// The run after a stop has half the threads. What each of them used says how many the memory holds,
 /// with a quarter to spare.
 #[test]

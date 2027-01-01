@@ -141,13 +141,14 @@ impl Queue {
         self.register(&guard, &ticket.run)?;
         let (_, plan, machine, _) =
             self.plan_with(&guard, &ticket, (Patience::None, false, false), &disk)?;
-        let (threads, memory, reserve) = match plan.verdict(&ticket.run).cloned() {
+        let (threads, memory, reserve, reason) = match plan.verdict(&ticket.run).cloned() {
             Some(super::Verdict::Granted {
+                start,
                 threads,
                 memory,
                 reserve,
                 ..
-            }) => (threads, memory, reserve),
+            }) => (threads, memory, reserve, start),
             Some(super::Verdict::Waits { reason, place }) => {
                 return Err(super::would_wait(
                     &ticket.run,
@@ -159,6 +160,7 @@ impl Queue {
         };
         let kept = self.limits.budget(&machine)?.kept();
         let lease = super::Offer {
+            start: reason,
             ticket,
             threads,
             memory,

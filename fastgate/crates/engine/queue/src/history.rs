@@ -192,8 +192,8 @@ struct Sample {
     /// The peak without the file cache the kernel can drop, when the run's use was sampled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     used: Option<u64>,
-    /// The threads the run was granted, when it did all of its work fresh. It may have used more
-    /// for a time, which only makes the memory for each of them look larger.
+    /// The threads the run was granted when it did all its work fresh. A passing service run can
+    /// include confirmed growth. The starting grant stays in `width` for timing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     threads: Option<u32>,
     /// The threads that the run started on, whatever work it had.

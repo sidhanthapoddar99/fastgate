@@ -72,7 +72,7 @@ impl Lease {
     pub fn width_ceiling(&self) -> u32 {
         match self.raises() {
             true => self.record.width_limit(u64::MAX),
-            false => self.width_limit(),
+            false => self.record.recorded_limit(self.runner_memory()),
         }
     }
 
@@ -212,6 +212,7 @@ impl CapacityEvents {
         lease: &Lease,
         Use { width, wanted }: Use,
         runs: &dyn Fn() -> bool,
+        table: Option<&crate::run_table::Turns>,
     ) -> Result<u32> {
         self.pending.store(false, Ordering::Release);
         let ceiling = wanted.min(self.ceiling);
@@ -235,7 +236,23 @@ impl CapacityEvents {
         let held = lease.runner_memory();
         let known = raises.awaited.is_none() && !raises.refused;
         let grows = self.more_memory && record.raises() && known;
-        let offer = self.offer(store, &admission, (width, ceiling), (held, ext, grows));
+        let sampled = table
+            .filter(|_| {
+                lease
+                    .record
+                    .ticket
+                    .ask
+                    .grow
+                    .is_some_and(|g| g.start_cost > 0)
+            })
+            .and_then(crate::run_table::Turns::sampled_width);
+        let offer = self.offer(
+            store,
+            &admission,
+            (width, ceiling),
+            (held, ext, grows),
+            sampled,
+        );
         let Some(offer) = offer.filter(|offer| offer.width > width) else {
             return Ok(width);
         };
@@ -310,11 +327,11 @@ impl LaunchRecord {
         changed.unwrap_or(grant)
     }
 
-    fn effective_width(&self, lease: &model::Lease) -> Result<u32> {
+    pub(super) fn effective_width(&self, lease: &model::Lease) -> Result<u32> {
         if let Some(width) = self.expanded_threads
             && self.registered == Some(lease.ticket.seq)
         {
-            let limit = lease.width_limit(self.charged_memory(lease)?);
+            let limit = lease.recorded_limit(self.charged_memory(lease)?);
             if !(lease.grant.threads..=limit).contains(&width) {
                 return Err(crate::store::unknown(
                     lease.run(),

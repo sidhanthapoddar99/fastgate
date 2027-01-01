@@ -84,6 +84,7 @@ pub fn expected(machine: &Machine, leases: &[Live], t: &Ticket) -> Live {
         lease: Lease {
             ticket: t.clone(),
             grant: Grant {
+                start: None,
                 reserve: None,
                 threads: floor.max(t.ask.threads_min),
                 memory: t.ask.memory,

@@ -283,8 +283,8 @@
  │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        9.6 busy now                 ▐
  │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
  │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        10 threads at once, of the   ▐
- │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. No more     ▐
- │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              were free when it started.   ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. Started on  ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              10 of the 24 requested.      ▐
  │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 of the 24.0 GiB it      ▐
  │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        ▐
  │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━─────────────── ▐
@@ -345,8 +345,8 @@
  │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        9.6 busy now                 ▐
  │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
  │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        10 threads at once, of the   ▐
- │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. No more     ▐
- │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              were free when it started.   ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. Started on  ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              10 of the 24 requested.      ▐
  │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 of the 24.0 GiB it      ▐
  │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        ▐
  │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━─────────────── ▐
@@ -407,8 +407,8 @@
  │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        9.6 busy now                 ▐
  │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
  │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        10 threads at once, of the   ▐
- │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. No more     ▐
- │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              were free when it started.   ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. Started on  ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              10 of the 24 requested.      ▐
  │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 of the 24.0 GiB it      ▐
  │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        ▐
  │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━─────────────── ▐
@@ -469,8 +469,8 @@
  │                    │ │   PROJECT     CHECK    BY         TOOK   WHEN │ │ Cores        9.6 busy now                 ▐
  │ Analytics          │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
  │ Analytics        · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Share        10 threads at once, of the   ▐
- │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. No more     ▐
- │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              were free when it started.   ▐
+ │ Improve          8 │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              24 for all runs. Started on  ▐
+ │ Vulnerable    !2 · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              10 of the 24 requested.      ▐
  │ AI slop guard    · │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Memory       11.2 of the 24.0 GiB it      ▐
  │ Code quality     · │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        ▐
  │                    │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━─────────────── ▐

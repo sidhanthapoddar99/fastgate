@@ -106,6 +106,7 @@ impl Lease {
     pub fn fixture(ticket: Ticket, threads: u32) -> Self {
         Self {
             grant: Grant {
+                start: None,
                 reserve: None,
                 threads,
                 memory: ticket.ask.memory,

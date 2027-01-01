@@ -638,7 +638,7 @@ fn a_gate_with_services_never_grows_past_the_machines_budget() {
     let events = lease.subscribe(q, 8, || {}).unwrap();
     let admission = store.admission().unwrap();
     let offer = events
-        .offer(&store, &admission, (1, 8), (4 * GIB, 2 * GIB, true))
+        .offer(&store, &admission, (1, 8), (4 * GIB, 2 * GIB, true), None)
         .expect("offer");
     assert!(
         offer.memory > 6 * GIB && offer.memory <= 12 * GIB,

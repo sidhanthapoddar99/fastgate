@@ -61,3 +61,30 @@ fn a_measured_run_may_borrow_on_the_memory_it_has() {
     assert_eq!(width(2 * GIB, 8 * GIB), 12);
     assert_eq!(lease(4 * GIB, GIB).ticket.ask.memory, 24 * GIB);
 }
+
+#[test]
+fn real_use_expansion_is_readable_by_an_older_queue_without_changing_normal_growth() {
+    let mut ticket = crate::model::Ticket::fixture("service", 12, 9 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.service_bytes = 3 * GIB;
+    ticket.ask.grow = Some(Growth {
+        per_thread: 2 * GIB,
+        most: 9 * GIB,
+        ..Default::default()
+    });
+    ticket.ask = ticket.ask.granted(9 * GIB);
+    ticket.ask.allow_samples(9 * GIB);
+    let lease = crate::model::Lease::fixture(ticket, 3);
+    assert_eq!(lease.width_limit(6 * GIB), 3, "no reading");
+    assert_eq!(lease.recorded_limit(6 * GIB), 12);
+    let cost = lease.ticket.ask.grow.unwrap().measured;
+    assert!(
+        cost > 0 && 6 * GIB / cost >= 12,
+        "old reader must accept 12"
+    );
+    assert_eq!(
+        lease.recorded_limit(3 * GIB),
+        6,
+        "never spend services' bytes"
+    );
+}

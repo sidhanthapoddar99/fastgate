@@ -40,11 +40,23 @@ impl CapacityEvents {
         admission: &Admission,
         (width, ceiling): (u32, u32),
         (held, external, raises): (u64, u64, bool),
+        sampled: Option<u32>,
     ) -> Option<Offer> {
         let seen = self.seen(store, admission)?;
         let (machine, leases, own) = (&seen.machine, &seen.leases, &seen.own);
         if own.charged_threads() != width {
             return None;
+        }
+        if let Some(next) = sampled {
+            // The cases fit what the runner already has. Charge CPU through
+            // the same queue as usual, with no request to raise a hard limit.
+            let funded = own.lease.recorded_limit(held).min(next);
+            let width = schedule::live_width(machine, leases, own, ceiling.min(funded));
+            return Some(Offer {
+                width,
+                memory: held.saturating_add(external),
+                saw: seen.saw(),
+            });
         }
         if raises {
             let own = (own, own.held);

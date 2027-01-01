@@ -424,6 +424,7 @@ mod tests {
                     ledger_root: None,
                 },
                 grant: Grant {
+                    start: None,
                     reserve: None,
                     threads,
                     memory: 4 << 30,

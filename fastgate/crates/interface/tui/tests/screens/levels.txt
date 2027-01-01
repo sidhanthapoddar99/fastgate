@@ -191,7 +191,7 @@
  │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
  │ · !1  │ ╭ Details ───────────────────────── ! 41s, 11s over the usual 30s ─╮
  │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━━━╸  2.9 busy now                │
- │ ·     │ │ Share        3 threads at once, of the 24 for all runs. No more… │
+ │ ·     │ │ Share        3 threads at once, of the 24 for all runs. Started… │
  │ ·     │ │ Memory       ━━━━━━━━──────────────  1.4 of the 3.9 GiB it holds │
  │       │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in   │
  │ ?     │ │              slot-1                                              │
@@ -232,8 +232,8 @@
  │                    │ ╰────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Details ─────────────────────────────────────────────── ! 41s, 11s over the usual 30s ─╮
  │                    │ │ Cores        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸─  2.9 busy now                    │
- │                    │ │ Share        3 threads at once, of the 24 for all runs. No more were free when it      │
- │                    │ │              started.                                                                  │
+ │                    │ │ Share        3 threads at once, of the 24 for all runs. Started on 3 of the 24         │
+ │                    │ │              requested.                                                                │
  │                    │ │ Memory       ━━━━━━━━━━━━━━╸─────────────────────────  1.4 of the 3.9 GiB it holds     │
  │                    │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                  │
  │                    │ │ Last runs    one passed, in 20s, at 13:55                                              │
@@ -286,7 +286,7 @@
  │ Global        !1 · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Project          · │ ╭ Details ──────────────────────────────────────────────────── ! 41s, 11s over the usual 30s ─╮
  │ Project local    · │ │ Cores        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸─  2.9 busy now                         │
- │ Export           · │ │ Share        3 threads at once, of the 24 for all runs. No more were free when it started.  │
+ │ Export           · │ │ Share        3 threads at once, of the 24 for all runs. Started on 3 of the 24 requested.   │
  │                    │ │ Memory       ━━━━━━━━━━━━━━╸─────────────────────────  1.4 of the 3.9 GiB it holds          │
  │ Help             ? │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                       │
  │ Integrations     · │ │ Last runs    one passed, in 20s, at 13:55                                                   │
@@ -331,7 +331,7 @@
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Help             ? │ ╭ Details ──────────────────────────────────────────────────────────────────────────────────────────── ! 41s, 11s over the usual 30s ─╮
  │ Integrations     · │ │ Cores        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸─  2.9 busy now                                                                 │
- │                    │ │ Share        3 threads at once, of the 24 for all runs. No more were free when it started.                                          │
+ │                    │ │ Share        3 threads at once, of the 24 for all runs. Started on 3 of the 24 requested.                                           │
  │                    │ │ Memory       ━━━━━━━━━━━━━━╸─────────────────────────  1.4 of the 3.9 GiB it holds                                                  │
  │                    │ │ Holds up     harbor · web in slot-2 and fastgate · fastgate in slot-1                                                               │
  │                    │ │ Last runs    one passed, in 20s, at 13:55                                                                                           │

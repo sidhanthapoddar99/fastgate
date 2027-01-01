@@ -40,6 +40,7 @@ mod build;
 mod case;
 mod grow;
 mod line;
+mod memory;
 mod room;
 mod suite;
 
@@ -94,6 +95,9 @@ pub struct Table {
     waiting: BTreeMap<u32, (String, Next, u64)>,
     /// Permission to start extra cases until the current look expires.
     more: Option<More>,
+    /// A recent reading can let ordinary cases share the runner's memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sample: Option<memory::Sample>,
     /// The most slots held after an extra start. Expiry pauses refills until the next look.
     reached: u32,
     /// The cases that run beyond the run's slots, on the cores that the others leave idle.
@@ -161,6 +165,7 @@ impl Table {
             retries: 0,
             waiting: BTreeMap::new(),
             more: None,
+            sample: None,
             reached: 0,
             beyond: 0,
             extras: Vec::new(),
@@ -183,6 +188,7 @@ impl Table {
 
     /// Forgets a look at the cores that is too old at the time `now`.
     pub fn expire(&mut self, now: u64) {
+        self.sample.take_if(|sample| sample.until < now);
         self.more.take_if(|more| more.until < now);
     }
 

@@ -88,6 +88,7 @@ impl Walk<'_> {
                     .filter(|alone| *alone > memory);
                 self.start(w, threads, memory);
                 Verdict::Granted {
+                    start: width.start(&t.ask),
                     threads,
                     memory,
                     reserve: pass.reserve,

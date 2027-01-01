@@ -314,6 +314,8 @@ pub enum Reason {
 #[serde(tag = "verdict", rename_all = "kebab-case")]
 pub enum Verdict {
     Granted {
+        #[serde(skip)]
+        start: Option<crate::model::Start>,
         /// The binding budget after live leases and earlier grants in this plan.
         #[serde(skip)]
         reserve: crate::model::Kept,

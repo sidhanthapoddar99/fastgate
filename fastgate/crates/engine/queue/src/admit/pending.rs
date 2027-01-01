@@ -57,6 +57,7 @@ enum Planned {
 #[derive(PartialEq, Eq)]
 struct Offer {
     ticket: Ticket,
+    start: Option<model::Start>,
     threads: u32,
     memory: u64,
     unsplit: Option<u64>,
@@ -68,10 +69,14 @@ impl Offer {
     fn record(&self, order: u64) -> model::Lease {
         let mut ticket = self.ticket.clone();
         ticket.ask = ticket.ask.granted(self.memory);
+        // Only Linux can measure a runner slice while its tests are running.
+        #[cfg(target_os = "linux")]
+        ticket.ask.allow_samples(self.memory);
         model::Lease {
             kept: self.ticket.parent.is_none().then_some(self.kept),
             ticket,
             grant: Grant {
+                start: self.start,
                 reserve: Some(self.reserve),
                 threads: self.threads,
                 memory: self.memory,
@@ -477,6 +482,7 @@ impl Queue {
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted { .. }) if short > 0 => Ok(Planned::Reclaim(short)),
             Some(Verdict::Granted {
+                start,
                 threads,
                 memory,
                 unsplit,
@@ -490,6 +496,7 @@ impl Queue {
                 ticket.ask.grow_as_started(budget.threads);
                 let kept = budget.kept();
                 Ok(Planned::Grant(Box::new(Offer {
+                    start,
                     kept: ticket.policy.shared.unwrap_or(kept),
                     ticket,
                     threads,
