@@ -19,12 +19,8 @@ pub(super) const DOC: Doc = Doc {
     path: "report draft",
     examples: &[
         Example {
-            run: "fastgate report draft --help",
-            does: "Show what a draft holds and what it leaves out",
-        },
-        Example {
             run: "fastgate report draft --title t --what w --run 1-1 --help",
-            does: "The same help; --run names the run the report is about",
+            does: "Show what a draft holds and what it leaves out; --run names the run the report is about",
         },
         Example {
             run: "fastgate report draft --fault internal-error --help",

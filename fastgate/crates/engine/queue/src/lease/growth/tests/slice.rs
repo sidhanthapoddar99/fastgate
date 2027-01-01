@@ -183,7 +183,7 @@ fn a_run_notes_how_long_only_the_count_kept_it_on_few_threads() {
 
     first.end().unwrap();
     assert_eq!(look().len(), 1, "a thread is free");
-    let _second = launch(2).unwrap();
+    let second = launch(2).unwrap();
     assert!(launch(3).is_none());
     assert_eq!(
         look().len(),
@@ -193,6 +193,7 @@ fn a_run_notes_how_long_only_the_count_kept_it_on_few_threads() {
     events.checks_wait(false);
     let _other = peer(&store);
     assert_eq!(look().len(), 2, "another run can be the reason");
+    second.end().unwrap();
 }
 
 fn peer(store: &Store) -> crate::store::LeaseFile {

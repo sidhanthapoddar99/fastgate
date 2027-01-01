@@ -26,10 +26,6 @@ pub(crate) const SPEC: Spec = Spec {
             path: "report",
             examples: &[
                 Example {
-                    run: "fastgate report --help",
-                    does: "Show how to draft a report about fastgate",
-                },
-                Example {
                     run: "fastgate report draft --help",
                     does: "Show what a draft holds and what it leaves out",
                 },

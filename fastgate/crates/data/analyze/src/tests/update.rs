@@ -71,12 +71,13 @@ fn the_same_tests_that_take_much_longer_with_a_newer_fastgate_are_told_with_both
 
 #[test]
 fn a_run_with_another_reason_for_its_time_is_not_slower_by_the_update() {
-    let changed = |change: fn(&mut Vec<Command>)| {
+    type Change = fn(&mut Vec<Command>);
+    let changed = |change: Change| {
         let mut runs = slower();
         change(&mut runs);
         told(&runs)
     };
-    let cases: [(&str, fn(&mut Vec<Command>)); 13] = [
+    let cases: [(&str, Change); 13] = [
         ("four runs of the version before", |all| {
             all.pop();
         }),

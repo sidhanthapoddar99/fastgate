@@ -163,7 +163,7 @@ fn a_draft_of_a_fault_needs_no_words_and_takes_more() {
     let (title, happened) = words(&text);
     assert_eq!(title, "# A crash at the start");
     assert!(
-        happened.starts_with(own) && happened.contains(WHAT),
+        happened.starts_with(own) && happened.contains(r"after I edited \<file>."),
         "{happened}"
     );
     assert!(!issue_created(&s), "{:?}", gh_calls(&s));
