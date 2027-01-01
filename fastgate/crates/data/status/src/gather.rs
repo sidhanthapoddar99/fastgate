@@ -16,6 +16,7 @@ mod first;
 mod insights;
 mod lists;
 mod local;
+mod past;
 mod roots;
 mod secrets;
 mod stored_parts;
@@ -143,6 +144,7 @@ pub struct Gatherer {
     /// The operating system, which does not change while fastgate runs.
     system: Option<String>,
     recent: VecDeque<Point>,
+    past: past::Past,
 }
 
 /// The parts that a live document reads itself, each on its own clock.
@@ -211,6 +213,7 @@ impl Gatherer {
             capabilities: None,
             system: read::machine::system(),
             recent: VecDeque::new(),
+            past: past::Past::default(),
         }
     }
 
@@ -421,6 +424,9 @@ impl Gatherer {
 
     /// Keeps a point for the charts and gives the document the last minutes.
     fn remember(&mut self, mut status: Status) -> Status {
+        if let Some(queue) = status.queue.read_mut() {
+            self.past.keep(queue);
+        }
         let machine = status.machine.read();
         let share = status.share.read();
         // After the clock is set back, the points before that lie ahead and fit on no chart.

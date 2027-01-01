@@ -359,10 +359,11 @@ impl Live {
         self.lock().origin = Some(origin);
     }
 
-    /// The memory and the threads the run was granted, once it was.
-    pub(crate) fn granted(&self, memory: u64, threads: u32) {
+    /// The memory and the threads the run was granted, once it was, and the most threads it may
+    /// ever get, when that is known.
+    pub(crate) fn granted(&self, memory: u64, threads: u32, maximum: Option<u32>) {
         if let Some(origin) = &mut self.lock().origin {
-            origin.granted(memory, threads);
+            origin.granted(memory, threads, maximum);
         }
     }
 

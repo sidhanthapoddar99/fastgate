@@ -30,9 +30,28 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 
 ## Threads and memory
 
+`fastgate queue` answers how many threads a run has, and why not more, for each run and for all runs together:
+
+```text
+    threads: 28 maximum, 16 allowed now, 11.4 busy, 71% used, held back by memory
+    memory: 48.0 GiB maximum, 24.0 GiB allowed now, 11.2 GiB in use
+```
+
+| Words | In `--json`, under `thread_use` | Meaning |
+|---|---|---|
+| maximum | `maximum` | the most threads the run may ever get |
+| allowed now | `allowed_now` | the threads it may use at this moment. The number changes while the run goes on |
+| busy | `busy` | the threads that work at this moment. null when nobody could measure them |
+| used | `used` | busy divided by allowed over the whole run so far: 0.71 is 71%. null when a part is not known |
+| held back by | `held_back_by` | why it has no more now: `memory`, `other-runs` or `own-tests` (its tests have no use for more). Absent when nobody knows why |
+
+`memory_use` has `maximum`, `allowed_now` and `in_use` in bytes. `queue.thread_use` and `queue.memory_use` are all runs together. A run that ends says `threads 4 to 12 of 28, 71% used`: the fewest and the most it was allowed, and its maximum.
+
+Do nothing about these numbers in a normal run, because fastgate divides the threads itself and gives a run more when it can. Don't stop a run, start it again or change its config for more threads. Only a run that stays slow with a low `used` is worth a look: its tests wait for something, or few of them can run at once (`15_test-speed.md`).
+
 If a stopped run leaves copies behind, use `fastgate queue why <run>` to see the service charge. A run that waits for that memory tries each copy and service once more itself. It never ends a service that a run uses. When the removal fails again, the report says why (`remains charged`): resolve that and use `fastgate resources gc`. A cancel cannot remove a copy.
 
-With services, the queue chooses a starting width from the memory left for tests and the widest recent measured run of the same selection. Without measurements it uses the planned bytes per thread. The live view and `fastgate queue` show what set that width. For example, `Started on 3 threads with 6.0 GiB for its tests, 2.0 GiB per thread.` Other runs can hold threads, or the first tools may ask for fewer. Older grants can lack the reason. In `fastgate queue --json`, read `queue.running[].threads_max` for the most the run asked for, `threads` for its current grant and `cpu_threads` for measured use. The machine budget may leave less than the request. The original `start` gives `kind` and `threads`, plus `asked` for a thread shortage or `runner_memory_bytes` and `bytes_per_thread` for a memory limit. Use these numbers for calculations. The sentence in `start_reason` is for display.
+With services, the queue chooses a starting width from the memory left for tests and the widest recent measured run of the same selection. Without measurements it uses the planned bytes per thread. When memory or other runs kept that width down, the live view and `fastgate queue` say so. For example, `Started on 3 threads with 6.0 GiB for its tests, 2.0 GiB per thread.` Other runs can hold threads, or the first tools may ask for fewer. Older grants can lack the reason. In `fastgate queue --json`, read `queue.running[].threads_max` for the most the run asked for, `threads` for its current grant and `cpu_threads` for measured use. The machine budget may leave less than the request. The original `start` gives `kind` and `threads`, plus `asked` for a thread shortage or `runner_memory_bytes` and `bytes_per_thread` for a memory limit. Use these numbers for calculations. The sentence in `start_reason` is for display.
 
 On Linux, keep related checks together, for example `fastgate run api.unit api.db`. During a run or gate with services, fastgate measures the runner while Rust cases run. When cases wait, the queue can grant several threads together if every running and new case fits at its full charge. Beyond that, once a case finishes, a fresh reading with enough spare memory can fund one more thread. If another run releases enough memory for a larger grant, the larger offer wins. When memory gets tight, new cases wait while the running ones finish. This uses the existing memory limit. Builds and whole suites keep their charges. Tools that read their thread count only at startup keep that width. Without a fresh reading, including on macOS, the usual charges apply.
 

@@ -289,6 +289,7 @@ fn supervise(
         ),
         grant_bytes: None,
         grant_threads: None,
+        threads_maximum: None,
         widths,
         picked: Vec::new(),
         wide: selection.tests.as_ref().ok().and_then(|p| p.wide.clone()),
@@ -492,7 +493,9 @@ impl Coordinator<'_, '_> {
             shown.granted(queue, &lease, interrupt);
         }
         if let Some(origin) = &mut report.origin {
-            origin.granted(lease.memory(), lease.threads());
+            // It only stands in a line at the end, so a gate goes on without it.
+            let maximum = queue.maximum_threads(&lease).ok();
+            origin.granted(lease.memory(), lease.threads(), maximum);
         }
         // The looks at the other rungs waited too.
         answered.waited = in_vain.borrow().clone();

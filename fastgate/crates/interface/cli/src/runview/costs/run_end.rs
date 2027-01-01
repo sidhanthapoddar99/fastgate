@@ -4,7 +4,9 @@ use super::Costs;
 use fastgate_analytics::commands::{Command, Records};
 use fastgate_analytics::outcome;
 use fastgate_base::format::duration;
+use fastgate_base::widths::Widths;
 use fastgate_status::chain::{Chain, Link, in_words};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// Work that took less than this together is not worth a look.
@@ -110,12 +112,33 @@ fn work(link: &Link<'_>) -> Value {
     }
 }
 
-/// The gate prints the same closing lines on screen and in its log.
+/// The gate prints the same closing lines on screen and in its log. The last line of a run has its
+/// threads, and a gate has no such line.
 pub(crate) fn line(doc: &Value) -> Option<String> {
-    match (chain_line(doc), queue_wait_line(doc)) {
-        (Some(end), Some(wait)) => Some(format!("{end}\n{wait}")),
-        (end, wait) => end.or(wait),
+    let threads = threads_text(doc).map(|text| text.replacen("threads", "threads:", 1));
+    let lines = [chain_line(doc), queue_wait_line(doc), threads];
+    let lines: Vec<String> = lines.into_iter().flatten().collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// `threads 4 to 12 of 28, 71% used`: the fewest and the most that the command was allowed, the
+/// most it could ever get, and the part of what it was allowed that worked, over its whole time.
+/// `None` when nobody knows what it was allowed, as in a run inside another run.
+pub(crate) fn threads_text(doc: &Value) -> Option<String> {
+    let allowed = doc["threads_allowed"].as_f64().filter(|n| *n > 0.0)?;
+    let widths = Widths::deserialize(&doc["widths"]).ok()?;
+    let (least, most) = widths.least_and_most()?;
+    let mut text = match least == most {
+        true => format!("threads {most}"),
+        false => format!("threads {least} to {most}"),
+    };
+    if let Some(maximum) = doc["threads_maximum"].as_u64() {
+        text.push_str(&format!(" of {maximum}"));
     }
+    if let Some(used) = doc["threads_used"].as_f64() {
+        text.push_str(&format!(", {:.0}% used", used / allowed * 100.0));
+    }
+    Some(text)
 }
 
 pub(crate) fn queue_wait_line(doc: &Value) -> Option<String> {
@@ -176,6 +199,46 @@ pub(super) mod tests {
         ]);
         assert_eq!(doc["end_set_by"]["works"], works);
         assert_eq!(line(&json!({})), None);
+    }
+
+    /// A run that had 4 threads for 30 s and 12 for 60 s, of at most 28.
+    fn grown() -> Value {
+        let entry = |kind: &str, at_ms: u64, threads: u32| {
+            json!({
+                "kind": kind, "at_ms": at_ms, "threads": threads,
+                "memory_bytes": 1, "queue_saw": null,
+            })
+        };
+        let entries = [entry("started", 0, 4), entry("changed", 30_000, 12)];
+        json!({
+            "widths": {"entries": entries, "left_out": 0},
+            "threads_used": 6.62, "threads_allowed": 9.33, "threads_maximum": 28,
+        })
+    }
+
+    #[test]
+    fn the_threads_of_a_command_are_what_it_was_allowed_and_the_part_that_it_used() {
+        let mut doc = grown();
+        let text = |doc: &Value| threads_text(doc);
+        let said = "threads 4 to 12 of 28, 71% used";
+        assert_eq!(text(&doc).as_deref(), Some(said));
+        assert_eq!(
+            line(&doc).as_deref(),
+            Some("threads: 4 to 12 of 28, 71% used"),
+            "in a gate"
+        );
+        // A target was not measured, as the lint of a gate.
+        doc["threads_used"] = Value::Null;
+        assert_eq!(text(&doc).as_deref(), Some("threads 4 to 12 of 28"));
+        doc["threads_maximum"] = Value::Null;
+        assert_eq!(text(&doc).as_deref(), Some("threads 4 to 12"));
+        let same = [doc["widths"]["entries"][0].clone()];
+        doc["widths"]["entries"] = json!(same);
+        assert_eq!(text(&doc).as_deref(), Some("threads 4"));
+        // Nobody knows each change, as in a run inside another one or an old record.
+        doc["threads_allowed"] = Value::Null;
+        assert_eq!(text(&doc), None);
+        assert_eq!(text(&json!({})), None);
     }
 
     pub(crate) fn sample_unopened_command(ms: u64) -> Command {

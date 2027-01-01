@@ -1,12 +1,13 @@
 //! What goes on at the moment: the machine, the queue, the last ten minutes and the disk.
 
 use super::{AGENT_KS, FASTGATE, GB, GIB, HARBOR, MINUTE, NOW, SECOND, days, starter, tree};
+use fastgate_base::allowance::{HeldBack, MemoryUse, ThreadUse};
 use fastgate_status::{
-    Budget, Clock, DiskDay, DiskFolder, DiskView, DiskWear, Disks, Machine, OnDisks, Part, Point,
-    Pressure, QueueView, Running, Share, ShareRow, Waiting,
+    Budget, Clock, DiskDay, DiskFolder, DiskView, DiskWear, Disks, Machine, Moment, OnDisks, Part,
+    Point, Pressure, QueueView, Running, Share, ShareRow, Waiting,
 };
 
-const READ: Clock = Clock {
+pub(super) const READ: Clock = Clock {
     read_at_ms: NOW as u64 - 700,
     every_ms: 1_000,
 };
@@ -37,7 +38,8 @@ pub(super) fn machine() -> Machine {
 }
 
 pub(super) fn queue() -> QueueView {
-    QueueView {
+    let [api, gate, rust] = running_ones();
+    let mut q = QueueView {
         clock: READ,
         containment: "systemd".into(),
         budget: Budget {
@@ -47,39 +49,112 @@ pub(super) fn queue() -> QueueView {
             reserve_memory: 16 * GIB,
             floor: gib(1.5),
         },
+        thread_use: None,
+        memory_use: None,
         running: vec![
-            running(
-                "1a2417b4c11-43a02",
-                HARBOR,
-                "slot-3",
-                "api",
-                [112, 140],
-                (10, 24.0),
-                (9.6, 11.2),
-            ),
-            running(
-                "1a2417b5a90-43b17",
-                FASTGATE,
-                "slot-4",
-                "gate",
-                [34, 190],
-                (7, 12.0),
-                (6.3, 6.0),
-            ),
-            running(
-                "1a2417b5922-43c8e",
-                AGENT_KS,
-                "main",
-                "rust",
-                [41, 30],
-                (3, 3.9),
-                (2.9, 1.4),
-            ),
+            allowed(api, 0.93, Some(HeldBack::Memory)),
+            allowed(gate, 0.88, Some(HeldBack::OwnTests)),
+            allowed(rust, 0.95, None),
         ],
         waiting: vec![web(), fastgate()],
         damaged: Vec::new(),
         memory_start_block: None,
+    };
+    looked(&mut q);
+    q
+}
+
+fn running_ones() -> [Running; 3] {
+    [
+        running(
+            "1a2417b4c11-43a02",
+            HARBOR,
+            "slot-3",
+            "api",
+            [112, 140],
+            (10, 24.0),
+            (9.6, 11.2),
+        ),
+        running(
+            "1a2417b5a90-43b17",
+            FASTGATE,
+            "slot-4",
+            "gate",
+            [34, 190],
+            (7, 12.0),
+            (6.3, 6.0),
+        ),
+        running(
+            "1a2417b5922-43c8e",
+            AGENT_KS,
+            "main",
+            "rust",
+            [41, 30],
+            (3, 3.9),
+            (2.9, 1.4),
+        ),
+    ]
+}
+
+/// The run with the part that it used of what it was allowed, and why it is allowed no more.
+pub(in crate::testing) fn allowed(r: Running, used: f64, why: Option<HeldBack>) -> Running {
+    Running {
+        thread_use: Some(ThreadUse {
+            maximum: r.threads_max.unwrap_or(u32::MAX).min(24),
+            allowed_now: r.threads,
+            busy: r.cpu_threads,
+            used: Some(used),
+            held_back_by: why,
+        }),
+        memory_use: Some(MemoryUse {
+            maximum: 48 * GIB,
+            allowed_now: r.memory,
+            in_use: r.memory_now,
+        }),
+        ..r
     }
+}
+
+/// The looks at each run until the queue's clock, and all runs together.
+pub(in crate::testing) fn looked(q: &mut QueueView) {
+    for r in &mut q.running {
+        look(r, q.clock.read_at_ms);
+    }
+    let runs = &q.running;
+    let busy: Option<f64> = runs.iter().map(|r| r.cpu_threads).sum();
+    q.thread_use = Some(ThreadUse {
+        maximum: q.budget.threads,
+        allowed_now: runs.iter().map(|r| r.threads).sum(),
+        busy: busy.map(|busy| (busy * 10.0).round() / 10.0),
+        used: Some(0.92),
+        held_back_by: None,
+    });
+    q.memory_use = Some(MemoryUse {
+        maximum: q.budget.memory,
+        allowed_now: runs.iter().map(|r| r.memory).sum(),
+        in_use: runs.iter().map(|r| r.memory_now).sum(),
+    });
+}
+
+/// One look a second for as long as the run goes. It began on half of its threads, and has had all
+/// that it has now from a third of its time on.
+pub(super) fn look(r: &mut Running, now_ms: u64) {
+    let ran = r.running_ms / SECOND;
+    let (threads, busy, memory, in_use) = (r.threads, r.cpu_threads, r.memory, r.memory_now);
+    let moment = |s: u64| {
+        let allowed = match s * 3 < ran {
+            true => threads.div_ceil(2),
+            false => threads,
+        };
+        Moment {
+            at_ms: now_ms.saturating_sub((ran - s) * SECOND),
+            allowed,
+            busy: busy.map(|busy| busy * f64::from(allowed) / f64::from(threads.max(1))),
+            memory_allowed: memory,
+            memory_in_use: in_use,
+        }
+    };
+    r.past = (0..=ran).map(moment).collect();
 }
 
 fn running(
@@ -105,6 +180,9 @@ fn running(
         threads_max: Some(24),
         start: None,
         start_reason: Some(format!("Started on {threads} of the 24 requested.")),
+        thread_use: None,
+        memory_use: None,
+        past: Vec::new(),
         memory: gib(memory),
         memory_now: Some(gib(held)),
         cpu_threads: Some(busy),

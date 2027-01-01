@@ -20,6 +20,17 @@ impl Queue {
         Ok((threads, memory))
     }
 
+    /// The most threads that the run of `lease` may ever get here: what it asked for, within the
+    /// budget and the caps of its project and checkout.
+    pub fn maximum_threads(&self, lease: &crate::Lease) -> fastgate_diag::Result<u32> {
+        let (record, machine) = (lease.record(), self.machine()?);
+        let ticket = &record.ticket;
+        let budget = ticket.policy.budget(&machine).strictest(&record.kept);
+        let cap = ticket.cap.strictest(ticket.checkout_cap);
+        let (threads, _) = fastgate_schedule::schedule::most(&budget, &machine, cap);
+        Ok(threads.min(ticket.ask.threads_max))
+    }
+
     fn capacity_bound(
         &self,
         req: &Request,

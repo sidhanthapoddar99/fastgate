@@ -150,7 +150,7 @@ fn the_facts_of_every_run_stand_in_the_same_groups_one_empty_line_apart() {
             }
         }
     }
-    for name in ["Changed", "Wrote", "Cores", "Share", "Memory"] {
+    for name in ["Changed", "Wrote", "Threads", "Held back by", "Memory"] {
         assert!(others.contains(name), "{name} is not in {others:?}");
     }
 }

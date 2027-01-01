@@ -230,6 +230,35 @@
       "minimum": 0,
       "description": "How many threads the command was allowed, on average over the same time. They can change while it runs, as `widths` tells. Null when nobody knows how: in a run inside another run, after so many changes that not all were kept, and when the command was granted nothing."
     },
+    "threads_maximum": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "description": "The most threads the command could have had with nothing else running: what it asked for, within the budget of the computer and the caps of its project and checkout. Null when it had no grant of its own, and when nobody knows it."
+    },
+    "thread_use": {
+      "type": "object",
+      "description": "The threads of a live run, or of all runs together. Absent from a run or a queue of an older fastgate.",
+      "required": ["maximum", "allowed_now", "busy", "used"],
+      "additionalProperties": false,
+      "properties": {
+        "maximum": { "type": "integer", "minimum": 0, "description": "The most threads it may ever get." },
+        "allowed_now": { "type": "integer", "minimum": 0, "description": "The threads it may use at this moment. fastgate changes the number while the run goes on." },
+        "busy": { "type": ["number", "null"], "minimum": 0, "description": "The threads that work at this moment. Null when nobody measured it, as in the first seconds of a run." },
+        "used": { "type": ["number", "null"], "minimum": 0, "description": "The busy threads as a part of the allowed ones over the whole run so far, where 1 is all of them. Null when it is not known." },
+        "held_back_by": { "enum": ["memory", "other-runs", "own-tests"], "description": "Why it has no more threads now. Absent when nothing holds it back, when nobody knows why, and for all runs together." }
+      }
+    },
+    "memory_use": {
+      "type": "object",
+      "description": "The memory of a live run, or of all runs together, in bytes. Absent from a run or a queue of an older fastgate.",
+      "required": ["maximum", "allowed_now", "in_use"],
+      "additionalProperties": false,
+      "properties": {
+        "maximum": { "type": "integer", "minimum": 0, "description": "The most memory it may ever get." },
+        "allowed_now": { "type": "integer", "minimum": 0, "description": "The memory it may use at this moment." },
+        "in_use": { "type": ["integer", "null"], "minimum": 0, "description": "The memory it holds at this moment. Null when nobody measured it." }
+      }
+    },
     "queue_wait": {
       "type": "object",
       "description": "Time waiting for a build folder and queue admission, when measured and at least five seconds. The reason is the last one recorded for the wait.",

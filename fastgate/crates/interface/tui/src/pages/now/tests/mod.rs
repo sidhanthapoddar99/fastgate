@@ -77,6 +77,7 @@ fn every_screen_is_as_committed() {
             at("Two wait", story(), "", 120, 40),
             at("Two wait", story(), "", 160, 48),
             at("A late run is selected", story(), "up up up", 120, 40),
+            at("A running run is selected", story(), "up up", 80, 24),
             at("A finished run is selected", story(), "end", 80, 24),
             at("Nothing runs", idle(), "down", 120, 40),
             at("No usual time", waits::untimed(), "", 120, 40),

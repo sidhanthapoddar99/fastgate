@@ -150,6 +150,7 @@ fn live_entry(run: &str) -> fastgate_schedule::schedule::Live {
         in_limits: 0,
         promised: None,
         cpu_threads: None,
+        cpu_us: None,
         remaining_threads: None,
         slice: None,
         lease: Lease::fixture(Ticket::fixture(run, 1, 1 << 20), 1),

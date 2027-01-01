@@ -161,6 +161,17 @@ impl Widths {
         Some(all.saturating_sub(fewer))
     }
 
+    /// As [`Self::thread_time`], from the start until `now_ms` on the clock of the entries, for a run
+    /// that still goes on.
+    pub fn thread_time_until(&self, now_ms: u64) -> Option<Duration> {
+        let began = self.started()?.at_ms;
+        let whole = Duration::from_millis(now_ms.saturating_sub(began));
+        let run = self.clone().since(began);
+        let time = |(from, until, _): (Duration, Duration, u32)| until.saturating_sub(from);
+        let past_wait = run.allowed(whole).map(time).sum();
+        run.thread_time(past_wait, whole)
+    }
+
     /// Adds what a later grant of the same command held.
     pub fn join(&mut self, later: Self) {
         self.container_service |= later.container_service;
@@ -268,6 +279,27 @@ mod tests {
         // The 3 s before it stood in line count with the threads that it started on.
         let late = held(&[(3, 0), (10, 4), (40, 12)]);
         assert_eq!(thread_seconds(&late, 7), Some(12 + 120 + 720));
+    }
+
+    #[test]
+    fn a_run_that_goes_on_counts_its_threads_from_its_start_until_now() {
+        // On the boot clock: in line from 1000 s, 4 from 1010 s and 12 from 1040 s on.
+        let began = held(&[(1000, 0), (1010, 4)]);
+        assert_eq!(began.thread_time_until(1_010_000), Some(Duration::ZERO));
+        let time = began.thread_time_until(1_030_000);
+        assert_eq!(time, Some(Duration::from_secs(80)));
+        let grows = held(&[(1000, 0), (1010, 4), (1040, 12)]);
+        let time = grows.thread_time_until(1_100_000);
+        assert_eq!(time, Some(Duration::from_secs(120 + 720)));
+        // 20 s in line once more, and then 2 for 40 s.
+        let twice = held(&[(1000, 0), (1010, 4), (1040, 0), (1060, 2)]);
+        let time = twice.thread_time_until(1_100_000);
+        assert_eq!(time, Some(Duration::from_secs(120 + 80)));
+        // Nobody can tell of a run in line, nor of one whose record has a gap.
+        assert_eq!(held(&[(1000, 0)]).thread_time_until(1_100_000), None);
+        let mut cut = grows;
+        cut.left_out = 1;
+        assert_eq!(cut.thread_time_until(1_100_000), None);
     }
 
     #[test]

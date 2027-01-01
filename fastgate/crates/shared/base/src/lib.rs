@@ -5,8 +5,10 @@
 //! spelling for a resolved path, process facts from `/proc`, parsers for the kernel's text files
 //! and for rustc's `.d` files, the names and places of the Rust toolchain files, hex, the byte and duration formatters, the threads a process may use, the clock and monotonic
 //! deadlines, bounded waits for filesystem calls that can stall, the environment names, the bytes checks
-//! wrote and saved, and the run ID. Nothing here knows a config section or a queue.
+//! wrote and saved, the words for what a run may use and does use, and the run ID. Nothing here
+//! knows a config section or a queue.
 
+pub mod allowance;
 pub mod amount;
 pub mod bounded_io;
 pub mod config_files;

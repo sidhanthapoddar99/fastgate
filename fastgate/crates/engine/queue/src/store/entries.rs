@@ -343,6 +343,7 @@ impl Store {
                 in_limits: 0,
                 promised,
                 cpu_threads: None,
+                cpu_us: used.and_then(|u| u.cpu_usec),
                 remaining_threads,
                 slice: own.map(Path::to_path_buf),
                 lease,

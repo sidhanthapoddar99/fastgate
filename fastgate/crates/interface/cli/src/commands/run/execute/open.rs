@@ -165,7 +165,8 @@ impl<'a> Plan<'a> {
 
     fn verify_worker(&self, queue: &Queue, lease: &Lease) -> Result<PathBuf, Failure> {
         if let Some(live) = self.ctx.live {
-            live.granted(lease.memory(), lease.threads());
+            // The run that this one is part of has the threads.
+            live.granted(lease.memory(), lease.threads(), None);
         }
         let _verify = fastgate_base::trace::span("worker_verify");
         if self.role.is_worker() {

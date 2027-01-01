@@ -3,6 +3,7 @@ mod children;
 mod cpu;
 mod floor;
 mod growth;
+mod held_back;
 mod lending;
 mod loan;
 mod memory;
@@ -62,6 +63,7 @@ fn live(t: Ticket, threads: u32) -> Live {
         in_limits: 0,
         promised: None,
         cpu_threads: None,
+        cpu_us: None,
         remaining_threads: None,
         age_ms: 60_000,
         grown_ms: None,

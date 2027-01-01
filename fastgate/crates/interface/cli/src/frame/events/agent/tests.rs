@@ -47,7 +47,12 @@ fn doc(state: &str, failures: Vec<Value>) -> Value {
         "targets": [{"name": "portal-access"}],
         "effective_width": 3.5,
         "threads_used": 3.8,
-        "threads_allowed": 32.0,
+        "threads_allowed": 9.5,
+        "threads_maximum": 32,
+        "widths": {"left_out": 0, "entries": [
+            {"kind": "started", "at_ms": 0, "threads": 4, "memory_bytes": 1, "queue_saw": null},
+            {"kind": "changed", "at_ms": 30_000, "threads": 12, "memory_bytes": 1, "queue_saw": null},
+        ]},
         "waiting_share": 0.35,
         "width": 16,
     })
@@ -63,7 +68,7 @@ fn the_start_and_verdict_show_the_same_limits_after_the_estimate_and_width() {
     let start = start_line("run", &snap, plain);
     let end = verdict_line(&doc, plain);
     assert!(!start.contains("cores"));
-    assert!(end.ends_with("width 3.8 of 32 · idle 35%"));
+    assert!(end.ends_with("threads 4 to 12 of 32, 40% used · idle 35%"));
     let limited = RunLimits {
         cores: Some(Limit {
             threads: 4,
@@ -90,7 +95,7 @@ fn a_green_run_prints_three_lines_with_the_start() {
     );
     assert_eq!(
         out.stdout,
-        "fastgate run: green · 14 checks · 1,203 cases · 1m42s · width 3.8 of 32 · idle 35%\n\
+        "fastgate run: green · 14 checks · 1,203 cases · 1m42s · threads 4 to 12 of 32, 40% used · idle 35%\n\
          log: /tmp/fastgate/r/run.log\n"
     );
     assert!(out.stderr.is_empty(), "the log keeps the diagnostics");
@@ -123,7 +128,7 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
     );
     assert_eq!(
         lines[0],
-        "fastgate run: red · 2 of 14 checks failed · 1,203 cases, 40 failed · 1m42s · width 3.8 of 32 · idle 35%"
+        "fastgate run: red · 2 of 14 checks failed · 1,203 cases, 40 failed · 1m42s · threads 4 to 12 of 32, 40% used · idle 35%"
     );
     assert_eq!(
         lines[1],
@@ -145,15 +150,16 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
 }
 
 #[test]
-fn an_unmeasured_run_says_its_width_is_unknown_never_zero() {
+fn an_unmeasured_run_says_its_use_is_unknown_never_zero() {
     let mut unmeasured = doc("green", Vec::new());
     unmeasured["effective_width"] = Value::Null;
+    unmeasured["threads_used"] = Value::Null;
     unmeasured["waiting_share"] = Value::Null;
     let mut out = printed();
     end(&mut out, &unmeasured, 30, None, RunLimits::default());
     assert_eq!(
         out.stdout,
-        "fastgate run: green · 14 checks · 1,203 cases · 1m42s · width unknown\n"
+        "fastgate run: green · 14 checks · 1,203 cases · 1m42s · threads 4 to 12 of 32, used unknown\n"
     );
     assert_eq!(
         busy_text(&json!({"effective_width": 0.0, "waiting_share": 1.0})),

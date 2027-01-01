@@ -1,7 +1,7 @@
 //! The detail of a running run: what it uses of what it was given, what its last runs took, and
 //! who waits for it.
 
-use super::share;
+use super::uses;
 use super::wait::{NAME, block};
 use crate::cx::Cx;
 use crate::fmt;
@@ -13,16 +13,13 @@ use crate::pages::which::{self, Which};
 use crate::pages::{Detail, Room};
 use crate::say::{fitting, list};
 use crate::theme::Role;
-use crate::widgets::bar::bar;
-use crate::widgets::{label, told, told_in, wrapped};
+use crate::widgets::{told, wrapped};
 use fastgate_base::progress::{State, Target, runs_long};
 use fastgate_diag::room::ROOM;
 use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Commands, QueueView, Running, TargetCost};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
-/// The longest bar. The text beside it says the numbers, so it takes its cells first.
-const BAR: u16 = 40;
 /// So many of its last runs say what is normal.
 const LAST: usize = 5;
 
@@ -112,7 +109,7 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     };
     let mut lines = block(cx, q, room);
     lines.extend(trouble(cx, r, room));
-    lines.extend(uses(cx, q, r, room));
+    lines.extend(uses::lines(cx.theme, q, r, room));
     let said = [
         asked(r),
         does(r, room),
@@ -244,69 +241,6 @@ fn trouble(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     }
     lines
 }
-
-/// The cores that it uses now against its share, what that share is, and the memory it uses of
-/// what it holds. The two bars have one length. In a narrow detail the words wrap and each bar
-/// stands under them.
-fn uses(cx: &Cx<'_>, q: &QueueView, r: &Running, room: Room) -> Vec<Line<'static>> {
-    let (t, width) = (cx.theme, room.width);
-    let given = f64::from(r.threads);
-    let cores = r.cpu_threads.map(|n| {
-        let text = format!("{} busy now", fmt::threads(n));
-        (n / given.max(1.0), text)
-    });
-    let memory = r.memory_now.map(|n| {
-        let of = fmt::gib_of(n, r.memory).replace("of ", "of the ");
-        (n as f64 / r.memory.max(1) as f64, format!("{of} it holds"))
-    });
-    let text = |used: &Option<(f64, String)>| {
-        let unknown = "its use could not be measured";
-        used.as_ref()
-            .map_or(unknown.to_owned(), |(_, text)| text.clone())
-    };
-    let longest = [&cores, &memory].map(|used| fmt::cells(&text(used)));
-    let taken = usize::from(NAME) + 2 + longest[0].max(longest[1]);
-    let free = usize::from(width).saturating_sub(taken);
-    let cells = u16::try_from(free).unwrap_or(BAR).min(BAR);
-    let under = cells < SHORTEST;
-    let mut lines = Vec::new();
-    for (name, used) in [("Cores", cores), ("Memory", memory)] {
-        if name == "Memory" {
-            let most = share_rows(room);
-            let says = share::says(q, r);
-            lines.extend(told_in(t, ("Share", &says), (width, NAME), most));
-        }
-        let role = if used.is_some() {
-            Role::Text
-        } else {
-            Role::Dim
-        };
-        let share = used.as_ref().map(|(share, _)| *share);
-        if under {
-            let cells = width.saturating_sub(NAME).min(BAR);
-            lines.extend(told(t, name, &text(&used), width, NAME));
-            lines.push(label(t, "", NAME, bar(t, share, cells)));
-            continue;
-        }
-        let mut value = bar(t, share, cells);
-        value.push(Span::raw("  "));
-        value.push(t.span(role, text(&used)));
-        lines.push(label(t, name, NAME, value));
-    }
-    lines
-}
-
-/// The lines that the words of the share may take: a box with few rows keeps them for the rest.
-fn share_rows(room: Room) -> usize {
-    match room.rows {
-        _ if room.scrolls() => usize::MAX,
-        0..12 => 1,
-        _ => 4,
-    }
-}
-
-/// A bar shorter than this says too little beside its words, so it goes under them.
-const SHORTEST: u16 = 8;
 
 /// The waiting runs that could start if this one gave back what it holds.
 fn waited_for(cx: &Cx<'_>, q: &QueueView, r: &Running) -> Fact {

@@ -1053,6 +1053,18 @@
         }
       }
     },
+    "moment": {
+      "type": "object",
+      "required": ["at_ms", "allowed", "busy", "memory_allowed", "memory_in_use"],
+      "additionalProperties": false,
+      "properties": {
+        "at_ms": { "type": "integer", "minimum": 0, "description": "In Unix milliseconds." },
+        "allowed": { "type": "integer", "minimum": 0, "description": "The threads it was allowed from then on." },
+        "busy": { "type": ["number", "null"], "minimum": 0, "description": "The threads that worked. Null when nobody looked then." },
+        "memory_allowed": { "type": "integer", "minimum": 0 },
+        "memory_in_use": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
     "running": {
       "type": "object",
       "required": [
@@ -1143,6 +1155,13 @@
               "type": "null"
             }
           ]
+        },
+        "thread_use": { "$ref": "envelope.json#/$defs/thread_use" },
+        "memory_use": { "$ref": "envelope.json#/$defs/memory_use" },
+        "past": {
+          "type": "array",
+          "description": "What the run was allowed and had in use over time, oldest first. Each holds until the next one. Only a live view has read what was in use before now. Absent when no change is known.",
+          "items": { "$ref": "#/$defs/moment" }
         },
         "running_ms": {
           "type": "integer",
@@ -1389,6 +1408,8 @@
         "budget": {
           "$ref": "#/$defs/budget"
         },
+        "thread_use": { "$ref": "envelope.json#/$defs/thread_use" },
+        "memory_use": { "$ref": "envelope.json#/$defs/memory_use" },
         "running": {
           "type": "array",
           "items": {
@@ -2592,6 +2613,8 @@
             "budget": {
               "$ref": "#/$defs/budget"
             },
+            "thread_use": { "$ref": "envelope.json#/$defs/thread_use" },
+            "memory_use": { "$ref": "envelope.json#/$defs/memory_use" },
             "running": {
               "type": "array",
               "items": {

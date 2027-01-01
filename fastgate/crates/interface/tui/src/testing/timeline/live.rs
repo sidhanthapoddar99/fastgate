@@ -2,6 +2,8 @@
 
 use super::SECOND;
 use super::done::{API_ENDS, NOTEBOOK_ENDS};
+use crate::testing::story::{allowed, looked};
+use fastgate_base::allowance::HeldBack;
 use fastgate_status::{Part, Point, QueueView, Running, Share, ShareRow, Status, Waiting};
 
 const GIB: f64 = (1_u64 << 30) as f64;
@@ -93,6 +95,7 @@ fn queue(first: &QueueView, s: u64) -> QueueView {
         w.estimate_ms = Some((28 - s) * SECOND);
         w.holding = held;
     }
+    looked(&mut q);
     q
 }
 
@@ -121,7 +124,7 @@ fn started(
     pid: u32,
 ) -> Running {
     let ramp = ((for_s + 1) as f64 / 4.0).min(1.0);
-    Running {
+    let run = Running {
         run: w.run.clone(),
         project: w.project.clone(),
         worktree: w.worktree.clone(),
@@ -135,6 +138,9 @@ fn started(
         threads_max: Some(w.threads_max),
         start: None,
         start_reason: None,
+        thread_use: None,
+        memory_use: None,
+        past: Vec::new(),
         memory: w.memory,
         memory_now: Some((held * ramp * GIB) as u64),
         cpu_threads: Some(round(cpu * ramp)),
@@ -148,7 +154,8 @@ fn started(
         targets: None,
         steps: Vec::new(),
         note: None,
-    }
+    };
+    allowed(run, 0.9, Some(HeldBack::OtherRuns))
 }
 
 fn share_of(share: &mut Share, q: &QueueView) {

@@ -256,7 +256,7 @@ Here is the output for one broken test in [ruff](https://github.com/astral-sh/ru
 
 ```text
 fastgate run: 1 check · about 853 cases · about 1.2s
-fastgate run: red · 1 of 1 check failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · idle 6% · in ruff (main)
+fastgate run: red · 1 of 1 check failed · 853 cases, 1 failed · 2.7s · threads 24 of 24, 6% used · idle 6% · in ruff (main)
 ✗ source.unit ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion: left [0], right [0]
   left: [0]
   right: [0]

@@ -2,6 +2,7 @@
 
 use super::{line, with};
 use crate::testing::{Stage, story};
+use fastgate_base::allowance::{HeldBack, ThreadUse};
 use fastgate_status::{QueueView, Status};
 
 /// Two runs of one project hold every thread and use little. Neither has a usual time.
@@ -114,11 +115,11 @@ fn the_words_beside_a_bar_are_whole_and_the_bar_takes_the_rest() {
         stage.press("up up up");
         let screen = stage.screens(width, height);
         assert!(
-            super::told(&screen, "Cores  ").contains("1.0 busy now"),
+            super::told(&screen, "Threads  ").contains("1.0 busy, 12 allowed now"),
             "{screen}"
         );
         assert!(
-            super::told(&screen, "Memory       ").contains("12 MiB of the 4.0 GiB it holds"),
+            super::told(&screen, "Memory       ").contains("12 MiB in use, 4.0 GiB allowed now"),
             "{screen}"
         );
     }
@@ -127,9 +128,9 @@ fn the_words_beside_a_bar_are_whole_and_the_bar_takes_the_rest() {
     assert!(help.contains("`parallel: false` for long"), "{help}");
 }
 
-/// A run that keeps more cores busy than its share beside one that uses little of a larger one.
+/// A run that keeps more threads busy than it is allowed beside one that uses few of many.
 #[test]
-fn the_cores_and_the_share_are_two_numbers_and_the_details_say_what_they_are() {
+fn busy_and_allowed_are_two_numbers_and_the_details_say_the_same_of_them() {
     let doc = with(|q| {
         q.waiting.clear();
         q.running.truncate(2);
@@ -138,29 +139,43 @@ fn the_cores_and_the_share_are_two_numbers_and_the_details_say_what_they_are() {
             (run.threads, run.cpu_threads) = (threads, Some(cores));
             run.threads_max = Some(most);
             run.start_reason = None;
+            run.thread_use = Some(ThreadUse {
+                maximum: most,
+                held_back_by: Some(HeldBack::OtherRuns),
+                ..ThreadUse::default()
+            });
         }
     });
     let mut stage = Stage::new(doc);
     stage.styled(180, 48);
     let wide = stage.screen(180, 48);
-    assert!(line(&wide, "SHARE").contains("CORES NOW  SHARE"), "{wide}");
+    assert!(line(&wide, "MEMORY").contains(" BUSY THREADS  "), "{wide}");
     assert!(
-        line(&wide, "slot-3    ● Agy").contains("8.8      8  "),
+        line(&wide, "slot-3    ● Agy").contains(" 8.8 of 8  "),
         "{wide}"
     );
     assert!(
-        line(&wide, "slot-4    ● Claude").contains("5.5     16  "),
+        line(&wide, "slot-4    ● Claude").contains(" 5.5 of 16  "),
         "{wide}"
     );
     stage.press("up up");
     let told = stage.screens(120, 40);
-    let share = super::told(&told, "Share  ");
-    for said in [
-        "8 threads at once, of the 24 for all runs.",
-        "Other runs hold the rest.",
-        "Its tests can start programs of their own, so it uses more now.",
+    for (name, said) in [
+        (
+            "Threads  ",
+            "8.8 busy, 8 allowed now, 24 maximum, used unknown",
+        ),
+        (
+            "Held back by",
+            "other runs: they have the rest of the threads",
+        ),
+        (
+            "More busy  ",
+            "than allowed, because its tests can start programs",
+        ),
     ] {
-        assert!(share.contains(said), "{said}\n{told}");
+        let line = super::told(&told, name);
+        assert!(line.contains(said), "{said}\n{told}");
     }
 }
 

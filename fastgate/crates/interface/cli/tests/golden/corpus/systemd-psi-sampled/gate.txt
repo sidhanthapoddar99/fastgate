@@ -6,6 +6,7 @@ lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: passed (<secs> s)
 check: passed (<secs> s)
+threads: <allowed> of 12
 1 test ran
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
@@ -45,6 +46,7 @@ exit: Some(0)
   },
   "threads_used": null,
   "threads_allowed": <live>,
+  "threads_maximum": 12,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -361,6 +363,7 @@ exit: Some(0)
   "widths": null,
   "threads_used": null,
   "threads_allowed": null,
+  "threads_maximum": null,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -667,6 +670,7 @@ fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · width u
 next: rerun fastgate run app.tests
 check: not-run
 rules: 1 rule, 1 place, 0 broken
+threads: <allowed> of 12
 fastgate gate failed (exit 1) · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
 --- stderr
@@ -706,6 +710,7 @@ exit: Some(1)
   },
   "threads_used": null,
   "threads_allowed": <live>,
+  "threads_maximum": 12,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -1121,6 +1126,7 @@ exit: Some(3)
   "widths": null,
   "threads_used": null,
   "threads_allowed": null,
+  "threads_maximum": null,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",

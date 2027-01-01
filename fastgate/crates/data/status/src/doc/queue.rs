@@ -1,5 +1,6 @@
 //! The queue as a view shows it: what runs, what waits and why, and the budget they share.
 
+use fastgate_base::allowance::{MemoryUse, ThreadUse};
 use fastgate_base::progress::{Step, Target};
 use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,12 @@ pub struct QueueView {
     /// `systemd` or `process-group`: how a new run would be contained.
     pub containment: String,
     pub budget: Budget,
+    /// The threads and the memory of all runs together. `None` in the document of an older
+    /// fastgate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_use: Option<ThreadUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_use: Option<MemoryUse>,
     pub running: Vec<Running>,
     pub waiting: Vec<Waiting>,
     /// Live entries that cannot be read.
@@ -85,6 +92,16 @@ pub struct Running {
     /// What its slice uses now, when it has one that could be read.
     pub memory_now: Option<u64>,
     pub cpu_threads: Option<f64>,
+    /// How many threads it may use and does use, and why not more. `None` in the document of an
+    /// older fastgate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_use: Option<ThreadUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_use: Option<MemoryUse>,
+    /// What it was allowed and used before, oldest first: each change since its start, and from
+    /// the first look of a live view on, every look of the last ten minutes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past: Vec<Moment>,
     pub running_ms: u64,
     /// The median time of its target's full runs, or of those with the same filter, when it is
     /// known.
@@ -110,6 +127,18 @@ pub struct Running {
     pub steps: Vec<Step>,
     /// Anything that stops it starting new work or that cannot be verified.
     pub note: Option<String>,
+}
+
+/// What a run was allowed at one moment, and what it used then.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    pub at_ms: u64,
+    /// The threads that it was allowed.
+    pub allowed: u32,
+    /// The threads that worked. `None` when nobody looked, or nobody could measure them.
+    pub busy: Option<f64>,
+    pub memory_allowed: u64,
+    pub memory_in_use: Option<u64>,
 }
 
 /// A run that waits.

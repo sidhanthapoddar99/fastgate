@@ -148,16 +148,8 @@ fn running(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
 
 const LONG_PROGRESS: &str = "Progress of its usual time";
 
-/// From so many cells on, the head over the cores says that they are of this moment. Under that,
-/// its cells are the progress's.
-const ROOMY: u16 = 140;
-
 fn running_in(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
     let mut columns = names.named(cx.page, true);
-    let cores = match cx.wide >= ROOMY {
-        true => Column::right("Cores now", 9),
-        false => Column::right("Cores", 5),
-    };
     columns.extend(match cx.page {
         // A small screen gives the progress what no time left needs.
         Width::Compact => vec![
@@ -168,8 +160,7 @@ fn running_in(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
         Width::Wide => vec![
             Column::rest(LONG_PROGRESS),
             Column::right("Left", 11),
-            cores,
-            Column::right("Share", 5),
+            Column::right("Busy threads", 12),
             Column::right("Memory", 18),
             Column::right("Started", 8),
         ],

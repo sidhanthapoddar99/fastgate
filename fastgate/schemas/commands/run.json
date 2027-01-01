@@ -57,6 +57,7 @@
         "widths": { "$ref": "envelope.json#/$defs/widths" },
         "threads_used": { "$ref": "envelope.json#/$defs/threads_used" },
         "threads_allowed": { "$ref": "envelope.json#/$defs/threads_allowed" },
+        "threads_maximum": { "$ref": "envelope.json#/$defs/threads_maximum" },
         "queue_wait": { "$ref": "envelope.json#/$defs/queue_wait" },
         "end_set_by": { "$ref": "envelope.json#/$defs/end_set_by" },
         "previous_pass": { "type": "string" },
