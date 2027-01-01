@@ -23,7 +23,7 @@ exec "${real}" "$@"
 `;
 
 function run(cmd: string[], cwd = repo) {
-  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: fixture, GATE_LOCK_FILE: join(fixture, "gate.lock"),
+  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: fixture,
     GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
     GIT_CONFIG_NOSYSTEM: "1" };
   const done = Bun.spawnSync(cmd, { cwd, env });
@@ -93,4 +93,25 @@ test("a slot that a run shares is not switched", async () => {
     expect(refused.code).toBe(1);
     expect(branch()).toBe(on);
   }
+}, 30_000);
+
+test("raw runs go side by side, and the slot is busy until the last one ends", async () => {
+  const on = branch();
+  const file = join(slot_git, "ctl-gate.lock");
+  const hold = "cd \"$1\" && source scripts/common/_lib.sh && source scripts/gate/_lock.sh && gate_checkout_hold && echo ready && exec sleep 20";
+  const start = async () => {
+    const child = Bun.spawn(["bash", "-c", hold, "raw", slot], { stdout: "pipe", env: { PATH: process.env.PATH, HOME: fixture } });
+    const first = await child.stdout.getReader().read();
+    expect(new TextDecoder().decode(first.value)).toBe("ready\n");
+    return child;
+  };
+  const [one, two] = [await start(), await start()];
+  one.kill();
+  await one.exited;
+  const refused = worktree("remove", on);
+  two.kill();
+  await two.exited;
+  expect(refused.err).toContain(`${file} is held`);
+  expect(refused.code).toBe(1);
+  expect(run(["flock", "-n", "-x", file, "true"]).code).toBe(0);
 }, 30_000);
