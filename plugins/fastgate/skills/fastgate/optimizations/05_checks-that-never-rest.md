@@ -5,7 +5,7 @@
 ## How to see it
 
 ```sh
-fastgate run --all && fastgate run --all     # the second one: which checks ran?
+fastgate gate --all && fastgate gate --all   # the second one: which checks ran?
 fastgate why repo.links                      # its `cache:` line names the cause
 ```
 

@@ -31,7 +31,7 @@ paths: [services/api/**]
 language: rust
 ```
 
-That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files.
+That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option stands once in `templates/complete/`, and `fastgate config explain <key>` names its normal value. Look there, and do not copy those files.
 
 ## Contents
 
@@ -226,7 +226,7 @@ Ask the user first, because a skipped test proves nothing.
 
 - Every run says which test it left out, and why. After the day the test runs again, and FG2042 warns until the entry is gone.
 - FG6039 warns when no test has that name, such as after a rename.
-- This works for Rust, pytest, CTest, and a `custom` with `each`. Elsewhere it is an error (FG2041): skip the test in its own code there.
+- This works for Rust, pytest, CTest, and a `custom` with `each`. Elsewhere it is an error (FG2041): with the user's yes, skip the test in its own code there.
 - `--case` with the name runs it all the same.
 
 ## Project rules

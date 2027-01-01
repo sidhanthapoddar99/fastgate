@@ -271,7 +271,7 @@ custom:
 
 It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`. With `each` it runs for several files side by side, unless `parallel` is `false`.
 
-- `fastgate gate` runs all of them. `fastgate lint` and `fastgate typecheck` alone run only the built-in ones.
+- `fastgate gate` runs all of them but those with `when: asked`. `fastgate lint` also runs those with `type: lint` or `format`, and `fastgate typecheck` those with `type: typecheck`.
 - With `paths: ["src/**"]`, a tool that lists files decides whether to check a link under `src`. A formatter that takes file names gets links to files. A change to the link or its target invalidates the pass. If a file the tool reads through a folder link falls outside the recorded inputs, expect the check to run again.
 - Ruff, mypy and oxlint may add fields to their JSON reports. A missing required field or an unknown severity still means fastgate could not read the result.
 - A `custom` lint does not stand for a built-in one that the project also has: a changed Python file that Ruff should have seen still stops the gate (FG9016). Name such files in `lint.except`, or write `lint: false`.
@@ -341,7 +341,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 - With pytest-xdist, `fastgate run api.unit --filter tests/api` keeps the group's collection arguments. When the filter names files or folders, each worker skips files outside those places and runs every test pytest finds inside them (linked files, doctests and collection hooks too). By a test's name, each worker loads every file and then keeps the tests that match.
 - A pytest group starting on one thread can hand waiting files to another worker when another group finishes. This takes a previous run showing enough work for two workers. Files stay whole. A recorded dependency on file order keeps the lone worker on its own.
 - Each group of files keeps the project's order. A test that fails only beside others is run again with the files it passed with.
-- **`split: false` runs one test after another,** on one thread. For workers of pytest-xdist write `flags: [--numprocesses=auto]` in the group: it starts one for each thread that the check gets, and the check gets no more threads than it has tests, or than a filter leaves tests or files. A number, such as `--numprocesses=4`, starts four, on four threads. The same words count in `addopts` of the project's pytest settings and in `PYTEST_ADDOPTS` of the group's `env`, and `flags` win over both.
+- **`split: false` runs one test after another,** on one thread. For workers of pytest-xdist write `flags: [--numprocesses=auto]` in the group: it starts one for each thread that the check gets, and the check gets no more threads than it has tests, or than a filter leaves tests or files. A number, such as `--numprocesses=4`, starts four, on four threads, on every computer. So write `auto`. The same words count in `addopts` of the project's pytest settings and in `PYTEST_ADDOPTS` of the group's `env`, and `flags` win over both.
 - pytest runs many tests in one program, so `refresh: each-test` is an error here. Write `refresh: true`, or let a fixture make a copy for each test or for each worker (`18_resources.md` § PostgreSQL).
 
 ### TypeScript and JavaScript

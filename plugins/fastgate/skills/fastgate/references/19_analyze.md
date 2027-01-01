@@ -144,7 +144,7 @@ Start with the first one and run its last line. The hours are time from a comman
 | Finding | What its hours are | What to do |
 |---|---|---|
 | a check set the end of most runs | the time in which nothing else still ran | make it faster or split it (`15_test-speed.md`) |
-| runs waited for threads, or for memory | their waits in line | start fewer runs at once, or narrower ones (`06_queue-and-status.md`) |
+| runs waited for threads, or for memory | their waits in line | put checks that you start as several commands into one `fastgate run`. Otherwise change nothing, because the queue divides the machine (`06_queue-and-status.md`) |
 | a test reused no pass | in the runs that asked the same again at the same commit, the time in which nothing else still ran | read the reasons its runs gave, then `fastgate analyze reuse --target <target>` |
 | no pass of a test could count, for one reason in each of 5 whole runs or more | the time the test ran alone at the end, without its waits | what the finding says. `fastgate improve` shows it as FG6927 |
 | one cause was red in 5 runs or more | the runs after the first one | fix the cause, or run only that case until it is green |
@@ -280,7 +280,7 @@ The memory that one run was granted, and what its targets held of it, 1 of 9
   Nine in ten runs of api.tests held no more than 24% of the memory they were granted, so fastgate could charge such a run less, unless its containers and services need the rest, which no run records
 ```
 
-- Waits of a share below a tenth are no reason to change anything. When threads hold the runs back, start fewer runs at once or narrower ones (`06_queue-and-status.md`), and look at `fastgate analyze time --by hour` for when.
+- Waits of a share below a tenth are no reason to change anything. When threads hold the runs back, put checks that you start as several commands into one `fastgate run`, and look at `fastgate analyze time --by hour` for when. Don't hold runs back by hand, because the queue divides the machine (`06_queue-and-status.md`).
 - `none` for most of the time, with long waits elsewhere, means that the runs came in bursts, not that the machine is too small.
 - Only the runs that the filters keep count. Without `--all-projects`, the other projects' runs are missing from "at once".
 - "Held at most" adds up the most of each check, so it is never too low for the checks. Containers and services are not in it. fastgate sets the grant by itself, from what earlier runs used and from what is free, so change no setting for the sentence at the end. Tell the user about it when runs also waited for memory.

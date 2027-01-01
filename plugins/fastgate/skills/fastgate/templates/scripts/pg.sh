@@ -201,7 +201,7 @@ killed() {
 full() {
   n=$(docker logs "$DB_NAME" 2>&1 | sed -n '/No space left on device/p' | sed -n '$=')
   n=${n:-0}
-  say="pg.sh: the data folder /data${PG_DATA_SIZE:+ ($PG_DATA_SIZE)} is full; raise PG_DATA_SIZE or lower at-once"
+  say="pg.sh: the data folder /data${PG_DATA_SIZE:+ ($PG_DATA_SIZE)} is full; leave out PG_DATA_SIZE, so that only the server's memory limits it, or lower at-once"
   case $(docker inspect --format '{{.State.Running}} {{.State.ExitCode}}' "$DB_NAME" 2> /dev/null) in
     true*)
       left=$(docker exec "$DB_NAME" sh -c 'set -- $(df -Pk /data | sed -n 2p); printf %s "${4:-1}"' 2> /dev/null || echo 1)

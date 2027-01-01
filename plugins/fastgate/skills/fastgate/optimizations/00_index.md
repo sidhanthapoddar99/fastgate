@@ -8,7 +8,7 @@ Each page here shows one trap: how to see it, the config that has it, the config
 
 Go through it after you wrote or changed a config, and when an edit takes longer than it should. It takes a few minutes. Shared config edits count immediately. Commit changes to `.fastignore` first.
 
-1. **Change nothing.** Run `fastgate run --all` twice. The second one must answer every check from its last pass. For one that ran again: `05_checks-that-never-rest.md`.
+1. **Change nothing.** Run `fastgate gate --all` twice. The second one must answer every check from its last pass. Don't use `fastgate run --all` here, because it also starts the groups with `when: asked`. For one that ran again: `05_checks-that-never-rest.md`.
 2. **Change one line,** in one source file of each part of the project, and run `fastgate run --changed HEAD`. For each check that ran, say in one sentence how the line could turn it red. When you can't, that check is the trap: `01_find-what-costs.md` finds its cause.
 3. **Compare with the project's own command** for the same change. fastgate may take up to a tenth of a second longer, and never seconds.
 4. **Count the tests and the files.** A config is also fast when it checks less than before. `11_after-a-config-was-rewritten.md` says how to compare.

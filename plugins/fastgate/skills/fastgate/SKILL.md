@@ -32,7 +32,7 @@ Find your task in the table. Open its file before your first command or edit, be
 | Turn an `AGENTS.md` convention into a project rule, such as requiring a `clippy.toml` beside each crate manifest | `references/02_config.md` § Project rules, then `templates/complete/rules/comprehensive.yaml` |
 | Check the project's rules or look them up for a path with `fastgate inspect` | `references/03_commands.md` § `fastgate inspect` |
 | See a whole config for several languages, generated code, databases or own commands | `references/12_worked-examples.md` |
-| Look up one option and its normal value | `templates/complete/` |
+| Look up one option and its normal value | `templates/complete/`, then `fastgate config explain <key>` |
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
 | Land a branch once its merged tree passes the gate | `references/03_commands.md` § `fastgate merge` |
 | A check runs every time, or a pass looks wrong | `references/04_reuse.md` § A check runs every time? |
@@ -75,7 +75,7 @@ To copy, as `templates/<shape>/.fastgate/`. The comment at the top of its `fastg
 
 Single files to copy into `.fastgate/`: `templates/scripts/pg.sh` with `templates/resources/database.yaml` (PostgreSQL in Docker, a fresh copy for each test), `templates/resources/services.yaml` with `templates/compose.test.yaml` and `templates/scripts/token.sh` (a Compose service, a program in the background, an account elsewhere), `templates/recipes/sqlx-prepare.yaml`.
 
-`templates/complete/` holds every option with its normal value. It is there to look things up. Do not copy it, because a value that is written down no longer follows the program. A single Rust crate, Go module or TypeScript app needs no template, because `fastgate init` writes its config.
+`templates/complete/` shows every option once. Many values there are examples: `fastgate config explain <key>` names the normal one. It is there to look things up. Do not copy it, because a value that is written down no longer follows the program. A single Rust crate, Go module or TypeScript app needs no template, because `fastgate init` writes its config.
 
 When this skill and the installed program disagree, follow the program:
 
@@ -97,12 +97,13 @@ fastgate drift --base main                   # did the branch weaken a test? (ex
 fastgate gate --all                          # the whole project
 ```
 
-- **You are not the scheduler.** Name every check in one command: ten checks are one `fastgate run` with ten names, never ten runs one after another. fastgate alone decides what runs when and on how many threads, because only it sees the free cores and memory. Each further command pays its own start, build check and wait, and leaves cores idle meanwhile. Don't split the checks for memory, threads or a database either: when they only pass one by one, something has a limit that is too small, so find and repair that (`references/07_flaky-and-slow.md`).
+- **You are not the scheduler.** Name every check in one command: ten checks are one `fastgate run` with ten names, never ten runs one after another. fastgate alone decides what runs when and on how many threads, because only it sees the free cores and memory. Each further command pays its own start, build check and wait, and leaves cores idle meanwhile. After the first red test fastgate starts nothing new: add `--no-fail-fast` when you want the result of every check, and never run the rest one by one. Don't split the checks for memory, threads or a database either: when they only pass one by one, something has a limit that is too small, so find and repair that (`references/07_flaky-and-slow.md`).
+- **`fastgate run` takes groups of tests and `custom` commands.** For lint, format and types run one `fastgate lint` or `fastgate typecheck` without a name, or `fastgate gate` for everything.
 - **`--filter` holds for all named checks.** A test runs when its name has one of the texts. A check without such a test runs nothing and only warns. A text that no test of any check has ends the run with exit 2 (FG6030), so take the text from a test's name.
 - **Name the changes every time**, because a bare `fastgate gate` checks only uncommitted ones, and so passes on a clean tree having tested nothing. On `run`, `--changed HEAD` means your uncommitted work and `--changed <branch>` all work since that branch. On `gate` it is `--delta <branch>`.
-- **Prove a change with `fastgate gate`**, not with `lint` and `typecheck`, because only the gate runs the project's own commands. When it exits 3 with FG9016, read `references/03_commands.md` § `fastgate gate`.
+- **Prove a change with `fastgate gate`**, not with `lint` and `typecheck`, because only the gate also runs the tests and the commands with `type: check`. When it exits 3 with FG9016, read `references/03_commands.md` § `fastgate gate`.
 - **Answer each `fastgate drift` finding** in your reply: say why a test changed, or undo the change.
-- **Leave out `--no-cache`**, because a reused pass counts. Two cases need a fresh run: when you look for a flaky test, and before a release each check with `reuse: false`, by name.
+- **Leave out `--no-cache`**, because a reused pass counts. Only the search for a flaky test needs it. Before a release name all checks with `reuse: false` in one `fastgate run`: they run fresh without the flag.
 - `fastgate run --all` includes the groups with `when: asked`. Read their commands first, because they are often slow or reach real services.
 - **Tell the user about each open `warning FG…`** above the verdict: what it is, what it costs and what you suggest. It turns no run red (`references/19_analyze.md` § Ignore a warning).
 - **Report green only for exit 0 over named changes.** Name the command that proved it, so the user can run it again.
@@ -118,11 +119,11 @@ fastgate gate --all                          # the whole project
 - `when: asked` or `change`, `reuse: false`, a `container-images` list;
 - `except` under `lint`, `format` or `typecheck`, one of them set to `false`, or `gate.without`.
 
-**Recommend these with their reason, then wait for the user's yes,** because each costs time on every run: a check beyond lint, format, types and tests, a git hook, a browser, integration, property or benchmark suite, a changed lint threshold, and a review pass whose standing rule is `on request`.
+**Recommend these with their reason, then wait for the user's yes,** because each costs time on every run: a check that the project doesn't run yet, beyond lint, format, types and tests, a git hook, a browser, integration, property or benchmark suite, a changed lint threshold, and a review pass whose standing rule is `on request`. What its CI or scripts run already goes in without asking. Name it in your reply.
 
 **Stop and ask the user before:**
 
-- installing or upgrading fastgate or its skill, or choosing the version of a new tool, because a version from memory is a guess;
+- installing or upgrading fastgate or its skill, or choosing the version of a new tool, because a version from memory is a guess. A tool at the version that the project pins needs no yes;
 - an edit of `~/.fastgate/fastgate.yaml`, and `--set reserve…` outside CI, because these change every project on the machine;
 - `FASTGATE_GUARD=off` outside CI, because it removes the memory guard, and `fastgate doctor --fix`, because it changes the user's systemd settings;
 - a line in `.fastgate/skip.yaml`, because a skipped test proves nothing until its day (`references/02_config.md` § Skip one test until a day);

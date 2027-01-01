@@ -169,13 +169,12 @@ Add hooks on the user's word, usually at the second contributor or with CI. A ho
 pre-commit:
   commands:
     lint:
-      run: fastgate lint      # only while the project has no lint of its own (below)
+      run: fastgate lint      # the built-in tools and the project's own lint commands
 pre-push:
   commands:
     gate:
       run: fastgate gate --delta origin/main   # the whole gate over the branch; exit 0 when nothing changed
 ```
 
-- `fastgate lint` exits 3 (FG9014) when a change reaches a `custom` with `type: lint` or `format`, such as golangci-lint. A project with one leaves out the pre-commit hook, because only `fastgate gate` runs it.
 - Use `fastgate gate --delta <base>` on pre-push, not `fastgate run --changed <base>`, because `run --changed` exits 3 (FG6026) when the branch has nothing beyond `<base>`, such as on a second push.
 - Keep `fastgate merge` out of hooks, because it refuses to run under `GIT_INDEX_FILE`, which git sets for a hook (`03_commands.md` § `fastgate merge`).

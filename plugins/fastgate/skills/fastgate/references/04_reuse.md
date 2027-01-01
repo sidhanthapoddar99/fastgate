@@ -188,7 +188,7 @@ Local client commands such as `docker compose config` still work. The client pat
 
 A check with `reuse: false` runs in every `fastgate run`, and in every gate that has anything to run. A whole gate in which everything else answers from its pass takes the green result of such a check too, for 24 hours after the gate that ran it. So a gate on an unchanged tree ends at once, and says in one line which results it took and how old they are.
 
-**It does not say that the check would pass now.** A service may have stopped, or the date may have changed. Before a release run `fastgate run <check>`, or `fastgate gate --all --no-cache`.
+**It does not say that the check would pass now.** A service may have stopped, or the date may have changed. Before a release name all such checks in one `fastgate run`, or run `fastgate gate --all --no-cache`.
 
 Any change to a file, a commit, a red run or another fastgate makes it run again.
 
