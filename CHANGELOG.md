@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.13
 
 - Warnings are part of `fastgate improve`. Each has an ID, and every run, gate and `fastgate doctor` shows all open ones until they are repaired or ignored.
 - `fastgate improve set <ID or FG code> ignored --reason "…"` hides one. `--all`, `--json` and the live view still show it, with who, when and why. It comes back when its cost has doubled. What the project ignores stands in `.fastgate/ignored.yaml` and costs no pass.
