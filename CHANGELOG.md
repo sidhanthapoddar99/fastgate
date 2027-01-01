@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Windows: a run no longer throws away a project's saved passes when it meets a file that another run is just removing.
+- Rust doctests: a script or web page that a library brings in with `include_str!` no longer gives the warning FG4022.
+- A check that was stopped because another one failed no longer loses its older passes, and `fastgate why` says that it was stopped.
+- A missing container image is named, apart from a Docker that does not answer.
+- The note on `docker` says what to write when a check only calls a fake one.
+- The normal limit for a low disk is 5 % of the disk, and never more than 40 GiB. A value that you set counts as written.
+- On a low disk, fastgate also removes build folders of an older fastgate, the one unused longest first. `fastgate cache prune` offers them too.
+- A run that a low disk stops says so with FG8041: each disk once, what takes the most there, and `fastgate cache prune` when it frees something.
+- `fastgate improve` names a test whose passes can never count, with the reason and what to write (FG6927).
+- `fastgate improve` says when a project's Rust builds never use the RAM budget and which setting is in the way (FG6928), and proposes a budget where Rust builds write much and none is set (FG6929).
+- When a check runs again although nothing changed, fastgate says what its last run noted.
+- A config change during a run names the file, and the other reasons for a pass that was not kept are in plain words.
+- A run that waits for memory now clears copies and services that a stopped run could not remove, and says why when it can't.
+- `fastgate run` that is stopped at its memory limit runs once more by itself, as `gate` does (FG8038).
+- A Rust group whose extra tests don't fit in memory stays without them, instead of being stopped again every 7 days.
+
 ## 0.10.11
 
 - **`fastgate gate` and `fastgate merge` now work on macOS.** Gates run under the same policed hard memory budget as `fastgate run`, with no soft memory limit. A gate stopped at its budget retries once with more memory (`FG8038`), reusing rungs that already passed.
