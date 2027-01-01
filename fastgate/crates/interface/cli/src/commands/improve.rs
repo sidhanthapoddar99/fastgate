@@ -104,6 +104,7 @@ fn command() -> Command {
              names its first and its last run, by its version of fastgate and the ID that \
              `fastgate analyze run` takes. \
              Repeated writes appear separately by test outcome, with a comparison in bytes. Rust test program sizes are shown separately from disk writes. \
+             It also says when Rust builds write much and use no RAM. \
              The live view's Improve page shows the same list, with the unused build folders.",
         )
         .arg(config_file_arg())
@@ -159,6 +160,7 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("writes", &list.writes)
         .field("rebuilds", &list.rebuilds)
         .field("misses", &list.misses)
+        .field("ram", &list.ram)
         .field("tracked", &list.rows)
         .field("set", set)
         .diagnostics(loaded.warnings.clone()))

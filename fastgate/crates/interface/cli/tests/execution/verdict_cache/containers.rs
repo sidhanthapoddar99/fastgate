@@ -86,6 +86,37 @@ fn a_target_that_starts_containers_and_names_none_runs_every_time() {
 }
 
 #[test]
+fn improve_says_what_to_write_after_five_refused_runs_and_ends_once_it_stands() {
+    let engine = Engine::new("");
+    let advice = || {
+        let out = engine.f.invoke(&["improve", "--json"], "one");
+        let doc = crate::common::assert_json_exit(&out, 0);
+        let mut changes = doc["changes"].as_array().unwrap().iter();
+        changes.find(|row| row["code"] == "FG6927").cloned()
+    };
+    for _ in 0..4 {
+        engine.runs();
+    }
+    assert_eq!(advice(), None, "four runs are few");
+    engine.runs();
+    let row = advice().expect("five runs with one reason");
+    let message = row["message"].as_str().unwrap();
+    assert!(message.contains("`docker` in `suite.sh`"), "{message}");
+    assert!(message.contains("`container-images: ["), "{message}");
+    let next = row["next"].as_array().unwrap();
+    let next: Vec<&str> = next.iter().map(|word| word.as_str().unwrap()).collect();
+    assert_eq!(next[..3], ["fastgate", "analyze", "run"]);
+    assert_eq!(engine.f.invoke(&next[1..], "one").status.code(), Some(0));
+
+    engine.f.configure(&format!(
+        "{}    container-images: ['db:1', api]\n",
+        CONFIG.replace("[./reporter]", "[./suite.sh]")
+    ));
+    engine.runs();
+    assert_eq!(advice(), None, "the newest run looked for a pass");
+}
+
+#[test]
 fn an_engine_that_is_slow_or_lacks_an_image_makes_the_target_run_and_says_why() {
     let engine = Engine::new("    container-images: ['db:1']\n");
     engine.f.prime();

@@ -59,7 +59,8 @@ fn comparisons(list: &List) -> Vec<(CacheBrief, &[String])> {
     let misses = MissAdvice::briefs(&list.misses)
         .into_iter()
         .map(|(r, brief)| (brief, r.group_next()));
-    writes.chain(builds).chain(misses).collect()
+    let ram = list.ram.iter().map(|r| (r.brief(), r.next.as_slice()));
+    writes.chain(builds).chain(misses).chain(ram).collect()
 }
 
 fn comparison(body: &mut String, brief: CacheBrief, next: &[String], width: usize) {
@@ -81,7 +82,7 @@ fn write(body: &mut String, list: &List, change: &Change, all: bool, width: usiz
     let _ = writeln!(body, "{time:>width$}  {}", change.title);
     if matches!(
         change.cause,
-        Some(Rule::UnopenedRecipe | Rule::RedAndGreen | Rule::NeverReused)
+        Some(Rule::UnopenedRecipe | Rule::NeverCounts | Rule::RedAndGreen | Rule::NeverReused)
     ) && let Some(msg) = &change.message
     {
         let _ = writeln!(body, "{:under$}{msg}", "");

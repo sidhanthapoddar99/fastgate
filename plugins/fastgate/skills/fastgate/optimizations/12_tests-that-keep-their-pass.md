@@ -19,7 +19,7 @@ fastgate run --all                  # twice: what ran the second time?
 | a pass ends when a file changes that no test uses | a test lists or reads a whole folder | Open only what you test |
 | FG6925: a check misses its pass and no file changed | a variable, a tool or a setting is new each time | Take nothing from the shell |
 
-FG6926 names a recipe whose files no test opened. That one is repaired in the config: `02_recipes-that-copy-everything.md`.
+FG6926 names a recipe whose files no test opened. That one is repaired in the config: `02_recipes-that-copy-everything.md`. FG6927 to FG6929 are repaired there too, and each names the line to write or to take out.
 
 Repair only what one of these shows. A test that nobody waits for needs no rewrite.
 

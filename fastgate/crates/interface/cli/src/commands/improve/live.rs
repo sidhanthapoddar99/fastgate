@@ -61,6 +61,7 @@ fn without_runs() -> Improved {
         writes: Vec::new(),
         rebuilds: Vec::new(),
         misses: Vec::new(),
+        ram: Vec::new(),
         cost: Cost::default(),
         worth: Worth {
             first: Vec::new(),

@@ -434,6 +434,46 @@ pub const UNOPENED_INPUTS: Code = Code {
     next: Some("fastgate analyze reuse"),
 };
 
+pub const NO_PASS_COUNTS: Code = Code {
+    id: "FG6927",
+    exit: ExitClass::Warning,
+    title: "one thing keeps every pass of a check from counting",
+    explain: "In seven days each of at least five whole runs of the check refused a pass for the \
+same reason, and no run reused one. The time is what the check ran alone at the end of these runs, \
+without its waits. `fastgate why` with the check's name shows the reason in full. A check that names \
+`docker`, `podman` or `nerdctl` needs its images in `container-images`, or an empty list when every \
+call is a fake. A command of its own needs `reads`. When the check must run every time, write \
+`reuse: false`, which also ends this advice.",
+    next: Some("fastgate improve"),
+};
+
+pub const RAM_BUDGET_UNUSED: Code = Code {
+    id: "FG6928",
+    exit: ExitClass::Warning,
+    title: "Rust builds never used the RAM budget of this computer",
+    explain: "`ram.budget` in `~/.fastgate/fastgate.yaml` is above zero. In seven days at least \
+five runs of one project built Rust tests and wrote 1 GB or more, and none kept compiler files in \
+RAM. The advice has the reason that most of these runs recorded. A `target-dir`, `wrap` or \
+`build-type` in the project's config keeps its builds on disk, and so do `CARGO_TARGET_DIR`, \
+`CARGO_BUILD_TARGET`, a build folder in `.cargo/config.toml` and a `rustc-wrapper`. The first build \
+always stays on disk, so a `target` folder that something deletes each time never leaves that \
+stage. Write `budget: 0GiB` to do without RAM.",
+    next: Some("fastgate improve"),
+};
+
+pub const RAM_BUDGET_UNSET: Code = Code {
+    id: "FG6929",
+    exit: ExitClass::Warning,
+    title: "Rust builds write much and no RAM budget is set",
+    explain: "In seven days at least five runs with Rust builds that RAM could serve wrote 10 GB \
+or more, and `ram.budget` is not set in `~/.fastgate/fastgate.yaml`. Only the owner of the computer \
+sets it. The advice offers a quarter of the memory and at least 8 GiB, and it is silent below 32 GB \
+of memory. RAM can take about half of what the builds write. That is an estimate from measured \
+builds of one large workspace. Projects whose own settings keep their builds out of RAM do not \
+count. Write `budget: 0GiB` to do without RAM, which also ends this advice.",
+    next: Some("fastgate doctor"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -474,4 +514,7 @@ pub const ALL: &[&Code] = &[
     &REBUILT_PROGRAMS,
     &INPUT_CHANGES,
     &UNOPENED_INPUTS,
+    &NO_PASS_COUNTS,
+    &RAM_BUDGET_UNUSED,
+    &RAM_BUDGET_UNSET,
 ];

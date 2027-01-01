@@ -74,6 +74,11 @@ fn command() -> Command {
         )
 }
 
+/// What this computer's config says of Rust builds in RAM, when that leaves something to advise.
+pub(in crate::commands) fn ram_budget_now() -> Option<fastgate_analyze::RamBudget> {
+    budget::now()
+}
+
 /// What doctor finds that a public report may carry: only fastgate's own words about write
 /// accounting and the isolation backend. The disk listing stays out, because it names every
 /// checkout on the machine, and so does a fix's preview, which names system files.

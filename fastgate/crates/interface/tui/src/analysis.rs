@@ -118,6 +118,7 @@ pub struct Improved {
     pub writes: Vec<fastgate_analyze::WriteAdvice>,
     pub rebuilds: Vec<fastgate_analyze::RebuildAdvice>,
     pub misses: Vec<fastgate_analyze::MissAdvice>,
+    pub ram: Vec<fastgate_analyze::RamAdvice>,
     pub read: Read,
     pub cost: Cost,
     /// Every finding.

@@ -21,6 +21,7 @@ mod hours;
 mod machine;
 mod misses;
 mod numbers;
+mod ram;
 mod rebuilds;
 mod reuse;
 mod story;
@@ -49,6 +50,7 @@ pub use hours::{By, Clock, Hours, Row, What, hours, rest};
 pub use machine::{AtOnce, Beside, MANY, Machine, Memory, MemoryOf, Waited, machine};
 pub use misses::{MissAdvice, recurring_misses};
 pub use numbers::{Bytes, Cost, ENOUGH, Part, Stage, Sum, Time, middle, share, stages};
+pub use ram::{RamAdvice, RamBudget, ram_advice};
 pub use rebuilds::{ProgramSize, RebuildAdvice, recurring_builds};
 pub use reuse::{Chosen, Named, Reason, Repeats, Reuse, ReusedOf, Runs, reuse};
 pub use story::{

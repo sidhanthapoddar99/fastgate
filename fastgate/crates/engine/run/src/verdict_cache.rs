@@ -1199,7 +1199,7 @@ fn shown_changes(
 fn unpermitted_reason_for(loaded: &Loaded, filters: &Filters, target: &str) -> VerdictNote {
     let chosen = || filters.refusal(target).map(str::to_owned);
     let why = permit::refusal(loaded, target, Always::Runs).or_else(chosen);
-    fresh(why.unwrap_or_else(|| "the run did not look for a pass".to_owned()))
+    fresh(why.unwrap_or_else(|| fastgate_base::no_pass::NOT_LOOKED.to_owned()))
 }
 
 impl Run<'_> {

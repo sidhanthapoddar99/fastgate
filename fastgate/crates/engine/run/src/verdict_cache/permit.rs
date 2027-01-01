@@ -2,10 +2,8 @@
 
 use super::always::{Always, always_runs, missing_reads};
 use crate::contract::ToolReplay;
+use fastgate_base::no_pass;
 use fastgate_workspace::config::{Config, Loaded, RunKind};
-
-const ALWAYS_RUNS: &str = "the target says `reuse: false`, so it always runs";
-const MISSING_READS: &str = "the check has no `reads`, so it always runs";
 
 /// Why `target` may reuse no pass in a run that reuses passes, or `None` when it may. Every runner asks here
 /// and nowhere else.
@@ -14,14 +12,14 @@ pub(super) fn refusal(loaded: &Loaded, target: &str, always: Always) -> Option<S
         return Some("the config has no such target".into());
     };
     if matches!(run.kind, RunKind::Parts(_)) {
-        return Some("each part keeps its own pass".into());
+        return Some(no_pass::PARTS.into());
     }
     let mut reasons = Vec::new();
     if always == Always::Runs && always_runs(loaded, target) {
         reasons.push(if missing_reads(loaded, target) {
-            MISSING_READS
+            no_pass::MISSING_READS
         } else {
-            ALWAYS_RUNS
+            no_pass::ASKED_FOR
         });
     }
     if !reasons.is_empty() {

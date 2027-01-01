@@ -9,6 +9,7 @@
 mod again;
 mod cause;
 mod ends;
+mod refused;
 mod slower;
 pub(crate) mod unopened;
 mod waits;
@@ -79,6 +80,7 @@ pub enum Rule {
     GotSlower,
     Repeated,
     UnopenedRecipe,
+    NeverCounts,
 }
 
 /// How sure the time of a finding is.
@@ -182,29 +184,41 @@ pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
     ranked(runs, days, most, false)
 }
 
-/// Improve keeps recurring recipe actions even below the summary's time threshold.
+/// Improve keeps the findings that name their cause even below the summary's time threshold.
 pub fn for_improve(runs: &[&Command], days: &[Day]) -> Findings {
     ranked(runs, days, usize::MAX, true)
+}
+
+/// What every rule finds in the runs of one project.
+fn of_project<'a>(runs: &[&'a Command], days: &[Day], improve: bool) -> Vec<Found<'a>> {
+    let refused = refused::found(runs, days, improve);
+    // Both would be about the same runs, and this one knows what keeps the passes away.
+    let mut again = again::found(runs);
+    again.retain(|found| {
+        found.rule != Rule::NeverReused || refused.iter().all(|other| other.about != found.about)
+    });
+    let found = [
+        ends::found(runs),
+        waits::found(runs),
+        again,
+        refused,
+        cause::found(runs),
+        slower::found(runs, days),
+        unopened::found(runs, improve),
+    ];
+    found.into_iter().flatten().collect()
 }
 
 fn ranked(runs: &[&Command], days: &[Day], most: usize, improve: bool) -> Findings {
     let mut all: Vec<(String, Found<'_>)> = Vec::new();
     for (project, runs) in groups(runs, |run| run.project.clone()) {
-        let found = [
-            ends::found(&runs),
-            waits::found(&runs),
-            again::found(&runs),
-            cause::found(&runs),
-            slower::found(&runs, days),
-            unopened::found(&runs, improve),
-        ];
-        let found = found.into_iter().flatten();
+        let found = of_project(&runs, days, improve).into_iter();
         all.extend(found.map(|found| (project.clone(), found)));
     }
     let whole: Duration = runs.iter().map(|run| run.whole).sum();
     all.retain(|(_, found)| {
         let time = found.time();
-        if improve && found.rule == Rule::UnopenedRecipe {
+        if improve && matches!(found.rule, Rule::UnopenedRecipe | Rule::NeverCounts) {
             return millis(time) > 0;
         }
         found.rule == Rule::RedAndGreen || !time.is_zero() && time >= whole / WORTH
@@ -274,6 +288,14 @@ fn count(n: usize, one: &str) -> String {
 
 fn said(time: Duration) -> String {
     duration(millis(time))
+}
+
+/// ` since 2026-12-27`, the local day of that moment. Empty when no such day is given.
+pub(crate) fn since(days: &[Day], at_ms: i64) -> String {
+    let day = days
+        .iter()
+        .find(|day| (day.from_ms..day.until_ms).contains(&at_ms));
+    day.map_or_else(String::new, |day| format!(" since {}", day.name))
 }
 
 /// The ID to ask about the run with.

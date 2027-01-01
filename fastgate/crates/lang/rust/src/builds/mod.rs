@@ -15,6 +15,7 @@ pub mod outside;
 pub mod turn;
 pub(crate) mod workspace;
 
+use fastgate_base::ram_builds;
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};
 #[cfg(target_os = "linux")]
@@ -155,7 +156,7 @@ pub fn output_env(
 /// a RAM cache the way the home makes its own entries.
 pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Placement {
     if !native(run) {
-        return Placement::Disk("this runner has no managed native Cargo entry".into());
+        return Placement::Disk(ram_builds::NOT_CARGO.into());
     }
     let ram = |choice, cache: &Path, lane| incremental::prepare(choice, run, cache, lane, entry);
     let placed = match cache {
@@ -181,20 +182,20 @@ pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Pla
 fn free_choice(root: &Path, run: &Run) -> Result<(Config, PathBuf), String> {
     let (manifest, output) = native_settings(run).ok_or("the target does not build with Cargo")?;
     if output.is_some() {
-        return Err("the target declares its own Cargo target directory".into());
+        return Err(ram_builds::OWN_FOLDER.into());
     }
     if !run.wrap.is_empty() {
-        return Err("the configured wrapper controls its own Cargo environment".into());
+        return Err(ram_builds::WRAPPED.into());
     }
     let cwd = run.cwd.as_deref().unwrap_or(root);
     let config = Config::read(cwd, &run.env)?;
     if config.custom() {
-        return Err("Cargo already has an explicit directory or compiler target override".into());
+        return Err(ram_builds::CARGO_CHOSE.into());
     }
     let checkout = fastgate_base::path::canonical(root).map_err(|e| e.to_string())?;
     let workspace = workspace(cwd, manifest)?;
     if !workspace.starts_with(&checkout) {
-        return Err("the Cargo workspace is outside its checkout".into());
+        return Err(ram_builds::WORKSPACE_ELSEWHERE.into());
     }
     Ok((config, workspace))
 }

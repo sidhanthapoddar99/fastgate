@@ -6,6 +6,7 @@
 //! checked against the envelope and the version schema.
 
 mod cache_advice;
+mod config_advice;
 mod insights;
 
 use crate::common;
