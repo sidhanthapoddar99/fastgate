@@ -339,7 +339,7 @@ fn a_run_goes_on_below_the_disk_floor_and_says_so_once() {
     let (run, lease) = held(&s, &["run", "--json"]);
     // The sample lies in memory, so the run gets the machine's own disk, and a floor that only an
     // empty one keeps.
-    let disk = fastgate_queue::disk::Space::read("/".as_ref(), Amount::Count(0));
+    let disk = fastgate_queue::disk::Space::read("/".as_ref(), Amount::Count(0).into());
     let floor = disk
         .expect("readable")
         .expect("a disk")

@@ -1,26 +1,45 @@
 //! Admission on the filesystems that receive this run's outputs.
 
+pub mod stopped;
+
 use crate::Store;
-use fastgate_base::amount::Amount;
+use fastgate_base::amount::DiskFloor;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::model::{DiskPolicy, Registration, Ticket};
+use fastgate_schedule::reason::reason_text;
 use fastgate_schedule::schedule::Reason;
 #[cfg(unix)]
 use rustix::fs;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
+use std::mem::{Discriminant, discriminant};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
+use stopped::{refusal, unusable};
+
+/// The floor that counts for the one that the settings name.
+pub(crate) fn floor(named: DiskFloor) -> DiskFloor {
+    #[cfg(feature = "test-queue")]
+    let named = crate::store::private_disk_floor(named);
+    named
+}
+
+/// Whether the disk of `path` still keeps the floor `named` once `bytes` more are written there, or
+/// `None` when the disk cannot be read. A folder in RAM takes nothing of a disk.
+pub fn takes(path: &Path, named: DiskFloor, bytes: u64) -> Option<bool> {
+    let space = Space::read(path, floor(named)).ok()?;
+    Some(space.is_none_or(|space| space.available >= space.floor.saturating_add(bytes)))
+}
 
 /// The disk policy that keeps `floor` free on each of `paths`, made absolute against the current
 /// folder; `None` when the floor is zero.
 pub(crate) fn policy(
-    floor: Amount,
+    floor: DiskFloor,
     paths: impl IntoIterator<Item = PathBuf>,
 ) -> io::Result<Option<DiskPolicy>> {
     if floor.of(100) == 0 {
@@ -32,9 +51,6 @@ pub(crate) fn policy(
         .collect::<io::Result<_>>()?;
     Ok(Some(DiskPolicy::new(floor, paths)))
 }
-
-/// The command that a run stopped by a disk below its floor names: it shows which builds can go.
-pub const SHOWS_BUILDS: &str = "fastgate cache prune";
 
 /// Why `policy`'s filesystems keep a run from starting now, from a fresh reading.
 pub fn blocked(policy: &DiskPolicy) -> Option<Reason> {
@@ -107,16 +123,11 @@ impl ProbeSet {
         &self,
         policies: impl IntoIterator<Item = &'a DiskPolicy>,
     ) -> Option<Reason> {
-        let mut reasons = Vec::new();
-        for policy in policies {
-            for path in policy.paths() {
-                if let Some(reason) = self.path_blockage(path, policy.floor())
-                    && !reasons.contains(&reason)
-                {
-                    reasons.push(reason);
-                }
-            }
-        }
+        let found = policies.into_iter().flat_map(|policy| {
+            let paths = policy.paths().iter();
+            paths.filter_map(|path| self.path_blockage(path, policy.floor()))
+        });
+        let mut reasons = once_a_disk(found);
         match reasons.len() {
             0 => None,
             1 => reasons.pop(),
@@ -129,7 +140,18 @@ impl ProbeSet {
         policies: impl IntoIterator<Item = &'a DiskPolicy>,
     ) -> fastgate_diag::Result<()> {
         self.blockages(policies)
-            .map_or(Ok(()), |reason| Err(refusal(&reason)))
+            .map_or(Ok(()), |reason| Err(refusal(&reason).boxed()))
+    }
+
+    /// As [`ProbeSet::check`], for the launch of a run that was admitted: it waits for the space.
+    pub(crate) fn launches<'a>(
+        &self,
+        policies: impl IntoIterator<Item = &'a DiskPolicy>,
+    ) -> fastgate_diag::Result<()> {
+        let waits = |reason| Diagnostic::error(&code::WOULD_WAIT, reason_text(&reason));
+        self.blockages(policies).map_or(Ok(()), |reason| {
+            Err(unusable(&reason).unwrap_or_else(|| waits(reason)).boxed())
+        })
     }
 
     /// What holds `ticket` back. A claim belongs to a run that has its threads, so a disk below its
@@ -140,28 +162,28 @@ impl ProbeSet {
         (starts || unusable(&reason).is_some()).then_some(reason)
     }
 
-    pub(crate) fn admits(&self, ticket: &Ticket) -> fastgate_diag::Result<()> {
-        self.holding(ticket)
-            .map_or(Ok(()), |reason| Err(refusal(&reason)))
-    }
-
-    fn path_blockage(&self, path: &Path, floor: Amount) -> Option<Reason> {
+    /// What is wrong at `path`, and the disk there when it is known.
+    fn path_blockage(&self, path: &Path, floor: DiskFloor) -> Option<(Option<u64>, Reason)> {
         match self.paths.get(path) {
             Some(Ok(Some(space))) => {
                 let mut space = space.clone();
                 space.floor = floor.of(space.total);
-                space.blocked()
+                let disk = space.filesystem_device;
+                space.blocked().map(|reason| (Some(disk), reason))
             }
             Some(Ok(None)) => None,
-            reading => Some(Reason::DiskUnknown {
-                path: path.to_path_buf(),
-                why: reading
-                    .and_then(|result| result.as_ref().err())
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        "the output path changed since its last verified reading".into()
-                    }),
-            }),
+            reading => {
+                let reason = Reason::DiskUnknown {
+                    path: path.to_path_buf(),
+                    why: reading
+                        .and_then(|result| result.as_ref().err())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            "the output path changed since its last verified reading".into()
+                        }),
+                };
+                Some((None, reason))
+            }
         }
     }
 
@@ -171,6 +193,22 @@ impl ProbeSet {
             paths: paths.into_iter().collect(),
         }
     }
+}
+
+/// Each reason once for a disk, however many of the paths lie on it.
+fn once_a_disk(found: impl IntoIterator<Item = (Option<u64>, Reason)>) -> Vec<Reason> {
+    let mut seen = HashSet::<(u64, Discriminant<Reason>)>::new();
+    let mut reasons = Vec::new();
+    for (disk, reason) in found {
+        let is_new = match disk {
+            Some(disk) => seen.insert((disk, discriminant(&reason))),
+            None => !reasons.contains(&reason),
+        };
+        if is_new {
+            reasons.push(reason);
+        }
+    }
+    reasons
 }
 
 /// The filesystem policies of one live run, and with `claims` those of its active inherited claims.
@@ -247,7 +285,7 @@ impl Looks {
 /// its wait would free nothing, and says at its end what was left.
 #[derive(Debug, Default)]
 pub(crate) struct Watched {
-    asked: Vec<(Amount, Arc<Pending>)>,
+    asked: Vec<(DiskFloor, Arc<Pending>)>,
     next: Option<Instant>,
     low: Option<String>,
 }
@@ -302,23 +340,19 @@ impl Watched {
     }
 }
 
-/// Each disk of `reads` that is below its floor, once however many of the paths lie on it.
-fn low(reads: &[(Amount, Arc<Pending>)]) -> Option<String> {
-    let mut seen = BTreeSet::new();
-    let low: Vec<_> = reads
-        .iter()
-        .filter_map(|(floor, read)| {
-            let space = read.ready()?;
-            let floor = floor.of(space.total);
-            (space.available < floor && seen.insert(space.filesystem_device)).then(|| {
-                fastgate_schedule::reason::reason_text(&Reason::DiskFloor {
-                    path: space.path,
-                    available: space.available,
-                    floor,
-                })
-            })
-        })
-        .collect();
+/// Each disk of `reads` that is below its floor.
+fn low(reads: &[(DiskFloor, Arc<Pending>)]) -> Option<String> {
+    let low = reads.iter().filter_map(|(floor, read)| {
+        let space = read.ready()?;
+        let floor = floor.of(space.total);
+        let reason = Reason::DiskFloor {
+            path: space.path,
+            available: space.available,
+            floor,
+        };
+        (space.available < floor).then_some((Some(space.filesystem_device), reason))
+    });
+    let low: Vec<_> = once_a_disk(low).iter().map(reason_text).collect();
     (!low.is_empty()).then(|| low.join(". "))
 }
 
@@ -434,33 +468,6 @@ impl ProbeReader {
     }
 }
 
-fn refusal(reason: &Reason) -> Box<Diagnostic> {
-    unusable(reason).unwrap_or_else(|| {
-        let why = fastgate_schedule::reason::reason_text(reason);
-        Box::new(Diagnostic::error(&code::WOULD_WAIT, why).next(SHOWS_BUILDS))
-    })
-}
-
-pub(crate) fn unusable(reason: &Reason) -> Option<Box<Diagnostic>> {
-    fn permanent(reason: &Reason) -> Option<&'static fastgate_diag::Code> {
-        match reason {
-            Reason::DiskImpossible { .. } => Some(&code::NEVER_FITS),
-            Reason::DiskUnknown { .. } => Some(&code::MACHINE_UNREADABLE),
-            Reason::DiskPaths { reasons } => reasons
-                .iter()
-                .filter_map(permanent)
-                .max_by_key(|diagnostic| diagnostic.id == code::NEVER_FITS.id),
-            _ => None,
-        }
-    }
-    permanent(reason).map(|code| {
-        Box::new(Diagnostic::error(
-            code,
-            fastgate_schedule::reason::reason_text(reason),
-        ))
-    })
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct Space {
     pub path: PathBuf,
@@ -473,7 +480,7 @@ pub struct Space {
 }
 
 impl Space {
-    pub fn read(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
+    pub fn read(path: &Path, floor: DiskFloor) -> io::Result<Option<Self>> {
         let end = disk_deadline();
         let mut space = ProbeReader::default()
             .submit(path, end)
@@ -577,7 +584,7 @@ impl Space {
     }
 
     /// Whether the disk has room for one more command of a run whose disks keep `floor` free.
-    fn starts(&self, floor: Amount) -> fastgate_diag::Result<()> {
+    fn starts(&self, floor: DiskFloor) -> fastgate_diag::Result<()> {
         const LEAST: u64 = 512 << 20;
         let least = floor.of(self.total).min(self.total / 100).min(LEAST);
         if self.available >= least {
@@ -681,6 +688,7 @@ pub(crate) mod test_probe {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use fastgate_base::amount::Amount;
 
     /// What a run says of its disks: each one below its floor once, a full one too. A disk that did
     /// not answer yet, that could not be read or that is memory says nothing.
@@ -697,10 +705,10 @@ mod tests {
         let read = |reading: Reading| {
             let pending = Pending::default();
             pending.finish(reading);
-            (Amount::Percent(5), Arc::new(pending))
+            (DiskFloor::NORMAL, Arc::new(pending))
         };
         let mut reads = vec![
-            (Amount::Percent(5), Arc::new(Pending::default())),
+            (DiskFloor::NORMAL, Arc::new(Pending::default())),
             read(Err("no such disk".into())),
             read(Ok(None)),
             read(Ok(Some(space("/roomy", 1, 5 << 30)))),
@@ -733,11 +741,10 @@ mod tests {
             };
             (0..=total / MIB).find(|mib| starts(mib * MIB).is_ok())
         };
-        let share = Amount::Percent(5);
-        assert_eq!(least(100 << 30, share), Some(512));
-        assert_eq!(least(10_000 * MIB, share), Some(100));
-        assert_eq!(least(100 << 30, Amount::Count(3 * MIB)), Some(3));
-        assert_eq!(least(100 << 30, Amount::Percent(0)), Some(0));
+        assert_eq!(least(100 << 30, DiskFloor::NORMAL), Some(512));
+        assert_eq!(least(10_000 * MIB, DiskFloor::NORMAL), Some(100));
+        assert_eq!(least(100 << 30, Amount::Count(3 * MIB).into()), Some(3));
+        assert_eq!(least(100 << 30, Amount::Percent(0).into()), Some(0));
     }
 
     #[test]
@@ -759,7 +766,7 @@ mod tests {
                 )
                 .expect("released");
         });
-        let policy = policy(Amount::Count(1), [path])
+        let policy = policy(Amount::Count(1).into(), [path])
             .expect("policy")
             .expect("a floor");
         let probes = DiskProbes::default();
@@ -843,7 +850,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp");
         let path = temp.path().join("target");
         std::os::unix::fs::symlink(temp.path().join("absent"), &path).expect("link");
-        let policy = policy(Amount::Percent(5), [path.clone()])
+        let policy = policy(DiskFloor::NORMAL, [path.clone()])
             .expect("policy")
             .expect("enabled");
         assert!(

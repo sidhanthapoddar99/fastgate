@@ -13,6 +13,8 @@ pub(crate) mod recent;
 mod scan;
 mod versions;
 
+pub use measure::folder_bytes;
+
 use super::lane::{self, Lanes};
 use super::{cargo_config, native_settings, workspace};
 use crate::clippy;

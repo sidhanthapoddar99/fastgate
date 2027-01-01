@@ -228,6 +228,57 @@ fn a_full_disk_takes_the_build_unused_longest_first_and_never_one_in_use() {
     drop(held_by_a_run);
 }
 
+/// A folder of an older fastgate, last used so many days ago. Only the times of its files say so.
+fn older_build(cache: &Path, name: &str, days: u64) -> PathBuf {
+    let dir = cache.join(format!("{name}-{}", "c".repeat(32)));
+    fs::create_dir_all(&dir).expect("a build folder");
+    fs::write(dir.join("object"), "object").expect("an object");
+    let then = std::time::SystemTime::now() - Duration::from_millis(days * DAY_MS + 1000);
+    let times = fs::FileTimes::new().set_accessed(then).set_modified(then);
+    for path in [dir.join("object"), dir.clone()] {
+        let file = fs::File::open(path).expect("what was made");
+        file.set_times(times).expect("its times");
+    }
+    dir
+}
+
+/// They lay there for weeks, while the disk stopped every run.
+#[test]
+fn a_full_disk_takes_old_folders_of_every_form_before_a_build_of_today() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let cache = dir.path();
+    let old = [
+        older_build(cache, "one/lint/rust-checkout", 20),
+        build(cache, "one/lanes/1", 10, 10),
+        older_build(cache, "two/lint/mypy", 3),
+    ];
+    let today = build(cache, "two/lanes/1", 0, 9_000);
+    let in_use = older_build(cache, "two/lint/bun-check", 40);
+    let lock = open_lock_file(&in_use.with_extension("lock")).expect("the lock beside it");
+    let check = FileLock::try_exclusive(lock).expect("a check that runs");
+    // Each look at the disk tells which are gone by then.
+    let went = std::cell::RefCell::new(Vec::new());
+    let low = || {
+        let there: Vec<bool> = old.iter().map(|dir| dir.exists()).collect();
+        let is_low = there.contains(&true);
+        went.borrow_mut().push(there);
+        is_low
+    };
+    let said = unused_longest(cache, &low).expect("something went");
+    assert!(said.contains("the 3 build folders that"), "{said}");
+    let mut went = went.into_inner();
+    went.dedup();
+    let steps = [
+        [true, true, true],
+        [false, true, true],
+        [false, false, true],
+        [false, false, false],
+    ];
+    assert_eq!(went, steps, "the one unused longest first");
+    assert!(today.exists() && in_use.exists());
+    drop(check);
+}
+
 /// The look of the day has two seconds, and what they do not reach is for the next answer.
 #[test]
 fn a_look_without_time_clears_nothing_and_is_not_over() {

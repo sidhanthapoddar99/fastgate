@@ -126,6 +126,8 @@ pub struct Queue {
     /// Optional service owner. Called outside the admission lock, only
     /// when a blocked request could benefit from returning a grant.
     pub reclaim_services: Option<(fastgate_store::Home, Reclaim)>,
+    /// Finds what takes the space of a disk that stops a new run, for its message.
+    pub taken: Option<(fastgate_store::Home, crate::disk::stopped::Finds)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +172,7 @@ impl Queue {
             application: Application::Explicit,
             save_build: None,
             reclaim_services: None,
+            taken: None,
         }
     }
 
@@ -440,23 +443,13 @@ impl Queue {
         .into_iter()
         .chain(std::env::var_os(fastgate_base::env::TMPFS_DIR_ENV).map(PathBuf::from))
         .chain(self.disk_paths.iter().cloned());
-        crate::disk::policy(self.disk_floor(), paths)
+        crate::disk::policy(crate::disk::floor(self.limits.disk_floor), paths)
             .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
     }
 
-    /// The space that a disk keeps free.
-    fn disk_floor(&self) -> fastgate_base::amount::Amount {
-        let floor = self.limits.disk_floor;
-        #[cfg(feature = "test-queue")]
-        let floor = crate::store::private_disk_floor(floor);
-        floor
-    }
-
-    /// Whether the disk of `path` still keeps its free space once `bytes` more are written there, or
-    /// `None` when the disk cannot be read. A folder in RAM takes nothing of a disk.
+    /// [`crate::disk::takes`] with the floor of this queue.
     pub fn disk_takes(&self, path: &std::path::Path, bytes: u64) -> Option<bool> {
-        let space = crate::disk::Space::read(path, self.disk_floor()).ok()?;
-        Some(space.is_none_or(|space| space.available >= space.floor.saturating_add(bytes)))
+        crate::disk::takes(path, self.limits.disk_floor, bytes)
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters, which

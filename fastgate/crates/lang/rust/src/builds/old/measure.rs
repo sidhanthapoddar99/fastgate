@@ -20,7 +20,8 @@ pub(super) enum Freed {
 
 /// Counts bytes inside `build` on the same disk, counting hard links once.
 /// Ignores symlinks, other mounts, and entries removed by a concurrent build.
-pub(super) fn folder_bytes(build: &Path, until: Option<Instant>) -> Option<u64> {
+/// `None` when the time was up first.
+pub fn folder_bytes(build: &Path, until: Option<Instant>) -> Option<u64> {
     let disk = versions::device(&build.symlink_metadata().ok()?);
     let mut bytes = 0u64;
     let mut links = HashSet::new();

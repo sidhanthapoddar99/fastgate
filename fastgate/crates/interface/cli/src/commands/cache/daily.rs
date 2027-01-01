@@ -7,8 +7,9 @@
 //! that file, a look would repeat after every answer, so skip it when the file cannot be written.
 
 mod checkout;
+pub(crate) mod taken;
 
-use super::old_builds::{Builds, automatic, cargo_runs, rest};
+use super::old_builds::{Also, Builds, automatic, cargo_runs, rest};
 use super::{by_days, old_servers};
 use crate::frame::spec::Ctx;
 use checkout::{Checked, own_versions};
@@ -313,7 +314,7 @@ fn every_project(
             all.unfinished = true;
             break;
         }
-        let gone = Builds::at(project).clean(&upkeep::Rule::OWNED, &mut look);
+        let gone = Builds::at(project).clean(Also::Nothing, &mut look);
         for pruned in [gone.lanes, gone.cmake, gone.lint] {
             all.add(pruned);
         }
@@ -325,35 +326,33 @@ fn every_project(
     !all.unfinished && old_versions(folders, rule, how, said)
 }
 
-/// Removes build folders of all projects until the disk is no longer `low`: the one unused longest
-/// first, and of those last used on the same day the largest. So a build of the last 24 hours goes
-/// only when no other is left, and one that a run has never does.
+/// Removes build folders of all projects until the disk is no longer `low`, those of an older
+/// fastgate too: the one unused longest first, and of those last used on the same day the largest. So
+/// a build of the last 24 hours goes only when no other is left, and one that a run has never does.
 fn unused_longest(cache: &Path, low: &dyn Fn() -> bool) -> Option<String> {
+    if !low() {
+        return None;
+    }
     let now = now_ms();
-    let mut unused = BTreeMap::<u64, Vec<PathBuf>>::new();
-    for project in project_folders(cache) {
-        for dir in Builds::at(&project).owned() {
-            let used = (upkeep::Rule::OWNED.used)(&dir).and_then(unix_ms);
-            if let Some(used) = used {
-                let days = now.saturating_sub(used) / DAY_MS;
-                unused.entry(days).or_default().push(dir);
-            }
+    let mut unused = BTreeMap::<u64, Vec<(PathBuf, upkeep::Rule<'static>)>>::new();
+    let projects = project_folders(cache);
+    for (dir, rule) in projects.iter().flat_map(|it| Builds::at(it).folders()) {
+        if let Some(used) = (rule.used)(&dir).and_then(unix_ms) {
+            let days = now.saturating_sub(used) / DAY_MS;
+            unused.entry(days).or_default().push((dir, rule));
         }
     }
-    let by_size = |mut of_day: Vec<PathBuf>| {
-        of_day.sort_by_cached_key(|dir| Reverse(upkeep::bytes(dir)));
+    let by_size = |mut of_day: Vec<(PathBuf, upkeep::Rule<'static>)>| {
+        of_day.sort_by_cached_key(|(dir, _)| Reverse(upkeep::bytes(dir)));
         of_day
     };
     let mut look = Look::new(cache, How::Whole, Notes::default(), (now, upkeep::KEPT));
-    let rule = upkeep::Rule {
-        all: true,
-        ..upkeep::Rule::OWNED
-    };
     let mut gone = Pruned::default();
-    for dir in unused.into_values().rev().flat_map(by_size) {
+    for (dir, rule) in unused.into_values().rev().flat_map(by_size) {
         if !low() {
             break;
         }
+        let rule = upkeep::Rule { all: true, ..rule };
         gone.add(upkeep::clean(vec![dir], &rule, &mut look));
     }
     let count = gone.folders.len();

@@ -124,6 +124,7 @@ pub(super) fn open_for(home: &Home, reserve: &AdmissionReserve) -> Result<Queue,
     queue.low = reserve.effective.priority.value == RunPriority::Low;
     queue.save_build = fastgate_lang_rust::builds::incremental::SAVE;
     queue.reclaim_services = Some((home.clone(), super::resources::recovery::for_admission));
+    queue.taken = Some((home.clone(), super::cache::daily::taken::of_disks));
     queue.disk_paths.extend([
         home.root().to_path_buf(),
         Area::Cache.path(home.root()),

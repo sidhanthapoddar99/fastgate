@@ -1,5 +1,6 @@
 //! The same allocated sizes and daily preview as the Projects command, for Disk.
 use super::{Home, Listed, Located, Preview, measured, total};
+use crate::commands::cache::old_builds::Also;
 use fastgate_status::{Retention, SpaceLevel, Storage, StoredProject};
 use fastgate_workspace::config::keys::global::RetentionSection;
 use std::cmp::Reverse;
@@ -27,11 +28,12 @@ pub(crate) fn read(
         old_builds_keep: s.old_builds_keep,
     });
     let mut preview = home.as_ref().zip(settings).map(|(home, set)| {
-        Preview::with(
-            home,
-            set,
-            matches!(level, Some(SpaceLevel::Watch | SpaceLevel::Critical)),
-        )
+        let by_hand = match level {
+            Some(SpaceLevel::Critical) => Some(Also::LanesAndOlder),
+            Some(SpaceLevel::Watch) => Some(Also::Lanes),
+            _ => None,
+        };
+        Preview::with(home, set, by_hand)
     });
     let rows = measured(home.as_ref(), all.unwrap_or_default(), preview.as_mut());
     let total_bytes = total(rows.iter().map(|row| &row.project));

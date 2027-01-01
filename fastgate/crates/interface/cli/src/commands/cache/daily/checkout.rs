@@ -7,6 +7,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// A checkout can fill in hours, but a warm run should only read the existing day note.
 #[derive(Default, Serialize, Deserialize)]
@@ -15,6 +16,9 @@ pub(super) struct Checked {
     warned: u64,
     #[serde(default)]
     stamps: BTreeMap<String, String>,
+    /// The size of each of its build folders, as the last walk left it.
+    #[serde(default)]
+    bytes: BTreeMap<String, u64>,
     /// When the time budget ran out while deleting moved units, finish on the next run.
     #[serde(default)]
     pub(super) pending_delete: bool,
@@ -27,6 +31,17 @@ impl Checked {
     fn due(&self) -> bool {
         let wait = if self.slow { DAY_MS } else { 15 * 60 * 1000 };
         self.pending_delete || now_ms().saturating_sub(self.at) >= wait
+    }
+
+    /// Its build folders, each with its size when a walk came to its end there.
+    pub(super) fn folders(&self) -> impl Iterator<Item = (&Path, Option<u64>)> {
+        let sized = self.bytes.iter().map(|(dir, bytes)| (dir, Some(*bytes)));
+        let others = self
+            .stamps
+            .keys()
+            .filter(|dir| !self.bytes.contains_key(*dir));
+        let all = sized.chain(others.map(|dir| (dir, None)));
+        all.map(|(dir, bytes)| (Path::new(dir), bytes))
     }
 }
 
@@ -99,6 +114,11 @@ impl Checked {
             self.pending_delete |= trimmed.pending_delete;
             let cut = trimmed.cleaned.unfinished && !trimmed.pending_delete;
             ran_out |= cut;
+            // An unchanged folder is not walked again, and keeps the size from before.
+            if trimmed.size.bytes > 0 {
+                let left = trimmed.size.bytes.saturating_sub(trimmed.cleaned.bytes);
+                self.bytes.insert(key.clone(), left);
+            }
             if let Some(stamp) = trimmed.stamp {
                 self.stamps.insert(key, stamp);
             } else if trimmed.cleaned.unfinished {
@@ -216,11 +236,15 @@ mod tests {
         check.measure(&folders, &on, (until, false), &mut said);
         assert_eq!(said.len(), 1);
         assert!(!check.stamps.is_empty() && check.at > 0);
+        let sizes = check.bytes.clone();
+        let key = folders[0].build_key();
+        assert!(sizes.get(&key) > Some(&0), "{sizes:?}");
         said.clear();
         check.at = check.at.saturating_sub(2 * DAY_MS);
         check.warned = check.warned.saturating_sub(2 * DAY_MS);
         check.measure(&folders, &on, (until, false), &mut said);
         assert!(said.is_empty(), "unchanged folder must not be walked again");
+        assert_eq!(check.bytes, sizes, "its size is still known");
         let extra = sub
             .parent()
             .unwrap()

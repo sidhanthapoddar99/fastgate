@@ -1125,7 +1125,7 @@ mod tests {
         let store = Store::at(&dir.path().join("queue")).expect("store");
         let mut queue =
             crate::Queue::new(store.clone(), fastgate_schedule::Limits::test_defaults());
-        queue.limits.disk_floor = fastgate_base::amount::Amount::Count(0);
+        queue.limits.disk_floor = fastgate_base::amount::Amount::Count(0).into();
         queue.scopes = false;
         queue.probe = crate::Probe::Fixed(fastgate_schedule::model::Machine::fixed(
             16,

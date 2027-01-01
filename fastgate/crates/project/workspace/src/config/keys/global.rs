@@ -183,11 +183,12 @@ pub struct Reserve {
     #[serde(default = "default_memory_floor")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
     pub memory_floor: Sourced<String>,
-    /// Free space kept on each known output filesystem, excluding tmpfs. A percentage is
-    /// resolved against that filesystem's capacity. Zero disables the floor.
-    #[serde(default = "default_disk_floor")]
+    /// Free space that stays on every disk that a run writes to: a size, such as `20GiB`, or a
+    /// percentage of that disk. No new run starts below it, and zero turns it off. Normal: `5%`,
+    /// and never more than 40 GiB. A value that stands here counts as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
-    pub disk_floor: Sourced<String>,
+    pub disk_floor: Option<Sourced<String>>,
     /// How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,
     /// `s` and `ms`, such as `10m`.
     #[serde(default = "default_starve_after")]
@@ -233,7 +234,7 @@ impl Default for Reserve {
             cpu: default_reserve_cpu(),
             memory: None,
             memory_floor: default_memory_floor(),
-            disk_floor: default_disk_floor(),
+            disk_floor: None,
             starve_after: default_starve_after(),
             idle_cores: Sourced::default(),
             priority: Sourced::default(),
@@ -247,10 +248,6 @@ fn default_reserve_cpu() -> Sourced<String> {
 
 fn default_memory_floor() -> Sourced<String> {
     Sourced::default_value("1.5GiB".to_owned())
-}
-
-fn default_disk_floor() -> Sourced<String> {
-    Sourced::default_value("5%".to_owned())
 }
 
 fn default_starve_after() -> Sourced<String> {

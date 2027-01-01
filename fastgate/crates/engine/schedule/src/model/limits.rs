@@ -2,7 +2,7 @@
 
 use super::machine::Machine;
 use super::record::Kept;
-use fastgate_base::amount::Amount;
+use fastgate_base::amount::{Amount, DiskFloor};
 use fastgate_base::format::bytes;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ pub struct Limits {
     pub reserve_cpu: Amount,
     pub reserve_memory: Option<Amount>,
     pub memory_floor: Amount,
-    pub disk_floor: Amount,
+    pub disk_floor: DiskFloor,
     pub starve_after: Duration,
     /// Whether a run that is alone may borrow the threads `reserve_cpu` keeps.
     pub lends: bool,
@@ -27,7 +27,7 @@ impl Limits {
         reserve_cpu: Amount,
         reserve_memory: Option<Amount>,
         memory_floor: Amount,
-        disk_floor: Amount,
+        disk_floor: DiskFloor,
         starve_after: Duration,
     ) -> Self {
         Self {
@@ -52,7 +52,7 @@ impl Limits {
             reserve_cpu: Amount::Percent(25),
             reserve_memory: None,
             memory_floor: Amount::Count(3 << 29),
-            disk_floor: Amount::Percent(5),
+            disk_floor: DiskFloor::NORMAL,
             starve_after: Duration::from_secs(600),
             lends: false,
         }

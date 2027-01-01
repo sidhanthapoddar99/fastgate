@@ -281,6 +281,7 @@ Every error code, its exit code and its title:
   FG8038  3  the command was stopped for memory and ran once more
   FG8039  3  the run gets fewer threads, because an earlier one was stopped for memory
   FG8040  3  a run left a service that belongs to another fastgate home
+  FG8041  3  the run was not started, because a disk has too little free space
   FG9001  1  a lint, format or typecheck tool found problems
   FG9002  3  a tool's program could not be started
   FG9003  3  a tool's version is not the one the unit pins

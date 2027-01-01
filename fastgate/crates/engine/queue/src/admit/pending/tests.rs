@@ -54,7 +54,7 @@ fn a_waiter_whose_disk_check_fails_still_sweeps_the_claimed_orphans() {
     let dir = tempfile::tempdir().expect("temp");
     let limits = Limits {
         reserve_memory: None,
-        disk_floor: Amount::Count(u64::MAX >> 1),
+        disk_floor: Amount::Count(u64::MAX >> 1).into(),
         ..Limits::fixture(0)
     };
     let mut queue = Queue::new(Store::at(&dir.path().join("queue")).expect("store"), limits);

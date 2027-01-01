@@ -21,6 +21,16 @@ pub(super) struct Gone {
     pub(super) lint: Pruned,
 }
 
+/// What a cleanup takes beside the builds that nobody needs. A folder that a run has never goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Also {
+    Nothing,
+    /// Each build lane, because a person asks for it.
+    Lanes,
+    /// And each folder of an older fastgate, because the disk has too little space left.
+    LanesAndOlder,
+}
+
 /// Where the builds of one project are in its `cache`.
 pub(super) struct Builds {
     pub(super) lanes: Lanes,
@@ -38,26 +48,39 @@ impl Builds {
         }
     }
 
-    /// Removes those that nobody needs, the lanes by the rule `of_lanes`.
-    pub(super) fn clean(&self, of_lanes: &Upkeep<'_>, look: &mut Look) -> Gone {
-        let lanes = self.lanes.clean(of_lanes, look);
+    /// Removes those that nobody needs, and what goes `also`.
+    pub(super) fn clean(&self, also: Also, look: &mut Look) -> Gone {
+        let of_lanes = Upkeep {
+            all: also != Also::Nothing,
+            ..Upkeep::OWNED
+        };
+        let lanes = self.lanes.clean(&of_lanes, look);
         let (cmake, shared) = cmake::clean(&self.cmake, look);
         Gone {
             lanes,
             cmake,
             shared,
-            lint: lint::clean(&self.lint, look),
+            lint: lint::clean(&self.lint, also == Also::LanesAndOlder, look),
         }
     }
 
-    /// The folders of builds that each have a lock of their own.
-    pub(super) fn owned(&self) -> Vec<PathBuf> {
-        [
+    /// Whether a prune that takes `also` would free something here. The `look` is a preview.
+    pub(super) fn prunes(&self, also: Also, look: &mut Look) -> bool {
+        let gone = self.clean(also, look);
+        let frees = |it: Pruned| it.of_parts > 0 || it.folders.iter().any(|dir| dir.bytes > 0);
+        gone.shared.is_some_and(|it| it.bytes > 0)
+            || [gone.lanes, gone.cmake, gone.lint].into_iter().any(frees)
+    }
+
+    /// Every folder of builds, with the rule by which it goes.
+    pub(super) fn folders(&self) -> Vec<(PathBuf, Upkeep<'static>)> {
+        let owned = [
             self.lanes.dirs(),
             cmake::folders(&self.cmake),
             lint::owned(&self.lint),
-        ]
-        .concat()
+        ];
+        let owned = owned.into_iter().flatten().map(|dir| (dir, Upkeep::OWNED));
+        owned.chain(lint::older(&self.lint)).collect()
     }
 
     /// Cargo's folders among them.

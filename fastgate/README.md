@@ -203,10 +203,12 @@ On a desktop, use `lend` only together with `low`.
 ### Disk reserve and temporary files
 
 Set `reserve.disk-floor` in the home's `fastgate.yaml` to a
-byte amount or percentage. The default is `5%`. Before starting work,
+byte amount or percentage, which then counts as written. The default is `5%`
+of the disk, and never more than 40 GiB. Before starting work,
 fastgate checks the filesystems that hold the checkout, its known outputs,
 and fastgate's files. If free space is still below the floor after any
-configured reclamation, the run exits 3 and names the blocked filesystem.
+configured reclamation, the run does not wait: it exits 3 with FG8041, names
+each disk and what takes the most there, and says when `fastgate cache prune` can free more.
 
 On Linux, a run's `TMPDIR` lies in RAM: in `/tmp`, or in `/dev/shm` where `/tmp`
 is on disk. Set `FASTGATE_TMPFS_DIR` to an absolute path to an existing

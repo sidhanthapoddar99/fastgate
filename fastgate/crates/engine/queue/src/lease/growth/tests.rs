@@ -607,7 +607,7 @@ fn a_gate_with_services_never_grows_past_the_machines_budget() {
         fastgate_base::amount::Amount::Count(0),
         Some(fastgate_base::amount::Amount::Count(4 * GIB)),
         fastgate_base::amount::Amount::Count(GIB),
-        fastgate_base::amount::Amount::Count(0),
+        fastgate_base::amount::Amount::Count(0).into(),
         Duration::from_secs(30),
     );
     let mut q = Queue::new(store.clone(), limits);

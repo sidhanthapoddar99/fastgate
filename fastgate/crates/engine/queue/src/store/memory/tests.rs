@@ -16,7 +16,7 @@ fn queue(dir: &Path) -> (Queue, Watch) {
     let store = Store::at(&dir.join("queue")).expect("store");
     let limits = Limits::test_defaults();
     let mut queue = Queue::new(store, limits);
-    queue.limits.disk_floor = fastgate_base::amount::Amount::Count(0);
+    queue.limits.disk_floor = fastgate_base::amount::Amount::Count(0).into();
     queue.scopes = false;
     queue.probe = Probe::Fixed(Machine::fixed(16, 128 * GIB, 128 * GIB));
     let watch = Watch {

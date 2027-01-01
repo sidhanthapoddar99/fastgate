@@ -1,10 +1,8 @@
 use super::super::{check_dir, io};
 use crate::machine::prove_local;
 #[cfg(feature = "test-queue")]
-use fastgate_base::amount::Amount;
+use fastgate_base::amount::{Amount, DiskFloor};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
-#[cfg(feature = "test-queue")]
-use fastgate_schedule::Limits;
 use std::path::{Path, PathBuf};
 
 pub(in crate::store) fn queue_path() -> Result<PathBuf> {
@@ -32,9 +30,9 @@ pub(crate) fn private_runtime() -> Option<std::ffi::OsString> {
 /// default, so the disks are still read. How full the disk of the machine is says nothing about
 /// what a test proves, and a test that waits for space fails on some days only.
 #[cfg(feature = "test-queue")]
-pub(crate) fn private_disk_floor(named: Amount) -> Amount {
-    if named == Limits::test_defaults().disk_floor {
-        return Amount::Count(1);
+pub(crate) fn private_disk_floor(named: DiskFloor) -> DiskFloor {
+    if named == DiskFloor::NORMAL {
+        return Amount::Count(1).into();
     }
     named
 }

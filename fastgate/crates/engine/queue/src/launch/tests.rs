@@ -62,7 +62,7 @@ pub(crate) fn fixture_queue(store: &Store) -> Queue {
 
     let mut limits = Limits::test_defaults();
     limits.reserve_cpu = Amount::Count(0);
-    limits.disk_floor = Amount::Count(0);
+    limits.disk_floor = Amount::Count(0).into();
     let mut queue = Queue::new(store.clone(), limits);
     queue.scopes = false;
     queue.probe = Probe::Fixed(Machine::fixed(2, 128 << 30, 128 << 30));

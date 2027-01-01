@@ -24,6 +24,40 @@ impl Amount {
     }
 }
 
+/// The free space that each disk keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct DiskFloor {
+    #[serde(rename = "floor")]
+    share: Amount,
+    /// The most that it comes to, however large the disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at_most: Option<u64>,
+}
+
+impl DiskFloor {
+    /// The one that holds when nobody sets one. 5% of a large disk is far more than a run writes, so
+    /// there it stops at 40 GiB.
+    pub const NORMAL: Self = Self {
+        share: Amount::Percent(5),
+        at_most: Some(40 << 30),
+    };
+
+    /// The bytes that stay free on a disk of `total` bytes.
+    pub fn of(self, total: u64) -> u64 {
+        self.share.of(total).min(self.at_most.unwrap_or(u64::MAX))
+    }
+}
+
+/// What somebody set counts as written, on a disk of any size.
+impl From<Amount> for DiskFloor {
+    fn from(share: Amount) -> Self {
+        Self {
+            share,
+            at_most: None,
+        }
+    }
+}
+
 /// The form of a thread count, for the schema and the loader alike.
 pub const THREADS_PATTERN: &str = r"^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$";
 
@@ -156,5 +190,15 @@ mod tests {
         assert_eq!(Amount::Percent(15).of(24), 4);
         assert_eq!(Amount::Percent(0).of(24), 0);
         assert_eq!(Amount::Count(3).of(24), 3);
+    }
+
+    /// 5% of a disk of 2 TB is 100 GB, which stopped every run of a machine that had 75 GiB free.
+    #[test]
+    fn the_normal_disk_floor_has_a_limit_and_a_set_one_has_none() {
+        const TB: u64 = 1_000_000_000_000;
+        assert_eq!(DiskFloor::NORMAL.of(TB / 5), TB / 100);
+        assert_eq!(DiskFloor::NORMAL.of(2 * TB), 40 << 30);
+        assert_eq!(DiskFloor::from(Amount::Percent(5)).of(2 * TB), TB / 10);
+        assert_eq!(DiskFloor::from(Amount::Count(60 << 30)).of(TB), 60 << 30);
     }
 }

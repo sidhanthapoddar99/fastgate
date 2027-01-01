@@ -129,7 +129,7 @@ fn a_gate_keeps_usual_growth_and_takes_back_only_borrowed_reserve_threads() {
         fastgate_base::amount::Amount::Count(2),
         None,
         fastgate_base::amount::Amount::Count(GIB / 4),
-        fastgate_base::amount::Amount::Count(0),
+        fastgate_base::amount::Amount::Count(0).into(),
         Duration::from_secs(30),
     )
     .lending(true);

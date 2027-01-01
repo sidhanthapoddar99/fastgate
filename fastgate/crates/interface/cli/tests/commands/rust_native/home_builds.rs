@@ -145,10 +145,21 @@ fn a_lint_in_json_and_a_prune_remove_them_too() {
     let pruned = text(&["cache", "prune", "--apply"]);
     assert!(pruned.contains(&gone), "{pruned}");
     assert_eq!(case.folders().len(), 2, "it was used today: {pruned}");
+    // On a full disk nobody waits for its age.
+    case.set("reserve: { disk-floor: 2MiB }\n");
+    let free = case.sample.home.path().join("free");
+    fs::write(&free, "1048576").expect("a disk");
+    let full = [("FG_TEST_DISK_LEFT", free.to_str().expect("a path"))];
+    let prune = |words: &[&str]| crate::common::stdout(&case.sample.run_env(words, &full));
+    let asked = prune(&["cache", "prune"]);
+    let line = "Would remove lint build, checkout not known";
+    assert!(asked.contains(line) && older.exists(), "{asked}");
+    let pruned = prune(&["cache", "prune", "--apply"]);
+    assert!(!older.exists(), "{pruned}");
 }
 
 #[test]
-fn a_run_or_a_lint_below_the_disk_floor_removes_them_and_names_the_prune() {
+fn a_run_or_a_lint_below_the_disk_floor_removes_them_and_stops_with_its_own_code() {
     let case = Case::new(Sample::new());
     let root = case.sample.dir.path();
     let short = MAIN.replace("15s", "1s");
@@ -179,7 +190,9 @@ fn a_run_or_a_lint_below_the_disk_floor_removes_them_and_names_the_prune() {
         let said = format!("{}{}", crate::common::stdout(&out), stderr(&out));
         assert_eq!(code(&out), 3, "{words:?}: {said}");
         assert!(said.contains("below the disk floor"), "{words:?}: {said}");
-        assert!(said.contains("fastgate cache prune"), "{words:?}: {said}");
+        assert!(said.contains("FG8041"), "{words:?}: {said}");
+        // That would free nothing on the disk of the checkout.
+        assert!(!said.contains("fastgate cache prune"), "{words:?}: {said}");
         assert_eq!(said.contains(GONE), left == 1, "{words:?}: {said}");
         assert_eq!(case.folders().len(), left, "{words:?}: {said}");
     }
