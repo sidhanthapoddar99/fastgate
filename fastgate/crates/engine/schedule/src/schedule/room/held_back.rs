@@ -108,7 +108,7 @@ impl Look<'_> {
             return lease.width_limit(runner) > now;
         }
         let own = (self.own, self.own.held);
-        let (grown, _) = live_growth(self.machine, self.leases, own, &[], most, external);
+        let (grown, _) = live_growth(self.machine, self.leases, own, &[], most, external, None);
         // Such a run starts more for as long as its own cases leave it the memory for one.
         let sampled = ask.grow.filter(|growth| growth.start_cost > 0);
         let fits = sampled.is_some_and(|growth| {
