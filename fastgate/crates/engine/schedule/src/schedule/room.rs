@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod grow;
-pub(super) use grow::minimum;
+pub(super) use grow::{minimum, reducible};
 mod held_back;
 mod lend;
 mod shares;

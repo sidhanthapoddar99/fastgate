@@ -197,6 +197,8 @@ fn zero(n: &u64) -> bool {
 /// A run that waits.
 #[derive(Debug, Clone, Serialize)]
 pub struct Waiting {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_detail: Option<fastgate_schedule::schedule::MemoryWait>,
     /// The starter whose CPU mask the queue can show while it waits.
     #[serde(skip)]
     pub pid: u32,
@@ -360,10 +362,13 @@ impl Queue {
             let Some(doing) = doing else { continue };
             (run.targets, run.steps) = (Some(doing.targets), doing.steps);
         }
+        let ends = self.ends(&scan.leases);
         let mut waiting = planned_waiting(
             &plan,
             |run| tickets.iter().find(|ticket| &ticket.run == run),
-            &scan.leases,
+            &scan,
+            &machine,
+            &ends,
             now,
         );
         let stalled = Verdict::Waits {
@@ -372,7 +377,6 @@ impl Queue {
         };
         waiting.extend(scan.stalled.iter().map(|t| waiting_row(t, &stalled, now)));
         add_ahead(&mut waiting);
-        let ends = self.ends(&scan.leases);
         estimate_waits(&mut waiting, &ends);
         // A missing reading can never publish a pressure marker. Use the same boot
         // check as a launcher without changing anything from this read-only view.
@@ -536,20 +540,70 @@ fn group_uncertainty(
 fn planned_waiting<'a>(
     plan: &Plan,
     ticket_for: impl Fn(&RunId) -> Option<&'a Ticket>,
-    live: &[Live],
+    scan: &crate::store::Scan,
+    machine: &Machine,
+    ends: &[(Option<u64>, u32, u64)],
     now: u64,
 ) -> Vec<Waiting> {
-    plan.entries
-        .iter()
-        .filter_map(|(run, verdict)| {
-            let ticket = ticket_for(run)?;
-            let mut row = waiting_row(ticket, verdict, now);
-            if let Some(reason) = &row.reason {
-                row.holding = holds::holding(ticket, reason, live);
+    let live = &scan.leases;
+    let mut offers = Vec::new();
+    let mut rows = Vec::new();
+
+    for (run, verdict) in &plan.entries {
+        let Some(ticket) = ticket_for(run) else {
+            continue;
+        };
+        let mut row = waiting_row(ticket, verdict, now);
+        if let Some(reason) = &row.reason {
+            row.holding = holds::holding(ticket, reason, live);
+        }
+        if ticket.parent.is_none() {
+            let offered = match verdict {
+                Verdict::Granted { memory, .. } => Some(*memory),
+                Verdict::Waits { .. } => plan.early.get(run).copied(),
+            };
+            if let Some((budget, floor)) = memory_basis(verdict) {
+                let holders = live
+                    .iter()
+                    .filter(|l| fastgate_schedule::schedule::machine_charge(&l.lease.ticket, live))
+                    .zip(ends)
+                    .filter(|(l, _)| !scan.is_returned(l))
+                    .map(|(l, end)| (l, end.0));
+                let mut ask = ticket.clone();
+                ask.lapse(plan.boot_ms);
+                if let Some(floor) = floor {
+                    ask.policy.kept.floor = floor;
+                }
+                row.memory_detail = Some(fastgate_schedule::schedule::MemoryWait::new(
+                    machine,
+                    &ask,
+                    budget,
+                    holders,
+                    offers.iter().copied(),
+                ));
             }
-            Some(row)
-        })
-        .collect()
+            if let Some(memory) = offered {
+                offers.push((ticket, memory));
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+fn memory_basis(verdict: &Verdict) -> Option<(bool, Option<u64>)> {
+    match verdict {
+        Verdict::Granted { reserve, .. } => Some((false, Some(reserve.floor))),
+        Verdict::Waits {
+            reason: Reason::Floor { floor, .. },
+            ..
+        } => Some((false, Some(*floor))),
+        Verdict::Waits {
+            reason: Reason::Memory { .. },
+            ..
+        } => Some((true, None)),
+        _ => None,
+    }
 }
 
 fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
@@ -558,6 +612,7 @@ fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
         Verdict::Granted { .. } => (0, None),
     };
     Waiting {
+        memory_detail: None,
         pid: t.who.pid,
         run: t.run.clone(),
         project: t.who.project.clone(),
@@ -653,6 +708,7 @@ mod tests {
 
     fn row(run: &str, reason: Reason) -> Waiting {
         Waiting {
+            memory_detail: None,
             pid: 0,
             run: RunId::new(run).expect("id"),
             project: "p".into(),

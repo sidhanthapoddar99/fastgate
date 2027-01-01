@@ -308,6 +308,42 @@ fn damaged(run: &str, reason: &str) -> Diagnostic {
     )
 }
 
+fn memory_why(w: &Why, wait: &Waiting, detail: &fastgate_schedule::schedule::MemoryWait) -> String {
+    let mut out = format!("Run {}\n", w.run);
+    match &wait.reason {
+        Some(fastgate_schedule::schedule::Reason::Floor {
+            need,
+            floor,
+            charged,
+            ..
+        }) => {
+            let total = need.saturating_add(*floor).saturating_add(*charged);
+            let _ = writeln!(
+                out,
+                "Place {} · {} requested ({} extra + {} promised + {} floor)",
+                wait.place,
+                bytes(total),
+                bytes(*need),
+                bytes(*charged),
+                bytes(*floor)
+            );
+        }
+        _ => {
+            let _ = writeln!(out, "{}", wait.why);
+        }
+    }
+    for line in detail.lines() {
+        let _ = writeln!(out, "{line}");
+    }
+    for run in &w.ahead {
+        let _ = writeln!(out, "Ahead in queue  {run}");
+    }
+    if let Some(ms) = wait.estimate_ms {
+        let _ = writeln!(out, "Earliest start in about {}", duration(ms));
+    }
+    out
+}
+
 fn why_text(w: &Why) -> String {
     if let Some(r) = w.running {
         if r.cleanup_pending {
@@ -355,6 +391,9 @@ fn why_text(w: &Why) -> String {
     let Some(wait) = w.waiting else {
         return String::new();
     };
+    if let Some(detail) = &wait.memory_detail {
+        return memory_why(w, wait, detail);
+    }
     let mut out = format!("run {} waits", w.run);
     if wait.place > 0 {
         let _ = write!(out, " at place {}", wait.place);
@@ -434,6 +473,7 @@ mod tests {
 
     fn waiting(waited_ms: u64, estimate_ms: Option<u64>) -> Waiting {
         Waiting {
+            memory_detail: None,
             pid: 0,
             run: RunId::new("run-b").expect("id"),
             project: "p".into(),

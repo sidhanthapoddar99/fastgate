@@ -261,6 +261,7 @@ fn changed(it: &fastgate_queue::view::Allowed) -> Moment {
 
 fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
     Waiting {
+        memory_detail: w.memory_detail.clone(),
         run: w.run.to_string(),
         project: w.project.clone(),
         worktree: w.worktree.clone(),

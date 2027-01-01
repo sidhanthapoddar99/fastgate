@@ -1,0 +1,10 @@
+Minimum 7.8 GiB (3.8 GiB runner + 4.0 GiB services) · 75% of the request
+Preferred 10.4 GiB (6.4 GiB runner + 4.0 GiB services)
+Starting estimate 2.0 GiB per thread
+Still promised 3.2 GiB · reusable 4.0 GiB
+11.2 GiB available · 1.5 GiB floor · 3.8 GiB extra to start
+Holder · promised / used / counted · how long
+Service db · 2.5 GiB / 512.0 MiB / 2.0 GiB · stays on · reusable
+Service mail · 768.0 MiB / 150.0 MiB / 618.0 MiB · stays on · reusable
+Service files · 768.0 MiB / 126.0 MiB / 642.0 MiB · stays on · reusable
+Outside fastgate or unmeasured 2.7 GiB · end unknown

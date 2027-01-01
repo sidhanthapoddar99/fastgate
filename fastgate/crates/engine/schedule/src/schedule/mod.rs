@@ -6,6 +6,7 @@
 
 mod capacity;
 mod charges;
+pub use charges::detail::MemoryWait;
 mod child;
 mod floor;
 pub use floor::{SETTLE_MOST_MS, expected};
@@ -338,6 +339,12 @@ pub struct Plan {
     /// Minimum host headroom over the live floor after any grant in this plan.
     #[serde(skip)]
     pub above_floor: u64,
+    /// The same point in time the plan used for expiring asks.
+    #[serde(skip)]
+    pub boot_ms: u64,
+    /// Memory already set aside for a waiter whose width is still settling.
+    #[serde(skip)]
+    pub early: BTreeMap<RunId, u64>,
 }
 
 impl Plan {
@@ -422,6 +429,7 @@ pub fn plan_with_child_rooms(
         ahead_below: BTreeMap::new(),
         passing: false,
         starts_first: false,
+        early: BTreeMap::new(),
         spent,
         child_rooms,
     };
@@ -512,6 +520,8 @@ pub fn plan_with_child_rooms(
     Plan {
         entries,
         above_floor,
+        boot_ms,
+        early: walk.early,
     }
 }
 

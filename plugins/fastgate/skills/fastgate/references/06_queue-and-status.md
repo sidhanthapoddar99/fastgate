@@ -28,6 +28,14 @@ After at least five seconds of measured waiting, the result of `fastgate run` or
 - Once a run has waited for 10 minutes, no newer run may pass it (`reserve.starve-after`).
 - `<check>: <test> has run 2m03s, usually within 400ms` means that the run waits for that test and not for the machine. Read `07_flaky-and-slow.md` § A test that hangs.
 
+### Who holds memory
+
+Run `fastgate queue why gate-42` with the ID from `fastgate queue`, or select the waiter on Now. For a machine memory wait, compare the minimum with the preferred grant. Both include the runner and its services. The words beside the minimum explain why a smaller start would be unsafe. The per-thread estimate helps choose the initial width and does not cap individual tests.
+
+For example, three services promise 4 GiB and use 788 MiB. About 3.2 GiB is still promised. If the same gate can reuse all three, its preferred 10.4 GiB needs only 6.4 GiB extra. With 11.2 GiB available and a 1.5 GiB floor, that fits. A kept service stays on after the last borrower finishes.
+
+Each holder shows its promise, use and the part counted against this wait. For a budget wait the full promise counts. For the machine floor, pages already missing from available memory get credit. Outside or unmeasured use is already missing and adds no promise. The queue cannot say which outside program owns those pages or when it will finish. An earlier offer is room set aside for the next run in line.
+
 ## Threads and memory
 
 `fastgate queue` answers how many threads a run has, and why not more, for each run and for all runs together:

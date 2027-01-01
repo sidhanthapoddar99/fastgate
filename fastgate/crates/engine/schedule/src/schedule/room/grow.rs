@@ -100,18 +100,20 @@ impl Room {
 /// may never be free.
 pub(super) fn least(t: &Ticket, free: i64) -> u64 {
     let asked = t.ask.memory;
-    let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
+    let Some(growth) = reducible(t) else {
         return asked;
     };
-    // A shared service must always fit in full beside its runner.
-    // Only an explicit runner floor proves that at a lower grant.
-    if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
-        return asked;
-    }
     match u64::try_from(free) {
         Ok(free) if free >= asked - asked / 4 => asked.min(free).max(minimum(&t.ask, growth)),
         _ => asked,
     }
+}
+
+/// A shared service must fit in full beside a runner of known size.
+pub(in crate::schedule) fn reducible(t: &Ticket) -> Option<Growth> {
+    let growth = t.ask.grow.filter(|_| t.parent.is_none())?;
+    (t.ask.shared_memory.is_empty() || growth.min_memory > t.ask.external_minimum())
+        .then_some(growth)
 }
 
 pub(in crate::schedule) fn minimum(ask: &crate::model::Ask, growth: Growth) -> u64 {

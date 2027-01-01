@@ -46,7 +46,22 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
     let free = rows
         .saturating_sub(lines.len() + starts.len() + copied.len())
         .max(1);
-    lines.extend(holders(cx, q, w, free, room.width));
+    if let Some(detail) = &w.memory_detail {
+        let limit = lines.len() + free;
+        for line in detail.lines() {
+            if lines.len() >= limit {
+                break;
+            }
+            lines.extend(told_in(
+                t,
+                ("", &line),
+                (room.width, 0),
+                limit - lines.len(),
+            ));
+        }
+    } else {
+        lines.extend(holders(cx, q, w, free, room.width));
+    }
     lines.extend(starts);
     lines.extend(copied);
     let left = rows.saturating_sub(lines.len());

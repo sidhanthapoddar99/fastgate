@@ -182,6 +182,40 @@
     }
   },
   "$defs": {
+    "memory_detail": {
+      "type": "object",
+      "description": "Machine memory accounting for this ticket. All memory fields are bytes. The minimum and preferred totals each include services.",
+      "required": ["minimum", "preferred", "minimum_runner", "preferred_runner", "services", "reusable", "limit", "per_thread", "budget", "available", "floor", "holders"],
+      "properties": {
+        "minimum": {"type": "integer", "minimum": 0},
+        "preferred": {"type": "integer", "minimum": 0},
+        "minimum_runner": {"type": "integer", "minimum": 0},
+        "preferred_runner": {"type": "integer", "minimum": 0},
+        "services": {"type": "integer", "minimum": 0},
+        "reusable": {"type": "integer", "minimum": 0},
+        "limit": {"type": "string", "description": "What sets the minimum starting grant."},
+        "per_thread": {"type": ["integer", "null"], "minimum": 0},
+        "budget": {"type": "boolean", "description": "True for the full queue budget. False for the live machine floor."},
+        "available": {"type": "integer", "minimum": 0},
+        "floor": {"type": "integer", "minimum": 0},
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "promised", "used", "counted", "reusable", "left_ms"],
+            "properties": {
+              "kind": {"enum": ["run", "build", "service", "offered", "outside"]},
+              "name": {"type": "string"},
+              "promised": {"type": "integer", "minimum": 0},
+              "used": {"type": ["integer", "null"], "minimum": 0},
+              "counted": {"type": "integer", "minimum": 0, "description": "Contribution to the wait. Sum across holders to get the outstanding charge."},
+              "reusable": {"type": "integer", "minimum": 0},
+              "left_ms": {"type": ["integer", "null"], "minimum": 0, "description": "Estimated time left. Null for kept services and when no estimate exists."}
+            }
+          }
+        }
+      }
+    },
     "short_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{12}$",

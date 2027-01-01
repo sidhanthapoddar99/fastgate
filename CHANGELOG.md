@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `fastgate queue why` and the Now page show who holds memory, how much a waiting run can reuse and what prevents a smaller start. The same numbers are in `--json`.
+
 ## 0.11.0
 
 - **On Linux, a run with a database or another service gets more threads while it goes on.** It starts carefully, measures what its Rust tests really use, and takes more as long as the memory is there. Until now a guess at the start held it back for the whole run: on a computer with 16 threads some ran on 3.
