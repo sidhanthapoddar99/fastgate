@@ -3,6 +3,7 @@
 //! engine's client is asked, and only for the IDs of images that it already holds.
 
 use super::self_selecting::base;
+use super::tools::{LATE, NO_ANSWER};
 use crate::language::ToolQuery;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::ordinary::facts;
@@ -140,25 +141,21 @@ pub(super) fn or_plain(engines: &BTreeSet<&'static str>) -> BTreeSet<&'static st
 pub(super) fn images(
     names: &[&str],
     engines: &BTreeSet<&'static str>,
-    cwd: &std::path::Path,
-    ask: &dyn Fn(&ToolQuery) -> Result<String, String>,
+    cwd: &Path,
+    ask: &Ask<'_>,
 ) -> Result<Vec<(String, String)>, Unkeyable> {
     let mut facts = Vec::new();
     if names.is_empty() {
         return Ok(facts);
     }
     for engine in &or_plain(engines) {
-        let words = ["image", "inspect", "--format", "{{.Id}}"];
-        let query = ToolQuery::new(*engine, words.iter().chain(names).copied(), cwd);
-        let refused = |why: &str| {
-            Unkeyable::new(format!(
-                "the target runs, because the images in `container-images` are not all known: {why}"
-            ))
-        };
-        let answer = ask(&query).map_err(|why| refused(&why))?;
+        let answer = ask(&inspect(engine, names, cwd))
+            .map_err(|why| unknown((engine, names), cwd, ask, &why))?;
         let ids: Vec<&str> = answer.split_whitespace().collect();
         if ids.len() != names.len() {
-            return Err(refused(&format!("`{engine}` gave no ID for each of them")));
+            return Err(Unkeyable::new(format!(
+                "the target runs, because `{engine}` gave no ID for each image in `container-images`"
+            )));
         }
         let fact = |(name, id): (&&str, &str)| (facts::image(engine, name), id.to_owned());
         facts.extend(names.iter().zip(ids).map(fact));
@@ -166,6 +163,57 @@ pub(super) fn images(
     // Earlier runners could stamp a new image with the previous image's test results.
     facts.push(("fresh runner results".into(), "1".into()));
     Ok(facts)
+}
+
+/// Puts a question to an engine: what it printed, or why it gave no answer.
+type Ask<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + 'a;
+
+/// The question for the IDs of `names`.
+fn inspect(engine: &str, names: &[&str], cwd: &Path) -> ToolQuery {
+    let words = ["image", "inspect", "--format", "{{.Id}}"];
+    ToolQuery::new(engine, words.iter().chain(names).copied(), cwd)
+}
+
+/// Why the target has no pass once `engine` gave no IDs of `names`, for the reason `why`. An image
+/// to pull and an engine to start are two different repairs.
+fn unknown((engine, names): (&str, &[&str]), cwd: &Path, ask: &Ask<'_>, why: &str) -> Unkeyable {
+    let missing = match why.ends_with(NO_ANSWER) {
+        true => missing((engine, names), cwd, ask),
+        false => Vec::new(),
+    };
+    let (images, it) = match &missing[..] {
+        [] => {
+            let in_time = if why.ends_with(LATE) { " in time" } else { "" };
+            return Unkeyable::new(format!(
+                "the target runs, because `{engine}` did not answer{in_time}: {why}"
+            ));
+        }
+        [one] => (format!("the image `{one}` is"), "it"),
+        all => (format!("the images `{}` are", all.join("`, `")), "them"),
+    };
+    Unkeyable::new(format!(
+        "the target runs, because {images} not on this computer. Pull or build {it} with \
+         `{engine}`, and a pass can count"
+    ))
+}
+
+/// Those of `names` that `engine` does not hold, or none when it does not work at all, because then
+/// its failure says nothing of an image.
+fn missing<'n>((engine, names): (&str, &[&'n str]), cwd: &Path, ask: &Ask<'_>) -> Vec<&'n str> {
+    // An engine that works answers this whatever it holds, and mostly with an empty list.
+    let works = ["image", "ls", "--quiet", "--filter", "dangling=true"];
+    if ask(&ToolQuery::new(engine, works, cwd)).is_err() {
+        return Vec::new();
+    }
+    let mut missing = Vec::new();
+    for &name in names {
+        match ask(&inspect(engine, &[name], cwd)) {
+            Ok(_) => {}
+            Err(why) if why.ends_with(NO_ANSWER) => missing.push(name),
+            Err(_) => return Vec::new(),
+        }
+    }
+    missing
 }
 
 #[cfg(test)]

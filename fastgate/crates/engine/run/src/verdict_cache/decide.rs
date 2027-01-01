@@ -656,11 +656,15 @@ impl<'a> Run<'a> {
                     );
                     return Ok(None);
                 }
+                let lead = match reply.was_stopped() {
+                    true => format!("the check has no pass{of} over the same inputs"),
+                    false => format!("the matching pass{of} was not used"),
+                };
                 if let Some(why) = reply.reason(build_reason) {
                     if looked.note.compared_with.is_some() {
                         looked.note.why.push_str(&format!(". {why}"));
                     } else {
-                        looked.note.why = format!("the matching pass{of} was not used: {why}");
+                        looked.note.why = format!("{lead}: {why}");
                     }
                 }
                 if !self.confirms

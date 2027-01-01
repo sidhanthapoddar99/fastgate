@@ -310,6 +310,14 @@ impl Answers {
         self.unanswered.tell(why, told);
     }
 
+    /// Has a run tell of `why`, which says itself what to do, unless it names a question that has no
+    /// answer, because the message on that holds what the tool said.
+    pub(in crate::verdict_cache) fn tell_if_untold(&self, why: &str) {
+        if self.said_instead(why).is_none() {
+            self.tell(why, Told::to_do(String::new()));
+        }
+    }
+
     /// The rest of the message on a target that has no key for the reason `why`, which names a question
     /// that has no answer.
     pub(in crate::verdict_cache) fn said_instead(&self, why: &str) -> Option<Told> {

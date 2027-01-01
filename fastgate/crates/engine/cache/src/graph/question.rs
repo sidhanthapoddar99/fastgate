@@ -79,10 +79,18 @@ impl Reply {
     pub(super) const NO_RESULT: &'static str = "it holds no result of this work";
     pub(super) const OTHER_PART: &'static str = "its result is of other packages or cases";
     pub(super) const OTHER_BUILD: &'static str = "its result is of another build of the tests";
+    /// An attempt without a result leaves no more than that it began.
+    pub(super) const STOPPED: &'static str =
+        "it was stopped before it ended, or its pass was not kept";
 
     /// An answer about the wrong part is less useful than the reason a whole pass did not count.
     pub fn other_part(&self) -> bool {
         matches!(self, Self::Unproved(text) if text == Self::OTHER_PART)
+    }
+
+    /// Whether the work ran and has no result at all, neither a green one nor a red one.
+    pub fn was_stopped(&self) -> bool {
+        matches!(self, Self::Unproved(text) if text == Self::STOPPED)
     }
 
     /// Why a known result did not count. With no history the caller already has a reason.

@@ -67,7 +67,7 @@ impl Reader<'_> {
                 if !self.allowed.containers {
                     if self.record_reasons && !everything {
                         add(format!(
-                            "`{program}`{} has a state that no file shows. `container-images` can name what its containers start from",
+                            "`{program}`{} has a state that no file shows. `container-images` can name what its containers start from. When the check only calls a fake `{program}`, write `container-images: []`",
                             place()
                         ));
                     }
@@ -146,7 +146,12 @@ impl Reader<'_> {
                     }
                 }
             }
-            let mut explanation = format!("the check always runs, because {reason}");
+            // The advice after the first sentence is not about the callers.
+            let (cause, advice) = match reason.split_once(". ") {
+                Some((cause, advice)) => (cause, format!(". {advice}")),
+                None => (&reason[..], String::new()),
+            };
+            let mut explanation = format!("the check always runs, because {cause}");
             if !via.is_empty() {
                 let names = via
                     .iter()
@@ -154,7 +159,7 @@ impl Reader<'_> {
                     .collect::<Vec<_>>();
                 explanation.push_str(&format!(" (called from {})", names.join(", ")));
             }
-            explanations.push(explanation);
+            explanations.push(explanation + &advice);
         }
         Unkeyable::new(explanations.join("\n") + &self.found.data_note())
     }

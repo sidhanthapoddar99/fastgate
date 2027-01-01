@@ -31,7 +31,7 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    | `x` appeared or changed during the command | write `x` to a temporary folder. When no test reads it, name it in `.gitignore` and `.fastignore` |
    | the ignored `x` was read and changed during the command (FG6038) | when these tests alone write it, name it in `writes` of the group. When it is a cache, name it in `.fastignore`. When a recipe makes it, name it in the recipe's `writes` |
    | files were written during the command and hold what they held before | `writes` in the group, when these tests alone write them. Else keep the other program away |
-   | the check always runs, because `docker` has a state that no file shows | § Containers |
+   | the check always runs, because `docker` has a state that no file shows | name its images in `container-images`. When the check only calls a fake `docker`, write `container-images: []` (§ Containers) |
    | it always runs, because `ssh` or `kubectl` has a state that no file shows | leave it |
    | this check chooses work from Git | an edit anywhere, staging a file or moving a ref ends the pass |
    | Git state changed | check for a new commit, tag or staged change, even if the files stayed the same |
@@ -39,7 +39,9 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    | the toolchain changed | compare the tools and variables selected in each checkout, including those set by mise. An older note can give this reason once before a more specific one appears |
    | asks for more than the local files and Git refs can show | a remote or a time range can change the answer even when all files match |
    | chooses its tests by an earlier run | run the whole suite to keep a pass |
-   | the images in `container-images` are not all known | start Docker, or pull the image |
+   | the image `x` is not on this computer | pull or build it. When the check's own start of the container pulls it, the next run keeps a pass |
+   | `docker` did not answer, or not in time | start Docker, or look why it is slow. In the run, FG4026 quotes what Docker said |
+   | it was stopped before it ended, or its pass was not kept | nothing, when another check failed first or somebody stopped the run: this run makes the pass. Else the end of the line says why no pass is kept |
    | it has no `reads` (a `custom`) | name what it opens in `reads`, or write `reads: []` |
    | it sets `reuse: false` | take that out, when files alone decide the result |
    | no earlier run in this checkout, and the last one in `x` differs in … | run `fastgate why web.unit` for a check named `web.unit`. It names added or changed ignored inputs when the earlier checkout kept their names. Removed or protected files appear as counts |

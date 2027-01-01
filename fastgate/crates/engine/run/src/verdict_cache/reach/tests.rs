@@ -155,6 +155,7 @@ fn a_target_that_names_its_images_may_start_containers_but_nothing_else_elsewher
             "up.sh",
             "docker compose up -d --wait\npytest\ndocker compose down -v\n",
         ),
+        ("calls.sh", "sh up.sh\n"),
         ("far.sh", "docker --context build-box compose up -d\n"),
         ("set.sh", "export DOCKER_HOST=ssh://box\npodman run x\n"),
         ("pods.sh", "docker build .\nkubectl apply -f x\n"),
@@ -199,6 +200,11 @@ fn a_target_that_names_its_images_may_start_containers_but_nothing_else_elsewher
     }
     let unnamed = from(dir.path(), "", &["sh", "up.sh"]).expect_err("no promise");
     assert!(unnamed.contains("`container-images` can name"), "{unnamed}");
+    let called = from(dir.path(), "", &["sh", "calls.sh"]).expect_err("no promise");
+    let cause = "`docker` in `up.sh` has a state that no file shows (called from `calls.sh`). ";
+    assert!(called.contains(cause), "{called}");
+    let fake = "only calls a fake `docker`, write `container-images: []`";
+    assert!(called.ends_with(fake), "{called}");
 }
 
 #[test]

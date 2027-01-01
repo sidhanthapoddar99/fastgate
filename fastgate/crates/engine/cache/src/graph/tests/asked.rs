@@ -221,3 +221,16 @@ fn what_a_graph_said_counts_for_nothing_once_it_was_begun_anew() {
     assert_eq!(run.accept(&[&answer]), [false]);
     assert!(run.cases_of(&answer.proved).is_none());
 }
+
+/// A stop says nothing against the work. So no failure is named, and no earlier green goes.
+#[test]
+fn a_work_that_was_only_stopped_says_so() {
+    let case = Case::new();
+    let run = case.run(1);
+    run.start(&case.work("one").0);
+    assert!(run.finish(Vec::new()).is_empty());
+    let reply = case.reply(case.question("one")).unwrap_err();
+    assert!(reply.was_stopped(), "{reply:?}");
+    let why = reply.reason(None).expect("a reason");
+    assert!(why.starts_with("it was stopped before it ended"), "{why}");
+}
