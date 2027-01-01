@@ -7,7 +7,7 @@
 //! volume where the kernel refuses no mount; the removal of a whole tree on
 //! every platform; a folder this process made for itself; a link made the same way on every platform;
 //! the memory disk an account keeps its short-lived files on; whether a full disk would end a process
-//! that writes a mapped file;
+//! that writes a mapped file; trying a file again that another process has for a moment;
 //! and the rules the Windows layer follows.
 
 pub mod alive;
@@ -27,6 +27,7 @@ pub mod memory;
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 mod one_volume;
 pub mod own_output;
+pub mod patient;
 #[cfg(unix)]
 pub mod reach;
 pub mod record_lock;

@@ -3,9 +3,10 @@
 
 use super::both::Both;
 use super::dice::Dice;
+use super::make::{name, names};
 use super::world::{WORKS, World, work};
 use crate::model::*;
-use crate::tests::before_read;
+use crate::tests::{before_read, folder, while_it_goes};
 use crate::{Answer, Folded, Graph, RunGraph};
 use std::path::Path;
 
@@ -58,4 +59,26 @@ fn an_open_graph_answers_while_a_fold_passes() {
         graph.worktree(Print::ABSENT)?;
         Ok(())
     });
+}
+
+/// Nothing is spoiled then, and a graph that is taken for spoiled loses every pass.
+#[test]
+fn a_log_to_which_access_is_denied_while_a_fold_removes_it_spoils_nothing() {
+    let folder = folder();
+    let fold = |mut graph: Graph| {
+        while_it_goes(Box::new(move || {
+            assert_eq!(graph.fold(&|| false).expect("a fold"), Folded::Done);
+        }));
+    };
+    let mut old = Graph::open(folder.path()).expect("a graph");
+    names(&mut old, &["first"]);
+    // The newest log goes between the look at the folder and the open.
+    fold(Graph::open(folder.path()).expect("the same graph"));
+    let mut new = Graph::open(folder.path()).expect("the graph after a fold");
+    names(&mut new, &["second"]);
+    // The log after one's own goes, because a second fold passes.
+    fold(new);
+    let asked = [name(1, "first").print, name(1, "second").print];
+    let known = old.numbers(&asked).expect("the graph after two folds");
+    assert_eq!(known, [Some(Name(0)), Some(Name(1))]);
 }

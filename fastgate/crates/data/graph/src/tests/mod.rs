@@ -12,6 +12,7 @@ type Meanwhile = Box<dyn FnOnce()>;
 thread_local! {
     static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static AT_READ: RefCell<Option<(usize, Meanwhile)>> = const { RefCell::new(None) };
+    static AT_OPEN: RefCell<Option<Meanwhile>> = const { RefCell::new(None) };
     static MEANWHILE: RefCell<Option<Meanwhile>> = const { RefCell::new(None) };
 }
 
@@ -33,6 +34,20 @@ pub(crate) fn reading() {
         Some((more, what)) => AT_READ.set(Some((more - 1, what))),
         None => {}
     }
+}
+
+/// Every try of this thread to open a file comes by here before it is done.
+pub(crate) fn opening() -> io::Result<()> {
+    AT_OPEN.take().map_or(Ok(()), |what| {
+        what();
+        Err(io::ErrorKind::PermissionDenied.into())
+    })
+}
+
+/// Lets `what`, which removes the file that this thread opens next, happen in another process, and
+/// has the open come just before it is done. Windows then denies access to the file.
+fn while_it_goes(what: Meanwhile) {
+    AT_OPEN.set(Some(what));
 }
 
 /// Lets `what` happen in another process just before the read with this number, from 0 on. Says

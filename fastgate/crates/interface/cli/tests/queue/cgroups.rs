@@ -170,7 +170,11 @@ fn an_impossible_exec_names_the_settings_and_never_enters_the_queue() {
 fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
     systemd();
     let s = sample();
-    let _full = fill(&s);
+    // The waiter's own scope lies outside a CPU quota of this test, so each of the two would take
+    // the computer for as large as its own limit. Both must see the same one to fill it.
+    let two = (fastgate_queue::TEST_MACHINE_ENV, "cpu=2");
+    s.machine(two.1);
+    let _full = fill_with(&s, &[two]);
     let cap = Capped::new();
     let width = waiter_width();
     let args = [
@@ -186,7 +190,7 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
         "--",
         "true",
     ];
-    let mut waiter = cap.command(&s, "4G", &args);
+    let mut waiter = cap.with_env(&s, "4G", &args, &[two]);
     let mut child = piped(&mut waiter);
     settles(&s, 1, 1, &mut [&mut child]);
     cap.set("1G");

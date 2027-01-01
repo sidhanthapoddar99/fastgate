@@ -40,19 +40,13 @@ pub(super) fn in_source(source: &str, all: &[Token], mut joined: Assembled) -> N
                 if token.kind == Kind::Literal
                     && let Some(markdown) = cooked(token.text(source))
                 {
-                    let mut other = document(&markdown);
-                    if other.unsure == Some(UNREADABLE)
-                        && other.unnamed.is_none()
-                        && !names_a_file_macro(&markdown)
-                    {
-                        let mut prior = all[..at].iter().rev().filter(|t| t.is_code());
-                        let mut word = || prior.next().map(|t| super::bare(t.text(source)));
-                        let doc = word() == Some("=") && word() == Some("doc");
-                        if !doc || !matches!(word(), Some("[" | ",")) {
-                            other.unsure = None;
-                            other.line = None;
-                        }
-                    }
+                    let mut prior = all[..at].iter().rev().filter(|t| t.is_code());
+                    let mut word = || prior.next().map(|t| super::bare(t.text(source)));
+                    let doc = word() == Some("=") && word() == Some("doc");
+                    let mut other = match doc && matches!(word(), Some("[" | ",")) {
+                        true => document(&markdown),
+                        false => perhaps_document(&markdown),
+                    };
                     if other.unsure.is_some() {
                         other.moved(|_| Some(line_at(source, token.start)));
                     }
@@ -150,6 +144,19 @@ fn assembled(markdown: &str) -> Named {
     found
 }
 
+/// Like [`document`], for a text that may be none, such as a script or a web page that a program
+/// holds as a string. What looks like an example there and cannot be parsed is most often its own
+/// language, so it is a doubt only when the text names a file macro.
+pub(super) fn perhaps_document(text: &str) -> Named {
+    let mut found = document(text);
+    if found.unsure == Some(UNREADABLE) && found.unnamed.is_none() && !names_a_file_macro(text) {
+        found.unsure = None;
+        found.line = None;
+    }
+    found
+}
+
+/// What the examples of a Markdown document read.
 pub(super) fn document(markdown: &str) -> Named {
     let mut found = Named::default();
     if !possible(markdown) {

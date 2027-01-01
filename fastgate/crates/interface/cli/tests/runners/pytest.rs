@@ -261,8 +261,11 @@ fn a_file_that_does_not_load_says_why_and_where() {
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_process_that_one_of_several_pytest_processes_left_is_named() {
-    let leaves = "import subprocess\n\n\ndef test_a():\n    quiet = subprocess.DEVNULL\n    \
-                  subprocess.Popen(['sleep', '1.7'], stdin=quiet, stdout=quiet, stderr=quiet)\n";
+    // Only pytest holds the other end of its input, so it goes on once pytest has ended, however
+    // long that takes. fastgate names what then runs for a second more, and stops it after ten.
+    let leaves = "import os\nimport subprocess\n\n\ndef test_a():\n    \
+                  ends, _ = os.pipe()\n    quiet = subprocess.DEVNULL\n    \
+                  subprocess.Popen(['sh', '-c', 'read ended; exec sleep 4'], stdin=ends, stdout=quiet, stderr=quiet)\n";
     let passes = "def test_b():\n    pass\n";
     let suite = Suite::new(&[
         ("test_a.py", &heavy(3, leaves)),
