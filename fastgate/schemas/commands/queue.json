@@ -50,7 +50,8 @@
                   "type": "number"
                 },
                 "busy_threads": {
-                  "type": "number",
+                  "description": "Busy threads across the machine. Null without a measured interval.",
+                  "type": ["number", "null"],
                   "minimum": 0
                 },
                 "memory_full10": {

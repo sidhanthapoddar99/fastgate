@@ -3,11 +3,13 @@
 use fastgate_base::allowance::{MemoryUse, ThreadUse};
 use fastgate_base::format::bytes;
 
+pub(super) fn busy(value: Option<f64>) -> String {
+    value.map_or_else(|| "busy unknown".to_owned(), |n| format!("{n:.1} busy"))
+}
+
 /// `28 maximum, 16 allowed now, 11.4 busy, 71% used, held back by memory`.
 pub(super) fn threads(it: &ThreadUse) -> String {
-    let busy = it
-        .busy
-        .map_or_else(|| "busy unknown".to_owned(), |n| format!("{n:.1} busy"));
+    let busy = busy(it.busy);
     let mut text = if it.allowed_now > it.maximum {
         format!(
             "{} budget, {} in run limits, {busy}",

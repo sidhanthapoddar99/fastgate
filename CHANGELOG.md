@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- After a pause, `fastgate queue` shows unknown CPU activity until it has a measurement. The JSON value is `null`.
+
 - `fastgate queue` shows the thread budget separately when runs share idle threads and their limits add up to more than that budget.
 
 - Changing the computer’s reserve updates the queue and the width of running suites. Work already in progress keeps its memory limit.

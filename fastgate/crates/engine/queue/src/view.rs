@@ -27,6 +27,10 @@ use allowance::{Look, Told};
 pub struct Snapshot {
     pub containment: Containment,
     pub machine: Machine,
+    /// Actual machine activity. Without a counter interval the planner's number
+    /// estimates work outside the queue, not total CPU use.
+    #[serde(skip)]
+    pub measured_busy: Option<f64>,
     pub budget: Budget,
     /// The threads and the memory of all runs together.
     pub thread_use: ThreadUse,
@@ -233,6 +237,10 @@ pub struct Waiting {
     pub estimate_ms: Option<u64>,
 }
 
+fn measured_busy(machine: &Machine, uses_counters: bool) -> Option<f64> {
+    (!uses_counters || machine.cpu_window_ms.is_some()).then_some(machine.busy_threads)
+}
+
 impl Snapshot {
     /// Why a run holding a lease cannot start new work under the current memory reading.
     pub fn memory_start_block(&self) -> Option<String> {
@@ -252,6 +260,7 @@ impl Snapshot {
         let budget = limits.budget(&machine)?;
         let (thread_use, memory_use) = of_all(&budget, &[]);
         Ok(Self {
+            measured_busy: Some(machine.busy_threads),
             containment: Containment::selected(true),
             budget,
             thread_use,
@@ -390,6 +399,7 @@ impl Queue {
         };
         Ok(Snapshot {
             missing_pressure,
+            measured_busy: measured_busy(&machine, self.counts_cpu()),
             containment: Containment::selected(self.scopes),
             machine,
             budget,
@@ -705,6 +715,24 @@ fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> 
 mod tests {
     use super::*;
     use fastgate_schedule::schedule::Outside;
+
+    #[test]
+    fn a_missing_cpu_interval_is_not_an_idle_machine() {
+        let mut m = fastgate_schedule::model::Machine::fixed(32, 1 << 30, 1 << 30);
+        assert_eq!(super::measured_busy(&m, true), None);
+        assert_eq!(super::measured_busy(&m, false), Some(0.0));
+        m.busy_threads = 4.0;
+        assert_eq!(
+            super::measured_busy(&m, true),
+            None,
+            "even a nonzero estimate is not a sample"
+        );
+        m.cpu_window_ms = Some(3000);
+        m.busy_threads = 27.0;
+        assert_eq!(super::measured_busy(&m, true), Some(27.0));
+        m.busy_threads = 0.0;
+        assert_eq!(super::measured_busy(&m, true), Some(0.0));
+    }
 
     fn row(run: &str, reason: Reason) -> Waiting {
         Waiting {
