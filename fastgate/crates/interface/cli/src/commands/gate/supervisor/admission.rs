@@ -92,17 +92,11 @@ impl Learns<'_> {
         if !finished.stopped_at_cap() {
             return None;
         }
-        let (asked, timeout) = &self.asked;
-        let stopped = run::Stopped {
-            queue: self.queue,
-            asked,
-            lease,
-            history: self.history.as_ref(),
-            width: self.width,
-        };
+        let timeout = self.asked.1;
+        let stopped = self.ran(lease);
         let raise = stopped.again();
         let extra = || super::open_ends::stopped_extras(place, lease.run());
-        let next = stopped.teach(finished, *timeout, extra);
+        let next = stopped.teach(finished, timeout, extra);
         Some(Stop {
             why: why.clone(),
             had: lease.most_memory(),
@@ -113,6 +107,28 @@ impl Learns<'_> {
                 history: self.history.take(),
             }),
         })
+    }
+
+    fn ran<'s>(&'s self, lease: &'s Lease) -> run::Stopped<'s> {
+        run::Stopped {
+            queue: self.queue,
+            asked: &self.asked.0,
+            lease,
+            history: self.history.as_ref(),
+            width: self.width,
+        }
+    }
+
+    /// A green gate that used `peak` keeps its groups without extra tests for longer, while they
+    /// would not fit.
+    pub(super) fn renew_extras(
+        &self,
+        lease: &Lease,
+        peak: Option<u64>,
+        place: (&super::Home, &super::ProjectId, &super::Loaded),
+    ) {
+        let fits = || self.ran(lease).extras_fit(peak);
+        super::open_ends::renew_extras(place, &self.targets, fits);
     }
 
     /// Records a green gate that settled and cleaned up. Only one that ran all of these targets
@@ -135,23 +151,7 @@ impl Learns<'_> {
 impl Before {
     /// The line that says so in the report of the gate that runs in its place.
     pub(super) fn said(&self) -> Diagnostic {
-        let Raise {
-            had, least, fewer, ..
-        } = self.raise;
-        let once_more = match fewer {
-            Some((had, most)) => format!(
-                "about the most its limits allow, so it ran once more on at most {most} of its {had} \
-                 threads"
-            ),
-            None => format!("so it asked once more, for at least {}", bytes(least)),
-        };
-        Diagnostic::warning(
-            &fastgate_diag::codes::queue::ASKED_ONCE_MORE,
-            format!(
-                "the gate was stopped at its memory limit of {}, {once_more}",
-                bytes(had)
-            ),
-        )
+        self.raise.said("the gate")
     }
 }
 

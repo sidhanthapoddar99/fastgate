@@ -1,5 +1,6 @@
 //! Which copies outlive a finished check while a different borrower is still working.
 
+use super::super::notes;
 use super::*;
 
 const STORAGE: &str = "\
@@ -56,45 +57,41 @@ fn a_memory_retry_keeps_a_check_with_two_services_and_a_separate_copy_per_test()
 }
 
 #[test]
-fn the_run_after_a_memory_stop_reuses_the_finished_borrower() {
+fn a_run_stopped_for_memory_reuses_the_finished_borrower_in_its_repeat() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    // Only the first attempt spikes. A plain run gets no automatic gate retry.
-    let sample = project(&TAKES.replace("PARTS = 32", "if not once: asked = 1\nPARTS = 32"));
-    let doc = stop_beside(&sample);
-    assert!(!said(&doc, "FG8024").is_empty(), "{doc}");
-    let retry = sample
-        .kept_command()
-        .args(BOTH)
-        .envs([COLD])
-        .output()
-        .unwrap();
-    let (doc, exit) = document(&retry);
+    let sample = project(TAKES);
+    let (doc, exit) = stop_beside(&sample, &["run", "api.early", "api.work"], || true);
     assert_eq!(exit, 0, "{doc}");
+    assert_eq!(said(&doc, "FG8038").len(), 1, "{doc}");
     assert_reused(&doc, &["api.early"]);
     assert_eq!(read(&sample, "early"), "yes\n", "{doc}");
     assert_eq!(read(&sample, "tried").lines().count(), 2, "{doc}");
 }
 
-const BOTH: [&str; 4] = ["run", "api.early", "api.work", "--json"];
-
-fn stop_beside(sample: &Sample) -> serde_json::Value {
+/// Runs `args` until the short check is done and `also` holds, and then lets the other one take its
+/// memory.
+fn stop_beside(
+    sample: &Sample,
+    args: &[&str],
+    also: impl Fn() -> bool,
+) -> (serde_json::Value, i32) {
     sample.write("held", "");
-    let mut run = piped(sample.kept_command().args(BOTH).envs([COLD]));
+    let mut run = piped(sample.kept_command().args(args).arg("--json").envs([COLD]));
     until_beside(
         &mut run,
         "the short check handed its proof to the run",
-        || handed_off(sample),
+        || handed_off(sample) && also(),
     );
     std::fs::remove_file(sample.dir.path().join("held")).unwrap();
-    let (doc, exit) = document(&run.wait_with_output().unwrap());
-    assert_eq!(exit, 3, "{doc}");
-    doc
+    document(&run.wait_with_output().unwrap())
 }
 
+/// A test failed before the stop. A second try could hide that, so the run ends there and its report
+/// still says what each check used.
 #[test]
-fn a_stopped_parallel_run_retains_both_check_peaks() {
+fn a_run_that_is_stopped_after_a_test_failed_is_not_repeated_and_keeps_the_peaks() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
@@ -104,7 +101,22 @@ fn a_stopped_parallel_run_retains_both_check_peaks() {
         "PARTS = 32",
         "data = bytearray(48 << 20)\nassert sum(data) == 0\nPARTS = 32",
     ));
-    let doc = stop_beside(&sample);
+    let file = ".fastgate/boundaries/api.yaml";
+    let wrong = "  wrong: { type: test, run: ['false'], reads: [] }\n";
+    sample.write(file, &(read(&sample, file) + wrong));
+    commit(sample.dir.path(), "a check that fails");
+    let args = [
+        "run",
+        "api.early",
+        "api.work",
+        "api.wrong",
+        "--no-fail-fast",
+    ];
+    let (doc, exit) = stop_beside(&sample, &args, || !notes(&sample).is_empty());
+    assert_eq!(exit, 3, "{doc}");
+    assert!(said(&doc, "FG8038").is_empty(), "{doc}");
+    assert_eq!(read(&sample, "tried").lines().count(), 1, "{doc}");
+    assert!(notes(&sample).is_empty(), "{doc}");
     let stop = doc["diagnostics"]
         .as_array()
         .unwrap()

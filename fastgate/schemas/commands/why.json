@@ -19,7 +19,7 @@
         },
         "own_slots": {
           "type": "string",
-          "description": "Present while the group runs without extra tests, because tests failed beside them and passed without them: since when, and until when. Absent with --run."
+          "description": "Present while the group runs without extra tests, because tests failed beside them and passed without them, or because they used up the memory: until when, and what puts that off. Absent with --run."
         },
         "explanation": {
           "type": ["object", "null"],

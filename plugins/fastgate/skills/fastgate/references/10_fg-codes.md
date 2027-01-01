@@ -67,7 +67,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works here. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The `limit` ended while the run still waited. Run again when `fastgate queue` shows room |
 | FG8011 | 3 | `stopped at its memory limit` | With exit 1, fix the test that it names first. Otherwise do what the note says (`06_queue-and-status.md` § Threads and memory) |
-| FG8024, FG8027, FG8038, FG8039 | 3, 1 or a warning | memory | the same section. Most often: run the same command again |
+| FG8024, FG8027, FG8038, FG8039 | 3, 1 or a warning | memory | the same section. FG8038 alone needs nothing: the command ran once more by itself. Otherwise, most often: run the same command again |
 | FG8036, FG8037 | 3 or a warning | a disk is almost full | Tell the user which one, free some space and run again. Do not set `disk-floor` to 0, because the command would then fail in a way that looks like a fault of the code |
 | FG8040 | 3 | something in the run used another `FASTGATE_HOME` and left a service there | `fastgate resources status` names the service, and the command that ends it. Let the test end what it starts |
 

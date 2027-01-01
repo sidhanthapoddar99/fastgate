@@ -12,7 +12,7 @@ use fastgate_cache::graph::withdraw_everywhere;
 use fastgate_exec::process::owned;
 use fastgate_lang_rust::builds::notes::SlotNote;
 use fastgate_store::{Area, Home, ProjectId};
-use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::{Loaded, RunKind};
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -84,6 +84,39 @@ pub(in crate::commands) fn stopped_extras(
         }
     }
     result
+}
+
+/// A green run of `targets` keeps the hints of its groups for longer, when extra tests would still
+/// not fit. `fits` says whether they would. Only a hint that is a day old asks it.
+pub(in crate::commands) fn renew_extras(
+    (home, project, loaded): (&Home, &ProjectId, &Loaded),
+    targets: &[String],
+    fits: impl FnOnce() -> bool,
+) {
+    let runs = &loaded.config.runs;
+    let is_rust = |name: &&String| {
+        let run = runs.get(name.as_str());
+        run.is_some_and(|run| matches!(run.kind, RunKind::Rust(_)))
+    };
+    let mut groups = targets.iter().filter(is_rust).peekable();
+    if groups.peek().is_none() {
+        return;
+    }
+    let Ok((dir, _)) = home.cache_dir(fastgate_store::CacheShare::Builds, project) else {
+        return;
+    };
+    let now = fastgate_base::time::now_ms();
+    let old: Vec<_> = groups
+        .map(|group| SlotNote::new(&dir, loaded, group))
+        .filter(|note| note.renewable(now))
+        .collect();
+    if old.is_empty() || fits() {
+        return;
+    }
+    for note in old {
+        // A hint that could not be saved ends on its day.
+        let _ = note.save(now);
+    }
 }
 
 /// What a note says of each leaf that still ran: whether a case of it had failed.

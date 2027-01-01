@@ -21,6 +21,7 @@ const TOKEN: &str = "generation";
 /// home's pruning can find the notes whose build is gone.
 const OF: &str = "build";
 const OWN_SLOTS: &str = "own-slots";
+const DAY_MS: u64 = 86_400_000;
 
 /// A note to save on recovery, or no borrowing for this group.
 pub type Slots<'a> = &'a (dyn Fn(&RunCtx<'_>) -> fastgate_diag::Result<Option<SlotNote>> + Sync);
@@ -48,12 +49,19 @@ impl SlotNote {
         }
     }
 
-    /// The start and end of the restriction, in Unix milliseconds.
+    /// The start and end of the restriction, in Unix milliseconds. Each save starts it anew.
     pub fn active(&self, now: u64) -> Option<(u64, u64)> {
         let bytes = fastgate_base::fs::regular::read(&self.path, 40).ok()??;
         let from = u64::from_le_bytes(bytes.strip_prefix(&self.settings)?.try_into().ok()?);
-        let until = from.checked_add(7 * 86_400_000)?;
+        let until = from.checked_add(7 * DAY_MS)?;
         (from <= now && now < until).then_some((from, until))
+    }
+
+    /// Whether the restriction stands and began at least a day ago, so that a run which still needs
+    /// it saves it again. Once a day is enough to keep it from ending.
+    pub fn renewable(&self, now: u64) -> bool {
+        self.active(now)
+            .is_some_and(|(from, _)| now - from >= DAY_MS)
     }
 
     pub fn save(&self, now: u64) -> Result<(), String> {

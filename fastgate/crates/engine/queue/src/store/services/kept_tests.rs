@@ -206,10 +206,14 @@ fn a_blocked_ticket_rechecks_a_transient_recovery_miss_and_stays_live() {
     queue.scopes = false;
     queue.cgroups.clear();
     queue.probe = crate::Probe::Fixed(model::Machine::fixed(2, 16 * COST, 16 * COST));
-    queue.reclaim_services = Some((home, |store, home, ticket, _, _| {
+    queue.reclaim_services = Some((home, |store, home, ticket, _, not_ended, _| {
         if std::fs::create_dir(home.root().join("attempted")).is_ok() {
+            let code = &fastgate_diag::codes::queue::COMMAND_NOT_RUN;
+            let why = fastgate_diag::Diagnostic::warning(code, "the copy stays");
+            not_ended.insert("copy".into(), why);
             return Ok(false);
         }
+        assert_eq!(not_ended.len(), 1, "a later try of the same wait knows it");
         let (_send, wait) = std::sync::mpsc::channel::<()>();
         let _ = wait.recv_timeout(Duration::from_millis(crate::store::STALL_MS + 200));
         assert!(
@@ -230,11 +234,12 @@ fn a_blocked_ticket_rechecks_a_transient_recovery_miss_and_stays_live() {
         COST,
     );
     let end = std::time::Instant::now() + Duration::from_secs(9);
-    queue
+    let lease = queue
         .admit(req, fastgate_schedule::Wait::Until(end), &mut |_| {})
-        .unwrap()
-        .release()
         .unwrap();
+    let told: Vec<_> = lease.not_ended.iter().map(|d| d.cause.as_str()).collect();
+    assert_eq!(told, ["the copy stays"]);
+    lease.release().unwrap();
 }
 
 #[test]

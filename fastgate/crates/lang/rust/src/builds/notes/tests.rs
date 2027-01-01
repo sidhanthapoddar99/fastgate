@@ -176,3 +176,24 @@ fn a_group_can_try_again_after_seven_days_or_a_settings_change() {
     note.save(end).unwrap();
     assert!(note.active(end + 1).is_some());
 }
+
+#[test]
+fn a_restriction_that_is_still_needed_lives_on_in_the_same_small_file() {
+    let day = 86_400_000;
+    let fixture = Fixture::new();
+    let path = fixture.home.path().join("test.own-slots");
+    let note = SlotNote {
+        path: path.clone(),
+        settings: [1; 32],
+    };
+    let start = 1_700_000_000_000;
+    assert!(!note.renewable(start), "no restriction");
+    note.save(start).unwrap();
+    assert!(!note.renewable(start + day - 1), "at most one write a day");
+    assert!(note.renewable(start + day));
+    assert!(note.renewable(start + 7 * day - 1));
+    assert!(!note.renewable(start + 7 * day), "it ended");
+    note.save(start + 6 * day).unwrap();
+    assert!(note.active(start + 12 * day).is_some());
+    assert_eq!(fs::metadata(&path).unwrap().len(), 40);
+}

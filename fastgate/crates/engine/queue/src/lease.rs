@@ -29,6 +29,9 @@ pub struct Lease {
     granted_threads: u32,
     /// The larger memory grant this suite could get alone. Only the admitting starter can retry it.
     pub unsplit: Option<u64>,
+    /// Why resources of ended runs still hold their share, which this run tried to end while it
+    /// waited.
+    pub not_ended: Vec<fastgate_diag::Diagnostic>,
     /// The verified slice ceiling. The durable grant includes any external services too.
     runner_memory: std::sync::atomic::AtomicU64,
     /// Bytes of the grant split off outside the runner's slice for independently capped services.
@@ -184,6 +187,7 @@ impl Lease {
             slice: None,
             granted_threads,
             unsplit: None,
+            not_ended: Vec::new(),
             runner_memory: record.grant.memory.into(),
             external_memory: 0,
             raises: Default::default(),
@@ -591,6 +595,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         slice: None,
         granted_threads,
         unsplit: None,
+        not_ended: Vec::new(),
         runner_memory: runner_memory.into(),
         external_memory,
         raises: Default::default(),

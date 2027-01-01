@@ -2,11 +2,11 @@
 use super::service::{copies, fixture};
 use super::*;
 
-const OWN: &[&str] = &["run", "api.own", "--no-cache", "--json"];
+pub(super) const OWN: &[&str] = &["run", "api.own", "--no-cache", "--json"];
 const WHOLE: &[&str] = &["run", "api.whole", "--no-cache", "--json"];
 
 /// Has the client wait at `barrier` while `ROOT/held` is there.
-fn waits(p: &Project, barrier: &Barrier) {
+pub(super) fn waits(p: &Project, barrier: &Barrier) {
     let notes = "echo \"test ${DATABASE_URL##*/}\" >> \"$LOG/log\"\n";
     let line = &barrier.line;
     let waits = format!("test ! -f \"$LOG/held\" || {line}\n{notes}");

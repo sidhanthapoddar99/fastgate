@@ -199,6 +199,7 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         )
     })?;
     let mut lease = admit(ctx, &queue, request, wait, &interrupt)?;
+    warnings.append(&mut lease.not_ended);
     let log = ctx.json.then(|| log_file(&logs, lease.run())).transpose()?;
     let output = log.as_ref().map(|(_, path)| path.clone());
     let mut finished = launch(

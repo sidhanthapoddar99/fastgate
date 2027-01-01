@@ -74,6 +74,7 @@ impl Coordinator<'_, '_> {
             let sample = MeasuredRun::judged(run, exit.into())?;
             Some((exit, run.kernel_memory_peak, sample))
         });
+        let used = finished.and_then(|run| run.measured).map(|run| run.peak);
         let capture = (capture, known.len() as u64);
         // The worker's verdicts settle from its report before its servers retire, so neither a slow
         // cleanup nor an interrupt during it changes them, and a failed cleanup adds to them.
@@ -123,6 +124,7 @@ impl Coordinator<'_, '_> {
         {
             run::record_disk(lease, report.disk_jobs(), peak, &sample);
             if exit == 0 {
+                learns.renew_extras(lease, used, place);
                 learns.green(lease, sample, report);
             }
         }
