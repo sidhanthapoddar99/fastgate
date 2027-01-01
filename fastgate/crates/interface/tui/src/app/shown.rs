@@ -36,6 +36,37 @@ impl Shown {
         self.model.paged()
     }
 
+    /// How many listed rows stand before those of the window the store read.
+    pub(crate) fn before_window(&self) -> usize {
+        let from = self.paged().map_or(0, |p| p.from);
+        self.rows.iter().take_while(|at| **at < from).count()
+    }
+
+    /// The row that is selected until a person picks one. `sorted`: a person chose the order.
+    fn lead(&self, sorted: bool) -> usize {
+        let first = |is: &dyn Fn(usize) -> bool| self.rows.iter().position(|at| is(*at));
+        let found = match self.model.lead_box() {
+            Some(group) => first(&|at| self.fixed.items[at].group == group),
+            None if sorted => None,
+            None => first(&|at| at == self.model.lead()),
+        };
+        found.unwrap_or(0)
+    }
+
+    /// The listed row that a step from the row `at` to the row `to` ends at. `None`: the first of
+    /// the longer list, which the window read does not hold.
+    pub(in crate::app) fn step(&self, at: usize, to: usize) -> Option<usize> {
+        let before = self.before_window();
+        // While the window holds the top of the list, the rows before it go straight on into it.
+        if self.paged().is_none_or(|p| p.offset == 0) {
+            return Some(to);
+        }
+        match at < before {
+            true => (to < before).then_some(to),
+            false => Some(to.max(before)),
+        }
+    }
+
     /// The listed row that holds this way now.
     fn row_of(&self, way: &Way) -> Option<Choice> {
         let holds = |at: &usize| self.model.ways(*at).hold(way);
@@ -62,11 +93,7 @@ impl App {
         }
         Some(match &state.choice {
             Choice::Row { at, .. } => (*at).min(shown.rows.len() - 1),
-            Choice::Lead if state.sort > 0 => 0,
-            Choice::Lead => {
-                let lead = shown.model.lead();
-                shown.rows.iter().position(|r| *r == lead).unwrap_or(0)
-            }
+            Choice::Lead => shown.lead(state.sort > 0),
         })
     }
 
@@ -201,12 +228,14 @@ impl App {
     }
 
     /// The selected run, when it stands near an edge of the runs read past which the list goes on.
+    /// One that runs or waits is no part of that list.
     fn near_edge(&self) -> Option<String> {
         let shown = self.shown.as_ref()?;
-        let (paged, at, rows) = (shown.paged()?, self.position()?, shown.rows.len());
+        let (paged, row, before) = (shown.paged()?, self.position()?, shown.before_window());
+        let (at, rows) = (row.checked_sub(before)?, shown.rows.len() - before);
         let up = at < NEAR && paged.offset > 0;
         let down = at + NEAR >= rows && paged.offset + rows < paged.total;
-        let key = &shown.item(at)?.key.0;
+        let key = &shown.item(row)?.key.0;
         (up || down).then(|| key.strip_prefix("run:").map(str::to_owned))?
     }
 
@@ -228,7 +257,11 @@ impl App {
         let sort = sort.and_then(|at| Some((at, fixed.sorts.get(at)?)));
         // The store found and ordered a window's rows.
         let rows = match model.paged() {
-            Some(_) => (0..fixed.items.len()).collect(),
+            Some(p) => {
+                let mut rows = listing::listed(&fixed.items[..p.from], sort, &state.find);
+                rows.extend(p.from..fixed.items.len());
+                rows
+            }
             None => listing::listed(&fixed.items, sort, &state.find),
         };
         let moved = self
@@ -261,7 +294,7 @@ impl App {
         let ended = bottom
             && shown
                 .paged()
-                .is_some_and(|p| p.offset + shown.rows.len() >= p.total);
+                .is_some_and(|p| p.offset + shown.rows.len() - shown.before_window() >= p.total);
         let other = !ended && !unread && choice.settle(&shown.keys(), need == Need::Document);
         let last = shown.rows.len().checked_sub(1);
         self.shown = Some(shown);
@@ -282,6 +315,7 @@ impl App {
         if !unread && let Some(key) = self.linked.take() {
             let at = self.position().and_then(|at| self.shown.as_ref()?.item(at));
             if self.page == Page::Runs && at.is_none_or(|item| item.key != key) {
+                self.state_mut().choice = Choice::Lead;
                 self.say("Its run is older than the days shown; t shows more.");
             }
         }

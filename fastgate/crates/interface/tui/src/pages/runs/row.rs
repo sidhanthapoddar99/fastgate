@@ -10,6 +10,7 @@ use crate::model::spent;
 use crate::model::sum::Sum;
 use crate::pages::opened::timeline::lane;
 use crate::pages::opened::{facts, fault};
+use crate::pages::recent::cells::{TIME_AND_MARK, WHOLE, last};
 use crate::pages::{Column, Drawn, Item, RowKey, Size, Val};
 use crate::say::{self, starter};
 use crate::theme::Role;
@@ -73,18 +74,22 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
     let none = run.targets.is_empty() || written.unknown();
     Item {
         key: RowKey(format!("run:{}", run.id)),
-        group: 0,
+        group: super::ENDED,
         find: find(cx, run, name),
-        vals: vec![
-            Val::Num(u64::try_from(run.started_ms).unwrap_or(0)),
-            Val::Num(run.whole_ms),
-            if none {
-                Val::Missing
-            } else {
-                Val::Num(written.known)
-            },
-        ],
+        vals: vals(
+            (run.started_ms, run.whole_ms),
+            (!none).then_some(written.known),
+        ),
     }
+}
+
+/// What a row is sorted by: when it started, its time and what it wrote.
+pub(super) fn vals((started_ms, took_ms): (i64, u64), wrote: Option<u64>) -> Vec<Val> {
+    vec![
+        Val::Num(u64::try_from(started_ms).unwrap_or(0)),
+        Val::Num(took_ms),
+        wrote.map_or(Val::Missing, Val::Num),
+    ]
 }
 
 /// Which columns the list has room for, from the most to the fewest.
@@ -160,6 +165,20 @@ pub(super) fn columns(cx: &Cx<'_>, old: bool) -> Vec<Column> {
     columns
 }
 
+/// The columns of what runs and waits: those of the runs that ended up to the time, so the two
+/// boxes stand under each other, and then how each row stands.
+pub(super) fn live_columns(cx: &Cx<'_>, old: bool) -> Vec<Column> {
+    let mut columns = of(set(cx, old), old);
+    let time = |c: &Column| c.name == TIME_AND_MARK || c.name == WHOLE;
+    let after = columns.iter().position(time).map_or(0, |at| at + 1);
+    columns.truncate(after);
+    // Where the names have the rest, the detail says how it stands.
+    if columns.iter().all(|c| c.size != Size::Rest) {
+        columns.push(last(true));
+    }
+    columns
+}
+
 fn of(set: Set, old: bool) -> Vec<Column> {
     match set {
         Set::Few => vec![
@@ -167,7 +186,7 @@ fn of(set: Set, old: bool) -> Vec<Column> {
             Column::left("Started", if old { 12 } else { 9 }),
             Column::left("", 2),
             Column::rest("What ran"),
-            Column::right("Time ", 8),
+            Column::right(TIME_AND_MARK, 8),
         ],
         Set::Core | Set::Bare => {
             let bare = set == Set::Bare;
@@ -180,7 +199,7 @@ fn of(set: Set, old: bool) -> Vec<Column> {
                 },
                 Column::left("Worktree", 8),
                 // One for the mark of a slow run.
-                Column::right("Time ", 8),
+                Column::right(TIME_AND_MARK, 8),
             ];
             if !bare {
                 columns.push(Column::rest(BARS).of_bars());
@@ -200,10 +219,10 @@ fn full(wide: bool, old: bool) -> Vec<Column> {
         Column::left("Worktree", name(8)),
         Column::left("By", starter::CELLS),
         if wide {
-            Column::right("Whole time", 12)
+            Column::right(WHOLE, 12)
         } else {
             // One for the mark of a slow run.
-            Column::right("Time ", 8)
+            Column::right(TIME_AND_MARK, 8)
         },
         Column::rest(BARS).of_bars(),
         Column::right("Wrote", 8),
@@ -239,8 +258,8 @@ pub(super) fn cells(
         "What ran" => Line::raw(row.name.clone()),
         "Worktree" => Line::raw(names.worktree(&run.worktree)),
         "By" => starter::cell(t, &run.started_by),
-        "Time " => whole(cx, row, run, ""),
-        "Whole time" => whole(cx, row, run, " "),
+        TIME_AND_MARK => whole(cx, row, run, ""),
+        WHOLE => whole(cx, row, run, " "),
         "Wrote" => written(cx, row, run),
         "Reused" => reused(cx, run),
         "Threads" => known(cx, run, spent::busy_run(run).cell(fmt::threads)),

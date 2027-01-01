@@ -4,7 +4,7 @@
 use crate::app::mode::{Mode, Over};
 use crate::pages::Page;
 use crate::shell::layout::{Body, Frame, Piece};
-use crate::testing::{Stage, story};
+use crate::testing::{Stage, quiet, story};
 use crate::widgets::panel;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
@@ -116,7 +116,7 @@ fn a_click_on_a_menu_entry_opens_its_page_with_the_menu_holding_the_keys() {
 
 #[test]
 fn a_click_on_a_row_selects_it_and_a_second_click_opens_it() {
-    let mut s = Stage::new(story());
+    let mut s = Stage::new(quiet(story()));
     s.press("3 >harbor");
     let (cell, at) = row(&mut s, 2);
     s.mouse(CLICK, cell);

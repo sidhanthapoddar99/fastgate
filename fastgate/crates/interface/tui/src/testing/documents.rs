@@ -21,12 +21,20 @@ pub(crate) fn with_run(run: fastgate_status::CommandRun) -> Status {
     doc
 }
 
+/// `doc` with nothing that runs or waits, so a list of runs starts with the one that ended last.
+pub(crate) fn quiet(mut doc: Status) -> Status {
+    if let Part::Read(queue) = &mut doc.queue {
+        queue.running.clear();
+        queue.waiting.clear();
+    }
+    doc
+}
+
 /// The story with this run as the only one that goes on, and none that waits.
 pub(crate) fn with_running(run: fastgate_status::Running) -> Status {
-    let mut doc = story();
+    let mut doc = quiet(story());
     if let Part::Read(queue) = &mut doc.queue {
         queue.running = vec![run];
-        queue.waiting.clear();
     }
     doc
 }
@@ -71,12 +79,8 @@ pub(crate) fn blank() -> Status {
 
 /// The story with nothing running, no run, no cause and no day.
 pub(crate) fn fresh() -> Status {
-    let mut doc = story();
+    let mut doc = quiet(story());
     let read_at_ms = doc.at_ms;
-    if let Part::Read(queue) = &mut doc.queue {
-        queue.running.clear();
-        queue.waiting.clear();
-    }
     if let Part::Read(share) = &mut doc.share {
         share.projects.clear();
         (share.runs, share.threads_granted, share.memory_granted) = (0, 0, 0);

@@ -16,7 +16,7 @@ mod updates;
 mod window;
 
 pub(crate) use documents::{
-    blank, busy, fresh, long, opened_run, sample, story, with_run, with_running,
+    blank, busy, fresh, long, opened_run, quiet, sample, story, with_run, with_running,
 };
 pub(crate) use screens::{committed, fits, fits_in};
 pub(crate) use stage::{Stage, listed_of};

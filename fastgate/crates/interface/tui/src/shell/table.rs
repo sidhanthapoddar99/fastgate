@@ -10,7 +10,7 @@ use crate::shell::layout::{Body, Boxed, Piece, gap, groups, widths};
 use crate::theme::{Role, Theme};
 use crate::widgets::details::{self, Button};
 use crate::widgets::highlight::{self, Why};
-use crate::widgets::panel::{self, Head, count};
+use crate::widgets::panel::{self, EDGES, Head, count};
 use crate::widgets::{filled, legend};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -45,7 +45,7 @@ pub(super) fn draw(app: &App, cx: &Cx<'_>, body: &Body, buf: &mut Buffer) {
     if let Some(instead) = shown
         .model
         .instead(cx)
-        .filter(|_| !listed && body.empty.height > 2)
+        .filter(|_| !listed && body.empty.height > EDGES)
     {
         super::boxed(t, buf, body.empty, instead);
     }
@@ -228,20 +228,28 @@ fn without_room(shown: &Shown, body: &Body, boxed: &Boxed) -> (Vec<String>, Vec<
         };
         if let Some(title) = section.title.as_deref() {
             let way = if group < boxed.group { "↑" } else { "↓" };
-            more.push(format!("{way} {title} {}", rows.len()));
+            more.push(format!("{way} {title} {}", in_all(shown, &rows)));
         }
         left_out.extend(section.left_out.clone());
     }
     (more, left_out)
 }
 
+/// How many rows the box with these has in all. A list read in windows counts every row of the
+/// list, read or not, and the box of what stands before it counts its own.
+fn in_all(shown: &Shown, rows: &[usize]) -> usize {
+    let before = shown.before_window();
+    let windowed = rows.first().is_some_and(|row| *row >= before);
+    let paged = shown.paged().filter(|_| windowed);
+    paged.map_or(rows.len(), |p| p.total)
+}
+
 fn counted(app: &App, cx: &Cx<'_>, section: &Section, boxed: &Boxed) -> Line<'static> {
     let t = cx.theme;
     let sum = usize::from(boxed.sum);
     let shown = boxed.shown() - sum;
-    // A list read in windows counts every row of the list, read or not.
-    let paged = app.shown.as_ref().and_then(crate::app::Shown::paged);
-    let all = paged.map_or(boxed.rows.len() - sum, |p| p.total);
+    let rows = &boxed.rows;
+    let all = app.shown.as_ref().map_or(rows.len(), |s| in_all(s, rows)) - sum;
     if shown < all {
         let hidden: Vec<usize> = boxed
             .rows

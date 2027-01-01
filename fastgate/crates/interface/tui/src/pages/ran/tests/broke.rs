@@ -2,7 +2,7 @@
 
 use super::in_order;
 use crate::pages::opened::tests::refused::missing_program;
-use crate::testing::{Stage, story};
+use crate::testing::{Stage, quiet, story};
 use crate::theme::{Role, Scheme, Theme};
 use fastgate_status::{CommandRun, Part, Status, outcome};
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
@@ -20,11 +20,7 @@ const SCROLLING: [(&str, (u16, u16)); 5] = [
 
 /// Only Friday's failed gate, changed like this, and nothing in the queue.
 fn only(change: impl FnOnce(&mut CommandRun)) -> Status {
-    let mut doc = story();
-    if let Part::Read(queue) = &mut doc.queue {
-        queue.running.clear();
-        queue.waiting.clear();
-    }
+    let mut doc = quiet(story());
     let Part::Read(commands) = &mut doc.commands else {
         panic!("the story has its commands");
     };

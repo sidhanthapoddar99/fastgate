@@ -8,8 +8,8 @@ mod sheet;
 pub(crate) use boxes::groups;
 pub(crate) use cells::{gap, needs, widths};
 
-use crate::app::App;
-use crate::cx::Width;
+use crate::app::{App, Shown};
+use crate::cx::{Cx, Width};
 use crate::pages::{Page, Room};
 use crate::widgets::panel::{EDGES, SIDES};
 use boxes::{fit_exactly, need, stack, stack_all};
@@ -210,7 +210,8 @@ pub(crate) struct Body {
     /// The sections that have rows, in their order. The last one of the list takes the rows
     /// that the others leave.
     pub(crate) boxes: Vec<Boxed>,
-    /// The box that says why there is no row, in place of the list.
+    /// The box that says why there is no row, in place of the list, or under the boxes that have
+    /// some.
     pub(crate) empty: Rect,
     pub(crate) detail: Rect,
     /// The box under the detail: Now's charts.
@@ -312,14 +313,14 @@ impl Body {
             } else if let Some(last) = body.boxes.last_mut() {
                 last.area.height = list.bottom() - last.area.y;
             }
-            body.empty = list;
             let taken: u16 = body.boxes.iter().map(|b| b.area.height).sum();
-            let (start, height) = match kept {
-                0 => (list.height, 0),
-                _ => {
-                    let start = taken.min(list.height);
-                    (start, rest.height.saturating_sub(start))
-                }
+            let taken = taken.min(list.height);
+            let instead = instead(shown, &cx, down(list, taken));
+            body.empty = instead.unwrap_or(list);
+            let (start, height) = match (kept, instead) {
+                (0, _) => (list.height, 0),
+                (_, Some(_)) => (list.height, kept),
+                (_, None) => (taken, rest.height.saturating_sub(taken)),
             };
             body.detail = Rect {
                 height,
@@ -365,9 +366,14 @@ impl Body {
             width: lower.width.saturating_sub(list_w + 1),
             ..lower
         };
+        let mut own = stack(shown, &narrow, list, at, top);
+        let instead = instead(shown, &cx, down(list, needs));
+        if instead.is_some() {
+            fit_exactly(&mut own);
+        }
         body.boxes = spanning;
-        body.boxes.extend(stack(shown, &narrow, list, at, top));
-        body.empty = list;
+        body.boxes.extend(own);
+        body.empty = instead.unwrap_or(list);
         body.below = Rect {
             height: below,
             ..down(list, list.height)
@@ -399,6 +405,12 @@ impl Body {
     pub(crate) fn detail_room(&self) -> Room {
         inner_room(self.detail)
     }
+}
+
+/// Where the page says why one of its lists has no row: in the rows that the boxes above it leave.
+/// `None` when each has some, or there is no room.
+fn instead(shown: &Shown, cx: &Cx<'_>, left: Rect) -> Option<Rect> {
+    (left.height > EDGES && shown.model.instead(cx).is_some()).then_some(left)
 }
 
 /// The rows of the box under the key numbers, of `rest` rows: the most of `wanted` that leaves the

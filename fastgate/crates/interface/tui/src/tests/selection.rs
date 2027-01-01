@@ -1,7 +1,7 @@
 //! The mark stays on what it is on.
 
 use super::{chosen, listed, said};
-use crate::testing::{HARBOR, Stage, long, story};
+use crate::testing::{HARBOR, Stage, long, quiet, story};
 use fastgate_status::{CommandRun, Part, Status};
 
 fn runs(doc: &mut Status) -> &mut Vec<CommandRun> {
@@ -11,9 +11,9 @@ fn runs(doc: &mut Status) -> &mut Vec<CommandRun> {
     }
 }
 
-/// The story after one more command ended.
+/// The story with nothing in line, after one more command ended.
 fn one_more() -> Status {
-    let mut doc = story();
+    let mut doc = quiet(story());
     let runs = runs(&mut doc);
     let mut new = runs[0].clone();
     new.id = "new".into();
@@ -24,7 +24,7 @@ fn one_more() -> Status {
 
 #[test]
 fn a_new_run_above_a_chosen_row_does_not_take_its_mark() {
-    let mut s = Stage::new(story());
+    let mut s = Stage::new(quiet(story()));
     s.press("3 >harbor down down");
     let before = chosen(&mut s);
     s.document(one_more());
@@ -34,11 +34,11 @@ fn a_new_run_above_a_chosen_row_does_not_take_its_mark() {
 
 #[test]
 fn the_first_row_follows_what_is_new_until_a_person_picks_one() {
-    let mut s = Stage::new(story());
+    let mut s = Stage::new(quiet(story()));
     s.press("3 >harbor");
     s.document(one_more());
     assert_eq!(chosen(&mut s), "run:new");
-    s.document(story());
+    s.document(quiet(story()));
     s.press("down up");
     let first = chosen(&mut s);
     s.document(one_more());
@@ -71,10 +71,10 @@ fn a_waiting_run_that_starts_keeps_the_mark() {
 
 #[test]
 fn a_row_that_goes_gives_the_one_in_its_place_and_says_so() {
-    let mut s = Stage::new(story());
+    let mut s = Stage::new(quiet(story()));
     s.press("3 >harbor down down");
     let next = listed(&mut s)[3].clone();
-    let mut doc = story();
+    let mut doc = quiet(story());
     let harbor = |run: &CommandRun| run.project == HARBOR;
     let third = |doc: &mut Status| {
         let own = runs(doc).iter().enumerate().filter(|(_, run)| harbor(run));
@@ -99,7 +99,7 @@ fn a_row_that_goes_gives_the_one_in_its_place_and_says_so() {
 #[test]
 fn a_change_that_hides_the_row_starts_at_the_top_without_a_word() {
     for hide in ["t t", "/ zzz enter esc"] {
-        let mut s = Stage::new(story());
+        let mut s = Stage::new(quiet(story()));
         s.press("3 >harbor end");
         s.press(hide);
         assert_eq!(s.app().position(), Some(0), "{hide}");
@@ -109,24 +109,24 @@ fn a_change_that_hides_the_row_starts_at_the_top_without_a_word() {
 
 #[test]
 fn a_sort_goes_to_the_top_and_equal_rows_never_swap() {
-    let mut s = Stage::new(long());
+    let mut s = Stage::new(quiet(long()));
     s.press("3 >harbor down down s");
     assert_eq!(s.app().position(), Some(0));
     let first = listed(&mut s);
     for _ in 0..10 {
-        let mut doc = long();
+        let mut doc = quiet(long());
         // The order in which the store gives them must not matter.
         runs(&mut doc).reverse();
         s.document(doc);
         assert_eq!(listed(&mut s), first);
-        s.document(long());
+        s.document(quiet(long()));
         assert_eq!(listed(&mut s), first);
     }
 }
 
 #[test]
 fn a_screen_down_leaves_one_row_to_read_on_from() {
-    let mut s = Stage::new(long());
+    let mut s = Stage::new(quiet(long()));
     s.styled(120, 40);
     s.press("3 >harbor");
     let last_shown = |s: &mut Stage| {
@@ -147,7 +147,7 @@ fn a_screen_down_leaves_one_row_to_read_on_from() {
 
 #[test]
 fn a_window_that_was_tiny_shows_the_same_rows_again() {
-    let mut s = Stage::new(long());
+    let mut s = Stage::new(quiet(long()));
     s.styled(120, 40);
     s.press("3 >harbor");
     for _ in 0..30 {

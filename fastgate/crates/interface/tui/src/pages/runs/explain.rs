@@ -10,11 +10,17 @@ use crate::pages::Copied;
 use crate::pages::opened::facts;
 use fastgate_status::{CommandRun, TargetCost};
 
-pub(super) const ABOUT: &str = "One row is one command, such as one `fastgate gate`, newest first. Every bar has the same \
-     length, so it shows what a run spent its time on, and the number beside it says how long \
-     that was. A run that broke says there what broke.";
+pub(super) const ABOUT: &str = "One row is one command, such as one `fastgate gate`, newest first. What runs and waits now \
+     stands in a box of its own on top. Every bar has the same length, so it shows what a run \
+     spent its time on, and the number beside it says how long that was. A run that broke says \
+     there what broke.";
 
 pub(super) const WORDS: &[(&str, &str)] = &[
+    (
+        "Running and waiting",
+        "What goes on now, and what waits in line. A run that ends goes to the list under it. \
+         The key numbers count only runs that ended, and the days and `n` change only their list.",
+    ),
     (
         "Result",
         "✓ passed, ✗ failed, ! could not run, – someone stopped it. A second ! means that files \
