@@ -27,7 +27,7 @@ fn worktree(f: &Fixture, name: &str) -> PathBuf {
     fastgate_base::path::canonical(f.root().join(place)).unwrap()
 }
 
-/// The search path of `f` with one more folder at its end, which no program is found in.
+/// The search path of `f` with one more folder at its end, which holds a file.
 fn longer(f: &Fixture, name: &str) -> OsString {
     let folder = f.sample.home.path().join(name);
     fs::create_dir_all(&folder).unwrap();
@@ -48,18 +48,18 @@ fn ran(f: &Fixture, tree: &Path, search: &OsString) -> Value {
     target(&report, CHECK)["cache"].clone()
 }
 
-/// Checks that the reason of `note` is one line that names `other` and, last of what differs, the
-/// one variable. The added folder is also one more place to search for a program that is nowhere.
+/// Checks that the reason of `note` is one line that names `other`, the one variable and the
+/// `folders` of it that differ.
 #[track_caller]
-fn names_the_search_path(note: &Value, other: &str) {
+fn names_the_search_path(note: &Value, other: &str, folders: &str) {
     let why = note["why"].as_str().unwrap();
-    let differs = format!("{ALONE}, and the last run in {other} differs in ");
-    assert!(why.starts_with(&differs), "{note}");
-    let ends = "the environment variable PATH). a verified pass was stored";
-    assert!(why.ends_with(ends) && !why.contains('\n'), "{note}");
+    let says = format!(
+        "{ALONE}, and the last run in {other} differs in the environment variable PATH; \
+         in PATH {folders}). a verified pass was stored"
+    );
+    assert_eq!(why, says);
     assert_eq!(note["changed_environment"], serde_json::json!(["PATH"]));
-    let changed = note["changed"].as_array().unwrap();
-    assert!(changed.contains(&"environment".into()), "{note}");
+    assert_eq!(note["changed"], serde_json::json!(["environment"]));
 }
 
 /// How often one process asked for the worktrees at most.
@@ -77,13 +77,16 @@ fn a_first_run_in_a_worktree_names_what_the_last_run_in_another_one_had_differen
     let (f, _bin, log) = fixture();
     let earlier = worktree(&f, "slot-3");
     let note = ran(&f, &earlier, &longer(&f, "three"));
-    names_the_search_path(&note, "the main worktree");
+    let folder = |name| format!("`{}`", f.sample.home.path().join(name).display());
+    let added = format!("added {}", folder("three"));
+    names_the_search_path(&note, "the main worktree", &added);
     assert_eq!(most_lists(&log), 1);
 
     let here = worktree(&f, "slot-4");
     let search = longer(&f, "four");
     let note = ran(&f, &here, &search);
-    names_the_search_path(&note, "`.worktrees/slot-3`");
+    let both = format!("added {}, removed {}", folder("four"), folder("three"));
+    names_the_search_path(&note, "`.worktrees/slot-3`", &both);
     assert_eq!(note["compared_with"], earlier.display().to_string());
 
     let said = invoke(&f, &here, &search, &["why", CHECK, "--json"]);

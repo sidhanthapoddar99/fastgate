@@ -54,6 +54,8 @@ mod run_graph;
 mod runners;
 mod rust;
 mod rust_held;
+#[cfg(target_os = "linux")]
+mod search_folders;
 mod separate_builds;
 mod shared_part;
 mod stale_guard;

@@ -7,7 +7,7 @@ use crate::declared::Whole;
 use crate::graph::Role;
 use crate::input::{InputKind, InputStamp};
 use crate::maintenance::{LockMode, with_ordinary};
-use fastgate_base::hex;
+use fastgate_base::{hex, search_path};
 use fastgate_store::{CaseKeys, Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -42,6 +42,9 @@ pub struct VerdictKey {
     pub parts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub environment: BTreeMap<String, String>,
+    /// The folders of the search path that the environment holds, for the words of the next note.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) search: Vec<String>,
     /// Digests by cause for the next note. Only `parts` enters the selector.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub facts: BTreeMap<String, String>,
@@ -51,6 +54,14 @@ impl VerdictKey {
     /// The target that the key is for.
     pub fn target(&self) -> &str {
         &self.target
+    }
+
+    /// Forgets the folders of the search path when one of them is `sensitive`. The next note then
+    /// names none.
+    pub fn forget_folders(&mut self, sensitive: impl Fn(&str) -> bool) {
+        if self.search.iter().any(|folder| sensitive(folder)) {
+            self.search.clear();
+        }
     }
 
     /// The input state shared by the selector and graph fingerprints.
@@ -144,6 +155,7 @@ pub struct KeyedInputs<'a> {
     parts: BTreeMap<String, String>,
     /// The hash of each variable by itself, which a note compares.
     environment: BTreeMap<String, String>,
+    search: Vec<String>,
     /// The same facts as in `parts`, grouped for the next explanation.
     facts: BTreeMap<String, String>,
 }
@@ -237,11 +249,13 @@ impl Results {
             facts,
         } = shared;
         let (keys, root) = (&self.keys, scope.root);
+        let search = environment.iter().find(|(name, _)| name == "PATH");
+        let search = search.map_or_else(Vec::new, |(_, value)| search_path::names(root, value));
         let (environment_part, environment) = environment_parts(keys, environment, root);
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
         parts.insert("repository scope".into(), repository_part(keys, scope));
         parts.insert("environment".into(), environment_part);
-        parts.extend(input_parts(keys, root, inputs));
+        parts.extend(input_parts(keys, inputs));
         // A target that declares its inputs has none of these parts, so its pass never answers for
         // one that sees the whole checkout.
         for (name, digest) in whole.iter().flat_map(|whole| whole.parts()) {
@@ -261,6 +275,7 @@ impl Results {
             root,
             parts,
             environment,
+            search,
             facts: named_facts,
         }
     }
@@ -300,6 +315,7 @@ impl KeyedInputs<'_> {
             selector: String::new(),
             parts,
             environment: self.environment.clone(),
+            search: self.search.clone(),
             facts: self.facts.clone(),
         };
         let mut selector = Sha256::new();
@@ -347,9 +363,9 @@ fn environment_parts(
 }
 
 /// One part for each [`Role::part`] that holds any of `inputs`.
-fn input_parts(keys: &CaseKeys, root: &Path, inputs: &[InputStamp]) -> Vec<(String, String)> {
+fn input_parts(keys: &CaseKeys, inputs: &[InputStamp]) -> Vec<(String, String)> {
     let mut stamps = BTreeMap::<_, Sha256>::new();
-    for input in inputs.iter().filter(|input| !input.absent_in_session(root)) {
+    for input in inputs.iter().filter(|input| !input.nothing_found()) {
         let (path, kind) = input.key();
         let part = input_role(path, kind).part();
         let hash = stamps.entry(part).or_default();
@@ -420,6 +436,9 @@ pub(crate) fn input_role(path: &Path, kind: InputKind) -> Role {
         Role::InstallMarker
     } else if crate::declared::settings(path) {
         Role::ToolSettings
+    } else if kind == InputKind::Metadata {
+        // A place where a program was looked for.
+        Role::Tool
     } else {
         Role::Declared
     }

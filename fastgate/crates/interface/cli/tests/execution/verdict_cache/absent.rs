@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// The fixture's search path behind `bin`, a folder outside the checkout that starts empty.
+/// The fixture's search path behind `bin`, a folder outside the checkout.
 fn search_behind(f: &mut Fixture, bin: &Path) {
     let folders = std::iter::once(bin.to_owned()).chain(std::env::split_paths(FIXTURE_PATH));
     f.search = std::env::join_paths(folders).unwrap();
@@ -51,6 +51,7 @@ fn creating_a_sibling_can_hide_a_transient_read_in_the_same_parent() {
 fn a_search_folder_that_gains_an_unrelated_file_during_the_run_keeps_its_pass() {
     let mut f = Fixture::new();
     let bin = tempfile::tempdir().unwrap();
+    write_script(&bin.path().join("self-updating"), "#!/bin/sh\n");
     search_behind(&mut f, bin.path());
     let first = f.run_held(|_| fs::write(bin.path().join("unrelated"), "self-updated").unwrap());
     assert!(stored(&first), "{first}");
@@ -70,7 +71,7 @@ fn a_tool_that_appears_earlier_on_the_search_path_runs_fresh() {
     let mut f = Fixture::new();
     let bin = tempfile::tempdir().unwrap();
     search_behind(&mut f, bin.path());
-    f.changed("declared inputs", |_| {
+    f.changed("tools", |_| {
         std::os::unix::fs::symlink("/bin/sh", bin.path().join("sh")).unwrap();
     });
 }

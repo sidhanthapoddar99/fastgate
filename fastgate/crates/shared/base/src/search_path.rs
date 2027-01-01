@@ -153,20 +153,76 @@ fn for_tools(root: &Path, search: OsString) -> Result<OsString, &'static str> {
     }
 }
 
-/// The launch keeps guards. Only programs a check looks up in an agent's own folders
-/// count for its pass, by their own stamps. Never discount a project folder.
+/// `search` as the key of a pass holds it: without the folders that change no lookup, so they cost
+/// no pass. The launch keeps them all. Folders of the project at `root` always count, because a run
+/// can fill them, and so does a folder that nobody can read.
+///
+/// It is judged once per process, so every check of a run is kept under the same answer. The next
+/// run judges again, and sees a program that such a folder got since.
 pub fn for_key(root: &Path, search: &OsStr) -> OsString {
-    if agent_folders().is_empty() {
+    type Judged = BTreeMap<(PathBuf, OsString), OsString>;
+    static JUDGED: Mutex<Judged> = Mutex::new(BTreeMap::new());
+    let asked = (root.to_owned(), search.to_owned());
+    let mut judged = crate::sync::lock(&JUDGED);
+    let answer = judged
+        .entry(asked)
+        .or_insert_with_key(|(root, search)| counted(root, search));
+    answer.clone()
+}
+
+fn counted(root: &Path, search: &OsStr) -> OsString {
+    let all: Vec<_> = std::env::split_paths(search).collect();
+    let mut met = Vec::new();
+    let kept: Vec<_> = (all.iter())
+        .filter(|entry| counts(root, entry, &mut met))
+        .collect();
+    if kept.len() == all.len() {
         return search.to_owned();
     }
-    let kept = std::env::split_paths(search).filter(|entry| !agent_folder(root, entry));
     std::env::join_paths(kept).unwrap_or_else(|_| search.to_owned())
 }
 
-pub fn agent_folder(root: &Path, folder: &Path) -> bool {
-    agent_folders().iter().any(|entry| entry == folder)
-        && !folder.starts_with(root)
-        && !root.starts_with(folder)
+/// Whether `entry` can change what a lookup finds. `met` holds the folders before it: under a second
+/// name, such as `/bin` for `/usr/bin`, a folder finds nothing that it did not find before.
+/// An agent's own folder holds its guards. A known program that is found there counts by itself.
+fn counts(root: &Path, entry: &Path, met: &mut Vec<PathBuf>) -> bool {
+    if entry.is_relative() {
+        return true;
+    }
+    let place = crate::path::canonical(entry).unwrap_or_else(|_| entry.to_owned());
+    let again = met.contains(&place);
+    let outside = |folder: &Path| !folder.starts_with(root) && !root.starts_with(folder);
+    let idle = outside(entry)
+        && outside(&place)
+        && (again || agent_folders().contains(&entry.to_owned()) || holds_no_file(entry));
+    met.push(place);
+    !idle
+}
+
+/// Whether `folder` is missing or holds folders only. Any file counts, not only a program: a shell's
+/// `.` reads one from the search path that nobody may execute, and Windows loads libraries from it.
+fn holds_no_file(folder: &Path) -> bool {
+    let is_folder = |found: std::io::Result<std::fs::DirEntry>| {
+        found
+            .and_then(|found| found.file_type())
+            .is_ok_and(|kind| kind.is_dir())
+    };
+    match std::fs::read_dir(folder) {
+        Ok(mut found) => found.all(is_folder),
+        Err(why) => matches!(why.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+    }
+}
+
+/// The folders of `search`, in their order, as a person reads them: those of the project at `root`
+/// by their path in it, so they are alike in every worktree.
+pub fn names(root: &Path, search: &OsStr) -> Vec<String> {
+    std::env::split_paths(search)
+        .map(|entry| match entry.strip_prefix(root) {
+            Ok(own) if own.as_os_str().is_empty() => ".".to_owned(),
+            Ok(own) => own.display().to_string(),
+            Err(_) => entry.display().to_string(),
+        })
+        .collect()
 }
 
 static AGENT_FOLDERS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
@@ -238,7 +294,7 @@ fn missing(root: &Path, entry: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{for_tools, tidied};
+    use super::{counted, for_tools, tidied};
     use std::path::{Path, PathBuf};
 
     fn tidy(root: &Path, entries: &[PathBuf]) -> Vec<PathBuf> {
@@ -266,6 +322,39 @@ mod tests {
             tidy(&root, &entries),
             [at(".codex/tmp/arg0/one"), at("b"), at("a")]
         );
+    }
+
+    #[test]
+    fn a_key_leaves_out_the_folders_that_change_no_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = crate::path::canonical(dir.path()).unwrap();
+        let at = |name: &str| top.join(name);
+        for name in ["tools", "empty/deeper", "note", "project/bin"] {
+            std::fs::create_dir_all(at(name)).unwrap();
+        }
+        for file in ["tools/tool", "note/readme"] {
+            std::fs::write(at(file), "").unwrap();
+        }
+        let kept = |entries: &[PathBuf]| -> Vec<PathBuf> {
+            let search = std::env::join_paths(entries).unwrap();
+            std::env::split_paths(&counted(&at("project"), &search)).collect()
+        };
+        let counts = [
+            at("tools"),
+            // A shell can read a file from there, though nobody can start it.
+            at("note"),
+            // The project's own folders, which a build can fill, and one that depends on where it
+            // is asked from.
+            at("project/bin"),
+            at("project/gone"),
+            PathBuf::from("bin"),
+        ];
+        assert_eq!(kept(&counts), counts);
+        let mut all = counts.to_vec();
+        all.insert(0, at("empty"));
+        all.push(at("gone"));
+        all.push(at("empty/../tools"));
+        assert_eq!(kept(&all), counts);
     }
 
     #[test]

@@ -76,10 +76,10 @@ pub struct Things(pub(super) BTreeSet<(Role, Kind, Vec<u8>)>);
 
 impl Things {
     /// The files, groups and facts the work under `key` holds.
-    pub fn held(root: &Path, key: &VerdictKey, inputs: &[InputStamp], facts: &Facts) -> Self {
+    pub fn held(key: &VerdictKey, inputs: &[InputStamp], facts: &Facts) -> Self {
         let files = inputs
             .iter()
-            .filter(|input| !input.absent_in_session(root))
+            .filter(|input| !(input.nothing_found() && input.key().0.is_absolute()))
             .map(|input| {
                 let (path, kind) = input.key();
                 (input_role(path, kind), Kind::File, bytes(path))

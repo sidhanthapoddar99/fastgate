@@ -91,7 +91,7 @@ fn a_row_names_each_fact_and_tells_no_secret() {
     let facts = facts(&case, case.root());
     let (_, key) = case.work("one");
     let row = Row {
-        holds: Things::held(case.root(), &key, &[], &facts),
+        holds: Things::held(&key, &[], &facts),
         ..case.row("one", End::Green).with_facts(facts.clone())
     };
     case.keep(1, row);

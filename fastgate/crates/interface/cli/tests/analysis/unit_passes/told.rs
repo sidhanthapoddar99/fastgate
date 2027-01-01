@@ -48,6 +48,10 @@ fn a_first_gate_in_a_worktree_names_what_differs_from_another_one() {
     std::fs::create_dir(&tools).unwrap();
     std::fs::write(tools.join("note"), "").unwrap();
     let host = std::env::var_os("PATH").unwrap();
+    let names = format!(
+        "the environment variable PATH; in PATH added `{}`). ",
+        tools.display()
+    );
     let longer = std::env::split_paths(&host).chain([tools]);
     let longer = std::env::join_paths(longer).unwrap();
     let ran = |place: &Path, search: &OsStr, args: &[&str]| {
@@ -69,6 +73,6 @@ fn a_first_gate_in_a_worktree_names_what_differs_from_another_one() {
     for unit in ALL {
         let text = ran(&two, &longer, &["why", &check_of(unit)]);
         assert!(text.contains(&format!("cache: {differs}")), "{text}");
-        assert!(text.contains("the environment variable PATH). "), "{text}");
+        assert!(text.contains(&names), "{text}");
     }
 }

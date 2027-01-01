@@ -557,8 +557,13 @@ impl<'a> Run<'a> {
         let redactor = self.redactor();
         decisions
             .into_iter()
-            .map(|(name, (key, mut note))| {
+            .map(|(name, (mut key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                note.changed_search_path
+                    .redact(|folder| redactor.protects(folder));
+                if let Some(key) = &mut key {
+                    key.forget_folders(|folder| redactor.protects(folder));
+                }
                 for told in [&mut note.told.kept, &mut note.told.graph] {
                     if let Some(Err(why)) = told {
                         *why = redactor.apply(why);

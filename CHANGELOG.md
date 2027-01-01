@@ -9,6 +9,7 @@
 - FG6930 names a Rust package that Cargo builds again after commits because it watches Git.
 - FG6924 now works in every run, and says how many packages use the edited one and what each edit writes and takes.
 - `targets[].rebuilt[]` in `--json` says why Cargo built; `edited_package` and `ceiling_bytes` are gone.
+- A folder in `PATH` that changes no program lookup, such as an empty one, no longer makes passed checks run again. When another folder does, the reason names it: added, removed or moved. After this update each check runs once more.
 - Rust builds in a folder that the project names itself can keep their incremental files in RAM when it lies inside the checkout. Builds with a `build-type` can too, if that profile is incremental.
 - A build that stays on disk says what is in the way: a folder outside the checkout, a link that leaves it, or `CARGO_TARGET_DIR` in the shell.
 

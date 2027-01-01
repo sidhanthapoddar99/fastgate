@@ -8,7 +8,9 @@ use crate::{
     selection,
 };
 use clap::{Arg, ArgMatches, Command};
+use fastgate_cache::ordinary::ChangedFolders;
 use fastgate_workspace::config::Loaded;
+use serde::Deserialize as _;
 use std::fmt::Write;
 use std::path::Path;
 
@@ -402,6 +404,18 @@ fn describe_cache(loaded: &Loaded, text: &mut String, cache: &serde_json::Value)
             };
             let _ = writeln!(text, "  {since}: {}", names.join(", "));
         }
+    }
+    describe_folders(text, cache);
+}
+
+/// The folders of the search path that changed, where the reason in the first line does not say it.
+fn describe_folders(text: &mut String, cache: &serde_json::Value) {
+    let Ok(folders) = ChangedFolders::deserialize(&cache["changed_search_path"]) else {
+        return;
+    };
+    let why = cache["why"].as_str().unwrap_or_default();
+    if let Some(words) = folders.words().filter(|words| !why.contains(words)) {
+        let _ = writeln!(text, "  {words}");
     }
 }
 

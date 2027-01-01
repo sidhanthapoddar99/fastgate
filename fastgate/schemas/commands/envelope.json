@@ -871,6 +871,17 @@
           "items": { "type": "string" },
           "description": "Environment variable names whose keyed hashes differed when `changed` includes \"environment\"; null when the previous record predates per-name hashes."
         },
+        "changed_search_path": {
+          "type": "object",
+          "description": "The folders of PATH behind a changed PATH, by their path in the project or in full. Absent when the previous record holds none.",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "added": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "removed": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "moved": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+          }
+        },
         "protected_unwatched": {
           "type": "integer",
           "minimum": 1,

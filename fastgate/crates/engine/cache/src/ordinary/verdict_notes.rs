@@ -4,10 +4,12 @@
 mod changes_tests;
 pub mod compiled;
 pub mod counted;
+mod folders;
 pub mod ignored;
 pub mod not_green;
 mod told;
 
+pub use folders::ChangedFolders;
 pub use told::Told;
 
 use super::facts::{self, TOOLCHAIN};
@@ -31,7 +33,10 @@ pub struct VerdictNote {
     pub changed: Vec<String>,
     #[serde(default, skip_serializing_if = "ChangedEnvironment::is_unchanged")]
     pub changed_environment: ChangedEnvironment,
-    /// The other worktree whose last decision the two lists above compare with, when this checkout
+    /// Which folders of `PATH` changed, when that variable did.
+    #[serde(default, skip_serializing_if = "ChangedFolders::is_empty")]
+    pub changed_search_path: ChangedFolders,
+    /// The other worktree whose last decision the lists above compare with, when this checkout
     /// had none on record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compared_with: Option<String>,
@@ -82,6 +87,10 @@ impl ChangedEnvironment {
         matches!(self, Self::Unchanged)
     }
 
+    fn names(&self, variable: &str) -> bool {
+        matches!(self, Self::Names(names) if names.iter().any(|name| name == variable))
+    }
+
     pub fn describe(&self) -> Option<String> {
         match self {
             Self::Unchanged => None,
@@ -117,6 +126,7 @@ impl<'de> Deserialize<'de> for ChangedEnvironment {
 pub struct VerdictDiff {
     pub parts: Vec<String>,
     pub environment: ChangedEnvironment,
+    pub search_path: ChangedFolders,
     pub ignored_pass: Option<ignored::Baseline>,
     /// The reason that the earlier decision gave.
     pub why: String,
@@ -139,6 +149,9 @@ struct Retained {
     parts: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     environment: Option<BTreeMap<String, String>>,
+    /// The folders of the search path, so the next note can name those that are gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    search: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<BTreeMap<String, String>>,
 }
@@ -170,9 +183,15 @@ impl Retained {
         } else {
             ChangedEnvironment::Unchanged
         };
+        // A note of an older version has no folders, and neither has a check without a search path.
+        let search_path = match environment.names("PATH") && !self.search.is_empty() {
+            true if !key.search.is_empty() => ChangedFolders::between(&self.search, &key.search),
+            _ => ChangedFolders::default(),
+        };
         VerdictDiff {
             parts: shown(parts),
             environment,
+            search_path,
             ignored_pass: self.ignored_pass,
             why: self.note.why,
         }
@@ -301,13 +320,13 @@ impl Results {
         note: VerdictNote,
     ) -> Result<(), Unkeyable> {
         let path = self.note_path(root, target);
-        let (parts, environment, facts) = match key {
+        let (parts, environment, search, facts) = match key {
             Some(mut key) => {
                 key.parts.remove(CHOSEN);
                 let facts = (!key.facts.is_empty()).then_some(key.facts);
-                (Some(key.parts), Some(key.environment), facts)
+                (Some(key.parts), Some(key.environment), key.search, facts)
             }
-            None => (None, None, None),
+            None => (None, None, Vec::new(), None),
         };
         // Another run can have stored a pass since this decision, so the name in the file stays.
         let _turn = self.turn(root).map_err(super::unavailable)?;
@@ -316,6 +335,7 @@ impl Results {
             note,
             parts,
             environment,
+            search,
             facts,
         })
         .map_err(super::unavailable)?;
@@ -380,6 +400,7 @@ mod tests {
                     ignored_pass: None,
                     last_why: String::new(),
                     changed_environment: ChangedEnvironment::Unchanged,
+                    changed_search_path: ChangedFolders::default(),
                     compared_with: None,
                     origin: None,
                     unwatched: Vec::new(),
@@ -451,6 +472,7 @@ mod tests {
             ignored_pass: None,
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Unchanged,
+            changed_search_path: ChangedFolders::default(),
             compared_with: None,
             origin: Some("r1".into()),
             unwatched: Vec::new(),
@@ -472,6 +494,7 @@ mod tests {
             ignored_pass: None,
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Unknown,
+            changed_search_path: ChangedFolders::default(),
             compared_with: None,
             origin: None,
             unwatched: Vec::new(),
@@ -496,6 +519,7 @@ mod tests {
             ignored_pass: None,
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),
+            changed_search_path: ChangedFolders::default(),
             compared_with: None,
             origin: None,
             unwatched: Vec::new(),

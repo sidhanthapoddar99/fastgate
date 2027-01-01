@@ -84,7 +84,7 @@ variables:
   keep: [SSH_AUTH_SOCK]          # only deploy's tests and custom see and count it
 ```
 
-Two terminals with a different `PATH` do the same. Start both from the same shell setup.
+Two terminals with a different `PATH` do the same when a folder with files in it differs. The reason names the folders: `in PATH added …, removed …`. Start both from the same shell setup.
 
 ## `reuse: false` that reaches too far
 

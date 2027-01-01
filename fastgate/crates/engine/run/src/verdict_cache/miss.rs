@@ -47,6 +47,7 @@ impl Run<'_> {
                 let words = changed(&diff).or_else(|| missed.then(|| note_last(note, &diff.why)));
                 note.changed = diff.parts;
                 note.changed_environment = diff.environment;
+                note.changed_search_path = diff.search_path;
                 note.ignored_pass = diff.ignored_pass;
                 words
             }
@@ -72,6 +73,7 @@ impl Run<'_> {
             });
             note.changed = diff.parts;
             note.changed_environment = diff.environment;
+            note.changed_search_path = diff.search_path;
             note.ignored_pass = diff.ignored_pass;
             note.compared_with = Some(other.top.display().to_string());
         }
@@ -170,6 +172,7 @@ fn changed(diff: &VerdictDiff) -> Option<String> {
     let words: Vec<_> = parts
         .into_iter()
         .chain(diff.environment.describe())
+        .chain(diff.search_path.words())
         .collect();
     (!words.is_empty()).then(|| words.join("; "))
 }
@@ -186,9 +189,13 @@ fn differences(diff: &VerdictDiff) -> Option<String> {
     };
     let mut parts: Vec<_> = named(diff).map(str::to_owned).chain(environment).collect();
     let last = parts.pop()?;
-    Some(match parts.is_empty() {
+    let all = match parts.is_empty() {
         true => last,
         false => format!("{} and {last}", parts.join(", ")),
+    };
+    Some(match diff.search_path.words() {
+        Some(folders) => format!("{all}; {folders}"),
+        None => all,
     })
 }
 

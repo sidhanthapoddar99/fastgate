@@ -110,7 +110,7 @@ Then the config can say it: `reads` (`04_reads-too-wide-too-narrow.md`), or `dat
 
 ## Take nothing from the shell
 
-A variable that a test sees counts, so a new value ends the pass. Set what the test needs in the test itself, or in `env` of its group. Don't read `HOME`, `USER`, `PATH` or a session number to build an expected value. When the reason names `PATH`, start each terminal and each agent from the same shell setup.
+A variable that a test sees counts, so a new value ends the pass. Set what the test needs in the test itself, or in `env` of its group. Don't read `HOME`, `USER`, `PATH` or a session number to build an expected value. When the reason names `PATH`, it says which folders were added, removed or moved. Take them out of the shell setup, or start each terminal and each agent from the same one.
 
 **Never hide a variable or a tool from fastgate because its reason comes back.** When it can change the result, the run was right.
 

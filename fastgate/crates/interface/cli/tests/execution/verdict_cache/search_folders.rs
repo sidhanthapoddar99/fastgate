@@ -1,0 +1,146 @@
+//! What a folder on the search path does to a pass: one that changes no lookup costs none, and a
+//! reason names the one that does.
+
+use super::*;
+use crate::common::{conforms, target};
+use std::path::PathBuf;
+
+/// A check whose command names `bash`, and the folder outside the project that its tests change.
+fn demo() -> (Fixture, tempfile::TempDir) {
+    let f = Fixture::without_config();
+    f.write("demo/test.sh", "echo ran >> .git/executions\n");
+    f.configure(
+        "paths: [demo/**]\ncustom: { t: { type: test, run: [bash, demo/test.sh], reads: [demo/**] } }\n",
+    );
+    f.commit_inputs();
+    (f, tempfile::tempdir().unwrap())
+}
+
+fn folder(beside: &tempfile::TempDir, name: &str) -> PathBuf {
+    let folder = fastgate_base::path::canonical(beside.path())
+        .unwrap()
+        .join(name);
+    fs::create_dir(&folder).unwrap();
+    folder
+}
+
+fn search(f: &mut Fixture, folders: &[&Path]) {
+    f.search = std::env::join_paths(folders).unwrap();
+}
+
+/// Runs the check, which has to run again, and returns what it says of its pass.
+#[track_caller]
+fn ran_again(f: &Fixture) -> Value {
+    let before = f.count();
+    let report = f.run("one");
+    assert_eq!(f.count(), before + 1, "{report}");
+    conforms(&f.sample, &["run"], &report);
+    target(&report, CHECK)["cache"].clone()
+}
+
+const SYSTEM: &str = "/usr/bin";
+
+fn write_bash(folder: &Path) {
+    write_script(
+        &folder.join("bash"),
+        "#!/bin/sh\nexec /usr/bin/bash \"$@\"\n",
+    );
+}
+
+#[test]
+fn a_folder_that_changes_no_lookup_costs_no_pass_wherever_it_stands() {
+    let (mut f, beside) = demo();
+    let system = Path::new(SYSTEM);
+    search(&mut f, &[system]);
+    f.prime();
+    let empty = folder(&beside, "empty");
+    fs::create_dir(empty.join("only-a-folder")).unwrap();
+    let again = beside.path().join("again");
+    std::os::unix::fs::symlink(system, &again).unwrap();
+    for folders in [
+        &[&empty, system][..],
+        &[system, &empty],
+        &[system, &again],
+        &[system],
+    ] {
+        search(&mut f, folders);
+        f.assert_reused();
+    }
+}
+
+#[test]
+fn a_folder_with_another_program_in_front_ends_the_pass_and_is_named() {
+    let (mut f, beside) = demo();
+    let system = Path::new(SYSTEM);
+    search(&mut f, &[system]);
+    f.prime();
+    let other = folder(&beside, "other");
+    write_bash(&other);
+    search(&mut f, &[&other, system]);
+    let note = ran_again(&f);
+    assert_eq!(note["changed"], serde_json::json!(["environment", "tools"]));
+    let named = serde_json::json!({ "added": [other.display().to_string()] });
+    assert_eq!(note["changed_search_path"], named, "{note}");
+    let says = format!(
+        "(changed: tools; environment variables changed: PATH; in PATH added `{}`)",
+        other.display()
+    );
+    assert!(note["why"].as_str().unwrap().contains(&says), "{note}");
+    f.assert_reused();
+
+    // The old search path finds the old pass, and `why` still says what changed since.
+    search(&mut f, &[system]);
+    let report = f.assert_reused();
+    conforms(&f.sample, &["run"], &report);
+    let out = f.invoke(&["why", CHECK], "one");
+    let said = format!("\n  in PATH removed `{}`\n", other.display());
+    assert!(stdout(&out).contains(&said), "{}", stdout(&out));
+}
+
+/// A virtual environment of Python is such a folder: its `python` links to the system's, and finds
+/// other packages because it starts from there. The check's command doesn't tell that it starts one.
+#[test]
+fn a_folder_of_links_to_the_same_programs_still_ends_the_pass() {
+    let (mut f, beside) = demo();
+    let system = Path::new(SYSTEM);
+    search(&mut f, &[system]);
+    f.prime();
+    let links = folder(&beside, "links");
+    std::os::unix::fs::symlink("/usr/bin/sort", links.join("sort")).unwrap();
+    search(&mut f, &[&links, system]);
+    ran_again(&f);
+}
+
+#[test]
+fn a_program_that_appears_in_a_folder_that_did_not_count_ends_the_pass() {
+    let (mut f, beside) = demo();
+    let empty = folder(&beside, "empty");
+    search(&mut f, &[&empty, Path::new(SYSTEM)]);
+    f.prime();
+    // The check does not name this one, so only the folder can tell of it.
+    write_script(&empty.join("helper"), "#!/bin/sh\n");
+    let note = ran_again(&f);
+    assert_eq!(note["changed"], serde_json::json!(["environment"]));
+    f.assert_reused();
+    write_bash(&empty);
+    let note = ran_again(&f);
+    assert_eq!(note["changed"], serde_json::json!(["tools"]), "{note}");
+}
+
+#[test]
+fn the_order_of_folders_with_programs_counts_and_the_moved_one_is_named() {
+    let (mut f, beside) = demo();
+    let (one, two) = (folder(&beside, "one"), folder(&beside, "two"));
+    for own in [&one, &two] {
+        write_script(&own.join("helper"), "#!/bin/sh\n");
+    }
+    let system = Path::new(SYSTEM);
+    search(&mut f, &[&one, &two, system]);
+    f.prime();
+    search(&mut f, &[&one, system, &two]);
+    let note = ran_again(&f);
+    assert_eq!(note["changed"], serde_json::json!(["environment"]));
+    let moved = &note["changed_search_path"]["moved"];
+    assert_eq!(moved.as_array().map(Vec::len), Some(1), "{note}");
+    assert!(note["why"].as_str().unwrap().contains("; in PATH moved `"));
+}

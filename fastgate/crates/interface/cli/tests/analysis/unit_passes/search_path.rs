@@ -72,6 +72,25 @@ fn a_private_folder_on_the_search_path_neither_reaches_a_tool_nor_costs_a_pass()
     }
 }
 
+/// A tool's check counts the folders of the search path as a test does.
+#[test]
+fn an_empty_folder_costs_no_pass_until_it_holds_a_program() {
+    let outside = tempfile::tempdir().unwrap();
+    let empty = outside.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let host = std::env::var_os("PATH").unwrap();
+    let dirs = std::iter::once(empty.clone()).chain(std::env::split_paths(&host));
+    let path = PathBuf::from(std::env::join_paths(dirs).unwrap());
+    for mut project in projects("") {
+        project.all(&project.units(), "nothing is stored yet");
+        project.env = vec![("PATH", path.clone())];
+        project.all(&[], "the added folder is empty");
+        write_script(&empty.join("sh"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
+        project.all(&project.units(), "the folder holds another `sh`");
+        std::fs::remove_file(empty.join("sh")).unwrap();
+    }
+}
+
 /// The one warning about `program`, which names all its `units` and `folder`.
 #[track_caller]
 fn warned(doc: &serde_json::Value, units: &[&str], program: &str, folder: &Path) {

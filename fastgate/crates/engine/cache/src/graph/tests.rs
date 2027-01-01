@@ -124,7 +124,7 @@ impl Case {
             evidence: None,
             checkout: None,
         };
-        let held = Things::held(self.root(), &key, &[], &Facts::default());
+        let held = Things::held(&key, &[], &Facts::default());
         let found = (held, Things::cases(&names), true);
         Row::new(
             (work, &key),
@@ -453,7 +453,7 @@ fn what_a_result_says_can_be_read_again() {
     let row = Row {
         asked: Asked::Some(b"these".to_vec()),
         built: Built::Group(b"those".to_vec()),
-        holds: Things::held(root, &key, &inputs, &Facts::default()),
+        holds: Things::held(&key, &inputs, &Facts::default()),
         ..case.row("one", End::Green)
     };
     let row = row.rests_on(root, [&built], []);

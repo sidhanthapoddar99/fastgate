@@ -91,7 +91,7 @@ impl Run<'_> {
         let root = &self.loaded.root;
         let facts = self.graph_facts(ran.files);
         let inputs = ran.files.inputs().stamps();
-        let held = Things::held(root, key, inputs, &facts);
+        let held = Things::held(key, inputs, &facts);
         let found = found.and_programs(&target.binaries);
         let told = self.decisions.get(name).map(|(_, note)| &note.told);
         let numbers = told.map(|told| (told.work, told.evidence));
