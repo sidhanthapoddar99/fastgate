@@ -8,6 +8,8 @@
 - **In CI, fastgate uses all threads and all memory by default,** but for 1.5 GiB that stay available. What you set yourself still counts.
 - **A changed reserve counts at once,** for the queue and for the runs that go on. Work that has begun keeps its memory limit.
 - Settings and `fastgate setup` offer the whole computer, for threads, for memory and for Rust builds in RAM. The bar shows the recommended maximum and the real one. `fastgate doctor` says when the memory disk is smaller than what you set, and how to enlarge it.
+- `fastgate queue` keeps the thread budget and the sum of all run limits apart. Runs can share idle threads, so the sum can be larger, and the queue says by how much.
+- After a pause `fastgate queue` says `busy unknown` until it has measured, and `null` in `--json`. It said 0.0 busy.
 
 ## 0.11.0
 

@@ -224,7 +224,7 @@ impl Queue {
     }
 
     /// Whether the machine this queue reads keeps the CPU counters that a lease is measured against.
-    fn counts_cpu(&self) -> bool {
+    pub(crate) fn counts_cpu(&self) -> bool {
         #[cfg(test)]
         if crate::store::fake_cpu::is_set() {
             return true;

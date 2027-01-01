@@ -41,7 +41,17 @@ pub(crate) fn list() -> Result<Outcome, Failure> {
     if !snap.waiting.is_empty() {
         out = out.next("fastgate queue why");
     }
-    Ok(out.field("queue", &snap))
+    Ok(queue_field(out, &snap))
+}
+
+fn queue_field(out: Outcome, snap: &Snapshot) -> Outcome {
+    let mut out = out.field("queue", snap);
+    if snap.measured_busy.is_none()
+        && let Some(queue) = out.field_mut("queue")
+    {
+        queue["machine"]["busy_threads"] = serde_json::Value::Null;
+    }
+    out
 }
 
 /// How `fastgate queue` names the backend a new run would use.
@@ -62,10 +72,10 @@ fn text(s: &Snapshot) -> String {
     let m = &s.machine;
     let b = &s.budget;
     let mut out = format!(
-        "machine: {} threads, {:.1} busy; {} ({} available)\n\
+        "machine: {} threads, {}; {} ({} available)\n\
          budget: {} threads and {}; the reserve keeps {} threads and {} free; floor {}\n",
         m.threads,
-        m.busy_threads,
+        uses::busy(s.measured_busy),
         bytes(m.memory_total),
         bytes(m.memory_available),
         b.threads,
@@ -425,6 +435,44 @@ mod tests {
     use fastgate_base::starter::Starter;
     use fastgate_schedule::model::Start;
     use fastgate_schedule::{Class, Priority};
+
+    #[test]
+    fn overlapping_run_limits_do_not_raise_the_machine_budget() {
+        let machine = fastgate_schedule::model::Machine::fixed(32, 64 << 30, 64 << 30);
+        let mut budget = fastgate_schedule::Limits::test_defaults()
+            .budget(&machine)
+            .unwrap();
+        budget.threads = 32;
+        for (widths, total) in [(&[32, 15][..], 47), (&[15, 8, 8, 9, 1][..], 41)] {
+            let rows: Vec<_> = widths
+                .iter()
+                .map(|&threads| Running {
+                    threads,
+                    ..running(0)
+                })
+                .collect();
+            let (all, _) = fastgate_queue::view::of_all(&budget, &rows);
+            assert_eq!((all.maximum, all.allowed_now), (32, total));
+            let words = uses::threads(&all);
+            assert!(
+                words.contains(&format!("32 budget, {total} in run limits, busy unknown")),
+                "{words}"
+            );
+            assert!(words.contains(&format!("{} above the budget", total - 32)));
+        }
+    }
+
+    #[test]
+    fn the_machine_in_text_and_json_needs_a_real_reading() {
+        let mut snap = Snapshot::idle(&fastgate_schedule::Limits::test_defaults()).unwrap();
+        snap.measured_busy = None;
+        assert!(text(&snap).contains("threads, busy unknown;"));
+        let mut out = queue_field(Outcome::new(), &snap);
+        assert_eq!(
+            out.field_mut("queue").unwrap()["machine"].get("busy_threads"),
+            Some(&serde_json::Value::Null)
+        );
+    }
 
     fn running(running_ms: u64) -> Running {
         Running {
