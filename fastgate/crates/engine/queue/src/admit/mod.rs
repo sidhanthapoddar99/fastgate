@@ -245,7 +245,7 @@ impl Queue {
             &[u32],
         ) -> fastgate_diag::Result<(f64, Option<u64>)>,
     ) -> fastgate_diag::Result<Machine> {
-        let mut machine = self.machine_beside(&mut scan.leases)?;
+        let mut machine = self.machine_beside(scan)?;
         if self.counts_cpu() {
             let allowed = if admission && matches!(self.probe, Probe::Live) {
                 machine::affinity::restrict(&mut machine, scan)
@@ -488,7 +488,7 @@ impl Queue {
         // A child takes threads from its parent. A supplemental claim such as
         // retaining the output folders takes none. Neither needs a CPU sample.
         let machine = match &own.parent {
-            Some(_) => self.machine_beside(&mut scan.leases)?,
+            Some(_) => self.machine_beside(&mut scan)?,
             None if measured => self.measured_after_window(a, &mut scan)?,
             None => self.measured(a, &mut scan)?,
         };
