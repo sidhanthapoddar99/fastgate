@@ -47,27 +47,24 @@ impl CapacityEvents {
         if own.charged_threads() != width {
             return None;
         }
-        if let Some(next) = sampled {
-            // The cases fit what the runner already has. Charge CPU through
-            // the same queue as usual, with no request to raise a hard limit.
-            let funded = own.lease.recorded_limit(held).min(next);
-            let width = schedule::live_width(machine, leases, own, ceiling.min(funded));
-            return Some(Offer {
-                width,
-                memory: held.saturating_add(external),
-                saw: seen.saw(),
-            });
-        }
+        let sampled = sampled.map(|next| own.lease.recorded_limit(held).min(next));
         if raises {
             let own = (own, own.held);
-            let (width, memory) =
-                schedule::live_growth(machine, leases, own, &seen.bounds, ceiling, external);
+            let (width, memory) = schedule::live_growth(
+                machine,
+                leases,
+                own,
+                &seen.bounds,
+                ceiling,
+                external,
+                sampled,
+            );
             let saw = seen.saw();
             return Some(Offer { width, memory, saw });
         }
         // Its slice allows what the runner holds: services may have a part of the grant, and a limit
         // that did not go up is charged all the same.
-        let funded = own.lease.width_limit(held);
+        let funded = own.lease.width_limit(held).max(sampled.unwrap_or(0));
         Some(Offer {
             width: schedule::live_width(machine, leases, own, ceiling.min(funded)),
             memory: held.saturating_add(external),

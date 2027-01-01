@@ -81,3 +81,22 @@ fn real_use_needs_a_fresh_reading_even_after_a_whole_case_has_finished() {
     assert!(starts(&mut run, "", Ask::Width { slots: Some(5) }));
     assert!(!starts(&mut run, "two", case(2)));
 }
+
+#[test]
+fn real_use_keeps_a_larger_grant_when_another_run_releases_memory() {
+    let (mut run, first) = full();
+    run.sample(MIB, 100);
+    assert!(starts(&mut run, "one", Ask::CaseEnded { room: first }));
+    assert!(starts(&mut run, "two", case(2)));
+    assert!(!starts(&mut run, "two", case(2)));
+    assert_eq!(run.sample(MIB, 200), Some(5));
+    run = run.raised(gate(8 * CASE));
+    assert!(starts(&mut run, "", Ask::Width { slots: Some(8) }));
+    for _ in 4..8 {
+        assert!(
+            starts(&mut run, "two", case(2)),
+            "the larger grant funds a whole case"
+        );
+    }
+    assert!(!starts(&mut run, "two", case(2)));
+}

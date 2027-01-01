@@ -76,6 +76,9 @@ impl Table {
         {
             return None;
         }
-        Some(held.slots < sample.limit && left - each >= sample.used / 4)
+        // A larger ordinary grant can arrive after the reading. Do not
+        // ration cases that fit in full, but still respect memory pressure.
+        let funded = self.allowance.memory.saturating_sub(held.bytes) >= each;
+        Some((funded || held.slots < sample.limit) && left - each >= sample.used / 4)
     }
 }
