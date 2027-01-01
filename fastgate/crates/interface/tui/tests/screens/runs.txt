@@ -61,7 +61,7 @@
  │ Writes    212 MB/s │ │ Threads      ━━━━━━━━━━━━────────────  12.2 of 24 busy on average                           │
  │                    │ │ Idle         49% of the thread time it held, 34m 33s in all                                 │
  │ fastgate slot-3    │ │ Memory       ━━━━━━━━━━━━━───────────  8.9 GiB on average, 13.1 GiB at most of 24.0 GiB     │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 29 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 30 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  t days  Esc projects            ? explain  q quit
 === a failed gate at 160 by 48 ===
@@ -97,20 +97,20 @@
  │                    │ │                                                                        │ │ Memory       8.9 GiB on average, 13.1 GiB at most of     ▐
  │                    │ │                                                                        │ │              24.0 GiB                                    ▐
  │                    │ │                                                                        │ │              ━━━━━━━━━━━━━───────────                    ▐
- │                    │ │                                                                        │ │ Written      11.4 GB to disk                             ▐
- │ Machine            │ │                                                                        │ │ ──────────────────────────────────────────────────────── ▐
- │ Processor      72% │ │                                                                        │ │ Why it failed                                            │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ Result       ✗ failed                                    │
- │ 18.8/23.1/32       │ │                                                                        │ │ Failed       3 tests                                     │
- │                    │ │                                                                        │ │ Passed       1,388 tests                                 │
- │ Memory         65% │ │                                                                        │ │ Skipped      4 tests                                     │
- │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ Reused       3 checks                                    │
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ Check        api                                         │
+ │                    │ │                                                                        │ │ Written      11.4 GB: 11.4 GB to the SSD, 0 GB to RAM ·  ▐
+ │ Machine            │ │                                                                        │ │              ~6.1 GB+ saved by reuse · ~6.1 GB+ kept off │
+ │ Processor      72% │ │                                                                        │ │              the SSD, ~34%+ cached                       │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
+ │ 18.8/23.1/32       │ │                                                                        │ │ Why it failed                                            │
+ │                    │ │                                                                        │ │ Result       ✗ failed                                    │
+ │ Memory         65% │ │                                                                        │ │ Failed       3 tests                                     │
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ Passed       1,388 tests                                 │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ Skipped      4 tests                                     │
+ │                    │ │                                                                        │ │ Reused       3 checks                                    │
+ │ Writes    212 MB/s │ │                                                                        │ │ Check        api                                         │
  │                    │ │                                                                        │ │ Test         projects::rename_returns_200  first of 3    │
- │ Writes    212 MB/s │ │                                                                        │ │ Reason       assertion: rename returns 200               │
- │                    │ │                                                                        │ │ Place        crates/api/tests/projects.rs:161            │
- │ fastgate slot-3    │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰───────────────────────────── ↓ 16 below, J or the wheel ─╯
+ │ fastgate slot-3    │ │                                                                        │ │ Reason       assertion: rename returns 200               │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰───────────────────────────── ↓ 18 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  t days  Esc projects                                                    ? explain  q quit
 === a failed gate at 200 by 46 ===
@@ -142,22 +142,22 @@
  │ Export           · │ │                                                                                              │ │ Threads      ━━━━━━━━━━━━────────────  12.2 of 24 busy on average          ▐
  │                    │ │                                                                                              │ │ Idle         49% of the thread time it held, 34m 33s in all                ▐
  │ Help             ? │ │                                                                                              │ │ Memory       ━━━━━━─────  8.9 GiB on average, 13.1 GiB at most of 24.0 GiB ▐
- │ Integrations     · │ │                                                                                              │ │ Written      11.4 GB to disk                                               ▐
+ │ Integrations     · │ │                                                                                              │ │ Written      11.4 GB: 11.4 GB to the SSD, 0 GB to RAM · ~6.1 GB+ saved by  ▐
+ │                    │ │                                                                                              │ │              reuse · ~6.1 GB+ kept off the SSD, ~34%+ cached               ▐
  │                    │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── ▐
- │                    │ │                                                                                              │ │ Why it failed                                                              ▐
- │ Machine            │ │                                                                                              │ │ Result       ✗ failed                                                      ▐
- │ Processor      72% │ │                                                                                              │ │ Failed       3 tests                                                       ▐
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                                              │ │ Passed       1,388 tests                                                   │
- │ 18.8/23.1/32       │ │                                                                                              │ │ Skipped      4 tests                                                       │
- │                    │ │                                                                                              │ │ Reused       3 checks                                                      │
- │ Memory         65% │ │                                                                                              │ │ Check        api                                                           │
- │ ━━━━━━━━━━━╸────── │ │                                                                                              │ │ Test         projects::rename_returns_200  first of 3                      │
- │ 18.6/41.3/64.0 GiB │ │                                                                                              │ │ Reason       assertion: rename returns 200                                 │
- │                    │ │                                                                                              │ │ Place        crates/api/tests/projects.rs:161                              │
- │ Writes    212 MB/s │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── │
- │                    │ │                                                                                              │ │ [Time line]  Graph  v                                                      │
- │ fastgate slot-3    │ │                                                                                              │ │   3 checks       0s                 2m 00s  3m 26s      Took  Result       │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────── ↓ 14 below, J or the wheel ─╯
+ │ Machine            │ │                                                                                              │ │ Why it failed                                                              ▐
+ │ Processor      72% │ │                                                                                              │ │ Result       ✗ failed                                                      │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                              │ │ Failed       3 tests                                                       │
+ │ 18.8/23.1/32       │ │                                                                                              │ │ Passed       1,388 tests                                                   │
+ │                    │ │                                                                                              │ │ Skipped      4 tests                                                       │
+ │ Memory         65% │ │                                                                                              │ │ Reused       3 checks                                                      │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                              │ │ Check        api                                                           │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                              │ │ Test         projects::rename_returns_200  first of 3                      │
+ │                    │ │                                                                                              │ │ Reason       assertion: rename returns 200                                 │
+ │ Writes    212 MB/s │ │                                                                                              │ │ Place        crates/api/tests/projects.rs:161                              │
+ │                    │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── │
+ │ fastgate slot-3    │ │                                                                                              │ │ [Time line]  Graph  v                                                      │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────── ↓ 15 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  t days  Esc projects                                                                                            ? explain  q quit
 === nothing read at 80 by 24 ===
