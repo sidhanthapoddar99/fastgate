@@ -13,7 +13,6 @@ use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::model::{Snapshot, TargetSnapshot};
 use crate::runview::{rows, verdict::single_line};
 use crate::warnings;
-use fastgate_base::format::threads;
 use fastgate_base::progress::{Late, State, longest_late, waits_for_room};
 use fastgate_base::wait_for::WaitFor;
 use fastgate_workspace::git::Place;
