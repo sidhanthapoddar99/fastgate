@@ -100,6 +100,40 @@ impl Lease {
                 .is_ok_and(|record| record.raises())
     }
 
+    /// Share one reading for the original cap and the cases that fit on it.
+    pub(crate) fn measured_room(&self) -> (Option<u64>, Option<u32>) {
+        let Ok(record) = self.store.registered_launch(&self.registration()) else {
+            return (None, None);
+        };
+        let grows = self
+            .record
+            .ticket
+            .ask
+            .grow
+            .is_some_and(|g| g.live.is_some());
+        let cap = (grows && record.raises()).then(|| self.own_memory(Some(&record)));
+        let cases = record.cases.filter(|_| {
+            record.slice_dir.is_some()
+                && !record.borrowed
+                && !record.gave_way
+                && record.promised_memory.is_none()
+        });
+        (cap, cases)
+    }
+
+    /// Hand the worker's actual concurrency to the supervisor. Only a whole
+    /// successful result there can teach the next selection.
+    pub fn note_cases(&self, cases: u32) -> Result<()> {
+        let admission = self.store.try_admission()?;
+        let registration = self.registration();
+        let mut record = self.store.registered_launch(&registration)?;
+        if record.registered == Some(registration.seq) && record.stage == Stage::Running {
+            record.cases = Some(cases);
+            self.store.write_launch(&admission, self.run(), &record)?;
+        }
+        Ok(())
+    }
+
     /// The queue's lock, for a look that nobody needs any more once `runs` says that the work ended.
     fn admission_while(&self, runs: &dyn Fn() -> bool) -> Result<Admission> {
         let check = || match runs() {

@@ -101,11 +101,22 @@ impl MeasuredRun {
     /// so what it used of the loan is nothing that the next run has to wait for.
     #[must_use]
     pub fn without_loan(mut self, lease: &crate::Lease) -> Self {
-        if lease.raises() {
-            let own = lease.most_memory();
+        let (cap, cases) = lease.measured_room();
+        self.0.cases = cases;
+        if let Some(own) = cap {
+            if self.0.measured.peak > own {
+                self.0.cases = None;
+            }
             self.0.measured.peak = self.0.measured.peak.min(own);
             self.0.used = self.0.used.map(|used| used.min(own));
         }
+        self
+    }
+
+    /// A red run can still say how much memory it used.
+    #[must_use]
+    pub fn without_cases(mut self) -> Self {
+        self.0.cases = None;
         self
     }
 
@@ -126,6 +137,7 @@ impl MeasuredRun {
         Some(Self(Sample {
             measured: measured.filter(|sample| sample.peak != 0)?,
             used: finished.measured.map(|sample| sample.peak),
+            cases: None,
             threads: None,
             width: None,
             rest: Map::new(),
@@ -192,6 +204,9 @@ struct Sample {
     /// The peak without the file cache the kernel can drop, when the run's use was sampled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     used: Option<u64>,
+    /// A wave actually observed on the runner, independent of the number granted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cases: Option<u32>,
     /// The threads the run was granted when it did all its work fresh. A passing service run can
     /// include confirmed growth. The starting grant stays in `width` for timing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,6 +451,7 @@ mod tests {
             .record_pass(MeasuredRun(Sample {
                 measured,
                 used: None,
+                cases: None,
                 threads: None,
                 width: None,
                 rest: Map::new(),

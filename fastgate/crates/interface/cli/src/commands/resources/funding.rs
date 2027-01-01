@@ -98,11 +98,13 @@ pub(in crate::commands) fn require_room(
 ) -> std::result::Result<(), Failure> {
     load_service_memory(loaded, names, filter, &queue.store, &request.project);
     Budget::selected(loaded, names, filter)?.require(loaded, request, queue)?;
-    if request.ask.service_bytes > 0
-        && let Some(growth) = &mut request.ask.grow
+    if let Some(growth) = &mut request.ask.grow
         && let Some(history) = history
     {
-        history.service_width(growth);
+        growth.cases = history.case_width();
+        if request.ask.service_bytes > 0 {
+            history.service_width(growth);
+        }
     }
     Ok(())
 }

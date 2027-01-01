@@ -17,8 +17,11 @@ impl Lease {
     /// The most memory the run had: what this process knows, or what the run grew to meanwhile.
     pub fn most_memory(&self) -> u64 {
         let record = self.store.registered_launch(&self.registration());
+        self.own_memory(record.ok().as_ref())
+    }
+
+    pub(super) fn own_memory(&self, record: Option<&LaunchRecord>) -> u64 {
         let grown = record
-            .ok()
             .and_then(|record| record.expanded_memory)
             .map(|total| total.saturating_sub(self.external_memory));
         self.runner_memory().max(grown.unwrap_or(0))

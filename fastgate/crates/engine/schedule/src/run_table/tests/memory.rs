@@ -119,3 +119,69 @@ fn real_use_fills_only_whole_cases_at_once_then_takes_a_single_measured_step() {
     assert!(!starts(&mut run, "one", case(1)));
     assert_eq!(run.sample(MIB, 300), Some(6));
 }
+
+#[test]
+fn a_gate_fills_its_existing_slots_and_returns_every_full_charge() {
+    let mut run = table(6 * CASE, 12);
+    let mut active: Vec<_> = (0..6)
+        .map(|_| granted(&mut run, "one", case(1)).unwrap())
+        .collect();
+    assert!(!starts(&mut run, "one", case(1)));
+    assert!(run.needs_sample());
+    run.sample(MIB, 100);
+    assert!(!starts(&mut run, "one", case(1)));
+    assert!(starts(
+        &mut run,
+        "one",
+        Ask::CaseEnded {
+            room: active.pop().unwrap()
+        }
+    ));
+    active.push(granted(&mut run, "one", case(1)).unwrap());
+    for n in 7..=12 {
+        assert_eq!(run.sample(MIB, 100), None, "already granted");
+        active.push(granted(&mut run, "one", case(1)).unwrap());
+        assert_eq!(run.in_use(), n);
+        assert_eq!(run.held(true).bytes, CASE * u64::from(n));
+        assert!(!starts(&mut run, "one", case(1)));
+    }
+    assert_eq!(run.measured_cases(), Some(12));
+    for room in active {
+        assert!(starts(&mut run, "one", Ask::CaseEnded { room }));
+    }
+    assert_eq!(run.in_use(), 0);
+    assert_eq!(run.measured_cases(), None);
+}
+
+#[test]
+fn a_proven_wave_needs_current_room_and_expires() {
+    let mut run = table(4 * CASE, 8);
+    run.observe(MIB, 100, Some((8, CASE)));
+    for _ in 0..8 {
+        assert!(starts(&mut run, "one", case(1)));
+    }
+    run.observe(4 * CASE, 200, Some((8, CASE)));
+    assert!(starts(&mut run, "one", CASE_ENDED));
+    assert!(!starts(&mut run, "one", case(1)), "late pressure");
+    run.expire(201);
+    assert!(!starts(&mut run, "one", case(1)), "old reading");
+    run.observe(MIB, 300, Some((8, 3 * CASE)));
+    assert!(
+        !starts(&mut run, "one", case(1)),
+        "prior peak without margin"
+    );
+    run.observe(MIB, 400, Some((8, CASE)));
+    assert!(starts(&mut run, "one", case(1)));
+}
+
+#[test]
+fn full_charges_that_fit_and_thread_shares_need_no_extra_measurement() {
+    for allowance in [gate(8 * CASE), plain_run(4 * CASE, 8)] {
+        let mut run = Table::new(allowance, 8);
+        for _ in 0..8 {
+            assert!(starts(&mut run, "a", case(1)));
+        }
+        assert!(!starts(&mut run, "a", case(1)));
+        assert!(!run.needs_sample());
+    }
+}
