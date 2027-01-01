@@ -122,14 +122,14 @@ impl Scanner<'_> {
         Some(real)
     }
 
-    /// The files that the examples of the Markdown document `file` read, which a source whose
-    /// relative paths begin in `base` brings in as doc text.
+    /// The files that the examples of `file` read, a text that a source whose relative paths begin in
+    /// `base` brings in. It can be Markdown for the docs, or anything else.
     fn markdown(&mut self, folder: &Path, base: &Path, file: &Path) {
         let text = match reading::text(file, file) {
             Ok(text) => text,
             Err(why) => return self.warn(file, 1, why),
         };
-        let found = docs::document(&text);
+        let found = docs::perhaps_document(&text);
         self.doubts(file, &found);
         for dir in [Some(base), file.parent()].into_iter().flatten() {
             for (_, path) in self.matches(file, dir, &found) {

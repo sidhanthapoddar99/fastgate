@@ -3,9 +3,11 @@
 //! bytes that were checked cannot change afterwards.
 
 use crate::{Answer, Trouble};
+use fastgate_base::fs::patient::patient;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub(crate) struct Disk {
     file: File,
@@ -31,12 +33,28 @@ pub(crate) fn trouble(path: &Path, what: &'static str) -> impl FnOnce(io::Error)
     move |why| Trouble::Disk { path, what, why }
 }
 
+/// How long an open waits for the removal of its file to end. That takes two calls of the process
+/// that removes it, which on a busy machine may have to wait for its turn between them.
+const GOING_FOR: Duration = Duration::from_secs(2);
+
+/// Windows denies access to a file while another process removes it, as a fold does with the files
+/// of older ones. A moment later the file is gone, and that is no trouble. The other systems deny
+/// only what this user may not open.
+fn may_be_going(why: &io::Error) -> bool {
+    cfg!(any(windows, test)) && why.kind() == io::ErrorKind::PermissionDenied
+}
+
 impl Disk {
     /// The file at `path`, or `None` when there is none.
     pub(crate) fn open(path: &Path) -> Answer<Option<Self>> {
         #[cfg(test)]
         crate::tests::reading();
-        match File::options().read(true).write(true).open(path) {
+        let open = || {
+            #[cfg(test)]
+            crate::tests::opening()?;
+            File::options().read(true).write(true).open(path)
+        };
+        match patient(GOING_FOR, may_be_going, open) {
             Ok(file) => Ok(Some(Self {
                 file,
                 path: path.to_owned(),

@@ -66,7 +66,7 @@ fn a_file_above_out_dir_warns_and_stores_a_pass() {
 }
 
 #[test]
-fn indented_code_in_an_included_text_warns_once_and_keeps_the_pass() {
+fn indented_code_in_an_included_text_gives_no_warning_and_keeps_the_pass() {
     let project = doctested(|project| {
         // The quote is harmless in a Python comment. As indented Markdown it starts a Rust string
         // with no closing quote in the possible example.
@@ -75,8 +75,9 @@ fn indented_code_in_an_included_text_warns_once_and_keeps_the_pass() {
         let top = "const PYTHON: &str = include_str!(\"../../../docs/sample.py\");";
         project.package("a", top, "assert!(PYTHON.contains(\"include\"));");
     });
-    let cause = warned(&project, "docs/sample.py");
-    assert!(cause.contains("docs/sample.py:3`"), "{cause}");
+    let first = ran(&project);
+    assert!(scan_warnings(&first).is_empty(), "{first:#}");
+    kept(&project);
     project.write("docs/notes.md", "another tracked edit\n");
     kept(&project);
     project.write("data/input.txt", "ok\n\n");

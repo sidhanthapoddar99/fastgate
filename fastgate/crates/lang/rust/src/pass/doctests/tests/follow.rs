@@ -150,6 +150,21 @@ fn a_doc_macro_the_scan_cannot_name_marks_the_scan_unnamed_at_its_line() {
     assert!(!scan(&[(&lib, root.join("crates/a"))], &root).unnamed);
 }
 
+#[test]
+fn a_script_brought_in_as_a_string_is_no_broken_example() {
+    let (_dir, root) =
+        checkout("pub const PAGE: &str = include_str!(\"../../../docs/page.js\");\n");
+    // After a blank line, Markdown takes the indented lines for an example.
+    let script = "class Page {\n    constructor() {\n        const now = 1;\n\n        \
+                  this.path = location.pathname;\n    }\n}\n";
+    write(&root, "docs/page.js", script);
+    assert_eq!(reach_of(&root), found(&root, ["docs/page.js"]));
+    // One that names a file macro can hide a read.
+    let guide = script.replace("this.path = ", "include_str!('");
+    write(&root, "docs/page.js", &guide);
+    unsure_of(&root, "docs/page.js");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_folder_and_the_folder_it_leads_to_are_walked_once() {

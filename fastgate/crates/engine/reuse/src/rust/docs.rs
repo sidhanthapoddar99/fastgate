@@ -151,9 +151,10 @@ pub fn names_a_file_macro(text: &str) -> bool {
     names(text)
 }
 
-/// Files that rustdoc examples in a complete Markdown document can read.
-pub fn document(markdown: &str) -> Named {
-    text::document(markdown)
+/// Files that rustdoc examples can read in a complete text that a source brings in, which may be a
+/// Markdown document or anything else.
+pub fn perhaps_document(text: &str) -> Named {
+    text::perhaps_document(text)
 }
 
 fn names(text: &str) -> bool {

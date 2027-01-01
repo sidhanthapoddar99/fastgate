@@ -1,4 +1,5 @@
-use super::{Base, MADE, Macro, Named, THROUGH, document, mentions, named, names_a_file_macro};
+use super::text::document;
+use super::{Base, MADE, Macro, Named, THROUGH, mentions, named, names_a_file_macro};
 
 fn read(source: &str) -> Named {
     named(source).expect("lexes")

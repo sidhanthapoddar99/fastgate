@@ -13,15 +13,22 @@ fn slow(code: &str, ms: usize) -> String {
 const OFFER: &str = "import sys\nimport types\ndef test_offer():\n    sys.modules['fg_offer'] = types.ModuleType('fg_offer')\n";
 const TAKE: &str = "def test_take():\n    import fg_offer\n";
 
-/// Three files that passed in a group each.
+/// While the file `hold` is there, each case says that its file has started, goes on only after the
+/// failure of [`HELD_RED`], and then takes a second, so a busy machine cannot end them all before
+/// the stop.
+const HELD: &str = "import os\nimport time\nimport pytest\n@pytest.fixture(autouse=True)\ndef held():\n    if os.path.exists('hold'):\n        open(__file__ + '.started', 'w').close()\n        while not os.path.exists('failed'):\n            time.sleep(0.01)\n        time.sleep(1)\n";
+
+/// It fails once a case of each other file has started.
+const HELD_RED: &str = "import os\nimport time\ndef test_0():\n    while not all(os.path.exists(f'tests/test_{name}.py.started') for name in 'bc'):\n        time.sleep(0.01)\n    open('failed', 'w').close()\n    assert 1 == 2\ndef test_1():\n    pass\n";
+
+/// Three files that passed in a group each. They take the same time, so three groups stay the best
+/// ones also when a busy machine starts pytest slowly.
 fn passed(keys: &str, more: &[(&str, &str)]) -> Suite {
+    let server = "@pytest.fixture(scope='session', autouse=True)\ndef server():\n    yield\n    open('closed', 'a').write('x')\n";
     let (a, b, c) = (
-        slow("", 20),
         slow("", 150),
-        slow(
-            "import pytest\n@pytest.fixture(scope='session', autouse=True)\ndef server():\n    yield\n    open('closed', 'a').write('x')\n",
-            150,
-        ),
+        slow(HELD, 150),
+        slow(&format!("{HELD}{server}"), 150),
     );
     let files = [
         ("tests/test_a.py", &*a),
@@ -51,7 +58,10 @@ fn a_red_case_ends_the_other_groups_and_names_what_did_not_run() {
     let root = suite.0.dir.path();
     let groups = suite.records()["groups"].clone();
     fs::remove_file(root.join("closed")).expect("the fixture ended");
-    suite.write("tests/test_a.py", RED);
+    suite.write("tests/test_a.py", HELD_RED);
+    suite.write("hold", "");
+    // The cases wait for each other, and how long that takes says how busy the machine is.
+    suite.config(("", &boundary("case-limit: 1m", "")));
     let ran = suite.quick(&[]);
     assert_eq!(ran.exit, 1, "{:#}", ran.doc);
     let passed = ran.doc["cases"]["passed"].as_u64().expect("a count") as usize;
@@ -67,6 +77,7 @@ fn a_red_case_ends_the_other_groups_and_names_what_did_not_run() {
     assert!(root.join("closed").is_file(), "the fixture was torn down");
     // It taught nothing about the files it left, and kept no pass of them.
     assert_eq!(suite.records()["groups"], groups);
+    fs::remove_file(root.join("hold")).expect("the held run ended");
     ran_every_case(&suite.quick(&["--no-fail-fast"]));
     suite.write("tests/test_a.py", "def test_0():\n    pass\n");
     let ran = suite.quick(&[]);
