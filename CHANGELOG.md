@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.11.0
+
+- **On Linux, a run with a database or another service gets more threads while it goes on.** It starts carefully, measures what its Rust tests really use, and takes more as long as the memory is there. Until now a guess at the start held it back for the whole run: on a computer with 16 threads some ran on 3.
+- The next run of the same checks starts with the threads that the last one reached.
+- A run that needs a shared service no longer waits for a few missing MB. It starts with less when its service and one useful test process fit.
+- **Memory of a service that stays on between runs is counted once.** What it used stood in its reservation and was missing from the free memory too, so the next run could wait although nothing else ran ([#1](https://github.com/sidhanthapoddar99/fastgate/issues/1)).
+- `fastgate queue` and the live view say what set the number of threads at the start. When the memory needed and the memory free round to the same number, the wait says how much is missing.
+- **The share of busy threads is right now.** It counts the threads that a run had at each moment, and not those of its start. Earlier runs are counted again the same way. A run that does not say how its threads changed shows no share.
+- **`fastgate gate --no-fail-fast` shows every failure at once.** A red test no longer stops the others, and a red lint or type check no longer leaves the tests out. The gate still exits 1.
+- `--json` has `threads_used` and `threads_allowed`, and `fastgate queue --json` has `threads_max` and the numbers of the start.
+- The page Runs of a project shows what runs and waits now, in a box of its own on top.
+- The skill says it plainly: put all checks and all filters into one command, and let fastgate divide the threads. Give a database container no second, smaller limit of its own.
+- **You choose how much RAM Rust builds may use.** `fastgate setup` and Settings in `fastgate tui` offer every size on every Linux computer. Until now they hid the choice on small computers and ended at half the memory disk. fastgate still recommends a size, and above it only warns.
+- **The live view and `fastgate queue` show what a run may use and what it does use:** the most threads it may ever have, how many it has now, how many are busy, which share of them was used, and what holds it back. `--json` has the same numbers as `thread_use` and `memory_use`, for each run and for the computer.
+- **More Rust builds go to RAM when you set `ram.budget`.** Another list of checks can make Cargo build a known crate once more, with other features below it. Such a build went to the SSD. It now takes the size of the crate's other build, and goes to RAM when it fits.
+- **The skill asks you, yes or no, when fastgate itself is the problem:** shall it report this on fastgate's GitHub? Nothing goes out without a yes.
+- **A report says nothing about your project.** Beside secrets, absolute paths and the names of the project, the computer and the account, `fastgate report draft` now takes out the project's own files and the names of its checks, boundaries and services. They become `<file>` and `check-1`.
+
 ## 0.10.13
 
 - Warnings are part of `fastgate improve`. Each has an ID, and every run, gate and `fastgate doctor` shows all open ones until they are repaired or ignored.
