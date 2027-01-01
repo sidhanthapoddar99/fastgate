@@ -88,6 +88,29 @@ fn a_copy_that_did_not_end_is_tried_once_more_and_keeps_no_other_group_waiting()
     });
 }
 
+/// A cleanup gives space back, so the limit that holds up a run does not hold it up.
+#[test]
+fn a_collection_ends_what_a_run_left_on_a_full_disk() {
+    pair(|p, state, env| {
+        mark(state, "blocked");
+        failed(p, RUN, env);
+        unmark(state, "blocked");
+        let settings = format!(
+            "resources:\n  container-memory: {}\nreserve:\n  disk-floor: 3%\n",
+            workers::LIGHT_SERVICE
+        );
+        common::write(p.home.path(), ".fastgate/fastgate.yaml", &settings);
+        let left = state.join("left");
+        fs::write(&left, "1048576").unwrap();
+        let env = [env, &[("FG_TEST_DISK_LEFT", left.to_str().unwrap())]].concat();
+        let refused = failed(p, OTHER_GROUP, &env)["diagnostics"].to_string();
+        assert!(refused.contains("FG8041"), "{refused}");
+        passed(p, GC, &env);
+        assert!(events(state).ends_with("end second\nend first\n"));
+        assert_eq!(workers::kept(p, &env), 0);
+    });
+}
+
 #[test]
 fn two_collections_at_once_keep_the_order_of_the_copies_of_a_run() {
     pair(|p, state, env| {

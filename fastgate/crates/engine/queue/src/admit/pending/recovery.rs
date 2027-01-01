@@ -114,9 +114,10 @@ impl Queue {
         let start = Instant::now();
         let checkout = std::mem::replace(&mut req.worktree, area.to_owned());
         let mut ticket = self.ticket(req, None)?;
-        // Charge the original project and checkout, but check space in
-        // the sealed recovery area where commands actually run.
+        // The commands run in the sealed recovery area. The original project and checkout are charged.
         ticket.who.worktree = checkout;
+        // A cleanup writes next to nothing and gives space back, so a low disk never holds it up.
+        ticket.disk = None;
         let around = |dir: &std::path::Path| {
             std::iter::once(dir.to_owned()).chain(crate::machine::cgroup::ancestors(dir))
         };
@@ -136,7 +137,6 @@ impl Queue {
         ticket.asked_at_ms = fastgate_base::time::now_ms();
         let pending = self.store.stage_cleanup_owner(&ticket)?;
         let disk = crate::disk::ProbeSet::observe(ticket.disk.iter());
-        disk.check(ticket.disk.iter())?;
         let guard = self.store.admission()?;
         self.register(&guard, &ticket.run)?;
         let (_, plan, machine, _) =

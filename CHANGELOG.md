@@ -12,6 +12,7 @@
 - A folder in `PATH` that changes no program lookup, such as an empty one, no longer makes passed checks run again. When another folder does, the reason names it: added, removed or moved. After this update each check runs once more.
 - Rust builds in a folder that the project names itself can keep their incremental files in RAM when it lies inside the checkout. Builds with a `build-type` can too, if that profile is incremental.
 - A build that stays on disk says what is in the way: a folder outside the checkout, a link that leaves it, or `CARGO_TARGET_DIR` in the shell.
+- On a low disk, `fastgate resources gc` and the cleanup before a run still end left-over services and remove test databases. Until now the disk limit held them up too (FG8011).
 
 ## 0.10.12
 

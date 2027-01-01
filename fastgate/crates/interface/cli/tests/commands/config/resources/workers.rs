@@ -27,7 +27,7 @@ pub(super) type Env<'a> = &'a [(&'a str, &'a str)];
 
 /// What the services of most fixtures are charged. They are small scripts, and the default of 1 GiB
 /// for each of them would ask for more than the run of these tests may have left.
-const LIGHT_SERVICE: &str = "64MiB";
+pub(super) const LIGHT_SERVICE: &str = "64MiB";
 pub(super) const GC: &[&str] = &["resources", "gc", "--json"];
 
 /// A project of these files with a home and a queue of its own. `ROOT` in a file is a folder beside

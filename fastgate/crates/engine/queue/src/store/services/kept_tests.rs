@@ -361,6 +361,32 @@ fn kept_generation_release_debits_the_capture_manager() {
 }
 
 #[test]
+fn a_low_disk_stops_a_run_and_never_the_cleanup_that_gives_space_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(&dir.path().join("queue")).unwrap();
+    let first = borrower(&store, "starter");
+    let service = first.claim_kept_service(KEY).unwrap().unwrap();
+    service.change(None, Some("release")).unwrap();
+    let owner = service.registration().clone();
+    drop(service);
+    first.release().unwrap();
+    let (_guard, _) = store.claim_service_recovery(&owner).unwrap().unwrap();
+    let mut queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
+    queue.scopes = false;
+    queue.probe = crate::Probe::Fixed(model::Machine::fixed(8, 8 * COST, 8 * COST));
+    queue.cgroups.clear();
+    // More than any disk has free.
+    queue.limits.disk_floor = fastgate_base::amount::Amount::Count(u64::MAX >> 1).into();
+    let id = fastgate_base::RunId::new("rival").unwrap();
+    let run = crate::ticket::fixture(id, dir.path(), "p", "work", 1, COST / 2);
+    let refused = queue.admit(run, fastgate_schedule::Wait::No, &mut |_| {});
+    assert!(refused.is_err(), "the disk is low for a run");
+    let cleanup =
+        queue.admit_service_cleanup(&owner, COST / 4, "cleanup".into(), dir.path(), dir.path());
+    cleanup.unwrap();
+}
+
+#[test]
 fn kept_generation_cannot_launch_after_an_incomplete_helper_flush() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(&dir.path().join("queue")).unwrap();
