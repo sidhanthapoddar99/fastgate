@@ -4,7 +4,6 @@
 use crate::machine;
 use fastgate_base::amount::{Amount, Unit, parse};
 use fastgate_schedule::model::{Limits, Machine};
-use fastgate_schedule::schedule::Live;
 use std::path::Path;
 
 /// Opt in to fixed capacity for a private test queue.
@@ -102,32 +101,44 @@ impl crate::Queue {
         self.probe.read()
     }
 
-    /// The machine's state now, and in each of `leases` what its programs held all the while it was
-    /// read.
-    pub(crate) fn machine_beside(&self, leases: &mut [Live]) -> fastgate_diag::Result<Machine> {
-        let (machine, held) = held_while(leases, machine::cgroup::taken, || self.machine());
-        for (live, held) in leases.iter_mut().zip(held) {
-            live.held = held;
+    /// Detached services have their own cgroups outside a runner's slice. Count only
+    /// pages held across the host reading, separately for each container.
+    pub(crate) fn machine_beside(
+        &self,
+        scan: &mut crate::store::Scan,
+    ) -> fastgate_diag::Result<Machine> {
+        let slices = scan.leases.iter().map(|live| live.slice.as_deref());
+        let groups = scan.service_groups.keys().map(|dir| Some(dir.as_path()));
+        let (machine, held) = held_while(slices.chain(groups), machine::cgroup::taken, || {
+            self.machine()
+        });
+        let (slices, groups) = held.split_at(scan.leases.len());
+        let mut services = std::collections::BTreeMap::new();
+        for (run, &bytes) in scan.service_groups.values().zip(groups) {
+            let total = services.entry(run).or_insert(0u64);
+            *total = total.saturating_add(bytes);
+        }
+        for (live, &bytes) in scan.leases.iter_mut().zip(slices) {
+            live.held = services.get(live.lease.run()).copied().unwrap_or(bytes);
         }
         machine
     }
 }
 
-/// Does `read`, and says for the slice of each of `leases` what `of` found both before and after it.
-/// A run that ended or gave memory back on the way counts for the less of the two, because `read` may
-/// have seen that memory free. One without a slice counts for nothing.
-pub(crate) fn held_while<T>(
-    leases: &[Live],
+/// Credit only what each group held both before and after the reading. A group
+/// that exited or gave memory back might already have increased the free count.
+pub(crate) fn held_while<'a, T>(
+    groups: impl Iterator<Item = Option<&'a Path>> + Clone,
     of: impl Fn(&Path) -> Option<u64>,
     read: impl FnOnce() -> T,
 ) -> (T, Vec<u64>) {
-    let look = |live: &Live| live.slice.as_deref().and_then(&of).unwrap_or(0);
-    let before: Vec<_> = leases.iter().map(look).collect();
+    let look = |dir: Option<&Path>| dir.and_then(&of).unwrap_or(0);
+    let before: Vec<_> = groups.clone().map(look).collect();
     let out = read();
-    let both = leases.iter().zip(before);
+    let both = groups.zip(before);
     (
         out,
-        both.map(|(live, before)| before.min(look(live))).collect(),
+        both.map(|(dir, before)| before.min(look(dir))).collect(),
     )
 }
 
@@ -135,6 +146,7 @@ pub(crate) fn held_while<T>(
 mod tests {
     use super::*;
     use fastgate_schedule::model::{Lease, Ticket};
+    use fastgate_schedule::schedule::Live;
     use std::cell::Cell;
 
     /// Memory that a run held only before or only after the machine was read can be part of what the
@@ -158,7 +170,11 @@ mod tests {
                 slice: Some("run.slice".into()),
             }];
             let now = Cell::new(before);
-            let read = held_while(&leases, |_| Some(now.get()), || now.replace(after));
+            let read = held_while(
+                leases.iter().map(|l| l.slice.as_deref()),
+                |_| Some(now.get()),
+                || now.replace(after),
+            );
             assert_eq!(read, (before, vec![held]), "{before} {after}");
         }
     }
