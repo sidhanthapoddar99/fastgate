@@ -17,7 +17,7 @@ fn a_red_check_is_a_result_of_its_own_and_no_green_answers_after_it() {
         let failed = red();
         let why = failed["units"][0]["cache"]["why"].as_str().unwrap();
         assert!(
-            why.contains("this work failed, or its run was lost, since its last green"),
+            why.contains("this work failed, and it has no green result since"),
             "{failed}"
         );
         fs::remove_file(project.root().join(".git/fail")).unwrap();

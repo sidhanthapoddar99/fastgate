@@ -267,7 +267,9 @@ fn a_run_that_left_a_process_behind_writes_no_row() {
     let left = Diagnostic::error(&UNJUDGED, "a process is left");
     case.says.set(vec![left]);
     let why = ran(&case, Asks::All, || case.green()).unwrap_err();
-    assert_eq!(why, "the run did not retire cleanly");
+    let code = UNJUDGED.id;
+    let named = format!("the run ended with {code}, so no pass is stored");
+    assert!(why.starts_with(&named), "{why}");
     assert!(answers(&case).is_empty());
     assert_eq!(ran(&case, Asks::All, || case.green()), Ok(()));
     assert_eq!(answers(&case).len(), 1);

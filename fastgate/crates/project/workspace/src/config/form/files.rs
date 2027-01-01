@@ -81,9 +81,16 @@ pub(crate) struct Listings(BTreeMap<PathBuf, Option<Vec<OsString>>>);
 impl Listings {
     /// Whether every folder still holds the same names.
     pub(crate) fn unchanged(&self) -> bool {
-        self.0
-            .iter()
-            .all(|(folder, held)| names(folder).is_ok_and(|now| now == *held))
+        self.moved().next().is_none()
+    }
+
+    /// The folders that do not hold the same names any more.
+    pub(crate) fn moved(&self) -> impl Iterator<Item = &PathBuf> {
+        let moved = self.0.iter().filter(|(folder, held)| {
+            let now = names(folder);
+            !now.is_ok_and(|now| now == **held)
+        });
+        moved.map(|(folder, _)| folder)
     }
 
     fn read(&mut self, folder: &Path) -> io::Result<Vec<OsString>> {

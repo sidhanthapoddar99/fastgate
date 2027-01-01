@@ -765,6 +765,36 @@ fn a_config_change_during_the_run_stores_no_target() {
 }
 
 #[test]
+fn a_config_change_is_told_with_its_file_and_when_it_came() {
+    let checkout = Checkout::new(names("t", 1), |_| "shared.txt");
+    let (changed, options) = (Cell::new(false), checkout.loaded.options.clone());
+    let (lang, dir) = (StubRust::default(), checkout.claim("looks"));
+    let languages = Languages::new().with(&lang);
+    checkout.prime(&checkout.names);
+    let mut run = checkout.run(&checkout.home, &dir, &languages);
+    run.reload = Box::new(|| (!changed.get()).then(|| options.clone()));
+    run.decide_all_with(&checkout.asked(&checkout.names), || changed.set(true));
+    let why = &run.decisions["t0.unit"].1.why;
+    let moved = "the config changed during the lookup, or the checkout is another one now";
+    assert_eq!(why, moved);
+
+    let file = ".fastgate/boundaries/t0.yaml";
+    checkout.write("shared.txt", "a new file, so no pass matches\n");
+    let reload = Box::new(|| Some(options.clone()));
+    let edit = || checkout.write(file, "paths: ['other/**']\n");
+    let why = &decide_and_finish(&checkout, reload, edit)["t0.unit"].why;
+    let named = format!("the config changed during the run (`{file}`), so no pass is stored");
+    assert!(why.contains(&named), "{why}");
+
+    let late = checkout.claim("late");
+    let mut run = checkout.run(&checkout.home, &late, &languages);
+    run.reload = Box::new(|| Some(options.clone()));
+    run.decide_all(&checkout.asked(&checkout.names));
+    let named = format!("the config changed before the run looked for a pass (`{file}`)");
+    assert_eq!(run.decisions["t0.unit"].1.why, named);
+}
+
+#[test]
 fn replacing_the_checkout_at_the_same_path_refuses_every_pass() {
     let checkout = Checkout::new(names("t", 4), |_| "shared.txt");
     let replacement = Checkout::new(names("t", 4), |_| "shared.txt");

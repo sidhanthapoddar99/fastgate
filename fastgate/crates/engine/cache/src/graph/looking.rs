@@ -305,7 +305,10 @@ fn ended(known: &Known) -> &'static str {
             false => Reply::STOPPED,
         };
     };
-    if last.outcome.state != State::Green || known.last_red > last.started {
+    if last.outcome.state != State::Green {
+        return "this work failed, and it has no green result since";
+    }
+    if known.last_red > last.started {
         return "this work failed, or its run was lost, since its last green";
     }
     if known.withdrawn > last.started {

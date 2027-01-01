@@ -158,7 +158,7 @@ fn a_result_that_does_not_fit_says_why() {
             all,
         ),
         (
-            "this work failed, or its run was lost, since its last green",
+            "this work failed, and it has no green result since",
             |case, row| {
                 case.ran(1, "one", End::Red).unwrap();
                 Row {

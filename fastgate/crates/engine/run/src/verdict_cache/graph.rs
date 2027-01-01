@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 /// The file in a run's folder that says what went wrong with the graph.
-const LOG: &str = "run-graph.log";
+pub(super) const LOG: &str = "run-graph.log";
 
 /// The graph of one run, which is opened when it decides its first target.
 pub(super) struct Graph<'a> {

@@ -110,6 +110,10 @@ use std::{
     time::SystemTime,
 };
 
+/// Why the result of a target that the run did not look at is kept nowhere.
+const UNSEEN: &str =
+    "the run did not compare its files before and after it, so its result is not kept";
+
 /// The load options the process gives now, so a decision can confirm the config did not change
 /// under the run.
 pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
@@ -589,6 +593,33 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// Why the run may keep nothing that it proved, or `None` when it may: it `looked` at no files
+    /// once more, or the config is another one by now.
+    fn config_lost(&self, looked: bool) -> Option<String> {
+        if !looked {
+            return Some(UNSEEN.to_owned());
+        }
+        let named = || self.moved_config();
+        (!self.config_matches()).then(|| {
+            format!(
+                "the config changed during the run{}, so no pass is stored",
+                named()
+            )
+        })
+    }
+
+    /// The files of a config that does not match any more, as they stand behind the words that say so.
+    fn moved_config(&self) -> String {
+        let root = &self.loaded.root;
+        let shown =
+            |path: &Path| format!("`{}`", path.strip_prefix(root).unwrap_or(path).display());
+        let moved: Vec<_> = self.loaded.moved().map(shown).take(3).collect();
+        match moved.is_empty() {
+            true => ", or the checkout is another one now".to_owned(),
+            false => format!(" ({})", moved.join(", ")),
+        }
+    }
+
     fn explain_ignored_miss(&mut self, name: &str, pending: &Pending) {
         // The starter and coordinator discard misses. Only the run that
         // retains this decision compares the original snapshot, before publication.
@@ -621,11 +652,13 @@ impl<'a> Run<'a> {
         }
         // A file that changes from here on may not hold what a pass counted.
         let since = fastgate_base::fs::file::stamped_now();
-        let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
-        let refused: Option<Cow<'static, str>> = if retired {
-            cap.err().map(Cow::Owned)
-        } else {
-            Some(Cow::Borrowed("the run did not retire cleanly"))
+        let mut faults = report.diagnostics.iter().filter(|it| it.exit_code() != 0);
+        let refused = match faults.next().map(|fault| fault.code.id) {
+            None => cap.err(),
+            Some(code) => Some(format!(
+                "the run ended with {code}, so no pass is stored. `fastgate explain {code}` says \
+                 what to do"
+            )),
         };
         let leaves = std::mem::take(&mut self.leaves);
         // A unit ends more than once as a part of two targets. Red once in a run is red, so a red
@@ -691,7 +724,7 @@ impl<'a> Run<'a> {
                 .map(|(index, end)| (ended_targets[*index], end)),
         );
         // One config check after every after-snapshot covers each target's run.
-        let config = !ready.is_empty() && self.config_matches();
+        let unlike = self.config_lost(!ready.is_empty());
         for (index, target) in ended_targets.iter().enumerate() {
             let publication = if let Some(held) = skipped.remove(&index) {
                 self.publish_program_rows(&target.name, None, Some(&held.why));
@@ -699,30 +732,19 @@ impl<'a> Run<'a> {
                 Some(Ok(Cow::Owned(why)))
             } else {
                 ready.remove(&index).map(|(pending, after)| {
-                    if config {
-                        self.check_program_rows(&target.name, &pending, after.as_ref());
-                    } else {
-                        self.publish_program_rows(
-                            &target.name,
-                            None,
-                            Some("config changed during the run"),
-                        );
+                    match &unlike {
+                        None => self.check_program_rows(&target.name, &pending, after.as_ref()),
+                        Some(why) => self.publish_program_rows(&target.name, None, Some(why)),
                     }
-                    after
-                        .and_then(|after| {
-                            if config {
-                                self.publish(target, pending, (after, since))
-                            } else {
-                                Ok("config changed during the run")
-                            }
-                        })
-                        .map(Cow::Borrowed)
+                    let kept = after.and_then(|after| match &unlike {
+                        None => self.publish(target, pending, (after, since)),
+                        Some(why) => Err(Unkeyable::new(why.clone())),
+                    });
+                    kept.map(Cow::Borrowed)
                 })
             };
             // Drop any remaining staged program rows (e.g. from an unkeyed target).
-            let fallback_why = refused
-                .as_deref()
-                .or((!config).then_some("config changed during the run"));
+            let fallback_why = refused.as_deref().or(unlike.as_deref());
             self.publish_program_rows(&target.name, None, fallback_why);
             let (loaded, filters) = (self.loaded, &self.filters);
             let (_, note) = self
@@ -742,12 +764,10 @@ impl<'a> Run<'a> {
                 note.why.push_str(". ");
                 note.why.push_str(said);
             } else if note.state == VerdictState::Reused && target.reused.is_none() {
-                *note = fresh("the run could not retain the reuse evidence");
+                *note = fresh("a pass matched, but the run ended without using it");
             }
             if target.reused.is_none() {
-                let why = said
-                    .as_deref()
-                    .unwrap_or("the run had no look at it to end");
+                let why = said.as_deref().unwrap_or(UNSEEN);
                 self.graph_lacks(&target.name, why);
             }
             self.tell_kept(target, said);
@@ -869,7 +889,7 @@ impl<'a> Run<'a> {
         });
         let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
-            return Ok("so no pass of the whole target is stored or checked");
+            return Ok("no pass of the whole target is stored or checked");
         }
         // A reused pass says that each entry's case exists and was left out, so one that found no
         // case makes none.
@@ -945,7 +965,7 @@ impl<'a> Run<'a> {
         let recorded = self.graph_rows(target, (&pending, alias), (extras.as_ref(), pass.as_ref()));
         if let Some(Proved { pass, report, .. }) = pass {
             if !recorded {
-                return Ok("the graph could not record the result");
+                return Err(self.unrecorded(&target.name));
             }
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let learned = std::mem::take(&mut pending.learned);
@@ -1000,7 +1020,7 @@ impl<'a> Run<'a> {
             });
         }
         Ok(match target.untested.is_empty() {
-            true => "the report did not prove a complete zero-retry pass",
+            true => self.unproved(target),
             false => "no test reaches the change, so there is no pass to store",
         })
     }
@@ -1199,7 +1219,7 @@ fn shown_changes(
 fn unpermitted_reason_for(loaded: &Loaded, filters: &Filters, target: &str) -> VerdictNote {
     let chosen = || filters.refusal(target).map(str::to_owned);
     let why = permit::refusal(loaded, target, Always::Runs).or_else(chosen);
-    fresh(why.unwrap_or_else(|| "the run did not look for a pass".to_owned()))
+    fresh(why.unwrap_or_else(|| "the run did not look for an earlier pass of it".to_owned()))
 }
 
 impl Run<'_> {

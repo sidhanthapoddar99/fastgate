@@ -42,6 +42,9 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    | the image `x` is not on this computer | pull or build it. When the check's own start of the container pulls it, the next run keeps a pass |
    | `docker` did not answer, or not in time | start Docker, or look why it is slow. In the run, FG4026 quotes what Docker said |
    | it was stopped before it ended, or its pass was not kept | nothing, when another check failed first or somebody stopped the run: this run makes the pass. Else the end of the line says why no pass is kept |
+   | its last run that ended in this checkout noted: … | nothing that counts changed, and the last run kept no pass for the reason that follows. Look for that reason in this table |
+   | the config changed during the run (`x`) | leave `x` alone while a run goes on. The next run keeps a pass |
+   | a test passed only when it was tried again | repair the flaky test. A pass needs each test green on its first try |
    | it has no `reads` (a `custom`) | name what it opens in `reads`, or write `reads: []` |
    | it sets `reuse: false` | take that out, when files alone decide the result |
    | no earlier run in this checkout, and the last one in `x` differs in … | run `fastgate why web.unit` for a check named `web.unit`. It names added or changed ignored inputs when the earlier checkout kept their names. Removed or protected files appear as counts |
