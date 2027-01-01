@@ -5,9 +5,13 @@ use super::{no_sketch, offer, text};
 use crate::commands::setup::choices::{Def, Machine, Offer, Spot, plain};
 use fastgate_tui::setup::{Meter, Row, Sketch};
 
-pub(in crate::commands::setup) fn ram(gib: u64, machine: &Machine) -> Def {
-    let option = |used: u64, says: &str| {
-        offer(
+/// Where the row of sizes starts when none is suggested.
+const FIRST: u64 = 2;
+
+pub(in crate::commands::setup) fn ram(machine: &Machine) -> Def {
+    let option = |used: u64, says: &str| Offer {
+        warns: warning(used, machine).is_some(),
+        ..offer(
             &format!("{used} GiB"),
             text(&format!("{used}GiB")),
             says,
@@ -20,22 +24,24 @@ pub(in crate::commands::setup) fn ram(gib: u64, machine: &Machine) -> Def {
         "Builds stay on your drive, where cargo keeps them.",
         meter(0, machine),
     );
-    let suggested = option(
-        gib,
-        &format!(
+    let suggested = machine.ram_gib.map(|gib| {
+        let says = format!(
             "Suggested: a quarter of the memory disk's free room. Small edits build faster and \
              the drive wears less; the queue counts these {gib} GiB as taken."
-        ),
-    );
-    let manual = (1..=machine.room_gib.unwrap_or(0) / 2).map(|n| Offer {
+        );
+        option(gib, &says)
+    });
+    // The person decides, so every size is there, and one that is not recommended says why.
+    let most = machine.memory_gib.or(machine.room_gib).unwrap_or(0);
+    let manual = (1..=most).map(|n| Offer {
         row: Some(Row {
             name: "manual".to_owned(),
-            entry: n == gib,
+            entry: n == machine.ram_gib.unwrap_or(FIRST),
         }),
-        ..option(
-            n,
-            "Set by hand, in whole GiB, up to half the memory disk's free room.",
-        )
+        ..match warning(n, machine) {
+            Some(why) => option(n, &why),
+            None => option(n, "Set by hand, in whole GiB, up to all the memory."),
+        }
     });
     Def {
         spot: Spot::Home("ram.budget"),
@@ -44,18 +50,41 @@ pub(in crate::commands::setup) fn ram(gib: u64, machine: &Machine) -> Def {
         helps: "Rust test builds can keep incremental files in memory on Linux, so edits write \
                 less to your drive. This also works in linked worktrees that share build lanes. \
                 The first build and all test programs stay on disk. After a restart rustc \
-                can reuse the disk copy. Use `fastgate doctor` to size the budget from your runs."
+                can reuse the disk copy. You choose the size, and what is recommended is only \
+                advice. Use `fastgate doctor` to size the budget from your runs."
             .to_owned(),
-        shows: shows(gib, machine),
-        options: [off, suggested].into_iter().chain(manual).collect(),
+        shows: shows(machine),
+        options: [off].into_iter().chain(suggested).chain(manual).collect(),
         recommended: 0,
         names: plain,
         own: no_sketch,
     }
 }
 
+/// What speaks against so many GiB, when something does. The size can be picked all the same.
+fn warning(gib: u64, machine: &Machine) -> Option<String> {
+    let advice = match machine.ram_most_gib {
+        Some(0) => Some(
+            "Not recommended with less than 32 GB of memory: tests cannot use what builds keep, \
+             so runs can wait or get fewer threads."
+                .to_owned(),
+        ),
+        Some(most) if gib > most => Some(format!(
+            "More than the {most} GiB recommended here: tests cannot use what builds keep, so \
+             runs can wait or get fewer threads."
+        )),
+        _ => None,
+    };
+    let room = machine.room_gib.filter(|room| gib > *room);
+    let full = room.map(|room| {
+        format!("The memory disk has {room} GiB free now, and builds cannot fill more.")
+    });
+    let said: Vec<String> = advice.into_iter().chain(full).collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
 /// What the machine has, as far as it could be read, and the suggested room.
-fn shows(gib: u64, machine: &Machine) -> String {
+fn shows(machine: &Machine) -> String {
     let mut said = Vec::new();
     if let Some(all) = machine.memory_gib {
         said.push(format!("{all} GiB of memory"));
@@ -66,7 +95,10 @@ fn shows(gib: u64, machine: &Machine) -> String {
     if let Some(room) = machine.room_gib {
         said.push(format!("{room} GiB free on the memory disk"));
     }
-    said.push(format!("{gib} GiB suggested"));
+    said.push(match machine.ram_gib {
+        Some(gib) => format!("{gib} GiB suggested"),
+        None => "no size suggested".to_owned(),
+    });
     format!("On this machine: {}", said.join(", "))
 }
 

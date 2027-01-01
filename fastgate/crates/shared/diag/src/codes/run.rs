@@ -470,7 +470,7 @@ pub const RAM_BUDGET_UNSET: Code = Code {
     explain: "In seven days at least five runs with Rust builds that RAM could serve wrote 10 GB \
 or more, and `ram.budget` is not set in `~/.fastgate/fastgate.yaml`. Only the owner of the computer \
 sets it. The advice offers a quarter of the memory and at least 8 GiB, and it is silent below 32 GB \
-of memory. RAM can take about half of what the builds write. That is an estimate from measured \
+of memory. Any size that the owner sets counts, also there. RAM can take about half of what the builds write. That is an estimate from measured \
 builds of one large workspace. Projects whose own settings keep their builds out of RAM do not \
 count. Write `budget: 0GiB` to do without RAM, which also ends this advice.",
     next: Some("fastgate doctor"),
