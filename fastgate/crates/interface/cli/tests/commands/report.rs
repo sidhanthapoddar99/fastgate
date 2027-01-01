@@ -119,7 +119,7 @@ fn a_draft_holds_the_facts_writes_one_file_and_sends_nothing() {
     assert!(text.starts_with("# A pass kept after an edit\n"), "{text}");
     for part in [
         "## What happened",
-        "after I edited src/lib.rs",
+        "after I edited \\<file>",
         "## fastgate",
         "version:",
         std::env::consts::OS,
@@ -186,8 +186,8 @@ fn a_draft_leaves_out_the_home_the_checkout_names_and_secrets() {
         "<user>",
         "<host>",
         "[redacted]",
-        "~/<path>",
-        "src/a.rs",
+        "~/\\<path>",
+        "<file>",
         "<project>",
         "<path>",
     ] {
@@ -200,7 +200,7 @@ fn a_draft_leaves_out_the_home_the_checkout_names_and_secrets() {
         .map(|r| r["rule"].as_str().expect("a rule"))
         .collect();
     for rule in [
-        "secret", "checkout", "home", "project", "user", "host", "path",
+        "secret", "checkout", "home", "project", "user", "host", "path", "file",
     ] {
         assert!(rules.contains(&rule), "{rule} not listed: {rules:?}");
     }

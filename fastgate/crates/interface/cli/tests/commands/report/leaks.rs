@@ -70,6 +70,40 @@ fn the_run_part_holds_no_test_output() {
     assert!(!doc["codes"].as_array().expect("codes").is_empty(), "{doc}");
 }
 
+/// A stranger reads the issue: what the project calls its checks and files stays out, in the
+/// person's own words too, and the numbers that show the fault stay in.
+#[test]
+fn a_draft_is_general_and_names_no_check_and_no_file_of_the_project() {
+    let s = Sample::with_config(&[(
+        "boundaries/fgfixture-billing.yaml",
+        "paths: ['**']\ncustom:\n  \
+         acme-import: { type: test, run: ['false'], reads: [] }\n",
+    )]);
+    let path = fake_gh(&s, true);
+    let out = s.run_env(&["run"], &[("PATH", &path)]);
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    let title = "fgfixture-billing.acme-import waits";
+    let what = "fgfixture-billing.acme-import waited 47 s on 16 threads after an edit of \
+                crates/acme-import/src/ledger.rs:12 and of tariffs.rs";
+    let args = ["report", "draft", "--title", title, "--what", what];
+    let (doc, out) = s.json_env(&args, &[("PATH", &path)]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let file = doc["path"].as_str().expect("a path");
+    let text = fs::read_to_string(file).expect("the draft");
+    for private in ["billing", "acme", "ledger", "tariffs"] {
+        assert!(!text.contains(private), "{private} left in:\n{text}");
+        assert!(!file.contains(private), "{private} left in {file}");
+    }
+    for kept in [
+        "# check-1 waits",
+        "check-1 waited 47 s on 16 threads after an edit of \\<file> and of \\<file>",
+        "check-1: failed",
+        "check-1.type = \"test\"",
+    ] {
+        assert!(text.contains(kept), "{kept} missing:\n{text}");
+    }
+}
+
 /// A value under any key but a few plain settings may be a credential, as in a command line.
 #[test]
 fn the_config_part_holds_no_value_that_could_be_a_credential() {
@@ -179,7 +213,7 @@ fn the_link_holds_only_the_title_and_what_happened_both_capped() {
     assert!(link.len() <= 2_500, "{} bytes", link.len());
     assert!(!link.contains("fgfixtureconfigcheck"), "{link}");
     assert!(!link.contains("Isolation"), "{link}");
-    assert!(link.contains("edited%20src%2Flib.rs"), "{link}");
+    assert!(link.contains("edited%20%5C%3Cfile%3E"), "{link}");
 }
 
 /// gh can pass and print no URL; the error says so instead of an empty cause.

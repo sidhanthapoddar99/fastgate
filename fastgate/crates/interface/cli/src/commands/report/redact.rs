@@ -1,10 +1,12 @@
 //! What a report leaves out before anyone reads it: secret values, the checkout's and the home's
 //! absolute paths, every other absolute path outside the system's own folders, and the project's,
-//! the host's and the account's names. Each rule counts what it replaced, so the person sees every
+//! the host's and the account's names. A report also loses the project's own files and the names of
+//! its checks. Each rule counts what it replaced, so the person sees every
 //! redaction. A name that is also a common word is still replaced, because a confusing word costs
 //! less than a leaked one.
 
 mod credentials;
+pub(crate) mod general;
 mod paths;
 
 use fastgate_workspace::config::secret::Secrets;
@@ -36,9 +38,18 @@ pub(crate) struct Redactor {
     pub projects: Vec<String>,
     pub hosts: Vec<String>,
     pub users: Vec<String>,
+    /// The names that the project gave its parts, for a text that strangers read. With them, its
+    /// own files go too.
+    pub general: Option<general::Names>,
 }
 
 impl Redactor {
+    /// The same, for a text that says nothing about the project.
+    pub(crate) fn general(mut self, names: general::Names) -> Self {
+        self.general = Some(names);
+        self
+    }
+
     /// `text` with every rule applied, and the rules that replaced something.
     pub(crate) fn apply(&self, text: &str) -> (String, Vec<Redaction>) {
         let mut done = Vec::new();
@@ -57,6 +68,10 @@ impl Redactor {
         );
         text = note("home", folders(&text, &self.homes, home, "~"));
         text = note("path", paths::paths(&text));
+        if let Some(names) = &self.general {
+            text = note("file", general::files(&text));
+            text = note("name", names.apply(&text));
+        }
         // A project's name is matched in any case: a folder that stores it lowercases it.
         text = note("project", words(&text, &self.projects, "<project>", true));
         text = note("host", words(&text, &self.hosts, "<host>", true));
@@ -156,6 +171,7 @@ pub(crate) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Reda
         homes,
         projects,
         hosts: hosts(),
+        general: None,
     }
 }
 

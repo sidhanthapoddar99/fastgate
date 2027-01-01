@@ -8,6 +8,7 @@ fn redactor() -> Redactor {
         projects: vec!["app".into()],
         hosts: vec!["ana-laptop.lan".into(), "ana-laptop".into()],
         users: vec!["ana".into()],
+        general: None,
     }
 }
 
@@ -287,4 +288,50 @@ fn a_view_s_aside_after_a_label_is_no_value_but_a_bracketed_secret_is() {
         let (out, _) = Redactor::default().apply(text);
         assert!(!out.contains("TEST_ONLY_"), "{out}");
     }
+}
+
+#[test]
+fn a_report_loses_the_project_s_files_and_keeps_other_words() {
+    let of = |text: &str| general::files(text).0;
+    assert_eq!(
+        of("changed crates/a/src/lib.rs:12:4, ./web/app.tsx and tariffs.py."),
+        "changed <file>, <file> and <file>."
+    );
+    for kept in [
+        "lint and/or test, yes/no, 3/4 of 16 threads on 02/01/2027",
+        "https://github.com/o/r/issues/1 and /usr/bin/cc",
+        "Cargo.toml, Node.js and .fastgate/fastgate.yaml",
+        "fastgate 0.11.0 on linux x86_64, kernel 7.3.0-23-generic",
+    ] {
+        assert_eq!(of(kept), kept);
+    }
+}
+
+#[test]
+fn a_sentence_loses_what_it_quotes_and_the_paths_of_tests() {
+    assert_eq!(
+        general::sentence("`cargo test -p acme` ended: acme::pay::refund failed"),
+        "`<name>` ended: <name> failed"
+    );
+    for kept in [
+        "`fastgate explain FG6010` and `--no-cache` say more",
+        "the check `api.unit` waited 47 s",
+    ] {
+        assert_eq!(general::sentence(kept), kept);
+    }
+    // A sentence cut inside a quotation still loses the quoted part.
+    assert_eq!(general::sentence("ran `cargo test -p ac"), "ran `<name>");
+}
+
+#[test]
+fn telling_names_get_a_kind_and_a_number_and_common_ones_stay() {
+    let report = serde_json::json!({
+        "targets": [{"name": "acme.unit"}, {"name": "api.unit"}, {"name": "acme.unit-fast"}],
+        "left_out": [{"target": "ledger.e2e"}],
+    });
+    let names = general::Names::of(None, Some(&report));
+    let r = Redactor::default().general(names);
+    let (text, done) = r.apply("api.unit, acme.unit, acme.unit-fast, Ledger.e2e.reuse");
+    assert_eq!(text, "api.unit, check-1, check-2, check-3.reuse");
+    assert_eq!(rules(&done), [("name", 3)]);
 }

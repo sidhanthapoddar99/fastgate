@@ -242,6 +242,15 @@ fn a_small_box_still_says_what_the_targets_do() {
 }
 
 #[test]
+fn the_targets_stand_above_the_threads_over_time_and_the_facts_of_the_run() {
+    let screen = stage(several(), SIZE).screen(SIZE.0, SIZE.1);
+    in_order(
+        &screen,
+        &["Threads ", "Memory ", "▶ api", "Over time", "Started "],
+    );
+}
+
+#[test]
 fn a_run_that_does_not_tell_its_targets_says_so() {
     let mut doc = several();
     if let Part::Read(queue) = &mut doc.queue {

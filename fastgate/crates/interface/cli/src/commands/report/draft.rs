@@ -50,9 +50,11 @@ pub(super) fn command() -> Command {
              codes and why-lines, the config with secrets masked, and the --what text. Before it \
              is written, secrets become [redacted], the checkout's paths become relative, the \
              home becomes ~, other absolute paths become <path>, and the project's, the host's \
-             and the account's names become <project>, <host> and <user>. It prints the file's \
-             path and every rule it applied. Nothing is sent: when gh is logged in, only the \
-             run's FG codes go to GitHub, to list open issues that may be the same.",
+             and the account's names become <project>, <host> and <user>. The project's own files \
+             become <file>, and the telling names of its checks, boundaries, services and steps a \
+             kind and a number, such as check-1. It prints the file's path and every rule it \
+             applied. Nothing is sent: when gh is logged in, only the run's FG codes go to \
+             GitHub, to list open issues that may be the same.",
         )
         .arg(super::text_arg(
             "title",
@@ -80,7 +82,10 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let codes = checkout.saved.as_ref().map(codes_of).unwrap_or_default();
     let body = document(title, what, &checkout, &codes);
     let (text, redactions) =
-        redact::of_machine(checkout.root.as_deref(), checkout.projects.clone()).apply(&body);
+        redact::of_machine(checkout.root.as_deref(), checkout.projects.clone())
+            .general(checkout.given_names())
+            .apply(&body);
+    let text = visible(&text);
     let path = write(&text)?;
     let reach = gh::reach();
     let similar = match reach {
@@ -145,6 +150,12 @@ impl Checkout {
             root,
             projects,
         })
+    }
+
+    /// What the project calls its checks, parts and services.
+    fn given_names(&self) -> redact::general::Names {
+        let project = self.loaded.as_ref().ok().map(|loaded| &loaded.project);
+        redact::general::Names::of(project, self.saved.as_ref().map(Saved::report))
     }
 
     fn warnings(&self) -> Vec<Diagnostic> {
@@ -243,6 +254,28 @@ fn document(title: &str, what: &str, checkout: &Checkout, codes: &[String]) -> S
     fenced(&mut text, &super::config::text(&checkout.loaded));
     text
 }
+
+/// `text` with the marks in the person's own words written so that GitHub shows them: outside a
+/// fence it takes `<path>` for HTML and drops it. The title is no Markdown and stays.
+fn visible(text: &str) -> String {
+    let Some((title, rest)) = text.split_once('\n') else {
+        return text.to_owned();
+    };
+    let (words, facts) = rest.split_once(FACTS).unwrap_or((rest, ""));
+    let mut words = words.to_owned();
+    for mark in ["<path>", "<file>", "<project>", "<host>", "<user>"] {
+        words = words.replace(mark, &format!("\\{mark}"));
+    }
+    let facts = if facts.is_empty() {
+        String::new()
+    } else {
+        format!("{FACTS}{facts}")
+    };
+    format!("{title}\n{words}{facts}")
+}
+
+/// The heading after the person's own words.
+const FACTS: &str = "\n## fastgate\n";
 
 /// fastgate's version and build, and the system it runs on.
 fn facts() -> String {
