@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 /// The folder of the workspace member that holds each of the `changed` files, which are relative
 /// to `root`: the deepest member folder above the file, so a package inside another one's folder
 /// takes its own files. A file in no member's folder names none, and a run over no change none.
-pub(in crate::runner) fn folders<'m>(
+pub(in crate::runner) fn folders(
     root: &Path,
     changed: &[String],
-    metadata: &'m Metadata,
-) -> (BTreeSet<PathBuf>, Option<&'m str>) {
+    metadata: &Metadata,
+) -> BTreeSet<PathBuf> {
     if changed.is_empty() {
-        return (BTreeSet::new(), None);
+        return BTreeSet::new();
     }
     // Cargo names package folders by their real path, so the changed files are placed under the
     // real path of the project's folder too.
@@ -25,30 +25,10 @@ pub(in crate::runner) fn folders<'m>(
         .filter(|package| metadata.workspace_members.contains(&package.id))
         .filter_map(|package| package.manifest_path.parent())
         .collect();
-    let mut folders = BTreeSet::new();
-    let mut package = None;
-    let mut certain = true;
-    for file in changed {
-        let path = root.join(file);
-        let found = holder(&members, &path);
-        if let Some(folder) = found {
-            folders.insert(folder.to_owned());
-        }
-        // Documentation does not establish a build owner or rule one out.
-        if path.extension().is_some_and(|ext| ext == "md") {
-            continue;
-        }
-        certain &= found.is_some() && (package.is_none() || package == found);
-        package = found;
-    }
-    let name = package.filter(|_| certain).and_then(|folder| {
-        let member = metadata
-            .packages
-            .iter()
-            .find(|p| p.manifest_path.parent() == Some(folder))?;
-        Some(member.name.as_str())
-    });
-    (folders, name)
+    let held = changed
+        .iter()
+        .filter_map(|file| holder(&members, &root.join(file)));
+    held.map(Path::to_owned).collect()
 }
 
 fn holder<'m>(members: &[&'m Path], file: &Path) -> Option<&'m Path> {
@@ -92,7 +72,7 @@ mod tests {
         let metadata = workspace(&root);
         let changed = |files: &[&str]| {
             let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
-            folders(&root, &files, &metadata).0
+            folders(&root, &files, &metadata)
         };
         assert_eq!(changed(&[]), BTreeSet::new());
         assert_eq!(
@@ -102,27 +82,6 @@ mod tests {
         let both = BTreeSet::from([root.join("a"), root.join("a/inner")]);
         assert_eq!(changed(&["a/src/lib.rs", "a/inner/tests/it.rs"]), both);
         assert_eq!(changed(&["dep/src/lib.rs", "README.md"]), BTreeSet::new());
-    }
-
-    #[test]
-    fn one_package_can_hold_several_edits_but_cannot_claim_another_package_or_an_unknown_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let metadata = workspace(&root);
-        let member = |paths: &[&str]| {
-            let paths = paths
-                .iter()
-                .map(|path| path.to_string())
-                .collect::<Vec<_>>();
-            folders(&root, &paths, &metadata).1
-        };
-        assert_eq!(
-            member(&["a/src/lib.rs", "a/tests/cart.rs", "README.md"]),
-            Some("a")
-        );
-        assert_eq!(member(&["a/src/lib.rs", "a/inner/src/lib.rs"]), None);
-        assert_eq!(member(&["a/src/lib.rs", "Cargo.lock"]), None);
-        assert_eq!(member(&["a/README.md"]), None);
     }
 
     #[test]

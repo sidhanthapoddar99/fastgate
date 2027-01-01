@@ -17,9 +17,7 @@ pub(crate) mod workspace;
 
 use fastgate_base::ram_builds;
 use fastgate_run::placement::Placement;
-use fastgate_workspace::config::{Run, RunKind};
-#[cfg(target_os = "linux")]
-use sha2::{Digest, Sha256};
+use fastgate_workspace::config::{Run, RunKind, RustBuild};
 use std::path::{Path, PathBuf};
 
 use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
@@ -105,12 +103,7 @@ pub fn locked_folder(root: &Path, runs: &[&Run]) -> Option<String> {
             let workspace = workspace(cwd, manifest).ok()?;
             config.build_paths(cwd, &workspace, explicit).ok()
         });
-        let profile = match rust_build(run)?.profile.as_deref() {
-            None | Some("dev" | "test") => "debug",
-            Some("bench") => "release",
-            Some(name) => name,
-        };
-        let folder = paths?.pop()?.join(profile);
+        let folder = paths?.pop()?.join(profile_folder(rust_build(run)?));
         let words = std::iter::once(folder.to_str()?).chain(run.wrap.iter().map(String::as_str));
         serde_json::to_string(&words.collect::<Vec<_>>()).ok()
     });
@@ -124,7 +117,7 @@ fn native_settings(run: &Run) -> Option<(&str, Option<&str>)> {
     Some((&build.manifest, build.target_dir.as_deref()))
 }
 
-fn rust_build(run: &Run) -> Option<&fastgate_workspace::config::RustBuild> {
+fn rust_build(run: &Run) -> Option<&RustBuild> {
     match &run.kind {
         RunKind::Rust(test) => Some(&test.build),
         _ => None,
@@ -151,19 +144,19 @@ pub fn output_env(
         .collect()
 }
 
-/// Where the run's Cargo outputs go: the RAM build cache or the lane the run has, when Cargo's own
-/// settings leave the choice to fastgate, else disk with the reason. `entry` makes a folder below
-/// a RAM cache the way the home makes its own entries.
+/// Where the run's Cargo outputs go: the lane the run has, when Cargo's own settings leave the
+/// choice to fastgate, or the checkout's own target folder with the RAM build cache, else disk with
+/// the reason. `entry` makes a folder below a RAM cache the way the home makes its own entries.
 pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Placement {
     if !native(run) {
         return Placement::Disk(ram_builds::NOT_CARGO.into());
     }
     let ram = |choice, cache: &Path, lane| incremental::prepare(choice, run, cache, lane, entry);
     let placed = match cache {
-        Placement::Read(cache, why) => free_choice(root, run)
+        Placement::Read(cache, why) => in_checkout(root, run)
             .and_then(|choice| ram(choice, cache, None))
             .map(|dir| Placement::Read(dir, why.clone())),
-        Placement::Ram(cache) => free_choice(root, run)
+        Placement::Ram(cache) => in_checkout(root, run)
             .and_then(|choice| ram(choice, cache, None))
             .map(Placement::Ram),
         Placement::Lane(lane) => free_choice(root, run).map(|choice| {
@@ -181,19 +174,19 @@ pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Pla
     placed.unwrap_or_else(Placement::Disk)
 }
 
-/// Cargo's configuration and the workspace of a Cargo target whose settings leave its output
-/// folder to fastgate, or why they do not.
-fn free_choice(root: &Path, run: &Run) -> Result<(Config, PathBuf), String> {
-    let (manifest, output) = native_settings(run).ok_or("the target does not build with Cargo")?;
-    if output.is_some() {
-        return Err(ram_builds::OWN_FOLDER.into());
-    }
+/// Cargo's configuration, the workspace of a Cargo target, and its target folder.
+type Choice = (Config, PathBuf, PathBuf);
+
+/// What a Cargo target builds with when its target folder lies in the checkout, also one that the
+/// project names itself. Otherwise why nothing of the build can be in RAM.
+fn in_checkout(root: &Path, run: &Run) -> Result<Choice, String> {
+    let (manifest, named) = native_settings(run).ok_or("the target does not build with Cargo")?;
     if !run.wrap.is_empty() {
         return Err(ram_builds::WRAPPED.into());
     }
     let cwd = run.cwd.as_deref().unwrap_or(root);
     let config = Config::read(cwd, &run.env)?;
-    if config.custom() {
+    if config.custom_layout() {
         return Err(ram_builds::CARGO_CHOSE.into());
     }
     let checkout = fastgate_base::path::canonical(root).map_err(|e| e.to_string())?;
@@ -201,47 +194,42 @@ fn free_choice(root: &Path, run: &Run) -> Result<(Config, PathBuf), String> {
     if !workspace.starts_with(&checkout) {
         return Err(ram_builds::WORKSPACE_ELSEWHERE.into());
     }
-    Ok((config, workspace))
+    let folder = match named {
+        Some(folder) => cwd.join(folder),
+        None if outside::named_by_the_shell(run) => {
+            return Err(ram_builds::FOLDER_FROM_SHELL.into());
+        }
+        None => config
+            .target_dir()
+            .unwrap_or_else(|| workspace.join("target")),
+    };
+    let folder = outside::inside(root, &folder)?;
+    Ok((config, workspace, folder))
 }
 
-/// Namespace by physical workspace and the output it had already selected.
-#[cfg(target_os = "linux")]
-fn namespace(
-    root: &Path,
-    workspace: &Path,
-    output: &Path,
-    entry: Entry,
-) -> Result<PathBuf, String> {
-    let path = root.join(namespace_key(workspace, output));
-    if path.to_str().is_none() {
-        return Err("the admitted Cargo target directory is not UTF-8".into());
+/// The same for a target whose settings leave the folder to fastgate, as a lane needs it.
+fn free_choice(root: &Path, run: &Run) -> Result<Choice, String> {
+    let choice = in_checkout(root, run)?;
+    let named = native_settings(run).is_some_and(|(_, folder)| folder.is_some());
+    if named || choice.0.target_dir().is_some() {
+        return Err(ram_builds::NAMED_FOLDER.into());
     }
-    entry(&path)?;
-    if !path.symlink_metadata().is_ok_and(|info| info.is_dir()) {
-        return Err("the admitted Cargo target directory could not be verified".into());
-    }
-    Ok(path)
+    Ok(choice)
 }
 
-#[cfg(target_os = "linux")]
-fn namespace_key(workspace: &Path, output: &Path) -> String {
-    let mut digest = Sha256::new();
-    digest.update(workspace.as_os_str().as_encoded_bytes());
-    digest.update([0]);
-    digest.update(output.as_os_str().as_encoded_bytes());
-    // A lane removed and made again at the same path has a different seed.
-    if let Ok(meta) = output.symlink_metadata() {
-        use std::os::unix::fs::MetadataExt;
-        digest.update(meta.dev().to_le_bytes());
-        digest.update(meta.ino().to_le_bytes());
+/// The folder of the run's Cargo profile below the build folder.
+fn profile_folder(build: &RustBuild) -> &str {
+    match build.profile.as_deref() {
+        None | Some("dev" | "test") => "debug",
+        Some("bench") => "release",
+        Some(name) => name,
     }
-    fastgate_base::hex::encode(digest.finalize())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_workspace::config::{RustBuild, RustTest};
+    use fastgate_workspace::config::RustTest;
     use std::collections::BTreeMap;
     use std::fs;
 
@@ -256,7 +244,7 @@ mod tests {
         }
     }
 
-    fn made(path: &Path) -> Result<(), String> {
+    pub(super) fn made(path: &Path) -> Result<(), String> {
         fastgate_base::fs::atomic::private_dir_builder()
             .recursive(true)
             .create(path)

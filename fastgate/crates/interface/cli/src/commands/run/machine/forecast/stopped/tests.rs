@@ -294,7 +294,7 @@ fn a_stopped_gate_asks_for_twice_what_it_had_or_for_half_the_threads() {
     }
 }
 
-/// The limits allow 9.5 GiB, and a tenth of it counts as all.
+/// The limits allow 12.8 GiB, and what comes within a tenth of that counts as all of it.
 #[test]
 fn extra_tests_fit_while_twice_what_the_run_used_does() {
     let runs = Runs::new();
@@ -310,7 +310,7 @@ fn extra_tests_fit_while_twice_what_the_run_used_does() {
         history: Some(&history),
         width: 4,
     };
-    let fits = [Some(4 * GIB), Some(5 * GIB), None].map(|peak| ran.extras_fit(peak));
+    let fits = [Some(5 * GIB), Some(6 * GIB), None].map(|peak| ran.extras_fit(peak));
     lease.release().unwrap();
     assert_eq!(fits, [true, false, true]);
 }

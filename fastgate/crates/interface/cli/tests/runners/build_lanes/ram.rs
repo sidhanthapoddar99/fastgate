@@ -1,6 +1,6 @@
 //! The lane keeps a disk seed for each checkout even when rustc writes its next session in RAM.
 
-use super::{Lab, RUN, Report};
+use super::{Lab, RUN, Report, TESTS, commit, write};
 use crate::common::has_swap;
 use std::collections::BTreeSet;
 use std::fs;
@@ -92,6 +92,49 @@ fn linked_edits_use_ram_only_after_a_disk_seed_and_a_positive_budget() {
     );
 }
 
+/// A worktree of a project whose `languages/rust.yaml` says this.
+fn worktree(lab: &Lab, rust: &str) -> PathBuf {
+    lab.config(TESTS, &[("languages/rust.yaml", rust)]);
+    commit(lab.first());
+    budget(lab, 2);
+    lab.checkout("a", 2)
+}
+
+#[test]
+fn a_worktree_builds_in_the_folder_its_project_names_with_ram_and_no_lane() {
+    let Some(lab) = lab() else { return };
+    let a = worktree(&lab, "share-builds: true\ntarget-dir: target/own\n");
+    build(&lab, &a).built_outside("names its own build folder");
+    let own = a.join("target/own/debug/incremental");
+    let seed = sessions(&own);
+    assert!(!seed.is_empty());
+    for (value, want, failed) in [(3, 3, 0), (4, 3, 1)] {
+        Lab::give(&a, value, want);
+        build(&lab, &a).went(failed, "ram", "");
+        assert_eq!(sessions(&own), seed, "the edit went to the disk");
+    }
+    assert!(!lab.lanes().exists() && !a.join("target/debug").exists());
+}
+
+#[test]
+fn a_profile_of_the_project_uses_ram_for_its_own_folder_of_the_lane() {
+    let Some(lab) = lab() else { return };
+    let root = lab.first();
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let manifest = manifest + "profile.ci.inherits = 'dev'\n";
+    write(root, "Cargo.toml", &manifest);
+    let a = worktree(&lab, "share-builds: true\nbuild-type: ci\n");
+    build(&lab, &a).built_in(1, 0);
+    let own = lab.lanes().join("1/build/ci/incremental");
+    let seed = sessions(&own);
+    assert!(!seed.is_empty());
+    for (value, want, failed) in [(3, 3, 0), (4, 3, 1)] {
+        Lab::give(&a, value, want);
+        build(&lab, &a).went(failed, "ram", "build lane 1");
+        assert_eq!(sessions(&own), seed, "the edit went to the disk");
+    }
+}
+
 #[test]
 fn alternating_checkouts_seed_only_their_own_units_and_run_their_own_programs() {
     let Some(lab) = lab() else { return };
@@ -143,7 +186,7 @@ fn with_links(lab: &Lab) -> PathBuf {
     let a = lab.checkout("a", 2);
     build(lab, &a).built_in(1, 0);
     let code = "pub const VALUE: u32 = \"\";";
-    super::write(&a, "app/src/number.rs", code);
+    write(&a, "app/src/number.rs", code);
     let failed = build(lab, &a);
     failed.went(failed.exit.max(1), "ram", "build lane 1");
     assert!(links(lab, &a).iter().any(|link| link.exists()));

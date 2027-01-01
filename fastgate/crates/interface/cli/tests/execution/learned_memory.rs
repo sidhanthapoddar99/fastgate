@@ -244,7 +244,7 @@ fn a_rust_run_stopped_at_its_first_cap_passes_in_the_same_command() {
 /// Holds its memory for long enough to be measured.
 const HOLD: &str = "\
 import time
-held = bytearray(600 << 20)
+held = bytearray(1300 << 20)
 held[::4096] = b'x' * (len(held) // 4096)
 time.sleep(4)
 ";
@@ -269,7 +269,8 @@ fn old_note(sample: &Sample) -> (SlotNote, u64) {
     (note, from)
 }
 
-/// The tests use 600 MiB, so twice as many at once fit a machine of 4 GiB and not one of 1.25 GiB.
+/// The tests use 1300 MiB, so twice as many at once fit a machine of 4 GiB and not one of 2.25 GiB,
+/// which still holds the 2 GiB that one compiler job of a gate has to get.
 #[test]
 fn a_group_goes_on_without_extra_tests_while_they_would_not_fit() {
     if guard_off() || fastgate_exec::outside::reran() {
@@ -277,9 +278,9 @@ fn a_group_goes_on_without_extra_tests_while_they_would_not_fit() {
     }
     let run = ["run", "api.heavy"].as_slice();
     for (command, memory, goes_on) in [
-        (run, 1280, true),
+        (run, 2304, true),
         (run, 4096, false),
-        (&["gate", "--all"], 1280, true),
+        (&["gate", "--all"], 2304, true),
     ] {
         let sample = rust_sample(false);
         sample.write("payload.py", HOLD);
@@ -291,7 +292,7 @@ fn a_group_goes_on_without_extra_tests_while_they_would_not_fit() {
             .kept_command()
             .args(command)
             .args(["--no-cache", "--json"])
-            .env("FG_TEST_COLD_MEMORY_MIB", "1024")
+            .env("FG_TEST_COLD_MEMORY_MIB", "2048")
             .output()
             .unwrap();
         let (doc, exit) = document(&out);

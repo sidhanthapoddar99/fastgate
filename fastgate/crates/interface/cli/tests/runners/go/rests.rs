@@ -92,6 +92,12 @@ impl Server {
         let go = target(&doc, self.check);
         assert!(go["reused"].is_null(), "{doc}");
         let why = go["cache"]["why"].as_str().unwrap_or_default();
+        println!("{args:?}: {why}");
+        // A run without a pass quotes in one sentence what the last one noted, which may be that a
+        // package rested.
+        let why = why.split_once("noted: ").map_or(why, |(_, quoted)| {
+            quoted.split_once(". ").map_or("", |(_, now)| now)
+        });
         let rested = why.contains("1 of its packages that can start programs rested");
         assert!(!(rested && why.contains("was stored")), "{why}");
         rested

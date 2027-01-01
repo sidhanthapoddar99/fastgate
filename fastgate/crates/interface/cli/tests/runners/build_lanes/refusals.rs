@@ -34,8 +34,11 @@ fn a_cargo_setting_that_a_lane_cannot_keep_apart_stays_out_of_it() {
         (&*of_members, "`build.rustc-workspace-wrapper`"),
         ("build.rustc = 'bin/rustc'\n", "`build.rustc`"),
         (vendored, "outside crates come from"),
-        ("build.build-dir = 'elsewhere'\n", "explicit directory"),
-        ("build.target-dir = 'elsewhere'\n", "explicit directory"),
+        ("build.build-dir = 'elsewhere'\n", "have a `build-dir`"),
+        (
+            "build.target-dir = 'elsewhere'\n",
+            "names its own build folder",
+        ),
         (&*paths, "replaces crates with `paths`"),
     ] {
         write(root, ".cargo/config.toml", config);

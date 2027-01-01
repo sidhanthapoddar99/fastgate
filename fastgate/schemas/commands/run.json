@@ -719,14 +719,44 @@
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },
         "rebuilt": {
           "type": "array",
-          "description": "One entry per measured Cargo build owned by this test group. Reused programs and replays are absent.",
+          "description": "One entry for each Cargo build of this test group that compiled a workspace package. Absent when Cargo compiled none, and for a build that another group made.",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["edited_package", "programs"],
+            "required": ["cause", "packages", "written_bytes", "wall_ms", "programs"],
             "properties": {
-              "edited_package": {"type": ["string", "null"], "description": "The workspace package containing all selected changes apart from Markdown, when known."},
-              "programs": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "Test program IDs and logical sizes in bytes."}
+              "cause": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "package", "users", "content"],
+                    "description": "Files of one package changed, and only it and packages that use it were compiled.",
+                    "properties": {
+                      "kind": {"const": "edit"},
+                      "package": {"type": "string"},
+                      "users": {"type": "integer", "minimum": 0, "description": "The workspace packages that use it, directly or through others."},
+                      "content": {"type": "string", "description": "A short hash of its files after the edit, the same in every checkout."}
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "watches"],
+                    "description": "No file of the project changed, and these packages watch files of Git.",
+                    "properties": {
+                      "kind": {"const": "git"},
+                      "watches": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "description": "By package, the files of Git that moved, such as logs/HEAD, with (missing) after one that is not there."}
+                    }
+                  },
+                  {"type": "null"}
+                ],
+                "description": "The one thing that made Cargo compile all of it. Null for the first build, for several things at once and when fastgate cannot tell."
+              },
+              "packages": {"type": "integer", "minimum": 1, "description": "How many workspace packages it compiled."},
+              "written_bytes": {"type": ["integer", "null"], "minimum": 0, "description": "What it wrote to the disk. Null where the computer does not count it."},
+              "wall_ms": {"type": "integer", "minimum": 0, "description": "How long it took, without the tests."},
+              "programs": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}, "description": "The test programs that it made: their IDs and sizes in bytes."}
             }
           }
         },

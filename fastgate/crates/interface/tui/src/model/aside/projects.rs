@@ -4,8 +4,8 @@
 use super::{join, split};
 use crate::came::{builds, cases};
 use fastgate_status::{
-    Bucket, CaseTimes, CheckedKeys, CommandDay, CommandRun, FailureCause, InsightProject, Part,
-    ProjectVulnerabilities, Status, TargetDay, WorktreeBuild,
+    Bucket, BuildDay, CaseTimes, CheckedKeys, CommandDay, CommandRun, FailureCause, InsightProject,
+    Part, ProjectVulnerabilities, Status, TargetDay, WorktreeBuild, WrittenIn,
 };
 use std::collections::BTreeSet;
 
@@ -17,6 +17,8 @@ pub(super) struct Projects {
     causes: Taken<FailureCause>,
     days: Taken<CommandDay>,
     targets: Taken<TargetDay>,
+    written: Taken<WrittenIn>,
+    placed: Taken<BuildDay>,
     slowest: Taken<CaseTimes>,
     hours: Taken<Bucket>,
     buckets: Taken<Bucket>,
@@ -37,6 +39,9 @@ impl Projects {
             out.causes = split(&mut c.causes, |c| of(&c.project));
             out.days = split(&mut c.days, |d| of(&d.project));
             out.targets = split(&mut c.targets, |d| of(&d.project));
+            // The sums of all projects count the hidden ones too, so they go as well.
+            out.written = split(&mut c.written, |w| w.project.as_ref().is_none_or(of));
+            out.placed = split(&mut c.builds, |b| of(&b.project));
         }
         if let Some(cases) = cases(doc) {
             out.slowest = split(&mut cases.slowest, |c| of(&c.project));
@@ -74,6 +79,8 @@ impl Projects {
             join(&mut c.causes, self.causes);
             join(&mut c.days, self.days);
             join(&mut c.targets, self.targets);
+            join(&mut c.written, self.written);
+            join(&mut c.builds, self.placed);
         }
         if let Some(cases) = cases(doc) {
             join(&mut cases.slowest, self.slowest);

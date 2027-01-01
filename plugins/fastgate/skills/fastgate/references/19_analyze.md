@@ -160,36 +160,39 @@ A failing run can say `api.unit: login passed before on the same recorded inputs
 
 ## What the tests themselves cost
 
-`fastgate improve` and the Improve page also read seven days of whole runs for seven causes that spoil reuse or write to the disk. Each shows only when it was measured and came back. Each has an ID and a status like the other entries, and goes away by itself once the runs stop showing it. `../optimizations/12_tests-that-keep-their-pass.md` has the repairs, and `../optimizations/02_recipes-that-copy-everything.md` the one for FG6926. FG6927 to FG6929 are answered in the config, and each says how.
+`fastgate improve` and the Improve page also read seven days of whole runs for eight causes that spoil reuse, build again or write to the disk. Each shows only when it was measured and came back. Each has an ID and a status like the other entries, and goes away by itself once the runs stop showing it. `../optimizations/12_tests-that-keep-their-pass.md` has the repairs, `../optimizations/02_recipes-that-copy-everything.md` the one for FG6926, and `../optimizations/08_rust-builds.md` those for FG6924 and FG6930. FG6927 to FG6929 are answered in the config, and each says how.
 
 | Code | JSON | It says | It stays silent when |
 |---|---|---|---|
 | FG6923 | `writes[]` | at least 3 whole runs of a group wrote 1 GB or more together, green and red ones apart | a run had a filter, or its writes were not measured or came from another kind of counter |
-| FG6924 | `rebuilds[]` | at least 5 edits of one Rust package built the same test programs again, 1 GB or more together | the edits lie in several packages, or the run doesn't know what changed, as in a run by name |
+| FG6924 | `rebuilds[]` | at least 5 different edits of one Rust package made Cargo build it and packages that use it again, and each edit wrote 1 GB or more on average. `users` says how many packages use it, `average_bytes` and `average_ms` what one edit costs | fewer than 2 packages use it, other files changed in the same build, or the computer doesn't count what a build writes, as on a Mac |
 | FG6925 | `misses[]` | a green check missed its pass at least twice, and only the variables, the tools, the toolchain or the settings differed. Checks with the same cause make one entry | a file changed too, or nobody recorded the reason. The text also leaves out a cause below 30 seconds of check time, and JSON keeps it |
 | FG6926 | `changes[]` with this `code` | at least 2 commands ran tests again only because a recipe changed files that none of these tests opened. It proposes the `reads` line, when the records allow one | anything else changed too, or the watch on opened files had a gap. Only Linux has that watch |
 | FG6927 | `changes[]` with this `code` | each of at least 5 whole runs of a test refused a pass for the same reason, such as `docker` in its script or a missing `reads` | a run reused a pass, gave another reason or none, or the config says `reuse: false` |
-| FG6928 | `ram[]` | `ram.budget` is set, and a project's Rust builds used none of it in at least 5 runs that wrote 1 GB or more. It names the setting in the way, such as `target-dir` | one build did use it, the runs don't say why, or the budget is `0GiB` |
+| FG6928 | `ram[]` | `ram.budget` is set, and a project's Rust builds used none of it in at least 5 runs that wrote 1 GB or more. It names the setting in the way, such as a `target-dir` outside the checkout | one build did use it, the runs don't say why, or the budget is `0GiB` |
 | FG6929 | `ram[]` | no `ram.budget` is set, and Rust builds that it would serve wrote 10 GB or more in at least 5 runs. It says what to write and about how much that may save | the computer has less than 32 GB of memory, the budget is `0GiB`, or the project's own settings keep its builds out of RAM |
+| FG6930 | `rebuilds[]` | in at least 3 runs Cargo built a package again though no file of the project had changed, because its build script or a macro watches Git. `watches` names the files, such as `logs/HEAD`. The builds took a minute or wrote 1 GB together | the build script has no `rerun-if-changed` line, because Cargo then watches the package's own files and none of Git, or something else changed too |
 
 ```text
- 953.7 MiB  FG6924  render: 5 edits rebuilt the same 2 test programs
-            Move independent cases to a package that does not depend on render. At most 190.7 MiB per edit on average.
+  18.6 GiB  FG6924  render: 8 edits built it and up to 41 other packages again
+            Move what changes often into a package that few others use. Each edit wrote 2.3 GiB and took 21s on average.
+   6.2 GiB  FG6930  version: 7 runs built it and up to 12 other packages again, and no file had changed
+            It watches Git's `logs/HEAD`. Give test builds a fixed value, the same in every build that shares the folder, or keep the stamp in a small package that only the final program uses.
        48s  FG6925  PATH changed: 1 check missed its pass 2 times
             At most 48s of check time across web.unit. Check which shell or task launcher sets it each run.
 ```
 
-The first column is a time or a size, and at most what one change wins. `message` in `--json` holds the evidence and the limits of each.
+The first column is a time or a size, and at most what one change wins. For FG6924 and FG6930 it is what the builds wrote. `message` in `--json` holds the evidence and the limits of each.
 
-- **Bytes are no minutes.** FG6923 and FG6924 name no time, because fewer writes need not end a run sooner.
+- **Bytes are no minutes.** FG6923 names no time, because fewer writes need not end a run sooner. The time in `rebuilds[]` is the time of the builds, without the tests.
 - `potential_bytes` in `writes[]` is a comparison: green runs with the lightest green one, red runs with the median of the green ones (`pass_median_bytes`). It holds only when the runs did the same work. `0` means that there is nothing lighter to compare with, and not that nothing can be saved.
-- A write counter includes what the build wrote, and it names no file. The sizes in `rebuilds[]` are those of the programs, and not measured writes.
+- A write counter includes what the build wrote, and it names no file. In `rebuilds[]`, `written_bytes` is what the builds alone wrote, and `programs` has the sizes of the test programs.
 - After you took over a `reads` line of FG6926, change a file that the tests need and see them run.
 - `misses[]` has one row for each check. Rows with the same `project`, `input` and `first_name` share one cause, and `group_checks`, `group_misses` and `group_check_ms` hold the sums of that cause, so never add them up over the rows.
 - FG6925 is no advice to hide the variable or the tool. Find what sets it anew: a shell start file, a task launcher, a version manager.
 - FG6927 goes away after `reuse: false`, which says that the check must run every time. Write it only when that is true.
 - Only the owner of the computer sets `ram.budget`, so show FG6928 and FG6929 to the user before you change it. The saving in FG6929 is an estimate (`06_queue-and-status.md` § Rust test builds in RAM on Linux).
-- FG6924 needs some days of runs after an update, because older records hold no program sizes.
+- FG6924 and FG6930 need some days of runs after an update, because older records do not say why Cargo built. Each build counts for one of the two at most. A package in `also` watches Git in the same builds, so change all of them, and do not add their rows up.
 
 ## Ignore a warning
 

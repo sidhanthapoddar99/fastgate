@@ -202,7 +202,8 @@ pub struct TargetCost {
     pub why_ran: Option<WhyRan>,
     /// Compact record of recipe output changes vs opened files when a recipe made this target run.
     pub rerun_cause: Option<RerunCause>,
-    /// Measurements from the build owner only. Empty for reused or unmeasured builds.
+    /// What its own Cargo builds compiled of the workspace, and why. Empty when they compiled
+    /// nothing of it.
     pub rebuilt: Vec<fastgate_base::rebuilt::Rebuilt>,
     /// Where its build outputs went and why, when it keeps any.
     pub placement: Option<(String, Option<String>)>,

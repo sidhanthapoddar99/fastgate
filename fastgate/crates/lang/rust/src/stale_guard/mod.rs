@@ -88,6 +88,7 @@ pub(crate) struct Session {
     observed: BTreeMap<PathBuf, (PathBuf, CompiledInputs)>,
     collect_observed: bool,
     observed_refusal: Option<String>,
+    why: record::why::Why,
     clock_rolled_back: bool,
     retried: bool,
 }
@@ -226,7 +227,7 @@ impl Session {
                 self.record_compiled_eagerly();
             }
             Some(msg) => self.pending_build_scripts.push(msg),
-            None => {}
+            None => self.why.outside(line),
         }
     }
 

@@ -32,6 +32,7 @@ impl Level {
 const FOUND: &[&Code] = &[
     // What an edit or a commit builds again.
     &run::REBUILT_PROGRAMS,
+    &run::BUILT_FOR_GIT,
     // What the RAM of this computer could take.
     &run::RAM_BUDGET_UNUSED,
     &run::RAM_BUDGET_UNSET,
@@ -139,8 +140,10 @@ mod tests {
     /// The way a project is cut into packages is the same for everybody, so its file holds it.
     #[test]
     fn a_costly_package_is_a_warning_about_the_project() {
-        assert_eq!(of_finding("FG6924"), Level::Warning);
-        assert!(!of_this_computer("FG6924"));
+        for code in ["FG6924", "FG6930"] {
+            assert_eq!(of_finding(code), Level::Warning, "{code}");
+            assert!(!of_this_computer(code), "{code}");
+        }
     }
 
     #[test]

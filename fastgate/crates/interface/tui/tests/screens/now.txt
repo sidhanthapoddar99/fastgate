@@ -205,19 +205,19 @@
  │ Global        !1 · │ │ 72% now                                       │ │ fastgate run web  ⧉ c                     ▐
  │ Project          · │ │               ▁▆▆▄▁         ▃▅▆▅              │ │ ───────────────────────────────────────── ▐
  │ Project local    · │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │ What it used                              ▐
- │ Export           · │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ Threads      9.0 of 24 busy on average    ▐
+ │ Export           · │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ Threads      9.0 of 24 busy on average    │
  │                    │ │            ▃████████▅▇▁▄▄▂████████            │ │              ━━━━━━━━━───────────────     │
  │ Help             ? │ │            ███████████▄▄▆█████████          0 │ │ Idle         62% of the thread time it    │
  │ Integrations     · │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │              held, 13m 00s in all         │
  │                    │ │ 65% now                                       │ │ Memory       3.6 GiB on average, 6.0 GiB  │
  │                    │ │            ▃▂             ▁▃▃▄▃▂              │ │              at most of 24.0 GiB          │
  │ Machine            │ │           ┈███▆▄▂┈┈┈┈┈▂▃▅▇███████▆ 32.0 GiB   │ │              ━━━╸━━╸─────────────────     │
- │ Processor      72% │ │            ███████▇▇▇█████████████            │ │ Written      1.9 GB to disk               │
- │ Memory         65% │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │ ───────────────────────────────────────── │
- │ Writes    212 MB/s │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │ Why it failed                             │
- │                    │ │            10 minutes ago      now            │ │ Result       ✗ failed                     │
- │ fastgate slot-3    │ │                                               │ │ Failed       1 test                       │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 16 below, J or the wheel ─╯
+ │ Processor      72% │ │            ███████▇▇▇█████████████            │ │ Written      1.9 GB: 1.9 GB to the SSD, 0 │
+ │ Memory         65% │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │              GB to RAM · 0 GB saved by    │
+ │ Writes    212 MB/s │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │              reuse · 0 GB kept off the    │
+ │                    │ │            10 minutes ago      now            │ │              SSD, 0% cached               │
+ │ fastgate slot-3    │ │                                               │ │ ───────────────────────────────────────── │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 19 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph                                  ? explain  q quit
 === No usual time, 120 by 40 ===

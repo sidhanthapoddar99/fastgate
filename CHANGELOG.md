@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Warnings are part of `fastgate improve`. Each has an ID, and every run, gate and `fastgate doctor` shows all open ones until they are repaired or ignored.
+- `fastgate improve set <ID or FG code> ignored --reason "…"` hides one. `--all`, `--json` and the live view still show it, with who, when and why. It comes back when its cost has doubled. What the project ignores stands in `.fastgate/ignored.yaml` and costs no pass.
+- The live view shows warnings first, with a tag of their own, and can filter them.
+- The `quiet:` switches are gone: ignore a kind by its code. The status `dropped` is now `ignored`.
+- FG6930 names a Rust package that Cargo builds again after commits because it watches Git.
+- FG6924 now works in every run, and says how many packages use the edited one and what each edit writes and takes.
+- `targets[].rebuilt[]` in `--json` says why Cargo built; `edited_package` and `ceiling_bytes` are gone.
+- Rust builds in a folder that the project names itself can keep their incremental files in RAM when it lies inside the checkout. Builds with a `build-type` can too, if that profile is incremental.
+- A build that stays on disk says what is in the way: a folder outside the checkout, a link that leaves it, or `CARGO_TARGET_DIR` in the shell.
+
+## 0.10.12
+
 - Disk shows how much your checks wrote, to the SSD and to RAM, and how much caching saved, per project, day and run. It also says how many builds used RAM, and why the others did not. `fastgate status --machine --disk --json` and `fastgate analyze` give the same numbers.
 - Windows: a run no longer throws away a project's saved passes when it meets a file that another run is just removing.
 - Rust doctests: a script or web page that a library brings in with `include_str!` no longer gives the warning FG4022.

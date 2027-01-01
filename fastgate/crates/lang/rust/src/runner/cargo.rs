@@ -15,10 +15,12 @@ use crate::cargo_files::doctestable;
 use crate::jobs::Funding;
 use crate::metadata::Query;
 use crate::metadata::runner::{Metadata, Package};
+use fastgate_base::rebuilt::Rebuilt;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
+use fastgate_exec::process::writes::Worker;
 use fastgate_run::contract::{Built, MadeBuild, RunCtx};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::placement::Placement;
@@ -279,6 +281,8 @@ pub(super) struct GuardedBuild {
     pub compiler: Option<String>,
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     pub observed_inputs: Option<crate::stale_guard::ObservedInputs>,
+    /// What it compiled of the workspace, when it passed here. Its test programs come later.
+    pub rebuilt: Option<Rebuilt>,
     /// Who made it and what that took. `None` for a question, which builds nothing.
     pub made: Option<MadeBuild>,
 }
@@ -290,6 +294,8 @@ struct Calls {
     began: Instant,
     wall: Duration,
     cpu: Option<Duration>,
+    /// What the target's processes wrote to the disk in them, where the computer counts that.
+    written: Option<u64>,
 }
 
 impl Calls {
@@ -299,15 +305,18 @@ impl Calls {
             began: Instant::now(),
             wall: Duration::ZERO,
             cpu: Some(Duration::ZERO),
+            written: Some(0),
         }
     }
 
     /// Runs `call` and counts what the target's processes used meanwhile.
     fn count<T>(&mut self, ctx: &RunCtx<'_>, call: impl FnOnce() -> T) -> T {
-        let before = ctx.launcher.charged();
+        let (before, disk) = (ctx.launcher.charged(), Worker::read());
         let out = call();
         let used = ctx.launcher.charged_since(before);
+        let written = disk.and_then(|disk| Worker::read()?.since(disk));
         self.cpu = self.cpu.zip(used).map(|(all, one)| all + one);
+        self.written = self.written.zip(written).map(|(all, one)| all + one);
         self.wall = self.began.elapsed();
         out
     }
@@ -321,6 +330,15 @@ impl Calls {
             wall_ms: fastgate_base::time::millis(self.wall),
             cpu_ms: self.cpu.map(fastgate_base::time::millis),
             passed,
+        }
+    }
+
+    /// `build` with what its calls cost.
+    fn cost(&self, build: Rebuilt) -> Rebuilt {
+        Rebuilt {
+            written_bytes: self.written,
+            wall_ms: fastgate_base::time::millis(self.wall),
+            ..build
         }
     }
 }
@@ -408,6 +426,7 @@ fn alone(
             mode: Some(ALONE),
             stale_guard: guarded.stale_guard,
             compiled_inputs: observed.map(|read| read.into_compiled_inputs(&BTreeSet::new())),
+            rebuilt: guarded.rebuilt.into_iter().collect(),
             ..Built::default()
         },
     })
@@ -555,6 +574,7 @@ pub(super) fn guarded_build(
                 compiler: compiler_version,
                 stale_guard: guard().report(ctx.root),
                 observed_inputs: None,
+                rebuilt: None,
                 made: Some(calls.made(ctx, argv, false)),
             });
         }
@@ -590,6 +610,7 @@ pub(super) fn guarded_build(
         compiler: compiler_version,
         stale_guard: guard.report(ctx.root),
         observed_inputs: collect_observed.then(|| guard.observed_inputs()),
+        rebuilt: (guard.rebuilt().filter(|_| passed)).map(|build| calls.cost(build)),
         made: Some(calls.made(ctx, argv, passed)),
     })
 }

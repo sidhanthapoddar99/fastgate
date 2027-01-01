@@ -5,7 +5,7 @@ use super::{bundled, check, insights::tracked_sample, validator};
 use crate::common::{code, stdout, write};
 use fastgate_analytics::commands::{Command, WhyRan};
 use fastgate_analyze::{RamBudget, ram_advice};
-use fastgate_base::ram_builds::{NO_BUDGET, NO_RAM, OWN_FOLDER};
+use fastgate_base::ram_builds::{FOLDER_OUTSIDE, NO_BUDGET, NO_RAM};
 use serde_json::json;
 
 const DOCKER: &str =
@@ -37,7 +37,9 @@ fn improve_names_what_keeps_passes_and_ram_away_as_text_and_json() {
     let (sample, project) = tracked_sample();
     let budget = "ram: { budget: 8GiB }\n";
     write(sample.home.path(), "fastgate/fastgate.yaml", budget);
-    let runs: Vec<_> = (1..=5).map(|n| history(&project, n, OWN_FOLDER)).collect();
+    let runs: Vec<_> = (1..=5)
+        .map(|n| history(&project, n, FOLDER_OUTSIDE))
+        .collect();
     sample.keep(&runs);
     let (doc, out) = sample.json(&["improve"]);
     assert_eq!(code(&out), 0, "{doc}");

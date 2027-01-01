@@ -1,5 +1,6 @@
 //! Shared short form for the CLI and Improve. The full evidence stays in the JSON message.
 
+use crate::rebuilds::GIT_REPAIR;
 use crate::{MissAdvice, RamAdvice, RebuildAdvice, WriteAdvice};
 use fastgate_analytics::outcome::FAILED;
 use fastgate_base::format::{bytes, duration};
@@ -107,20 +108,31 @@ impl WriteAdvice {
 
 impl RebuildAdvice {
     pub fn brief(&self) -> CacheBrief {
-        let n = self.programs.len();
-        let noun = if n == 1 { "program" } else { "programs" };
+        let (found, action) = match self.edits {
+            Some(edits) => (
+                format!("{edits} edits built {} again", self.it_and_others()),
+                format!(
+                    "Move what changes often into a package that few others use. Each edit wrote {} and took {} on average.",
+                    bytes(self.average_bytes.unwrap_or(0)),
+                    duration(self.average_ms)
+                ),
+            ),
+            None => (
+                format!(
+                    "{} runs built {} again, and no file had changed",
+                    self.runs,
+                    self.it_and_others()
+                ),
+                format!("It watches Git's {}. {GIT_REPAIR}", self.watched()),
+            ),
+        };
         CacheBrief {
-            amount: CacheAmount::Output(self.ceiling_bytes),
+            amount: self
+                .written_bytes
+                .map_or(CacheAmount::Check(self.time_ms), CacheAmount::Written),
+            title: format!("{}  {}: {found}", self.code, self.package),
+            action,
             other_outcome: None,
-            title: format!(
-                "{}  {}: {} edits rebuilt the same {n} test {noun}",
-                self.code, self.package, self.edits
-            ),
-            action: format!(
-                "Move independent cases to a package that does not depend on {}. At most {} per edit on average.",
-                self.package,
-                bytes(self.average_bytes)
-            ),
         }
     }
 }

@@ -2,8 +2,10 @@
 //! `rerun-if-changed`), folders named `target` inside a package, and future mtimes on unrelated
 //! package files.
 
-use super::{LEAF, build_script_workspace, settle_pass, write_with_restored_mtime};
-use crate::common::target;
+use super::{
+    LEAF, assert_valid_run_json, build_script_workspace, settle_pass, write_with_restored_mtime,
+};
+use crate::common::{git, target};
 use crate::execution::verdict_cache::rust::run_targets;
 use serde_json::Value;
 use std::fs::{self, File};
@@ -326,5 +328,47 @@ fn build_script_without_rerun_lines_tracks_files_inside_nested_git_submodule() {
     assert_eq!(
         rc2, 1,
         "restored-mtime edit inside nested Git submodule must fail: {r2}"
+    );
+}
+
+/// Cargo builds `mathlib` and `leaf` again after a commit that changed no file, because the build
+/// script watches Git, and after an edit of `mathlib`. The report tells the two apart.
+#[test]
+fn a_report_says_what_made_cargo_build_again() {
+    let stamp = r#"fn main() {
+    println!("cargo:rerun-if-changed=../.git/logs/HEAD");
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("val.rs");
+    std::fs::write(out, "pub const V: i32 = 3;\n").unwrap();
+}
+"#;
+    let project = build_script_workspace(stamp, &[]);
+    let root = project.dir.path();
+    let built = || {
+        let (exit, report) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
+        assert_eq!(exit, 0, "{report:#}");
+        assert_valid_run_json(&report);
+        target(&report, LEAF)["rebuilt"].clone()
+    };
+    let first = built();
+    assert_eq!(first[0]["packages"], 2, "{first:#}");
+    assert_eq!(first[0]["cause"], Value::Null, "nothing to compare with");
+    assert_eq!(built(), Value::Null, "Cargo compiled nothing");
+
+    git(root, &["commit", "-q", "--allow-empty", "-m", "No file"]);
+    let committed = built();
+    let watches = serde_json::json!({ "mathlib": ["logs/HEAD"] });
+    let git_moved = serde_json::json!({ "kind": "git", "watches": watches });
+    assert_eq!(committed[0]["cause"], git_moved, "{committed:#}");
+    assert_eq!(committed[0]["packages"], 2);
+
+    let library = root.join("mathlib/src/lib.rs");
+    let source = fs::read_to_string(&library).unwrap();
+    fs::write(&library, format!("{source}pub fn more() {{}}\n")).unwrap();
+    let edited = built();
+    let cause = &edited[0]["cause"];
+    assert_eq!(cause["kind"], "edit", "{edited:#}");
+    assert_eq!(
+        (&cause["package"], &cause["users"]),
+        (&"mathlib".into(), &1.into())
     );
 }

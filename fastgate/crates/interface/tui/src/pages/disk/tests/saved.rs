@@ -77,7 +77,7 @@ fn an_open_project_says_each_day_and_why_its_builds_kept_out_of_ram() {
     assert!(said.contains(builds), "{said}");
     // Of every project together, the most frequent reason stands first.
     let all = at(&doc, "6", WIDE);
-    let why = "49 not: the target declares its own Cargo target directory (35), ram.budget";
+    let why = "49 not: the build folder is outside the checkout (35), ram.budget";
     assert!(saved(&all).contains(why), "{all}");
 }
 

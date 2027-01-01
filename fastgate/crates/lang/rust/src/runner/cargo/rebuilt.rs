@@ -1,4 +1,5 @@
-//! Reuse the executable stamps already taken for launch checks and shared builds.
+//! Adds the test programs to what a build compiled, from the executable stamps already taken for
+//! launch checks and shared builds.
 
 use super::{Binary, BuildMessages, Built, Metadata, rust_binary_id};
 use crate::runner::shared;
@@ -14,14 +15,19 @@ impl BuildMessages {
         metadata: &Metadata,
         build: &shared::Built,
     ) -> Vec<Rebuilt> {
-        if build.recorded || build.made.files.is_empty() {
-            return Vec::new();
-        }
-        self.measured(metadata, &build.made.files)
+        let made = build.made.rebuilt.iter().map(|made| Rebuilt {
+            programs: self.measured(metadata, &build.made.files),
+            ..made.clone()
+        });
+        made.collect()
     }
 
-    fn measured(&self, metadata: &Metadata, files: &BTreeMap<PathBuf, Value>) -> Vec<Rebuilt> {
-        let mut result = Rebuilt::default();
+    fn measured(
+        &self,
+        metadata: &Metadata,
+        files: &BTreeMap<PathBuf, Value>,
+    ) -> BTreeMap<String, u64> {
+        let mut programs = BTreeMap::new();
         for artifact in &self.artifacts {
             if artifact.fresh != Some(false) || !artifact.is_test() {
                 continue;
@@ -40,40 +46,26 @@ impl BuildMessages {
             };
             let name = rust_binary_id(&package.name, &artifact.target.name, kind);
             if !name.is_empty() {
-                result.programs.insert(name, size);
+                programs.insert(name, size);
             }
         }
-        (!result.programs.is_empty())
-            .then_some(result)
-            .into_iter()
-            .collect()
+        programs
     }
 }
 
 /// An unshared build takes its stamps only when it prepares the binaries to run.
-pub(in crate::runner) fn measure_programs(
-    built: &mut Built,
-    binaries: &[Arc<Binary>],
-    package: Option<&str>,
-) {
+pub(in crate::runner) fn measure_programs(built: &mut Built, binaries: &[Arc<Binary>]) {
     if built.shared.is_some() {
         return;
     }
-    if built.rebuilt.is_empty() {
-        let mut result = Rebuilt::default();
-        for binary in binaries {
-            if binary.rebuilt
-                && let Some(original) = &binary.original
-            {
-                result.programs.insert(binary.id.clone(), original.size());
-            }
+    let Some(made) = built.rebuilt.first_mut() else {
+        return;
+    };
+    for binary in binaries.iter().filter(|binary| binary.rebuilt) {
+        if let Some(original) = &binary.original {
+            made.programs.insert(binary.id.clone(), original.size());
         }
-        if result.programs.is_empty() {
-            return;
-        }
-        built.rebuilt.push(result);
     }
-    built.rebuilt[0].edited_package = package.map(str::to_owned);
 }
 
 #[cfg(test)]
@@ -106,7 +98,7 @@ mod tests {
             );
         }
         let result = build.measured(&metadata, &files);
-        assert_eq!(result[0].programs, [("lib::made".to_owned(), 55)].into());
+        assert_eq!(result, [("lib::made".to_owned(), 55)].into());
         files.remove(&PathBuf::from("made"));
         assert!(build.measured(&metadata, &files).is_empty());
     }

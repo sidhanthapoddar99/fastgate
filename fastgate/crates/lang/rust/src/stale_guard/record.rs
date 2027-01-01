@@ -2,6 +2,7 @@
 //! of the compiler that Cargo's `.rustc_info.json` names.
 
 pub(super) mod steady;
+pub(super) mod why;
 
 use super::discover::PreCallEntry;
 use super::locate::{self, Kind, UnitLocation};
@@ -191,9 +192,11 @@ impl Session {
         after_cache: &mut LiveCache,
     ) -> bool {
         let (key, package) = (loc.unit_key.clone(), loc.package_root.clone());
-        let label = loc.label.clone();
+        let (label, kind) = (loc.label.clone(), loc.kind.clone());
         match self.unit_record(loc, invoked, compiler_ok, after_cache) {
             Ok(record) => {
+                let prior = state::load_unit(&self.build_dir, &key);
+                self.why.compiled(&kind, prior.as_ref(), &record);
                 state::save_unit(&self.build_dir, &record);
                 if self.collect_observed {
                     self.observed.insert(key, (package, unit_read(&record)));

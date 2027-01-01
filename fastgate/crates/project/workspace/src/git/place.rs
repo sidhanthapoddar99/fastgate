@@ -3,6 +3,7 @@
 
 use super::run;
 use fastgate_base::fs::regular;
+use fastgate_base::path::lexical;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -51,13 +52,29 @@ pub fn checkout_top(start: &Path) -> Option<&Path> {
     start.ancestors().find(|dir| dir.join(".git").exists())
 }
 
-/// The branch `HEAD` names. A linked worktree's `.git` is a file that says where its `HEAD` is.
-fn branch(top: &Path) -> Option<String> {
-    let mark = top.join(".git");
-    let git_dir = match mark.is_dir() {
-        true => mark,
-        false => top.join(text(&mark)?.trim().strip_prefix("gitdir:")?.trim()),
+/// Git's own folders of the checkout at `top`: the one that is its alone, and the one that it
+/// shares with its linked worktrees.
+pub fn git_folders(top: &Path) -> Vec<PathBuf> {
+    let Some(own) = git_folder(top) else {
+        return Vec::new();
     };
+    let shared = text(&own.join("commondir")).map(|line| own.join(line.trim()));
+    let folders = std::iter::once(own).chain(shared);
+    folders.map(|folder| lexical(&folder)).collect()
+}
+
+/// A linked worktree's `.git` is a file that says where its folder is.
+fn git_folder(top: &Path) -> Option<PathBuf> {
+    let mark = top.join(".git");
+    match mark.is_dir() {
+        true => Some(mark),
+        false => Some(top.join(text(&mark)?.trim().strip_prefix("gitdir:")?.trim())),
+    }
+}
+
+/// The branch `HEAD` names.
+fn branch(top: &Path) -> Option<String> {
+    let git_dir = git_folder(top)?;
     let head = text(&git_dir.join("HEAD"))?;
     let branch = head.trim().strip_prefix("ref: refs/heads/")?;
     // A repository that keeps its refs in a table leaves this name in the file.

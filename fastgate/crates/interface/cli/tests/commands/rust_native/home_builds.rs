@@ -187,9 +187,14 @@ fn a_run_or_a_lint_below_the_disk_floor_removes_them_and_stops_with_its_own_code
         // It was cleaned today, and that does not matter here.
         case.set(&config);
         let out = case.sample.run_env(words, &env);
-        let said = format!("{}{}", crate::common::stdout(&out), stderr(&out));
+        let mut said = format!("{}{}", crate::common::stdout(&out), stderr(&out));
         assert_eq!(code(&out), 3, "{words:?}: {said}");
         assert!(said.contains("below the disk floor"), "{words:?}: {said}");
+        // A run says the cause in its verdict line, and its log has the code.
+        let log = said.lines().find_map(|line| line.strip_prefix("log: "));
+        if let Some(log) = log.map(|path| fs::read_to_string(path).expect("the log")) {
+            said.push_str(&log);
+        }
         assert!(said.contains("FG8041"), "{words:?}: {said}");
         // That would free nothing on the disk of the checkout.
         assert!(!said.contains("fastgate cache prune"), "{words:?}: {said}");
