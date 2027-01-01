@@ -115,17 +115,27 @@ impl Room {
             building: BTreeMap::new(),
         };
         for l in leases {
-            room.freed = room.freed.saturating_add(room.returned_by(l));
-            let debit = room.take(&l.lease.ticket, l.charged_threads(), l.charged(), false);
-            // What it holds is gone from the free memory already. The rest is still to come.
-            room.live = room.live.saturating_add(debit.min(as_i64(l.held)));
+            room.charge_live(l);
         }
         room
     }
 
+    fn charge_live(&mut self, l: &Live) {
+        self.freed = self.freed.saturating_add(self.returned_by(l));
+        let debit = self.take(&l.lease.ticket, l.charged_threads(), l.charged(), false);
+        // The host already excludes held pages. A borrower seen first can have paid
+        // the service's entire debit, but only the kept lease measures its pages.
+        let promise = if l.lease.kept_service() {
+            as_i64(l.lease.grant.memory)
+        } else {
+            debit
+        };
+        self.live = self.live.saturating_add(promise.min(as_i64(l.held)));
+    }
+
     /// The most of the machine's memory that the end of `l` gives back, beside the leases before it:
-    /// what its programs hold, and the whole allowance of each server it pays for. Nobody measures
-    /// a server, nor a run without a slice, so either may hold all it is charged for.
+    /// what its programs hold, and the whole allowance of each server it pays for. A server
+    /// or a run without a slice may hold all it is charged for by the time it ends.
     fn returned_by(&self, l: &Live) -> i64 {
         let t = &l.lease.ticket;
         if !self.children.charges_machine(t) {

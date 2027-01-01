@@ -16,7 +16,8 @@ pub(super) fn beside(tickets: &[Ticket], leases: &mut [Live]) -> Read {
     if limits.values().all(Option::is_none) {
         return limits;
     }
-    let (limits, held) = crate::probe::held_while(leases, cgroup::held, || read(tickets));
+    let slices = leases.iter().map(|l| l.slice.as_deref());
+    let (limits, held) = crate::probe::held_while(slices, cgroup::held, || read(tickets));
     for (live, held) in leases.iter_mut().zip(held) {
         live.in_limits = held;
     }

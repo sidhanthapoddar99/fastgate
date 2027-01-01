@@ -100,6 +100,8 @@ impl Damaged {
 #[derive(Debug, Clone, Default)]
 pub struct Scan {
     pub leases: Vec<Live>,
+    /// Detached containers with a readable charge, each under one kept service.
+    pub(crate) service_groups: std::collections::BTreeMap<PathBuf, RunId>,
     /// Waiting runs that checked the queue within [`STALL_MS`].
     pub tickets: Vec<Ticket>,
     /// Waiting runs that did not.
@@ -292,7 +294,7 @@ impl Store {
                         match record.apply_width(&mut lease) {
                             Ok(()) if !measure => {}
                             Ok(()) => {
-                                super::meter::account(self, &mut lease, &record);
+                                super::meter::account(self, &mut lease, &record, &mut scan);
                                 remaining_threads = record.remaining_threads;
                                 promised = record.promised_memory;
                                 if let Some(bytes) = self.service_remainder(&lease, &record) {

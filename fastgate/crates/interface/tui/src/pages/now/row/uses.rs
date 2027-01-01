@@ -32,9 +32,6 @@ pub(super) fn lines(t: &Theme, q: &QueueView, r: &Running, room: Room) -> Vec<Li
         let why = held_back(why);
         lines.extend(told_in(t, ("Held back by", &why), (width, NAME), most));
     }
-    if room.scrolls() {
-        lines.extend(course::lines(t, q, r, (threads.maximum, width)));
-    }
     let shares = (
         memory.in_use.map(|n| n as f64),
         memory.allowed_now as f64,
@@ -54,6 +51,14 @@ pub(super) fn lines(t: &Theme, q: &QueueView, r: &Running, room: Room) -> Vec<Li
         lines.extend(under(t, ("All runs", NAME), words));
     }
     lines
+}
+
+/// The same threads over time, in a box that scrolls.
+pub(super) fn over_time(t: &Theme, q: &QueueView, r: &Running, room: Room) -> Vec<Line<'static>> {
+    if !room.scrolls() {
+        return Vec::new();
+    }
+    course::lines(t, q, r, (threads_of(q, r).maximum, room.width))
 }
 
 /// The list beside the detail shows what the run has now from the same fields. A queue that an older
@@ -290,7 +295,7 @@ mod tests {
         ];
         assert_eq!(beside[..2], first);
         let has = |name: &str| beside.iter().any(|line| line.starts_with(name));
-        for name in ["Held back by", "Over time", "Memory", "All runs"] {
+        for name in ["Held back by", "Memory", "All runs"] {
             assert!(has(name), "{name}\n{beside:#?}");
         }
         let widest = beside.iter().map(|line| fmt::cells(line)).max();

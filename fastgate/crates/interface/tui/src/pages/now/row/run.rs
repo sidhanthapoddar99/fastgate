@@ -40,11 +40,21 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
         Some(_) if !room.scrolls() => {
             said.add(targets_first(cx, r, (facts, now), room));
         }
+        _ if !room.scrolls() => said.add(facts.others(now).rows(room.rows.into())),
+        // What the run has, then what each of its checks does, and the rest below them.
         _ => {
-            said.add(facts.others(now).rows(room.rows.into()));
+            said.add(now);
             if lined(r, room).is_some() {
                 said.join(ran::shape::doing(cx, r, (room.width, NAME)));
             }
+            let over_time = cx.queue().map(|q| uses::over_time(cx.theme, q, r, room));
+            let over_time = over_time.unwrap_or_default();
+            if !over_time.is_empty() {
+                said.add([Line::default()]);
+                said.add(over_time);
+            }
+            said.add([Line::default()]);
+            said.add(facts.rows(room.rows.into()));
         }
     }
     let left = usize::from(room.rows).saturating_sub(said.lines.len());

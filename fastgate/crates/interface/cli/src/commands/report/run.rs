@@ -2,6 +2,7 @@
 //! from its saved report. A test's output, a failure's message, the verdict's reason and a gate's
 //! saved text stay out, because they hold whatever the tests read and printed.
 
+use super::redact::general::sentence;
 use serde_json::Value;
 use std::fmt::Write;
 
@@ -90,7 +91,7 @@ fn left_out(report: &Value, text: &mut String) {
     text.push_str("left out:\n");
     for entry in left {
         let target = entry["target"].as_str().unwrap_or("?");
-        let why = entry["why"].as_str().map_or("", first_line);
+        let why = entry["why"].as_str().map_or_else(String::new, first_line);
         let _ = writeln!(text, "  {target}: {why}");
     }
 }
@@ -105,17 +106,18 @@ fn diagnostics(report: &Value, text: &mut String) {
     for d in diagnostics {
         let code = d["code"].as_str().unwrap_or("?");
         let severity = d["severity"].as_str().unwrap_or("?");
-        let cause = d["cause"].as_str().map_or("", first_line);
+        let cause = d["cause"].as_str().map_or_else(String::new, first_line);
         let _ = writeln!(text, "  {code} {severity}: {cause}");
     }
 }
 
-/// The first line, cut at a character to at most [`CAUSE`] bytes.
-pub(super) fn first_line(text: &str) -> &str {
+/// The first line of one of fastgate's sentences, cut at a character to at most [`CAUSE`] bytes,
+/// without what it quotes from the project.
+pub(super) fn first_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or("");
     let mut end = line.len().min(CAUSE);
     while !line.is_char_boundary(end) {
         end -= 1;
     }
-    &line[..end]
+    sentence(&line[..end])
 }

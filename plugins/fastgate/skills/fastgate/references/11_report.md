@@ -57,6 +57,22 @@ Most users never report a fault, because nobody asks them. So ask, when you meet
 
 Ask about the same problem once. Don't ask again in this session, and not in a later one when `reports/` in fastgate's home already holds a draft of it, unless a newer fastgate shows it again. Two problems at once make one question. Never ask in CI or where nobody can answer: name the draft's path in your reply.
 
+## Keep private things out, and write it general
+
+The issue is public, so write `--title` and `--what` for a stranger who knows fastgate and has never heard of this project. `draft` takes out what it knows, such as paths, files and the names in the config. It can't know a name that only people know, so you leave these out from the start:
+
+| Never in the report | Write instead |
+|---|---|
+| a path, such as `/home/ana/work/shop/api/src/main.rs` | "a source file", "the build folder in the checkout" |
+| the name of a project, package, check, branch, service or database | "a Rust package", "a check with a database", "service A" |
+| the name of a person, company, client, computer or account, an e-mail address | "one computer", "the user" |
+| a password, token, key, address with an IP or a host, a variable's value | nothing. Say only which kind of value it was |
+| code, a test's output, a commit message, a link to a private page | what happened, in your own words |
+
+Keep what helps to repeat the fault, because it is not private: fastgate's version, the system, the number of threads, the memory, the times, FG codes, fastgate's own words, and the kind of tool, such as Cargo or pytest. Describe the general case: "a gate with two databases waits although nothing else runs", and not what this project was doing.
+
+Before you ask the user, read the whole draft once against this table. Find something? Edit the file and read it again. Not sure about a word? Take it out.
+
 ## Step 1: draft
 
 ```sh
@@ -66,12 +82,12 @@ fastgate report draft --title "<one line that names the problem>" --what "<what 
 - `--run <id>` names the run the report is about. Without it, the draft takes the last run in this checkout. The first line of `fastgate last` has the run's ID, and its first 6 characters or more are enough.
 - `--fault <kind>` takes the title and the text from fastgate, with the run's numbers and no name of the project, so `--title` and `--what` are not needed. `--title` then replaces fastgate's title, and `--what` adds to its text. The run must show that fault. Only `internal-error` also works without a kept run.
 - The draft holds only what fastgate itself says, never what the tests or the machine hold: fastgate's version and build, the system, doctor's write-accounting and isolation findings without its disk listing, the run's kind, verdict, counts, each check's state and reuse reason and fastgate's diagnostics without any test output, and each set config key with a value only where it is a number, a yes or no, or one of fastgate's own setting words such as a tool's name. Text, lists and tables show only their kind, because a command line or a path can hold a token or a client's name.
-- Before it writes, it takes out secrets (the longest first), the checkout's paths, everything under the home but `~`, every other absolute path outside the system's own folders (Windows, UNC and `file://` paths and paths with spaces included), and the project's, the host's and the account's names, also inside names such as `<project>-api`. When the config cannot load, the checkout and its name come from the working folder's repository. The file's name is made from the redacted title. It prints each rule it applied with its count.
+- Before it writes, it takes out secrets (the longest first), the checkout's paths, everything under the home but `~`, every other absolute path outside the system's own folders (Windows, UNC and `file://` paths and paths with spaces included), the project's, the host's and the account's names, also inside names such as `<project>-api`, the project's own files (`<file>`), and the names of its checks, boundaries, services and steps (`check-1`, `part-1`, `service-1`, `step-1`). A name of common words alone, such as `api.unit`, stays. In fastgate's own sentences it also takes out what they quote. When the config cannot load, the checkout and its name come from the working folder's repository. The file's name is made from the redacted title. It prints each rule it applied with its count.
 - It writes the file to `reports/` in fastgate's home and prints its path. It sends nothing. When `gh` is logged in, only the run's FG codes go to GitHub, to list up to five open issues that may be the same. When one of them fits, tell the user, because adding to that issue helps more than a new one.
 
 ## Step 2: send
 
-When the user asked you to report it, such as "report it" or "file a bug for this", that request is the yes. Send the file `draft` printed at once, with no second question:
+When the user asked you to report it, such as "report it" or "file a bug for this", that request is the yes. Read the draft against § Keep private things out, then send the file with no second question:
 
 ```sh
 fastgate report send <file> --yes
@@ -107,7 +123,7 @@ Read a zip that someone sent you with `fastgate analyze --from <zip>` (`19_analy
 
 ## Hard limits
 
-- Never write a secret, a token, a client's name or a file's contents into `--what`. Describe what happened instead.
+- Never ask for a yes, and never send, before you have read the whole draft against § Keep private things out. No rule of `draft` replaces that.
 - Never send a report you decided on alone: without the user's request or yes, draft it and ask.
 - Never send a report through any other way, such as `gh` called by hand or a pasted API call, because only `send` checks the file first.
 

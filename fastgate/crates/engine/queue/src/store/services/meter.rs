@@ -1,25 +1,32 @@
 //! Detached services have no process in the borrower slice. Keep the container IDs with the
 //! generation, and use the same clean file credit as admission on each already scheduled sample.
-use super::Store;
+use super::{Scan, Store};
 use fastgate_base::RunId;
 use fastgate_schedule::model::{Lease, Ticket};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn usage(root: &Path, ids: &[String], floor: u64) -> Option<u64> {
-    let one = |id: &String| {
-        if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return None;
-        }
-        let scope = root.join(format!("system.slice/docker-{id}.scope"));
-        let dir = if scope.is_dir() {
-            scope
-        } else {
-            root.join("docker").join(id)
-        };
+fn groups(root: &Path, ids: &[String]) -> Option<Vec<PathBuf>> {
+    ids.iter()
+        .map(|id| {
+            if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            let scope = root.join(format!("system.slice/docker-{id}.scope"));
+            Some(if scope.is_dir() {
+                scope
+            } else {
+                root.join("docker").join(id)
+            })
+        })
+        .collect()
+}
+
+fn usage(dirs: &[PathBuf], floor: u64) -> Option<u64> {
+    let one = |dir: &Path| {
         // Admission already charges at least the floor. If the whole group fits in it,
         // even without cache credit, only the history sampler needs a precise reading.
-        if floor > 0 && ids.len() == 1 {
+        if floor > 0 && dirs.len() == 1 {
             use fastgate_base::kernel_files::{count, limit};
             let current = std::fs::read_to_string(dir.join("memory.current")).ok()?;
             if count(&current)? <= floor {
@@ -28,17 +35,17 @@ fn usage(root: &Path, ids: &[String], floor: u64) -> Option<u64> {
                 return Some(floor);
             }
         }
-        crate::machine::units::systemd::memory_sample::read(&dir)
+        crate::machine::units::systemd::memory_sample::read(dir)
             .ok()?
             .map(|memory| memory.used)
     };
-    ids.iter()
-        .try_fold(0u64, |total, id| total.checked_add(one(id)?))
+    dirs.iter()
+        .try_fold(0u64, |total, dir| total.checked_add(one(dir)?))
         .filter(|n| *n > 0)
 }
 
 fn measured(ids: &[String]) -> Option<u64> {
-    usage(Path::new(crate::machine::CGROUP_ROOT), ids, 0)
+    usage(&groups(Path::new(crate::machine::CGROUP_ROOT), ids)?, 0)
 }
 
 fn reservation(
@@ -55,11 +62,28 @@ fn reservation(
 /// In a snapshot the borrowers still pay their whole reservations. The server pays for any
 /// excess exactly once, even while no one borrows it. While the containers are not known yet,
 /// the reservation counts; once known, a lost reading restores the hard limit.
-pub(in crate::store) fn account(store: &Store, lease: &mut Lease, record: &super::LaunchRecord) {
-    account_at(store, lease, record, Path::new(crate::machine::CGROUP_ROOT));
+pub(in crate::store) fn account(
+    store: &Store,
+    lease: &mut Lease,
+    record: &super::LaunchRecord,
+    scan: &mut Scan,
+) {
+    account_at(
+        store,
+        lease,
+        record,
+        Path::new(crate::machine::CGROUP_ROOT),
+        scan,
+    );
 }
 
-fn account_at(store: &Store, lease: &mut Lease, record: &super::LaunchRecord, cgroup_root: &Path) {
+fn account_at(
+    store: &Store,
+    lease: &mut Lease,
+    record: &super::LaunchRecord,
+    cgroup_root: &Path,
+    scan: &mut Scan,
+) {
     if !lease.kept_service() {
         return;
     }
@@ -81,7 +105,7 @@ fn account_at(store: &Store, lease: &mut Lease, record: &super::LaunchRecord, cg
     });
     let charge = match record.containers.as_deref() {
         None => floor,
-        Some(ids) => usage(cgroup_root, ids, floor)
+        Some(ids) => service_usage(scan, &lease.ticket.run, cgroup_root, ids, floor)
             .unwrap_or(service.limit)
             .max(floor),
     };
@@ -92,6 +116,24 @@ fn account_at(store: &Store, lease: &mut Lease, record: &super::LaunchRecord, cg
         .shared_memory
         .get_mut(id)
         .expect("kept allowance") = charge;
+}
+
+fn service_usage(
+    scan: &mut Scan,
+    run: &RunId,
+    root: &Path,
+    ids: &[String],
+    floor: u64,
+) -> Option<u64> {
+    let dirs = groups(root, ids)?;
+    let used = usage(&dirs, floor)?;
+    // One container can pay down only one promise, even with repeated receipts.
+    for dir in dirs {
+        scan.service_groups
+            .entry(dir)
+            .or_insert_with(|| run.clone());
+    }
+    Some(used)
 }
 
 /// One high-water mark per service per run, including all its borrowers.
@@ -277,17 +319,15 @@ mod tests {
         ] {
             std::fs::write(group.join(key), value).unwrap();
         }
-        assert_eq!(usage(dir.path(), &ids, 0), Some(1000));
+        let usage = |root: &Path, ids: &[String]| super::usage(&groups(root, ids)?, 0);
+        assert_eq!(usage(dir.path(), &ids), Some(1000));
         std::fs::write(group.join("memory.current"), "4000").unwrap();
-        assert_eq!(usage(dir.path(), &ids, 0), Some(3000));
+        assert_eq!(usage(dir.path(), &ids), Some(3000));
         assert_eq!(
             std::fs::read_to_string(group.join("memory.max")).unwrap(),
             "4096"
         );
-        assert_eq!(
-            usage(dir.path(), &[ids[0].clone(), "b".repeat(64)], 0),
-            None
-        );
+        assert_eq!(usage(dir.path(), &[ids[0].clone(), "b".repeat(64)]), None);
     }
 
     fn kept_lease(id: &str, project: &str, limit: u64, res: Option<u64>) -> Lease {
@@ -331,15 +371,10 @@ mod tests {
         .unwrap();
     }
 
-    fn admits_next(a: &Lease, b: &Lease, need: u64) -> bool {
-        use fastgate_schedule::schedule::{Live, Patience, Verdict, Waiter};
-        const GIB: u64 = 1 << 30;
-        let machine = fastgate_schedule::model::Machine::fixed(8, 10 * GIB, 10 * GIB);
-        let mut limits = fastgate_schedule::model::Limits::fixture(0);
-        limits.reserve_memory = Some(fastgate_base::amount::Amount::Count(0));
-        limits.memory_floor = fastgate_base::amount::Amount::Count(0);
-        let budget = limits.budget(&machine).unwrap();
-        let live = [a.clone(), b.clone()].map(|lease| Live {
+    use fastgate_schedule::schedule::Live;
+
+    fn live(lease: Lease) -> Live {
+        Live {
             lease,
             memory_now: None,
             held: 0,
@@ -352,7 +387,20 @@ mod tests {
             grown_ms: None,
             narrowed_at_ms: None,
             slice: None,
-        });
+        }
+    }
+
+    mod credit;
+
+    fn admits_next(a: &Lease, b: &Lease, need: u64) -> bool {
+        use fastgate_schedule::schedule::{Patience, Verdict, Waiter};
+        const GIB: u64 = 1 << 30;
+        let machine = fastgate_schedule::model::Machine::fixed(8, 10 * GIB, 10 * GIB);
+        let mut limits = fastgate_schedule::model::Limits::fixture(0);
+        limits.reserve_memory = Some(fastgate_base::amount::Amount::Count(0));
+        limits.memory_floor = fastgate_base::amount::Amount::Count(0);
+        let budget = limits.budget(&machine).unwrap();
+        let live = [a.clone(), b.clone()].map(live);
         let next = Waiter {
             ticket: Ticket::fixture("next", 1, need),
             bounds: Vec::new(),
@@ -370,6 +418,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(&dir.path().join("q")).unwrap();
         let cgroups = dir.path().join("cg");
+        let mut scan = crate::store::Scan::default();
         let cid = "a".repeat(64);
         write_cgroup(&cgroups, &cid, 6 * GIB, 2 * GIB);
 
@@ -378,9 +427,9 @@ mod tests {
         let mut s2 = kept_lease("svc2", "p2", 6 * GIB, Some(3 * GIB));
         let mut legacy = kept_lease("old", "p3", 6 * GIB, None);
         let mut rec = crate::store::LaunchRecord::admitted();
-        account_at(&store, &mut s1, &rec, &cgroups);
-        account_at(&store, &mut s2, &rec, &cgroups);
-        account_at(&store, &mut legacy, &rec, &cgroups);
+        account_at(&store, &mut s1, &rec, &cgroups, &mut scan);
+        account_at(&store, &mut s2, &rec, &cgroups, &mut scan);
+        account_at(&store, &mut legacy, &rec, &cgroups, &mut scan);
         assert_eq!(
             (s1.grant.memory, s2.grant.memory, legacy.grant.memory),
             (3 * GIB, 3 * GIB, 6 * GIB)
@@ -389,18 +438,18 @@ mod tests {
         // Known but empty/unreadable containers restore the hard limit (6 GiB).
         rec.containers = Some(vec![]);
         let mut unreadable = kept_lease("bad", "p4", 6 * GIB, Some(3 * GIB));
-        account_at(&store, &mut unreadable, &rec, &cgroups);
+        account_at(&store, &mut unreadable, &rec, &cgroups, &mut scan);
         assert_eq!(unreadable.grant.memory, 6 * GIB);
 
         // Two servers at 3 GiB each fit on 10 GiB with a 3 GiB next run; when s1 grows to 5 GiB,
         // the next run that needs 3 GiB waits.
         rec.containers = Some(vec![cid.clone()]);
-        account_at(&store, &mut s1, &rec, &cgroups);
+        account_at(&store, &mut s1, &rec, &cgroups, &mut scan);
         assert_eq!(s1.grant.memory, 3 * GIB);
         assert!(admits_next(&s1, &s2, 3 * GIB), "3 + 3 + 3 <= 10 GiB fits");
 
         write_cgroup(&cgroups, &cid, 6 * GIB, 5 * GIB);
-        account_at(&store, &mut s1, &rec, &cgroups);
+        account_at(&store, &mut s1, &rec, &cgroups, &mut scan);
         assert_eq!(s1.grant.memory, 5 * GIB);
         assert!(
             !admits_next(&s1, &s2, 3 * GIB),
