@@ -198,14 +198,15 @@ fn a_check_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
     let env = [("FG_TEST_DRAW_SAMPLES", draw.to_str().unwrap())];
     run_all(&project, &env);
     let one = ["run", "--json", "gamma.unit"];
-    fs::write(&draw, "").unwrap();
-    let busy = Busy::new(&project);
-    let (all, _) = busy.waiting(&RUN, &env);
-    let (one, _) = busy.waiting(&one, &env);
-    // Only the first look drew them: the worker's own decision would draw nothing now.
-    fs::remove_file(&draw).unwrap();
-    busy.free();
-    for (run, names) in [(all, NAMES.as_slice()), (one, &["gamma.unit"])] {
+    // Starting a whole check retires its previous pass. Let each fresh
+    // comparison finish before the next look needs the pass it publishes.
+    for (args, names) in [(&RUN[..], NAMES.as_slice()), (&one[..], &["gamma.unit"])] {
+        fs::write(&draw, "").unwrap();
+        let busy = Busy::new(&project);
+        let (run, _) = busy.waiting(args, &env);
+        // Only the first look drew them. The worker would draw nothing now.
+        fs::remove_file(&draw).unwrap();
+        busy.free();
         let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
         for name in names {
             let row = target(&report, name);
