@@ -74,7 +74,7 @@ A check that writes into a shared folder makes every check that reads the folder
 
 A lint, format or type check counts the files its tool may open. Most also count other file names because a new file can change which import resolves. A warning is a finding, so a check that always prints one keeps no pass.
 
-For rustfmt, fastgate supplies the source files itself and turns off child traversal. A new note or an ignored build output can leave the format pass in place. A new Rust operand, a nearer rustfmt config, an edition change or a change behind a source link still counts. Extra declared inputs or an incomplete file list can require the wider check. Clippy counts all files of the packages it builds, so it may still run. The first format check after the change to this rule needs its own pass.
+For rustfmt, fastgate supplies the source files itself and turns off child traversal. A new note or an ignored build output can leave the format pass in place. A new Rust operand, a nearer rustfmt config, an edition change or a change behind a source link still counts. A linked source, extra declared inputs or an incomplete file list can require the wider check. Clippy counts all files of the packages it builds, so it may still run. The first format check after the change to this rule needs its own pass.
 
 With `--delta`, a format check and a lint by Ruff or Oxlint look at the changed files alone. Such a pass counts the same files, and the names of the changed ones, so it answers the next run over the same changes and no other. A pass of the whole check answers it too.
 

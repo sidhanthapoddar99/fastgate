@@ -191,6 +191,12 @@ impl Language for Rust<'_> {
         };
         Some(PassReads {
             operand,
+            // rustfmt can resolve a link before it chooses a config.
+            names: if tool == Tool::Rustfmt {
+                &crate::inputs::FORMAT_CONFIGS
+            } else {
+                &[]
+            },
             own_files: true,
             builds: tool == Tool::Clippy,
             sources: &["rs"],

@@ -171,7 +171,12 @@ impl Whole {
             let own = one.map(|name| (request, *name));
             ignored(listing, own, wanted, until)?
         };
-        let opens = request.around.opens.cloned().map(|opens| {
+        let opens = request.around.opens.cloned().map(|mut opens| {
+            if only {
+                // Discovery already stamped the relevant configs. Their names
+                // in other directories matter only for the wider search.
+                opens.names = &[];
+            }
             let digest = kept.tool_digest(&opens, only);
             (opens, digest)
         });

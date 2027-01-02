@@ -7,7 +7,9 @@ pub(crate) mod runtime;
 mod surroundings;
 
 pub(crate) use cargo::Sources as CargoSources;
-pub(crate) use format::{Folder as FormatFolder, Walk as FormatWalk, has_edition};
+pub(crate) use format::{
+    CONFIGS as FORMAT_CONFIGS, Folder as FormatFolder, Walk as FormatWalk, has_edition,
+};
 pub(crate) use surroundings::Surroundings;
 
 use fastgate_workspace::check::{Tool, Unit};

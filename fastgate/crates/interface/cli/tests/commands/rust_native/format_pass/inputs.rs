@@ -33,8 +33,8 @@ fn committing_unrelated_text_keeps_the_format_pass() {
     sample.write("NOTES.md", "before\n");
     crate::common::commit(sample.dir.path(), "a note");
     settled(&sample, "before the edit");
-    for path in ["NOTES.md", "OTHER.txt"] {
-        sample.write(path, "after\n");
+    for path in ["NOTES.md", "OTHER.txt", "elsewhere/rustfmt.toml"] {
+        sample.write(path, "# after\n");
         crate::common::commit(sample.dir.path(), path);
         still_green(&sample);
     }
@@ -99,6 +99,11 @@ fn a_tracked_source_link_still_counts_the_bytes_of_its_ignored_target() {
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "a linked operand"]);
     settled(&sample, "a linked operand");
+    // rustfmt can resolve the operand before looking for its config.
+    sample.write("build/rustfmt.toml", "hard_tabs = true\n");
+    settled(&sample, "a new config beside the link destination");
+    sample.write("build/rustfmt.toml", "hard_tabs = false\n");
+    settled(&sample, "an edited config beside the link destination");
     sample.write("build/linked.txt", "// formatter-fault\n");
     assert_eq!(format(&sample, 1)["findings"][0]["file"], "src/linked.rs");
 }

@@ -62,7 +62,8 @@ impl Kept {
 
     /// A complete set of listed operands needs no ignored inventory. Configs and
     /// tools have their own stamps. Keep the wider key for additional input rules
-    /// or a generated operand outside this listing.
+    /// or an unlisted operand. A link can lead the tool to config files beside
+    /// its destination, outside the search from the supplied path.
     pub(super) fn operands_only(&self, request: &Request<'_>, derived: &Derived<'_>) -> bool {
         let Some(tool) = request.around.opens.filter(|tool| tool.only_operands) else {
             return false;
@@ -73,11 +74,9 @@ impl Kept {
             && reads(request).is_empty()
             && rewrites(request).is_empty()
             && tool.within.as_ref().is_some_and(|files| {
-                files.iter().all(|path| {
-                    self.files
-                        .file(path)
-                        .is_some_and(|f| f.kind != Kind::Absent)
-                })
+                files
+                    .iter()
+                    .all(|path| self.files.file(path).is_some_and(|f| f.kind == Kind::File))
             })
     }
 

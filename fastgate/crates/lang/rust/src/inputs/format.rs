@@ -5,7 +5,7 @@ use fastgate_workspace::check::Unit;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-const CONFIGS: [&str; 2] = [".rustfmt.toml", "rustfmt.toml"];
+pub(crate) const CONFIGS: [&str; 2] = [".rustfmt.toml", "rustfmt.toml"];
 
 pub(crate) fn format_sources<'a>(
     unit: &Unit,
