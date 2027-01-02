@@ -13,12 +13,18 @@ impl Table {
         };
         let unsure = self.turn.as_ref().is_some_and(|turn| turn.unsure > 0);
         let lacks = self.lacks_jobs();
-        if unsure || self.refused.is_some() || lacks == 0 && self.keeper().is_some() {
+        if unsure || self.refused.is_some() {
+            return;
+        }
+        let reserved = self.keeper().is_some();
+        if reserved && lacks == 0 {
             return;
         }
         let held = self.held(true).bytes;
         let bytes = self.allowance.memory.saturating_sub(held);
-        let more = if lacks > 0 {
+        // Without a waiter the original width is no boundary. A build
+        // that gave back jobs may now have room for even more than before.
+        let more = if lacks > 0 && (reserved || !self.waiting.is_empty()) {
             lacks.min(jobs_on(bytes, jobs.each))
         } else {
             let wanted = self.compiles(jobs.width.min(self.slots), (jobs.each, jobs.beside));

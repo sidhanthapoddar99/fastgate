@@ -185,3 +185,32 @@ fn full_charges_that_fit_and_thread_shares_need_no_extra_measurement() {
         assert!(!run.needs_sample());
     }
 }
+
+#[test]
+fn a_live_build_can_use_fully_paid_jobs_before_the_first_case() {
+    let mut run = table(8 * JOB + CASE, 3);
+    assert!(starts(&mut run, "build", soon(1, 12)));
+    assert_eq!(run.jobs(), Some(3));
+    assert_eq!(run.sample(JOB, 100), Some(8));
+    assert_eq!(run.sample(8 * JOB + CASE, 200), None, "pressure");
+    run.forget_sample();
+    assert_eq!(run.sampled_width(), None);
+}
+
+#[test]
+fn a_wave_with_no_spare_memory_asks_for_one_more_case_with_headroom() {
+    let (mut run, first) = full();
+    run.sample(CASE, 100);
+    assert_eq!(run.demand().unwrap().runner, 5 * CASE, "no case has ended");
+    assert!(starts(&mut run, "one", Ask::CaseEnded { room: first }));
+    assert!(starts(&mut run, "two", case(2)));
+    assert!(!starts(&mut run, "two", case(2)));
+    run.sample(3 * CASE, 200);
+    let next = run.demand().unwrap();
+    assert_eq!(next.threads, 5);
+    assert_eq!(next.runner, 3 * CASE + 3 * CASE / 4 + CASE);
+    assert_eq!(next.fits(next.runner - 1), 0);
+    assert_eq!(next.fits(next.runner), 5);
+    run.expire(201);
+    assert_eq!(run.demand(), None, "expired readings grant nothing");
+}

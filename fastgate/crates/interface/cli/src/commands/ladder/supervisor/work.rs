@@ -25,10 +25,11 @@ use crate::selection::{
 };
 use clap::ArgMatches;
 use fastgate_base::{RunId, started::Mark, sync::lock};
+use fastgate_exec::process::writes::Totals;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::{Answered, Waited};
 use fastgate_store::{Home, ProjectId};
-use std::cell::RefCell;
+use std::cell::{LazyCell, RefCell};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -177,8 +178,12 @@ impl Work<'_> {
         // which cost the most, any gate stops on a move.
         let mut green = true;
         let steps = report.asked().to_vec();
+        // Only a run's owner can attribute its whole slice or Job to this command.
+        let held = LazyCell::new(|| lease.enclosing_unit_handle().ok().flatten());
         for (at, step) in steps.iter().copied().enumerate() {
-            let written = fastgate_exec::process::writes::by_ended_children();
+            let own = step != Step::Test && self.run == self.command;
+            let read = || Totals::read(|| if own { held.as_ref() } else { None });
+            let before = read();
             let mut row = if interrupt.requested() {
                 let (status, none) = (Status::Interrupted, Duration::ZERO);
                 Row::new(step, status, none, None)
@@ -194,9 +199,11 @@ impl Work<'_> {
                     }
                 }
             };
-            row.write_bytes = fastgate_exec::process::writes::by_ended_children()
-                .zip(written)
-                .and_then(|(after, before)| after.checked_sub(before));
+            let used = read().since(before);
+            row.write_bytes = used.bytes;
+            if step != Step::Test && matches!(row.status, Status::Passed | Status::Failed) {
+                row.cpu_ms = used.cpu.map(fastgate_base::time::millis);
+            }
             let stop = row.status.stops(report.goes_on);
             green &= row.status.passes();
             report.rungs.tell(row);

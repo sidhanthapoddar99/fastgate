@@ -10,6 +10,12 @@ pub fn read(dir: &Path) -> Option<Usage> {
     usage_with(|name| fastgate_base::bounded_io::text(&dir.join(name)).ok())
 }
 
+/// Just the CPU counter, in microseconds, when no memory reading is needed.
+pub fn cpu_usec(dir: &Path) -> Option<u64> {
+    let text = fastgate_base::bounded_io::text(&dir.join("cpu.stat")).ok()?;
+    kernel_files::cpu_usage_usec(&text)
+}
+
 /// The usage of a cgroup whose identity the caller holds. A lost optional sample is discarded.
 pub fn from_pin(group: &rustix::fd::OwnedFd) -> Option<Usage> {
     let group = group.try_clone().ok()?;

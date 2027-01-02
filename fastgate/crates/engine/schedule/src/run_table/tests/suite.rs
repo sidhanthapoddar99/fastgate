@@ -105,3 +105,23 @@ fn split_suite_leaves_one_slot_free_while_rust_compiles_or_starts() {
         "free once Rust ended"
     );
 }
+
+#[test]
+fn compiler_jobs_in_flight_hold_their_memory_until_their_tokens_return() {
+    let mut run = table(8 * JOB, 6);
+    assert!(starts(&mut run, "compiler", suite(1, 6, 6 * JOB)));
+    assert!(starts(&mut run, "", Ask::Width { slots: Some(2) }));
+    let four_still_busy = |paid| {
+        assert_eq!(paid, 2);
+        4
+    };
+    assert_eq!(
+        run.compiler_row("compiler", JOB, 2, four_still_busy),
+        Some(4)
+    );
+    assert_eq!(run.in_use(), 4);
+    assert_eq!(run.held(true).bytes, 4 * JOB);
+    assert_eq!(run.compiler_row("compiler", JOB, 2, |paid| paid), Some(2));
+    assert_eq!(run.in_use(), 2);
+    assert_eq!(run.held(true).bytes, 2 * JOB);
+}

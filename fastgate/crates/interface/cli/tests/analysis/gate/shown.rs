@@ -9,6 +9,39 @@ use crate::common::{LIGHT_JOBS, commit, conforms, interrupt, stderr, stdout};
 use serde_json::{Value, json};
 use std::fs;
 
+/// The report and the kept run count each kind once, including the project's own check.
+#[test]
+fn a_whole_run_counts_the_core_time_of_every_kind() {
+    if guard_off() {
+        return;
+    }
+    let sample = super::command_units::with_command_units();
+    let doc = super::gate(&sample, &[], 0);
+    let mut total = 0;
+    for name in ["lint", "types", "checks"] {
+        let kind = crate::common::kinds::kind(&doc, name);
+        total += kind["cpu_ms"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("{name} has no CPU time"));
+    }
+    assert!(total > 0, "the tools used CPU time");
+    let test = crate::common::kinds::row(&doc, "app.tests");
+    let Some(cpu) = test["cpu_ms"].as_u64() else {
+        assert!(doc["threads_used"].is_null() && doc["effective_width"].is_null());
+        return;
+    };
+    assert!(
+        doc["threads_used"].is_number() && doc["effective_width"].is_number(),
+        "{doc}"
+    );
+    let id = doc["short_id"].as_str().expect("a kept run");
+    let (saved, out) = sample.json(&["analyze", "run", id]);
+    assert_eq!(code(&out), 0, "{saved}");
+    let cost = &saved["run"]["cost"];
+    assert_eq!(cost["core"]["ms"], total + cpu, "{cost}");
+    assert!(cost["utilisation"].is_number(), "{cost}");
+}
+
 /// The gate fixture with a unit on the lint and on the typecheck rung that waits, once it runs.
 /// Clippy's own name on one rung is that of a test target.
 fn paused() -> Sample {

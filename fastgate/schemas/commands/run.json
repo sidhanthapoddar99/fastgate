@@ -385,7 +385,7 @@
         "effective_width": {
           "type": ["number", "null"],
           "minimum": 0,
-          "description": "The cores the run kept busy on average: its targets' cpu_ms, from each target's cgroup cpu.stat and its native cases, over the run's elapsed time with its wait in line, to one decimal. For the share of its threads that it used, compare threads_used with threads_allowed. null when a target that ran had no cgroup to measure it or was stopped at work, such as by fail-fast, never 0."
+          "description": "The cores the run kept busy on average, to one decimal. The CPU time of its tests and other kinds is divided by elapsed time including the wait in line. To see the share of the grant used, compare threads_used with threads_allowed. Null when a measurement is missing."
         },
         "waiting_share": {
           "type": ["number", "null"],
@@ -498,6 +498,7 @@
         "exit_code": { "enum": [0, 1, 3, 130, null], "description": "Null for one that did not run." },
         "elapsed_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Null when it did not run, and in a run of the test runner alone, whose checks do not wait for one another by kind." },
         "write_bytes": { "type": ["integer", "null"], "minimum": 0, "description": "What it wrote to disk. Null when nothing measured it." },
+        "cpu_ms": { "type": "integer", "minimum": 0, "description": "Processor time in milliseconds for lint, types or checks together with their commands. Absent when unmeasured and for tests, whose targets report their own time." },
         "no_work": { "type": ["string", "null"], "description": "Why there was nothing to check, when the tests say it." },
         "lines": { "type": "array", "items": { "type": "string" }, "description": "What the run says of this kind beside its verdict." },
         "no_unit": { "const": true, "description": "The project has no check of this kind." },

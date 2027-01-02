@@ -213,7 +213,7 @@ pub(super) mod tests {
         let text = |doc: &Value| threads_text(doc);
         let said = "threads 4 to 12 of 28, 71% used";
         assert_eq!(text(&doc).as_deref(), Some(said));
-        // A target was not measured, as the lint of a whole run.
+        // A target ran without a CPU reading.
         doc["threads_used"] = Value::Null;
         assert_eq!(text(&doc).as_deref(), Some("threads 4 to 12 of 28"));
         doc["threads_maximum"] = Value::Null;

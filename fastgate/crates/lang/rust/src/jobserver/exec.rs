@@ -133,6 +133,13 @@ fn flags(
     Some((name, with_pipe(&flags, pipe)))
 }
 
+/// Pass the jobserver through the last launcher, immediately before Cargo.
+pub(crate) fn cargo_pipe(command: &mut Command, pipe: &Path) -> Option<()> {
+    let (key, value) = flags(Tool::Cargo, |name| std::env::var_os(name), || open(pipe))?;
+    command.env(key, value);
+    Some(())
+}
+
 pub(super) fn prepare(words: &mut impl Iterator<Item = OsString>) -> Option<Command> {
     let pipe = words.next()?;
     let argv: Vec<_> = words.collect();

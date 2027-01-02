@@ -503,7 +503,7 @@ impl Coordinator<'_, '_> {
             (queue, self.home),
             loaded,
             project,
-            &left,
+            (&left, &picked.targets),
             &id,
             admission,
             warnings,

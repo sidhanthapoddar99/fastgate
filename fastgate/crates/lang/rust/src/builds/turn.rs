@@ -15,6 +15,26 @@ pub fn open(place: Place<'_>, allowance: Allowance, slots: u32) -> Result<Turns,
     Turns::open(place, (allowance, slots), &tokens::Jobserver)
 }
 
+/// The run table owns the pipe. The caller already accounts for memory,
+/// so a job uses a thread and needs no second memory charge.
+pub fn command(
+    root: &std::path::Path,
+    allowance: Allowance,
+    width: u32,
+    most: u32,
+) -> Option<fastgate_queue::run_table::Grant> {
+    use fastgate_base::fs::claimed::Claimed;
+    use fastgate_schedule::run_table::Grows;
+    let run = Claimed::claim(&root.join("run")).ok()?;
+    let turns = Turns::local(run, Table::new(allowance, width), &tokens::Jobserver);
+    let sizes = Sizes {
+        job: |_, _| 0,
+        beside: 0,
+    };
+    let mut line = turns.line(("exec", 0), sizes).growing(Grows::Surely);
+    line.ready(most, 0).ok()?
+}
+
 /// A Cargo build of `member`, whose target the run started as number `place`.
 pub(crate) fn in_line<'t>(turns: &'t Turns, member: &'t str, place: u32) -> Line<'t> {
     let sizes = Sizes {

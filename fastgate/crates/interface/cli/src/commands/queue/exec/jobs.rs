@@ -2,14 +2,13 @@
 //! One build holds this invocation's turn, so it keeps its whole memory cap.
 
 use crate::commands::run::WidthWatch;
-use fastgate_base::fs::claimed::Claimed;
 use fastgate_diag::Result;
 use fastgate_lang_rust::{builds::turn, jobserver::exec};
 use fastgate_queue::launch::{Interrupt, Role, StartWait};
-use fastgate_queue::run_table::{Grant, Place, Sizes};
+use fastgate_queue::run_table::Grant;
 use fastgate_queue::{Finished, Lease};
 use fastgate_schedule::Limits;
-use fastgate_schedule::run_table::{Allowance, Grows};
+use fastgate_schedule::run_table::Allowance;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
@@ -17,27 +16,6 @@ use std::sync::atomic::AtomicU32;
 
 pub(super) fn follows(argv: &[OsString]) -> bool {
     exec::follows(argv)
-}
-
-/// The run table owns the pipe. No other work shares this command's memory,
-/// so a job uses a thread and needs no second memory charge.
-fn turn_for(root: &Path, allowance: Allowance, width: u32, most: u32) -> Option<Grant> {
-    let run = Claimed::claim(&root.join("run")).ok()?;
-    let turns = turn::open(
-        Place {
-            run: &run,
-            memory: None,
-        },
-        allowance,
-        width,
-    )
-    .ok()?;
-    let sizes = Sizes {
-        job: |_, _| 0,
-        beside: 0,
-    };
-    let mut line = turns.line(("exec", 0), sizes).growing(Grows::Surely);
-    line.ready(most, 0).ok()?
 }
 
 struct Live {
@@ -67,7 +45,7 @@ fn prepare(lease: &Lease, limits: &Limits, argv: &[OsString]) -> Option<Live> {
         memory: lease.runner_memory(),
         most: None,
     };
-    let grant = turn_for(root.path(), allowance, lease.threads(), ask.threads_max)?;
+    let grant = turn::command(root.path(), allowance, lease.threads(), ask.threads_max)?;
     let Some(argv) = grant.tokens().and_then(|pipe| exec::opening(argv, pipe)) else {
         let _ = grant.end();
         return None;
@@ -172,7 +150,7 @@ mod tests {
             memory: 64 << 20,
             most: None,
         };
-        let grant = turn_for(root.path(), allowance, 1, 8).unwrap();
+        let grant = turn::command(root.path(), allowance, 1, 8).unwrap();
         let mut pipe = std::fs::OpenOptions::new()
             .read(true)
             .write(true)

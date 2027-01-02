@@ -163,9 +163,7 @@ pub fn usage(dir: &Path) -> Option<Usage> {
 }
 
 pub(crate) fn cpu_usage(dir: &Path) -> Option<u64> {
-    fastgate_base::bounded_io::text(&dir.join("cpu.stat"))
-        .ok()
-        .and_then(|t| kernel_files::cpu_usage_usec(&t))
+    fastgate_exec::isolation::systemd::cgroup::usage::cpu_usec(dir)
 }
 
 fn read(file: &Path) -> fastgate_diag::Result<String> {

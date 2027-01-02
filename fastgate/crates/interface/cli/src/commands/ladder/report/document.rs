@@ -129,6 +129,9 @@ impl Report {
             "elapsed_ms": row.elapsed_ms,
             "write_bytes": row.write_bytes,
         });
+        if let Some(cpu) = row.cpu_ms {
+            entry["cpu_ms"] = json!(cpu);
+        }
         let mut details = row.details.take();
         if row.status == Status::NoWork
             && let Some(why) = details.as_mut().and_then(|own| own.get_mut("no_work"))

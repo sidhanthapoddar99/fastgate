@@ -17,6 +17,7 @@ mod units;
 mod why_ran;
 
 pub(crate) use asked::own_args;
+pub(crate) use kinds::charged_kinds;
 pub(crate) use proofs::{Leaf, leaves};
 pub(crate) use run_end::{
     chain_line, notice_lines as run_notice_lines, queue_wait_line, threads_text,

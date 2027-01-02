@@ -318,3 +318,41 @@ fn the_tool_sees_eof_when_the_owner_of_the_build_goes_away() {
         std::io::ErrorKind::BrokenPipe
     );
 }
+
+/// Only the coordinator handles job returns for a command. The child gets
+/// pipe descriptors, so the shared table file and its lock are unnecessary.
+#[test]
+fn a_command_returns_tokens_without_a_file_per_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let room = Allowance {
+        memory: 2 * GIB,
+        most: None,
+    };
+    let build = command(dir.path(), room, 4, 8).unwrap();
+    let folder = build.tokens().unwrap().parent().unwrap().to_path_buf();
+    let files = || {
+        std::fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(|entry| {
+                let entry = entry.unwrap();
+                entry
+                    .file_type()
+                    .unwrap()
+                    .is_file()
+                    .then(|| entry.file_name())
+            })
+            .collect::<Vec<_>>()
+    };
+    let cargo = compilers(&build);
+    assert_eq!(cargo.take(1).unwrap(), 1);
+    assert_eq!(build.turns.width(Some(1)), Ok(2));
+    build
+        .turns
+        .recycle(1, |_| panic!("one job still owed"))
+        .unwrap();
+    assert_eq!(build.turns.width(None), Ok(1));
+    assert_eq!(build.turns.width(Some(7)), Ok(7));
+    let recorded = files();
+    assert_eq!(build.end_build(), Ok(7));
+    assert!(recorded.is_empty(), "wrote {recorded:?}");
+}

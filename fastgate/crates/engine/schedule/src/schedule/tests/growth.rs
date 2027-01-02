@@ -556,3 +556,40 @@ fn a_narrow_run_grows_on_the_measured_idle_part_of_a_live_peer() {
     m.busy_threads = 0.0;
     assert_eq!(offer(&m, &peer), 5, "no measured interval");
 }
+
+#[test]
+fn a_service_wave_keeps_its_grant_when_the_next_jobs_already_fit() {
+    let m = Machine::fixed(32, 128 * GIB, 120 * GIB);
+    let mut t = growing("wave", (1, 28), 1);
+    t.ask.service_bytes = 3 * GIB;
+    let growth = t.ask.grow.as_mut().unwrap();
+    growth.base = 3 * GIB;
+    growth.per_thread = 4 * GIB;
+    growth.most = 100 * GIB;
+    t.ask = t.ask.granted(15 * GIB);
+    t.ask.allow_samples(15 * GIB);
+    let mut own = live(t, 3);
+    own.lease.grant.memory = 15 * GIB;
+    let all = [own.clone()];
+    let offered = live_growth(
+        &m,
+        &all,
+        (&own, 3 * GIB),
+        &[],
+        28,
+        3 * GIB,
+        Some(crate::run_table::Demand::funded(8)),
+    );
+    assert_eq!(offered, (8, 15 * GIB));
+    let need = crate::run_table::Demand {
+        threads: 4,
+        runner: 14 * GIB,
+        each: 0,
+    };
+    let raised = live_growth(&m, &all, (&own, 10 * GIB), &[], 28, 3 * GIB, Some(need));
+    assert_eq!(
+        raised,
+        (4, 17 * GIB),
+        "only the measured wave plus the service"
+    );
+}

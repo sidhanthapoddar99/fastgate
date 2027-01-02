@@ -271,3 +271,44 @@ fn case(turns: &crate::run_table::Turns, i: u32) -> Option<crate::run_table::Gra
         .launch((&format!("target{i}"), i), next, (3 * GIB / 2, None))
         .unwrap()
 }
+
+#[test]
+fn a_peer_does_not_erase_an_expansion_paid_for_by_the_native_table() {
+    let (_temp, store) = store();
+    let (lease, events) = measured_service(&store);
+    let _peer = peer(&store, 2);
+    let change = |width, wanted, funded| {
+        events
+            .adjust_checks(
+                &lease,
+                Use { width, wanted },
+                fastgate_schedule::run_table::Demand::funded(funded),
+                Ok::<_, Box<fastgate_diag::Diagnostic>>,
+            )
+            .unwrap()
+    };
+    assert_eq!(change(13, 28, 24), 24);
+    assert_eq!(lease.sync_growth().unwrap(), 24);
+    assert_eq!(change(24, 28, 24), 24);
+    assert_eq!(lease.runner_memory(), 52 * GIB);
+}
+
+#[test]
+fn an_idle_peer_does_not_look_new_again_after_admission() {
+    let (_temp, store) = store();
+    let (lease, q) = running_beside(&store, 32, 28);
+    let mut older = model::Lease::fixture(Ticket::fixture("idle", 24, GIB), 24);
+    older.grant.at_ms = fastgate_base::time::now_ms() - 1200;
+    let _file = store
+        .write_lease(&store.admission().unwrap(), &older)
+        .unwrap();
+    let counters = Counters {
+        cpus: 32,
+        busy: 1,
+        runs: [("run", 1), ("idle", 0)].into(),
+    };
+    counters.clone().set();
+    store.seed_windows(&counters, &[1800, 600], &store.scan().unwrap().leases);
+    let events = lease.subscribe(q, 28, || {}).unwrap();
+    assert_eq!(grow(&events, &lease, 1, 28), 28);
+}

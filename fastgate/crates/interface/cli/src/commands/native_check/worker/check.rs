@@ -250,6 +250,7 @@ pub(in crate::commands::native_check) fn check(
             }
             let threads = share.threads as usize;
             job_ctx.threads = threads;
+            job_ctx.control.jobs = share.pipe.as_deref();
             let waits = Waits::default();
             let starts = lease.capture_check(serial, |told| waits.hear(told));
             let check =

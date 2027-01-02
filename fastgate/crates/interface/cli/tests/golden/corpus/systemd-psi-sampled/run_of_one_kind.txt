@@ -292,7 +292,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --only lint --delta HEAD
 exit: Some(1)
 --- stdout
 fastgate run: lint · time unknown
-fastgate run: red · 1 of 1 check failed · <dur> · threads <allowed> of 2, used unknown · in .<project-name> (main)
+fastgate run: red · 1 of 1 check failed · <dur> · threads <allowed> of 2, <share>% used · in .<project-name> (main)
 ✗ scripts.lint F401 app/lint.py:1:1 bad
   rerun: fastgate run scripts.lint
 next: fix app/lint.py:1:1
@@ -345,6 +345,7 @@ exit: Some(1)
       "exit_code": 1,
       "elapsed_ms": <live>,
       "write_bytes": 0,
+      "cpu_ms": <live>,
       "lines": []
     }
   ],
@@ -480,7 +481,7 @@ exit: Some(1)
     "finish_ms": null,
     "queue": null
   },
-  "effective_width": null,
+  "effective_width": <live>,
   "waiting_share": null,
   "phases": null,
   "log": {
@@ -530,7 +531,7 @@ exit: Some(1)
     ],
     "left_out": 0
   },
-  "threads_used": null,
+  "threads_used": <live>,
   "threads_allowed": <live>,
   "threads_maximum": 2,
   "warnings": [],
@@ -542,7 +543,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --only types --delta HEAD~1
 exit: Some(0)
 --- stdout
 fastgate run: types · time unknown
-fastgate run: green · 1 check · <dur> · threads <allowed> of 2, used unknown · in .<project-name> (main)
+fastgate run: green · 1 check · <dur> · threads <allowed> of 2, <share>% used · in .<project-name> (main)
 types: passed (<secs> s)
   app.typecheck ran: there is no matching verified pass (no earlier run of it is recorded in this checkout). a verified pass was stored
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log

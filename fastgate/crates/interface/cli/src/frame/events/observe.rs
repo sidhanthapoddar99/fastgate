@@ -7,6 +7,7 @@ mod late;
 use super::seen::Seen;
 use super::{Line, Live, Mode, State, agent, log};
 use crate::runview::model::{Model, Planned, Snapshot};
+use crate::selection::step::Step;
 use fastgate_base::progress::{Doing, Late, waits_for_room};
 use fastgate_exec::process::{owned, room};
 use fastgate_queue::store::Board;
@@ -121,8 +122,8 @@ impl Progress {
         self.theme.unwrap_or(fastgate_tui::Scheme::Violet)
     }
 
-    /// The run document's progress numbers: the estimate it started with, from its targets'
-    /// cgroups its effective width, the CPU time over the run's wall time, and its waiting share,
+    /// The run document's progress numbers: the estimate it started with, its effective
+    /// width, the CPU time over the run's wall time, and its waiting share,
     /// and its targets' phases summed.
     pub(super) fn describe(&self, doc: &mut Value, elapsed_ms: u64) {
         if let Some(start) = &self.start {
@@ -142,7 +143,11 @@ impl Progress {
 /// when a target that ran lacks its part, because a sum without it would understate it. A split
 /// target's parts run at once, so it has CPU time and no waiting time.
 pub(super) fn run_busy(doc: &Value, elapsed_ms: u64) -> (Option<f64>, Option<f64>) {
-    let (mut cpu, mut waiting, mut wall) = (Some(0.0), Some(0.0), 0.0);
+    let mut kinds = crate::runview::costs::charged_kinds(doc).peekable();
+    let by_kind = kinds.peek().is_some();
+    let mut cpu: Option<f64> = kinds.map(|kind| kind["cpu_ms"].as_f64()).sum();
+    let (mut waiting, mut wall) = (Some(0.0), 0.0);
+    // Waiting time is always per target, even when CPU time is per kind.
     for t in crate::runview::rows(doc, "targets") {
         let Some(ran_ms) = t["wall_ms"].as_f64() else {
             return (None, None);
@@ -150,18 +155,22 @@ pub(super) fn run_busy(doc: &Value, elapsed_ms: u64) -> (Option<f64>, Option<f64
         if ran_ms <= 0.0 || crate::runview::reused::idle_split(t) {
             continue;
         }
-        cpu = cpu.zip(t["cpu_ms"].as_f64()).map(|(sum, ms)| sum + ms);
+        if !by_kind || t["kind"] == Step::Test.word() {
+            cpu = cpu.zip(t["cpu_ms"].as_f64()).map(|(sum, ms)| sum + ms);
+        }
         waiting = waiting
             .zip(t["waiting_ms"].as_f64())
             .map(|(sum, ms)| sum + ms);
         wall += ran_ms;
     }
-    if wall <= 0.0 || elapsed_ms == 0 {
+    if (!by_kind && wall <= 0.0) || elapsed_ms == 0 {
         return (None, None);
     }
     (
         cpu.map(|ms| round(ms / elapsed_ms as f64)),
-        waiting.map(|ms| ((ms / wall).min(1.0) * 100.0).round() / 100.0),
+        waiting
+            .filter(|_| wall > 0.0)
+            .map(|ms| ((ms / wall).min(1.0) * 100.0).round() / 100.0),
     )
 }
 

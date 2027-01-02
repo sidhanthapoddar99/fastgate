@@ -123,7 +123,7 @@ fn key_of(targets: &[&str], cap: Cap, one: &str) -> String {
     let work = crate::commands::run::rung::work(&loaded, &project, &picked, &run, &checkout);
     let mut request = super::super::request(&queue(dir.path()), &work).unwrap();
     request.checkout_cap = cap;
-    key(&work, &request).unwrap()
+    key(&work, &request).unwrap().for_target(&request.target)
 }
 
 /// What a run on another limit of threads needed says nothing of what this one does.
@@ -256,3 +256,5 @@ fn cases_from_gos_cache_say_nothing_about_a_threads_memory() {
     let read = judged(&[go], Value::Null, 0).expect("a whole run");
     assert!(read.fresh(&["go".into()]) && read.cached);
 }
+
+mod services;

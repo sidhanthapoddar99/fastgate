@@ -23,15 +23,23 @@ impl Turns {
         returned: u32,
         supply: impl FnOnce(u32) -> std::io::Result<()>,
     ) -> Result<(), String> {
-        let held = self.store.lock()?;
-        let mut table = read(&held)?;
+        let mut held = self.store.lock()?;
+        // A return usually passes straight through without a single change.
+        // Inspect a private table in place instead of copying it per token.
+        let mut shared = None;
+        let table = match held.inside.as_deref_mut() {
+            Some(local) => local,
+            None => shared.insert(read(&held)?),
+        };
         let Some(jobs) = table.jobs() else {
             return Ok(());
         };
         let due = table.over().min(returned);
         if due > 0 {
             table.resize(jobs - due);
-            write(&held, &table)?;
+            if let Some(updated) = shared {
+                write(&mut held, &updated)?;
+            }
         }
         // Publish under the same lock. A concurrent reduction must see
         // these tokens before it decides how much can be reclaimed.
@@ -51,7 +59,7 @@ impl Turns {
         // On a failed publication release the table lock before dropping
         // a new pipe, whose return reader can need that same lock.
         let pipe;
-        let held = self.store.lock()?;
+        let mut held = self.store.lock()?;
         let mut table = read(&held)?;
         table.expire(boot_ms());
         let (mut next, answer) = step(&table)?;
@@ -67,7 +75,7 @@ impl Turns {
             next.tells(more);
         }
         if next != table {
-            write(&held, &next)?;
+            write(&mut held, &next)?;
         }
         // Only what the table charges by now may start. The table says so until the build has the
         // tokens, so whoever comes after a process that died here knows that it may not have them.
@@ -79,7 +87,7 @@ impl Turns {
                     next.tells(0);
                 }
             }
-            write(&held, &next)?;
+            write(&mut held, &next)?;
         }
         Ok(Changed {
             answer,
@@ -112,6 +120,9 @@ impl Turns {
 
 /// The table that this process, which holds it, finds there.
 pub(super) fn read(held: &Locked<'_>) -> Result<Table, String> {
+    if let Some(table) = held.inside.as_deref() {
+        return Ok(table.clone());
+    }
     let fault = |why: &str| format!("the run's memory table {why}");
     let bytes = held.read()?.ok_or_else(|| fault("is missing"))?;
     let table: Table =
@@ -122,7 +133,11 @@ pub(super) fn read(held: &Locked<'_>) -> Result<Table, String> {
     Ok(table)
 }
 
-pub(super) fn write(held: &Locked<'_>, table: &Table) -> Result<(), String> {
+pub(super) fn write(held: &mut Locked<'_>, table: &Table) -> Result<(), String> {
+    if let Some(local) = held.inside.as_deref_mut() {
+        local.clone_from(table);
+        return Ok(());
+    }
     let bytes = serde_json::to_vec(table).map_err(|why| why.to_string())?;
     held.write(&bytes)
 }

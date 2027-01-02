@@ -46,6 +46,7 @@ mod suite;
 
 pub use allowance::Allowance;
 pub use ask::{Answer, Ask, Busy, Grows, Lack, Long, Next, Room, Takes};
+pub use memory::Demand;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

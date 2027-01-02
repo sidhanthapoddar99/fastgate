@@ -26,13 +26,16 @@ pub(in crate::commands) fn gate_request(
     (queue, home): (&Queue, &Home),
     loaded: &Loaded,
     project: &ProjectId,
-    picked: &Picked,
+    (picked, selection): (&Picked, &[String]),
     run: &RunId,
     admission: Admission,
     warnings: &mut Vec<fastgate_diag::Diagnostic>,
 ) -> Result<(Request, Option<WorkloadHistory>), Failure> {
     let opened = Checkout::new(&loaded.root);
-    let work = work(loaded, project, picked, run, &opened);
+    let work = machine::Work {
+        selection,
+        ..work(loaded, project, picked, run, &opened)
+    };
     let mut request = machine::request(queue, &work)?;
     let Admission {
         cap,
@@ -50,14 +53,7 @@ pub(in crate::commands) fn gate_request(
         Some(raise) => raise.apply(queue, &mut request)?,
         None => warnings.extend(narrower.flatten()),
     }
-    funding::require_room(
-        loaded,
-        &picked.targets,
-        None,
-        &mut request,
-        queue,
-        history.as_ref(),
-    )?;
+    let history = machine::forecast::fund(queue, &work, &mut request, history)?;
     if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
@@ -427,7 +423,7 @@ mod tests {
             (queue, &home),
             loaded,
             &ProjectId::explicit("fixture").unwrap(),
-            &picked,
+            (&picked, &picked.targets),
             &RunId::new("gate-cap").unwrap(),
             Admission {
                 cap,

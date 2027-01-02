@@ -187,8 +187,8 @@ pub(super) fn widened(
 /// programs of the run hold now without their file cache, which the machine counts as free already.
 /// `bounds` are the cgroups above the run and above the process that asked for it. Without the
 /// memory for a thread the run does not take it, and a limit that cannot be read gives it none.
-/// A recent sample can fund more threads on the existing grant. Compare both
-/// widths on one CPU offer so a peer's departure still pays for ordinary growth.
+/// A live wave takes only what the table priced. The cold request still
+/// bounds how much memory the queue can give it when a peer departs.
 pub fn live_growth(
     machine: &crate::model::Machine,
     leases: &[Live],
@@ -196,7 +196,7 @@ pub fn live_growth(
     bounds: &[Bound],
     ceiling: u32,
     external: u64,
-    sampled: Option<u32>,
+    sampled: Option<crate::run_table::Demand>,
 ) -> (u32, u64) {
     let (current, held) = (own.charged_threads(), own.lease.grant.memory);
     let width = live_width(machine, leases, own, ceiling);
@@ -205,7 +205,19 @@ pub fn live_growth(
             .min(own.lease.width_limit(memory.saturating_sub(external)))
             .max(current)
     };
-    let on_hand = funded(held).max(width.min(sampled.unwrap_or(0)));
+    let on_hand = sampled.map_or_else(
+        || funded(held),
+        |need| {
+            width
+                .min(need.fits(held.saturating_sub(external)))
+                .max(current)
+        },
+    );
+    // A ready wave paid for in full needs no new reservation, even when
+    // a departing peer leaves more memory than the cold estimate asked for.
+    if sampled.is_some_and(|need| on_hand >= width.min(need.threads)) {
+        return (on_hand, held);
+    }
     let Some((waiter, growth)) = starting_now(own, bounds) else {
         return (on_hand, held);
     };
@@ -213,10 +225,14 @@ pub fn live_growth(
         return (on_hand, held);
     };
     let memory = room.grown(&waiter.ticket, width, bound, 0).max(held);
-    let next = funded(memory);
-    if on_hand > next {
-        return (on_hand, held);
+    if let Some(need) = sampled {
+        let next = need.fits(memory.saturating_sub(external)).min(width);
+        if next <= on_hand {
+            return (on_hand, held);
+        }
+        return (next, external.saturating_add(need.bytes(next)).max(held));
     }
+    let next = funded(memory);
     let needed = growth
         .base
         .max(external)

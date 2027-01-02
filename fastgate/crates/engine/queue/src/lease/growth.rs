@@ -323,7 +323,7 @@ impl CapacityEvents {
         lease: &Lease,
         Use { width, wanted }: Use,
         runs: &dyn Fn() -> bool,
-        table: Option<&crate::run_table::Turns>,
+        work: lend::Work<'_>,
     ) -> Result<u32> {
         self.pending.store(false, Ordering::Release);
         let few_before = self.kept_on_few.swap(false, Ordering::AcqRel);
@@ -348,18 +348,16 @@ impl CapacityEvents {
         let held = lease.runner_memory();
         let known = raises.awaited.is_none() && !raises.refused;
         let grows = self.more_memory && record.raises() && known;
-        let sampled = table
-            .filter(|_| {
-                lease
-                    .record
-                    .ticket
-                    .ask
-                    .grow
-                    .is_some_and(|g| g.start_cost > 0)
-            })
-            .and_then(crate::run_table::Turns::sampled_width);
-        let waits = self.checks_wait.load(Ordering::Acquire);
-        let full = table.and_then(|table| table.short_of_threads(waits));
+        let plan = lease.record.ticket.ask.grow;
+        let samples = plan.is_some_and(|g| g.start_cost > 0);
+        let (sampled, full) = match work {
+            lend::Work::Tests(table) => {
+                let waits = self.checks_wait.load(Ordering::Acquire);
+                table.demand(samples, waits)
+            }
+            lend::Work::Checks(funded) => (samples.then_some(funded), None),
+            lend::Work::Fixed => (None, None),
+        };
         let offer = self.offer(
             store,
             &admission,

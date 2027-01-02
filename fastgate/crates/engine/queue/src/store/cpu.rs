@@ -113,9 +113,9 @@ impl Store {
         self.with_stored(|ring| measure(ring, leases, load1, unmeasured_cap, allowed))
     }
 
-    /// As [`Store::sample_cpu`], for a run that has waited for a window of its own: it measures from
-    /// a reading that every other run was there for. Only this run does, because such a window is
-    /// short, and one that waits for its turn can wait for a longer one.
+    /// As [`Store::sample_cpu`], for a running job or one that waited for its own window.
+    /// Keep the full startup charge for new grants. For a peer old enough to
+    /// lend, prefer a reading taken after it received its current grant.
     pub(crate) fn sample_own_window(
         &self,
         allowed: &[u32],
