@@ -184,3 +184,45 @@ impl CapacityEvents {
         Ok(())
     }
 }
+
+impl CapacityEvents {
+    /// Fund cache growth before compiler startup without changing the CPU grant.
+    /// The new pages are billed to this slice. A machine-wide offer alone cannot
+    /// protect a compiler that would otherwise hit the slice's original ceiling.
+    pub fn fund_build(&self, lease: &Lease, range: std::ops::RangeInclusive<u64>) -> u64 {
+        let wanted = *range.end();
+        let mut raises = lock(&lease.raises);
+        if *raises != Raises::default() || range.is_empty() || wanted == 0 {
+            return 0;
+        }
+        let held = lease.runner_memory();
+        let reserve = |admission: &Admission, record: &mut LaunchRecord| -> Result<_> {
+            if record.remaining_threads.is_some()
+                || record.promised_memory.is_some()
+                || record.runner_memory(lease.record())? != held
+            {
+                return Ok(None);
+            }
+            let Some(seen) = self.seen(&lease.store, admission) else {
+                return Ok(None);
+            };
+            let extra = seen.build_room(wanted);
+            if extra == 0 || !range.contains(&extra) {
+                return Ok(None);
+            }
+            let next = held.saturating_add(extra);
+            record.promised_memory = Some(next.saturating_add(lease.external_memory()));
+            lease.store.write_launch(admission, lease.run(), record)?;
+            raises.awaited = Some(next);
+            Ok(Some((record.clone(), seen.own.charged_threads())))
+        };
+        let Ok(Some(Some((record, width)))) = self.recorded(lease, &|| true, reserve) else {
+            return 0;
+        };
+        if self.raised(lease, &record, (width, width), &mut raises) {
+            lease.runner_memory().saturating_sub(held)
+        } else {
+            0
+        }
+    }
+}

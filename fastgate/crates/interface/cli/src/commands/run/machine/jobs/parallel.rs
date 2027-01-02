@@ -426,7 +426,14 @@ impl Driver<'_, '_> {
         let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
         let checkout = (self.work.loaded, self.work.checkout);
         let capacity = builds::Capacity::beside(allowance, batch.width);
-        builds::place(self.lease, plan, home, checkout, &left, capacity)
+        builds::place(
+            self.lease,
+            plan,
+            home,
+            checkout,
+            &left,
+            (capacity, self.growth_limits()),
+        )
     }
 
     fn drive(

@@ -25,6 +25,29 @@ pub(super) struct Offer {
 }
 
 impl Seen {
+    /// The same reserve, live floor and lease debits as the cache inventory.
+    /// The existing lending rules also enforce project, checkout and ancestor limits.
+    pub(super) fn build_room(&self, wanted: u64) -> u64 {
+        let kept = self.leases.iter().filter_map(|l| l.lease.kept.as_ref());
+        let budget = self
+            .own
+            .lease
+            .ticket
+            .policy
+            .budget(&self.machine)
+            .strictest(kept);
+        let room = schedule::build_memory_room(&budget, &self.machine, &self.leases);
+        let ask = room.min(wanted);
+        let own = (&self.own, self.own.held);
+        ask.min(schedule::live_loan(
+            &self.machine,
+            &self.leases,
+            own,
+            &self.bounds,
+            ask,
+        ))
+    }
+
     fn saw(&self) -> Saw {
         let own = self.own.lease.ticket.registration();
         schedule::saw(&self.machine, &self.leases, Some(&own))

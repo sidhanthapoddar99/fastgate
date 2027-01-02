@@ -136,7 +136,7 @@ pub(super) fn place(
     home: &Path,
     (loaded, checkout): (&Loaded, &Checkout),
     targets: &[String],
-    capacity: Capacity,
+    capacity: (Capacity, fastgate_schedule::Limits),
 ) -> Placed {
     let lane = match plan {
         _ if !shares(&loaded.config, targets, checkout) => None,
@@ -228,7 +228,7 @@ fn claim(
     (home, after): (&Path, Option<std::time::Duration>),
     loaded: &Loaded,
     targets: &[String],
-    capacity: Capacity,
+    (capacity, limits): (Capacity, fastgate_schedule::Limits),
     lane: Option<&Lane>,
 ) -> Result<Cache, String> {
     let budget = configured(budget)?;
@@ -241,8 +241,16 @@ fn claim(
         .store()
         .build_peak(&lease.record().ticket.who.project, capacity.jobs);
     let grant = capacity.memory.min(lease.runner_memory());
+    let spare = surplus(grant, peak, budget, |minimum, wanted| {
+        let held = fastgate_queue::builds::retained_bytes(lease.store()).ok()?;
+        let extra = wanted.checked_sub(held)?;
+        if held >= budget || extra < minimum {
+            return None;
+        }
+        Some(lease.loans(&limits)?.fund_build(lease, minimum..=extra))
+    })?;
     let cache = lease
-        .ram_builds(budget, surplus(grant, peak)?)
+        .ram_builds(budget, spare)
         .map(|cache| cache.with_expiry(home, after))?;
     seeds.start(cache, loaded.config.rust.ram_test_programs)
 }
@@ -312,12 +320,24 @@ impl Capacity {
     }
 }
 
-fn surplus(grant: u64, peak: Option<u64>) -> Result<u64, String> {
+fn surplus(
+    grant: u64,
+    peak: Option<u64>,
+    budget: u64,
+    fund: impl FnOnce(u64, u64) -> Option<u64>,
+) -> Result<u64, String> {
     let peak = peak
         .filter(|n| *n > 0)
         .ok_or("no measured disk build for this project")?;
     let kept = peak.saturating_add(peak.div_ceil(4));
-    let spare = grant.saturating_sub(kept);
+    let wanted = kept.saturating_add(budget).saturating_sub(grant);
+    let minimum = kept.saturating_add(LEAST).saturating_sub(grant).max(1);
+    let extra = if wanted < minimum {
+        0
+    } else {
+        fund(minimum, wanted).unwrap_or(0)
+    };
+    let spare = grant.saturating_add(extra).saturating_sub(kept);
     if spare < LEAST {
         return Err(
             "the grant has no memory to spare above the disk build's peak and margin".into(),
