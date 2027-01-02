@@ -510,8 +510,8 @@
           "minLength": 1
         },
         "until": {
-          "description": "The day it counts again, starting at midnight UTC. Normal: no expiry.",
-          "$ref": "#/$defs/EndDate"
+          "$ref": "#/$defs/EndDate",
+          "description": "The day it counts again, starting at midnight UTC. Normal: no expiry."
         }
       },
       "required": [
