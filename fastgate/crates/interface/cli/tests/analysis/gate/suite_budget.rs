@@ -1,5 +1,4 @@
 use super::word;
-use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{self, Sample, code, fixture, guard_off};
 use serde_json::Value;
 use std::fs;
@@ -62,93 +61,31 @@ fn rust_discovery_and_cases_get_a_separate_memory_limit_from_cargo_jobs() {
     )
     .unwrap();
 
-    let doc = gate(&sample, &["--test-target", "core.a-wide"], "3500MiB");
+    let doc = gate(&sample, &["core.a-wide"], "3500MiB");
     let read = |name: &str| fs::read_to_string(root.join(".git").join(name)).unwrap();
     assert_eq!(
         (read("case-threads"), read("compiler-jobs")),
-        ("2".into(), "1".into()),
+        ("4".into(), "1".into()),
         "{doc:#}"
     );
 }
 
+/// A small build and a small case take less than the size that each is charged, so the run's hard
+/// limit decides, and not that size.
 #[test]
-fn a_native_rust_leaf_with_less_than_one_case_of_memory_refuses_to_run() {
+fn a_run_with_less_memory_than_a_build_or_a_case_is_charged_still_runs_them() {
     if guard_off() {
         return;
     }
     let sample = project("true", "");
-    let root = sample.dir.path();
-    fs::write(
-        root.join("build.rs"),
-        r#"fn main() { std::fs::write(".git/started-cargo", []).unwrap(); }"#,
-    )
-    .unwrap();
-    let out = gate_output(&sample, &["--test-target", "core.a-wide"], "1400MiB");
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(code(&out), 3, "{doc:#}");
-    assert!(
-        doc.to_string().contains("cannot fund one Rust case"),
-        "{doc:#}"
-    );
-    assert!(!root.join(".git/started-cargo").exists());
-}
-
-/// One case fits in the memory and one compiler job does not, so nothing may start: a job that
-/// no memory funds would run past the limit.
-#[test]
-fn a_native_rust_leaf_with_less_than_one_compiler_job_of_memory_refuses_to_build() {
-    if guard_off() {
-        return;
+    for memory in ["1800MiB", "1400MiB"] {
+        let doc = gate(&sample, &["core.a-wide"], memory);
+        assert_eq!(doc["cases"]["passed"], 1, "{memory}: {doc:#}");
     }
-    let sample = project("true", "");
-    let root = sample.dir.path();
-    fs::write(
-        root.join("build.rs"),
-        r#"fn main() { std::fs::write(".git/started-cargo", []).unwrap(); }"#,
-    )
-    .unwrap();
-    let out = gate_output(&sample, &["--test-target", "core.a-wide"], "1800MiB");
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(code(&out), 3, "{doc:#}");
-    assert!(!root.join(".git/started-cargo").exists());
-}
-
-/// The grant has four threads, and its memory funds two Rust cases at once. `first` holds three of
-/// the threads and ends at once, so the run lends them to `later`, but only as many as the memory
-/// funds cases for.
-#[test]
-fn a_gate_lends_no_more_slots_than_its_memory_funds_cases() {
-    if guard_off() {
-        return;
-    }
-    const CASE: &str = r#"
-fn case() {
-    let git = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.git");
-    let seats = ["seat-a", "seat-b"].map(|seat| git.join(seat));
-    let mine = seats.iter().find(|seat| std::fs::File::create_new(seat).is_ok());
-    let mine = mine.expect("more cases ran at once than the memory funds");
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    if seats.iter().all(|seat| seat.exists()) {
-        std::fs::write(git.join("two-at-once"), "").unwrap();
-    }
-    std::fs::remove_file(mine).unwrap();
-}
-"#;
-    let cases = (0..16).map(|n| format!("#[test] fn case_{n}() {{ case(); }}\n"));
-    let later = format!("{CASE}{}", cases.collect::<String>());
-    let config = "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
-                  test: { later: { packages: [later] } }\n\
-                  custom:\n  first: { type: test, run: ['true'], parallel: true }\n";
-    let sample = Sample::with_config(&[("boundaries/core.yaml", config)]);
-    let root = sample.dir.path();
-    write_workspace(root, &[("later", "", later.as_str())]);
-    generate_lockfile(root);
-    gate(&sample, &["--test-all"], "3500MiB");
-    assert!(root.join(".git/two-at-once").exists());
 }
 
 fn suite(sample: &Sample) -> Value {
-    gate(sample, &["--test-all"], "4GiB")
+    gate(sample, &["--only", "tests"], "4GiB")
 }
 
 fn gate(sample: &Sample, selection: &[&str], memory: &str) -> Value {
@@ -163,7 +100,9 @@ fn gate_output(sample: &Sample, selection: &[&str], memory: &str) -> Output {
     let (mut command, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
     command
         .args([
-            "gate",
+            "run",
+            "--delta",
+            "HEAD",
             "--max-threads",
             "4",
             "--max-memory",

@@ -40,7 +40,7 @@ pub struct Story {
     /// Those that ran, in the order they started.
     pub targets: Vec<Ran>,
     pub reused: Vec<Pass>,
-    /// Those of a gate's lint, typecheck and check, in the order of their steps' names.
+    /// Those of the lint, typecheck and check steps, in the order of their steps' names.
     pub units: Vec<Unit>,
     /// `None` below three earlier green runs of the same command.
     pub usual: Option<Usual>,
@@ -130,7 +130,7 @@ pub struct Pass {
     pub saved_ms: Option<u64>,
 }
 
-/// One unit of a gate's step, such as one linter in one folder.
+/// One unit of a step, such as one linter in one folder.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Unit {
     /// `lint`, `typecheck` or `check`.
@@ -139,7 +139,7 @@ pub struct Unit {
     pub status: String,
     /// Whether an earlier pass answered it.
     pub reused: bool,
-    /// How long it ran, or for a reused one how long it took when a kept gate last ran it green.
+    /// How long it ran, or for a reused one how long it took when a kept run last ran it green.
     pub time_ms: Option<u64>,
     /// Why no earlier pass answered for it. `None`: not recorded.
     pub why_ran: Option<WhyRan>,

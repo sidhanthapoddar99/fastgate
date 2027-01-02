@@ -16,6 +16,7 @@ mod stories;
 mod sums;
 mod trends;
 mod two;
+mod update;
 mod writes;
 
 use crate::example::held;

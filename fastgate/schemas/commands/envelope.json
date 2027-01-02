@@ -49,6 +49,55 @@
         }
       }
     },
+    "fault": {
+      "type": "object",
+      "description": "A fault of fastgate itself that a run shows by its own measurements. Of several it is the gravest one that the user has not answered for yet, and `others` holds the rest. Absent when there is none, and when a measurement is missing or another cause is possible. It holds no name, path or output of the project.",
+      "required": ["kind", "title", "happened", "note", "ask", "others"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "$ref": "#/$defs/fault_kind" },
+        "title": { "type": "string", "description": "The fault in one line, which is also the title of its report." },
+        "happened": { "type": "string", "description": "What happened, with the numbers of the run. Its report starts with these words." },
+        "note": { "$ref": "#/$defs/fault_note" },
+        "others": {
+          "type": "array",
+          "description": "The other faults of the same run, the gravest first.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "title", "happened", "note"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "$ref": "#/$defs/fault_kind" },
+              "title": { "type": "string" },
+              "happened": { "type": "string" },
+              "note": { "$ref": "#/$defs/fault_note" }
+            }
+          }
+        },
+        "ask": {
+          "description": "The question for the user, which the reader of the report may put whenever it suits them, as yes or no. null unless the state in `note` is `open`, and when no report of the run was kept, which a report about it needs. Only a crash needs none.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["question", "yes", "no"],
+              "additionalProperties": false,
+              "properties": {
+                "question": { "type": "string", "description": "The question itself." },
+                "yes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": { "type": "string" },
+                  "description": "The two commands after a yes, in their order. The first one writes the report and prints its file, which takes the place of `<file>` in the second one."
+                },
+                "no": { "type": "string", "description": "The command after a no. No run on this computer tells of this kind again." }
+              }
+            }
+          ]
+        }
+      }
+    },
     "diagnostics": {
       "type": "array",
       "items": {
@@ -182,6 +231,111 @@
     }
   },
   "$defs": {
+    "reserve_settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu", "memory", "memory_floor"],
+      "description": "Configured reserve for this invocation. A null memory amount uses the automatic reserve.",
+      "properties": {
+        "source": {"type":"string"},
+        "cpu": { "type": "string" },
+        "memory": { "type": ["string", "null"] },
+        "memory_floor": { "type": "string" }
+      }
+    },
+    "memory_detail": {
+      "type": "object",
+      "description": "Machine memory accounting for this ticket. All memory fields are bytes. The minimum and preferred totals each include services.",
+      "required": ["minimum", "preferred", "minimum_runner", "preferred_runner", "services", "reusable", "limit", "per_thread", "budget", "available", "floor", "holders"],
+      "properties": {
+        "minimum": {"type": "integer", "minimum": 0},
+        "preferred": {"type": "integer", "minimum": 0},
+        "minimum_runner": {"type": "integer", "minimum": 0},
+        "preferred_runner": {"type": "integer", "minimum": 0},
+        "services": {"type": "integer", "minimum": 0},
+        "reusable": {"type": "integer", "minimum": 0},
+        "limit": {"type": "string", "description": "What sets the minimum starting grant."},
+        "per_thread": {"type": ["integer", "null"], "minimum": 0},
+        "budget": {"type": "boolean", "description": "True for the full queue budget. False for the live machine floor."},
+        "available": {"type": "integer", "minimum": 0},
+        "floor": {"type": "integer", "minimum": 0},
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "promised", "used", "counted", "reusable", "left_ms"],
+            "properties": {
+              "kind": {"enum": ["run", "build", "service", "offered", "outside"]},
+              "name": {"type": "string"},
+              "promised": {"type": "integer", "minimum": 0},
+              "used": {"type": ["integer", "null"], "minimum": 0},
+              "counted": {"type": "integer", "minimum": 0, "description": "Contribution to the wait. Sum across holders to get the outstanding charge."},
+              "reusable": {"type": "integer", "minimum": 0},
+              "left_ms": {"type": ["integer", "null"], "minimum": 0, "description": "Estimated time left. Null for kept services and when no estimate exists."}
+            }
+          }
+        }
+      }
+    },
+    "fault_kind": {
+      "enum": ["internal-error", "stopped-with-room", "waits-alone", "few-threads", "slow-itself", "slower-with-update"],
+      "description": "`internal-error`: fastgate crashed or hit an internal error. `stopped-with-room`: fastgate's own memory limit stopped the tests while the computer had room for more. `waits-alone`: it waited a minute or more for memory or threads while no other run was live. `few-threads`: for a minute or more, and for most of the time its tests ran, it kept a run on a quarter or less of the threads the run may have, while work waited for one and the cores and memory for more were free. `slow-itself`: its own work took more than 30 s and more than a quarter of the whole time. `slower-with-update`: tests on the same files take at least half as long again, and 10 s longer, as with the version before."
+    },
+    "fault_note": {
+      "description": "What this computer noted of a kind of fault. null when nobody is to be told: `ask-to-report` is false, or the run was in CI, inside another run or read by nobody. Always null in a kept report, because it is old by the next look.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["state", "said", "seen", "reported", "declined"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": ["open", "reported", "declined"],
+              "description": "`open`: this version has no report of it, also when an older one has. `reported`: it is reported. `declined`: the user said no, so no line tells of it."
+            },
+            "said": { "type": "string", "description": "The same in words, such as `not reported yet (seen 4 times since 1 January)`." },
+            "seen": {
+              "type": "object",
+              "required": ["times", "first_ms", "last_ms", "version"],
+              "additionalProperties": false,
+              "properties": {
+                "times": { "type": "integer", "minimum": 0, "description": "How many runs showed it, with this one. Runs that end at the same moment can count as one." },
+                "first_ms": { "type": "integer", "minimum": 0, "description": "In milliseconds since the Unix epoch, as every time here." },
+                "last_ms": { "type": "integer", "minimum": 0 },
+                "version": { "type": ["string", "null"], "description": "The fastgate that saw it last." }
+              }
+            },
+            "reported": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["at_ms", "version", "url"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "at_ms": { "type": ["integer", "null"], "minimum": 0 },
+                    "version": { "type": ["string", "null"], "description": "The fastgate that the report is about." },
+                    "url": { "type": ["string", "null"], "description": "The issue on GitHub." }
+                  }
+                }
+              ]
+            },
+            "declined": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["at_ms"],
+                  "additionalProperties": false,
+                  "properties": { "at_ms": { "type": ["integer", "null"], "minimum": 0 } }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
     "short_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{12}$",
@@ -217,7 +371,25 @@
           "items": { "$ref": "#/$defs/width" }
         },
         "container_service": { "type": "boolean", "description": "A service used a container engine whose CPU use may be outside the run." },
-        "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
+        "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." },
+        "few_threads": {
+          "type": "array",
+          "description": "The times in which checks or tests waited for a thread, the run had a quarter or less of the threads it may have, and nothing but fastgate's own count kept it from more: no limit of the user, no other run and no busy program. Absent when there was none.",
+          "items": {
+            "type": "object",
+            "required": ["from_ms", "until_ms", "threads", "most", "idle", "free_bytes", "test_bytes"],
+            "additionalProperties": false,
+            "properties": {
+              "from_ms": { "type": "integer", "minimum": 0, "description": "The first look that found it so, since the command began." },
+              "until_ms": { "type": "integer", "minimum": 0, "description": "The last look that did." },
+              "threads": { "type": "integer", "minimum": 1, "description": "The threads that it had." },
+              "most": { "type": "integer", "minimum": 1, "description": "The most that it may ever have." },
+              "idle": { "type": "number", "minimum": 0, "description": "The cores that nobody used at the last look." },
+              "free_bytes": { "type": "integer", "minimum": 0, "description": "The memory that was free then." },
+              "test_bytes": { "type": "integer", "minimum": 0, "description": "What one of its tests used." }
+            }
+          }
+        }
       }
     },
     "threads_used": {
@@ -235,14 +407,25 @@
       "minimum": 1,
       "description": "The most threads the command could have had with nothing else running: what it asked for, within the budget of the computer and the caps of its project and checkout. Null when it had no grant of its own, and when nobody knows it."
     },
+    "thread_sharing": {
+      "type": "object",
+      "description": "How a queue command follows width changes and the last release for competing runs. A release does not guarantee that the named runs took every thread.",
+      "additionalProperties": false,
+      "required": ["returned", "for_runs"],
+      "properties": {
+        "follows_jobs": {"type": "boolean", "description": "Whether this command can change its job count. Absent outside queue exec."},
+        "returned": {"type": "integer", "minimum": 0},
+        "for_runs": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "thread_use": {
       "type": "object",
       "description": "The threads of a live run, or of all runs together. Absent from a run or a queue of an older fastgate.",
       "required": ["maximum", "allowed_now", "busy", "used"],
       "additionalProperties": false,
       "properties": {
-        "maximum": { "type": "integer", "minimum": 0, "description": "The most threads it may ever get." },
-        "allowed_now": { "type": "integer", "minimum": 0, "description": "The threads it may use at this moment. fastgate changes the number while the run goes on." },
+        "maximum": { "type": "integer", "minimum": 0, "description": "For one run, its maximum. For all runs, the current machine thread budget." },
+        "allowed_now": { "type": "integer", "minimum": 0, "description": "The current run limit. Across all runs this sums their limits, which can exceed the budget when runs share idle threads." },
         "busy": { "type": ["number", "null"], "minimum": 0, "description": "The threads that work at this moment. Null when nobody measured it, as in the first seconds of a run." },
         "used": { "type": ["number", "null"], "minimum": 0, "description": "The busy threads as a part of the allowed ones over the whole run so far, where 1 is all of them. Null when it is not known." },
         "held_back_by": { "enum": ["memory", "other-runs", "own-tests"], "description": "Why it has no more threads now. Absent when nothing holds it back, when nobody knows why, and for all runs together." }
@@ -278,7 +461,7 @@
         "works": {
           "type": "array",
           "minItems": 1,
-          "description": "In their order, the first one first. Each time is the work's own, so a target has only the time after the build. A gate has one after another what set the end of each rung, without an earlier rung that took less than a second. A rung that has no targets, such as lint, is one target.",
+          "description": "In their order, the first one first. Each time is the work's own, so a target has only the time after the build. A run of several kinds has one after another what set the end of each kind, without an earlier rung that took less than a second. A rung that has no targets, such as lint, is one target.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -442,7 +625,7 @@
     },
     "open_warnings": {
       "type": "array",
-      "description": "The open warnings of the project, which every run, every gate, fastgate doctor and fastgate improve show. Ignored ones are only counted, in warnings_ignored.",
+      "description": "The open warnings of the project, which every run, fastgate doctor and fastgate improve show. Ignored ones are only counted, in warnings_ignored.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -471,12 +654,12 @@
       "properties": {
         "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across looks."},
         "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
-        "level": {"enum": ["warning", "suggestion"], "description": "A warning is shown after every run and gate too."},
-        "status": {"enum": ["not-started", "in-progress", "fixed", "ignored", "not-addressed", "gone"], "description": "ignored: a person ignores it, and it is not-started again once it costs twice as much. gone: ten runs or gates in a row ended without it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a later run or gate still shows it."},
-        "seen": {"type": "integer", "minimum": 0, "description": "How many looks for suggestions held it. A look takes in every run and gate since the one before it."},
+        "level": {"enum": ["warning", "suggestion"], "description": "A warning is shown after every run too."},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "ignored", "not-addressed", "gone"], "description": "ignored: a person ignores it, and it is not-started again once it costs twice as much. gone: ten runs in a row ended without it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a later run or gate still shows it."},
+        "seen": {"type": "integer", "minimum": 0, "description": "How many looks for suggestions held it. A look takes in every run since the one before it."},
         "first_ms": {"type": "integer", "minimum": 0},
         "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-        "missing": {"type": "integer", "minimum": 0, "description": "How many runs and gates ended without it since it was last seen."},
+        "missing": {"type": "integer", "minimum": 0, "description": "How many runs ended without it since it was last seen."},
         "first": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that first found it. null when that is not known, as for one from before fastgate kept it."},
         "last": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that last found it, null in the same way."},
         "set": {
@@ -486,7 +669,7 @@
               "additionalProperties": false,
               "required": ["by", "at_ms", "fastgate"],
               "properties": {
-                "by": {"enum": ["person", "fastgate"], "description": "fastgate sets fixed by itself once ten runs and gates in a row ended without it."},
+                "by": {"enum": ["person", "fastgate"], "description": "fastgate sets fixed by itself once ten runs in a row ended without it."},
                 "at_ms": {"type": "integer", "minimum": 0},
                 "fastgate": {"type": ["string", "null"], "description": "The version of fastgate that wrote it; null when that is not known."}
               }
@@ -628,7 +811,7 @@
       "properties": {
         "title": {"type": "string", "description": "What was found, or what to do, in a few words with the target first."},
         "target": {"type": ["string", "null"], "description": "Null for a finding that is not about one target."},
-        "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a unit of a gate whose kind is not known. Null without a target, and for a red cause."},
+        "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a check of a whole run whose kind is not known. Null without a target, and for a red cause."},
         "code": {"enum": ["FG6926", "FG6927"], "description": "Present on repeated measured unopened recipe advice, and on a check whose passes never count."},
         "cause": {
           "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", "never_counts", null],
@@ -639,7 +822,7 @@
         "sure": {"enum": ["measured", "at_most", "likely", null], "description": "How sure the time is. Null without one."},
         "left_out": {
           "enum": ["not_found", "no_gain", null],
-          "description": "Why the list for a person leaves it out at first. not_found: the last gate did not find it any more. no_gain: no time was measured that it can win. Null when it is in the list."
+          "description": "Why the list for a person leaves it out at first. not_found: the last run did not find it any more. no_gain: no time was measured that it can win. Null when it is in the list."
         },
         "message": {"type": ["string", "null"], "description": "What the finding says. Null without a finding."},
         "next": {
@@ -647,7 +830,7 @@
           "description": "The command that shows more of the finding, as an argument vector. Null without a finding."
         },
         "suggestions": {"type": "array", "items": {"type": "string"}, "description": "The ids of the suggestions that say what can be done, the one that wins the most first. Their rows are in tracked."},
-        "others": {"type": "array", "items": {"type": "string"}, "description": "The ids of its suggestions that the last gate did not find any more, or that have no measured gain."}
+        "others": {"type": "array", "items": {"type": "string"}, "description": "The ids of its suggestions that the last run did not find any more, or that have no measured gain."}
       }
     },
     "tracked_row": {
@@ -670,7 +853,7 @@
         "told": {"$ref": "#/$defs/tracked_suggestion/properties/told"},
         "ignored": {"$ref": "#/$defs/tracked_suggestion/properties/ignored"},
         "to_do": {"type": "string", "description": "What it asks for in a few words, which stand behind the name of its target. Also one that stopped has them."},
-        "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."},
+        "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last run still found it; null once it stopped."},
         "next": {
           "oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
           "description": "The command that shows more, as an argument vector; null once the suggestion stopped."
@@ -685,7 +868,7 @@
       "additionalProperties": false,
       "required": ["verdict", "fail_on", "findings", "unknown", "line"],
       "properties": {
-        "verdict": {"enum": ["passed", "red", "unknown"], "description": "red makes a gate exit 1. unknown makes it exit 3 when the project sets `fail-on`. Neither changes the exit of a run, or of a gate that only runs tests."},
+        "verdict": {"enum": ["passed", "red", "unknown"], "description": "red makes a whole run exit 1. unknown makes it exit 3 when the project sets `fail-on`. A run that takes no check of the kind `checks` in full does not look."},
         "fail_on": {"enum": ["low", "medium", "high", "critical", null]},
         "findings": {
           "type": "object",
@@ -763,52 +946,6 @@
       "type": "integer",
       "minimum": 0
     },
-    "check-summary": {
-      "type": "object",
-      "required": [
-        "units",
-        "passed",
-        "failed",
-        "not_run",
-        "errors",
-        "warnings",
-        "files"
-      ],
-      "properties": {
-        "units": { "$ref": "#/$defs/check-count" },
-        "passed": { "$ref": "#/$defs/check-count" },
-        "failed": { "$ref": "#/$defs/check-count" },
-        "not_run": { "$ref": "#/$defs/check-count" },
-        "errors": { "$ref": "#/$defs/check-count", "description": "Findings of a rule set to fail." },
-        "warnings": { "$ref": "#/$defs/check-count", "description": "Findings of a rule set to warn." },
-        "files": { "$ref": "#/$defs/check-count", "description": "Files read." }
-      }
-    },
-    "native-check": {
-      "type": "object",
-      "required": ["base_ref", "base"],
-      "properties": {
-        "base_ref": { "type": "string" },
-        "base": { "type": ["string", "null"] },
-        "root": { "type": "string" },
-        "checkout": { "$ref": "#/$defs/checkout" },
-        "outcome": { "enum": ["checked", "no-work"] },
-        "summary": { "$ref": "#/$defs/check-summary" },
-        "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
-        "commands": { "type": "object", "description": "The project's own `custom` commands of this kind, run beside the built-in checks. Absent when none were selected." },
-        "skipped_units": { "type": "array", "items": { "type": "string" } },
-        "checkers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each TypeScript type-check unit's checker: bun check with its version, the Bun's path and where it came from (the pin file, or PATH), or tsc and why." },
-        "lint_credit": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "In a gate's typecheck rung: each lint unit whose verified pass, such as Clippy's, covered changed source files that no unit of the rung covered, with those files. A whole run lists the unit with no files when the rung has no unit of its own." },
-        "waived": { "type": "array", "maxItems": 100, "items": { "type": "object", "required": ["path", "rule"], "additionalProperties": false, "properties": { "path": { "type": "string" }, "rule": { "type": "string" } } }, "description": "Up to 100 unchecked files with the glob or tool that left each one out. Absent when the rung left nothing out." },
-        "waived_count": { "$ref": "#/$defs/check-count", "description": "The full number of files left unchecked, including those beyond the first 100 in waived." },
-        "without_tool": { "$ref": "#/$defs/without-tool", "description": "In a lone `fastgate lint` or `fastgate typecheck`: each boundary with changed code that has no such check, because its tool or project file is missing. Absent when there are none." },
-        "lease": { "type": ["string", "null"], "description": "The grant the check ran under. Null, with `threads` and `memory_bytes`, when stored passes answered every unit, because the check then asked for none." },
-        "threads": { "type": ["integer", "null"], "minimum": 1 },
-        "memory_bytes": { "type": ["integer", "null"], "minimum": 0 }
-      },
-      "if": { "properties": { "ok": { "const": true } } },
-      "then": { "required": ["root", "outcome", "summary", "units", "skipped_units"] }
-    },
     "without-tool": {
       "type": "object",
       "properties": {
@@ -825,7 +962,7 @@
             "additionalProperties": false
           }
         },
-        "line": { "type": "string", "description": "The same in words, as the command and a merge print it." }
+        "line": { "type": "string", "description": "The same in words, as the run and a merge print it." }
       },
       "required": ["checks", "line"],
       "additionalProperties": false
@@ -986,45 +1123,6 @@
               "has_reads": { "type": "boolean" }
             }
           }
-        }
-      }
-    },
-    "native-unit": {
-      "type": "object",
-      "required": ["name", "tool", "status", "version", "findings", "files", "checked", "millis"],
-      "properties": {
-        "name": { "type": "string" },
-        "tool": { "type": "string" },
-        "status": { "enum": ["passed", "failed", "not-run"] },
-        "version": { "type": ["string", "null"] },
-        "findings": { "type": "array", "items": { "$ref": "#/$defs/native-finding" } },
-        "files": { "$ref": "#/$defs/check-count", "description": "Files supplied to the tool or selected by its project file." },
-        "checked": { "$ref": "#/$defs/check-count", "description": "Files the tool reported checking." },
-        "unknown": { "$ref": "#/$defs/check-count", "description": "Files for which the tool did not say what it checked. Absent when none." },
-        "cached": {
-          "$ref": "#/$defs/check-count",
-          "description": "How many modules mypy took from the cache it keeps between runs, the standard library's among them. Absent when none."
-        },
-        "reused": {
-          "type": "object",
-          "description": "Present when the last pass of the unit answered it, so nothing of it ran.",
-          "required": ["origin"],
-          "additionalProperties": false,
-          "properties": {
-            "origin": { "type": "string", "description": "The run that made the pass." }
-          }
-        },
-        "cache": {
-          "$ref": "#/$defs/verdict_cache",
-          "description": "Whether a pass was looked up and kept, and why. Absent when no pass of the unit was looked for."
-        },
-        "proof": { "$ref": "#/$defs/proof" },
-        "millis": { "$ref": "#/$defs/check-count" },
-        "start_wait": { "$ref": "#/$defs/start-wait" },
-        "stale_build_guard": { "$ref": "#/$defs/stale-build-guard" },
-        "waited_for_build_in": {
-          "type": "string",
-          "description": "The Cargo build folder that another build, such as the tests' or an editor's, held first, so `millis` counts that wait. Absent when Clippy did not wait."
         }
       }
     },
@@ -1440,7 +1538,7 @@
             "string",
             "null"
           ],
-          "description": "`test`, or the gate's step. Null for a target that only reused passes."
+          "description": "`test`, or the name of another step. Null for a target that only reused passes."
         },
         "target": {
           "type": "string"
@@ -1552,7 +1650,7 @@
         },
         "command": {
           "type": "string",
-          "description": "What was asked for, such as `run` or `gate`."
+          "description": "What was asked for: `run`, or `gate` of an older fastgate."
         },
         "args": {
           "anyOf": [
@@ -1905,11 +2003,11 @@
         },
         "kind": {
           "type": "string",
-          "description": "`test`, or the gate's step."
+          "description": "`test`, or the name of another step."
         },
         "command": {
           "type": "string",
-          "description": "What was asked for, such as `run` or `gate`."
+          "description": "What was asked for: `run`, or `gate` of an older fastgate."
         }
       }
     },
@@ -1951,7 +2049,7 @@
         },
         "command": {
           "type": "string",
-          "description": "What was asked for, such as `run` or `gate`."
+          "description": "What was asked for: `run`, or `gate` of an older fastgate."
         },
         "args": {
           "anyOf": [

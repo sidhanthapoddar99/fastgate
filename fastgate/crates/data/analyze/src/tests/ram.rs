@@ -26,7 +26,10 @@ fn told(runs: &[Command], budget: Option<RamBudget>) -> Vec<RamAdvice> {
 
 /// As a gate says it, which waits for no lane.
 fn no_ram(why: &str) -> String {
-    format!("a gate waits for no build lane{}{why}", said::NO_RAM)
+    format!(
+        "a run of several kinds waits for no build lane{}{why}",
+        said::NO_RAM
+    )
 }
 
 #[test]

@@ -48,7 +48,10 @@ fn a_cargo_that_gives_the_first_look_no_answer_only_ends_the_narrowing() {
     let mut command = project.fastgate(project.root());
     command.env("PATH", slow(&project, 1, 9));
     command.env("FG_TEST_ASK_LIMIT_MS", "4000");
-    let out = command.args(["run", "--json"]).args(CHANGED).output();
+    let out = command
+        .args(["run", "--only", "tests", "--json"])
+        .args(CHANGED)
+        .output();
     let (report, exit) = document(&out.expect("the binary runs"));
     assert_eq!(exit, 0, "{report}");
     assert_eq!(project.ran(), ["alpha", "beta"], "{report}");
@@ -59,7 +62,10 @@ fn a_cargo_that_answers_a_later_look_slowly_stops_no_run() {
     let project = edited();
     let mut command = project.fastgate(project.root());
     command.env("PATH", slow(&project, 2, 7));
-    let out = command.args(["run", "--json"]).args(CHANGED).output();
+    let out = command
+        .args(["run", "--only", "tests", "--json"])
+        .args(CHANGED)
+        .output();
     let (report, exit) = document(&out.expect("the binary runs"));
     assert_eq!(exit, 0, "{report}");
     assert_eq!(project.ran(), ["alpha"], "{report}");
@@ -72,7 +78,9 @@ fn a_stop_ends_a_question_that_cargo_does_not_answer() {
         let project = edited();
         let mut command = project.fastgate(project.root());
         command.env("PATH", slow(&project, nth, 300));
-        command.args(["run", "--json"]).args(CHANGED);
+        command
+            .args(["run", "--only", "tests", "--json"])
+            .args(CHANGED);
         let sleeps = project.sample.home.path().join("tools/sleeps");
         let told = || fs::read_to_string(&sleeps).is_ok_and(|pid| pid.ends_with('\n'));
         let out = interrupt_when(&mut command, told);

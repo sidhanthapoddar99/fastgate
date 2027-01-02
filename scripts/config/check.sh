@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # config/check.sh — `ctl check`. Conformance floor: the rules the layout and env contract impose.
-# Read-only. Prints every failure, exits non-zero if any. `fastgate gate` runs it on its check rung.
+# Read-only. Prints every failure, exits non-zero if any. `fastgate run` runs it as one of the project's own checks.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/config/_source-checks.sh"

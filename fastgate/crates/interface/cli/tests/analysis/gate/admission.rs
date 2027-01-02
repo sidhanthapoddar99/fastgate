@@ -1,4 +1,5 @@
 use super::{APP, Sample, app_with, fixture, gate, guard_off, statuses, word};
+use crate::common::kinds::kind;
 use crate::common::{assert_reused, commit, conforms};
 use std::{fs, path::Path};
 
@@ -11,8 +12,8 @@ fn an_unrelated_broken_output_does_not_block_the_next_gate_target() {
     let external = tempfile::tempdir().unwrap();
     let output = external.path().join("first-target");
     configure(&sample, &output);
-    let report = gate(&sample, &["--all"], 0);
-    let targets = &report["rungs"][2]["details"]["targets"];
+    let report = gate(&sample, &[], 0);
+    let targets = &kind(&report, "tests")["targets"];
     assert_eq!(targets[0]["name"], "two.first", "{report}");
     assert_eq!(targets[1]["name"], "two.second", "{report}");
     assert_eq!(targets[0]["status"], "passed", "{report}");
@@ -61,15 +62,15 @@ fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
         let text = fs::read_to_string(root.join(".git").join(log)).unwrap();
         text.lines().count()
     };
-    let first = gate(&sample, &["--all", "--cache"], 0);
+    let first = gate(&sample, &["--cache"], 0);
     assert_eq!(statuses(&first), ["passed"; 4], "{first}");
     let checks = ran("tsc.checks");
     // The linter counts every file, and nothing else reads this one.
     fs::write(root.join("notes.txt"), "a note\n").unwrap();
-    let second = gate(&sample, &["--all", "--cache"], 0);
+    let second = gate(&sample, &["--cache"], 0);
     assert_eq!(statuses(&second), ["passed"; 4], "{second}");
-    conforms(&sample, &["gate"], &second);
-    let tests = &second["rungs"][2]["details"];
+    conforms(&sample, &["run"], &second);
+    let tests = &kind(&second, "tests");
     assert_reused(tests, &["app.tests"]);
     assert_eq!(tests["width"], 0, "{second}");
     assert_eq!(ran("tests"), 1, "{second}");
@@ -95,16 +96,16 @@ fn a_gate_runs_a_test_whose_files_another_rung_wrote_after_its_answer() {
     let (first, rest) = tool.split_once('\n').unwrap();
     fs::write(root.join("app/ruff"), format!("{first}{writes}{rest}")).unwrap();
     commit(root, "an ignored input of the test rung");
-    let tests = |report: &serde_json::Value| report["rungs"][2]["details"].clone();
-    gate(&sample, &["--all"], 0);
-    let report = gate(&sample, &["--all"], 0);
+    let tests = |report: &serde_json::Value| kind(report, "tests");
+    gate(&sample, &[], 0);
+    let report = gate(&sample, &[], 0);
     assert_reused(&tests(&report), &["app.tests"]);
 
     fs::write(root.join(".git/writes"), "").unwrap();
     // The linter counts every file, so it runs, and nothing else reads this one.
     fs::write(root.join("notes.txt"), "a note\n").unwrap();
     // The linter's own rung ends with FG9013, because it changed a file while it ran.
-    let report = gate(&sample, &["--all"], 3);
+    let report = gate(&sample, &[], 3);
     assert!(report.to_string().contains("FG6036"), "{report}");
     let target = &tests(&report)["targets"][0];
     assert_eq!(target["status"], "passed", "{report}");
@@ -112,7 +113,7 @@ fn a_gate_runs_a_test_whose_files_another_rung_wrote_after_its_answer() {
     // The files are as they were, and the deleted pass does not answer for them.
     fs::remove_file(root.join(".git/writes")).unwrap();
     fs::write(root.join("app/input.txt"), "one").unwrap();
-    let report = gate(&sample, &["--all"], 0);
+    let report = gate(&sample, &[], 0);
     let target = &tests(&report)["targets"][0];
     assert!(target["reused"].is_null(), "{report}");
 }

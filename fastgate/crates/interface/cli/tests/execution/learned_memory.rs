@@ -280,7 +280,7 @@ fn a_group_goes_on_without_extra_tests_while_they_would_not_fit() {
     for (command, memory, goes_on) in [
         (run, 2304, true),
         (run, 4096, false),
-        (&["gate", "--all"], 2304, true),
+        (&["run"], 2304, true),
     ] {
         let sample = rust_sample(false);
         sample.write("payload.py", HOLD);

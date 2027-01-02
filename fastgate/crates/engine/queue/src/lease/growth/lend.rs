@@ -35,11 +35,18 @@ struct Fit {
 }
 
 enum Why {
+    Home {
+        original: u32,
+        peers: Vec<fastgate_base::RunId>,
+    },
     /// It is alone. Above `usual` it borrows, and it still does while it holds more than its width.
     Alone { usual: u32 },
     /// It borrowed and others came. It is down once it holds no more than its width and nobody
     /// waits for room it could take, and from then on it grows and waits as every other run does.
-    Returns { waited_for: bool },
+    Returns {
+        waited_for: bool,
+        peers: Vec<fastgate_base::RunId>,
+    },
     /// It holds nothing of the reserve.
     Usual,
 }
@@ -56,8 +63,7 @@ impl CapacityEvents {
     }
 
     /// The width of the run from now on: more while it is alone, its even part once others came.
-    /// It first takes its part of the usual budget, with the memory for it. On a machine that does
-    /// not lend its reserve that is all, because such a run has nothing to give back. A loan brings
+    /// It first takes its part of the usual budget, with the memory for it. A loan brings
     /// no memory and changes nothing about a limit the run still waits for. Look again only after a
     /// word of the watch: a queue that cannot be read or told now only keeps the run on its width.
     ///
@@ -132,13 +138,15 @@ impl CapacityEvents {
         table: Option<&Turns>,
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
     ) -> std::result::Result<u32, E> {
-        let width = match self.borrows() || now.width >= self.usual {
+        self.pending.store(false, Ordering::Release);
+        let usual = self.usual();
+        let width = match self.borrows() || now.width >= usual {
             true => now.width,
             false => self
                 .within_usual(lease, now, runs, table)
                 .unwrap_or(now.width),
         };
-        if !self.lends() {
+        if !self.lends() && !self.flexible && width <= usual && !self.borrows() {
             return Ok(width);
         }
         let now = Use { width, ..now };
@@ -152,10 +160,16 @@ impl CapacityEvents {
                 let fit = self.fitting(lease, admission, now);
                 let next = fit.as_ref().map_or(now.width, |fit| fit.width);
                 let gave_way = record.gave_way || fit.is_some() && next < now.width.min(granted);
+                // A confirmed increase must reach the caller even when its
+                // table write fails. Only a reduction needs prior settlement.
+                if !self.lends() && !self.borrows() && next == charged && next == now.width {
+                    return Ok(next);
+                }
                 let held = settle(next.min(now.width))?.min(charged);
                 let saw = fit.as_ref().and_then(|fit| fit.saw);
                 if let Some(fit) = fit {
                     self.borrowed.store(fit.borrows(held), Ordering::Release);
+                    fit.note_return(record, charged.saturating_sub(next.max(held)));
                 }
                 charge(lease, admission, record, (next.max(held), gave_way), saw)?;
                 Ok(next)
@@ -195,10 +209,9 @@ impl CapacityEvents {
         }
         let borrowed = self.borrows();
         let own = scan.registered(&self.registration)?;
-        let initially_alone = alone(&scan, own);
-        // It took its usual part already. Only a run that gave threads back takes them again below,
-        // so the machine is not measured twice.
-        if !borrowed && !initially_alone && own.remaining_threads.is_none() {
+        let solo = alone(&scan, own);
+        self.contended.store(!solo, Ordering::Release);
+        if !self.lends() && !borrowed && now.width <= self.usual() && solo {
             return Some(Fit {
                 width: now.width,
                 why: Why::Usual,
@@ -216,6 +229,33 @@ impl CapacityEvents {
         // A loan brings no memory of its own.
         let ceiling = now.wanted.min(self.ceiling).min(lease.width_limit());
         let usual = own.lease.ticket.policy.budget(&machine).threads;
+        if !self.lends() || (!alone && !borrowed && own.remaining_threads.is_none()) {
+            let (part, peers) = self.division(&machine, &leases, &own, ceiling, &waiting);
+            let limit = if peers.is_empty() || !self.flexible {
+                usual
+            } else {
+                part.min(usual).max(own.lease.ticket.ask.threads_min)
+            };
+            let mut width = now.width.min(limit);
+            if width < limit
+                && now.wanted > width
+                && own.charged_threads() == now.width
+                && (borrowed || own.remaining_threads.is_some())
+                && started(&machine, &leases, &own)
+            {
+                width = self
+                    .recover(&machine, &mut scan, leases, own, ceiling.min(limit))
+                    .max(width);
+            }
+            return Some(Fit {
+                width,
+                why: Why::Home {
+                    original: lease.granted_threads(),
+                    peers,
+                },
+                saw,
+            });
+        }
         if alone {
             let lent = schedule::lent_width(&machine, &leases, &own, ceiling);
             return Some(Fit {
@@ -225,32 +265,76 @@ impl CapacityEvents {
             });
         }
         if borrowed {
-            let part = |with: &[Ticket]| {
-                let part = schedule::even_part(&machine, &leases, &own, ceiling, with);
-                part.min(now.width)
-            };
-            let served =
-                self.queue
-                    .served_beside(&machine, &leases, (&own, part(&waiting)), &waiting);
+            let (part, peers) =
+                self.division(&machine, &leases, &own, ceiling.min(now.width), &waiting);
             return Some(Fit {
-                width: part(&served),
+                width: part.min(now.width),
                 why: Why::Returns {
+                    peers,
                     waited_for: self.starting_beside(&machine, &mut scan).is_none(),
                 },
                 saw,
             });
         }
         let may_grow = own.charged_threads() == now.width && started(&machine, &leases, &own);
-        let next = self.starting_beside(&machine, &mut scan);
-        let width = next.filter(|_| may_grow).map_or(now.width, |next| {
-            let aside = next
-                .iter()
-                .map(|ticket| schedule::expected(&machine, &scan.leases, ticket));
-            let leases: Vec<Live> = leases.into_iter().chain(aside).collect();
-            regrown(&machine, &leases, own, ceiling).max(now.width)
-        });
-        let why = Why::Usual;
-        Some(Fit { width, why, saw })
+        let width = if may_grow {
+            self.recover(&machine, &mut scan, leases, own, ceiling)
+                .max(now.width)
+        } else {
+            now.width
+        };
+        Some(Fit {
+            width,
+            why: Why::Usual,
+            saw,
+        })
+    }
+
+    /// Leave room for the first waiter at each slot, just as ordinary growth does.
+    fn recover(
+        &self,
+        machine: &Machine,
+        scan: &mut Scan,
+        mut leases: Vec<Live>,
+        own: Live,
+        ceiling: u32,
+    ) -> u32 {
+        let Some(next) = self.starting_beside(machine, scan) else {
+            return own.charged_threads();
+        };
+        leases.extend(
+            next.iter()
+                .map(|t| schedule::expected(machine, &scan.leases, t)),
+        );
+        regrown(machine, &leases, own, ceiling)
+    }
+
+    /// Simulate the return before including a waiter. A blocked slot or a
+    /// memory shortage will not be helped by taking away compiler jobs.
+    fn division(
+        &self,
+        machine: &Machine,
+        leases: &[Live],
+        own: &Live,
+        ceiling: u32,
+        waiting: &[Ticket],
+    ) -> (u32, Vec<fastgate_base::RunId>) {
+        let minimum = own.lease.ticket.ask.threads_min.max(1);
+        let part = |tickets: &[Ticket]| {
+            schedule::even_part(machine, leases, own, ceiling, tickets).max(minimum)
+        };
+        let served = if waiting.is_empty() {
+            Vec::new()
+        } else {
+            self.queue
+                .served_beside(machine, leases, (own, part(waiting)), waiting)
+        };
+        let width = part(&served);
+        let peers = schedule::beside(leases, own)
+            .map(|p| p.lease.ticket.run.clone())
+            .chain(served.into_iter().map(|t| t.run))
+            .collect();
+        (width, peers)
     }
 
     /// The runs that start beside this one as soon as the slot they wait for comes free, or `None`
@@ -264,11 +348,25 @@ impl CapacityEvents {
 }
 
 impl Fit {
+    fn note_return(self, record: &mut LaunchRecord, returned: u32) {
+        if returned == 0 {
+            return;
+        }
+        let (Why::Home { peers, .. } | Why::Returns { peers, .. }) = self.why else {
+            return;
+        };
+        if !peers.is_empty() {
+            record.sharing.returned = returned;
+            record.sharing.for_runs = peers.into_iter().map(|r| r.to_string()).collect();
+        }
+    }
+
     /// Whether the run, which holds `held` threads, still has to give some back.
     fn borrows(&self, held: u32) -> bool {
         match self.why {
+            Why::Home { original, .. } => held > self.width || self.width < original,
             Why::Alone { usual } => self.width > usual || held > self.width,
-            Why::Returns { waited_for } => waited_for || held > self.width,
+            Why::Returns { waited_for, .. } => waited_for || held > self.width,
             Why::Usual => false,
         }
     }

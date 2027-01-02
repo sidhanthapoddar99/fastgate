@@ -66,7 +66,7 @@ fn scan_refused(doc: &Value) -> bool {
 fn an_explicit_keep_silences_the_suggestion_but_cannot_make_a_file_readable() {
     let sample = an_unreadable_file();
     declare(&sample, "!/unreadable.txt");
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 3, "{doc}");
     let cause = refusal(&doc);
     assert!(cause.contains("permission denied at "), "{doc}");
@@ -77,7 +77,7 @@ fn an_explicit_keep_silences_the_suggestion_but_cannot_make_a_file_readable() {
 #[test]
 fn a_kept_version_with_an_unreadable_scan_window_fails_the_command() {
     let sample = two_units_and_an_unreadable_file();
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(version_probes(&sample), 1, "{doc}");
     assert_eq!(code(&out), 3, "{doc}");
     assert!(scan_refused(&doc), "{doc}");
@@ -91,7 +91,7 @@ fn without_a_kept_version_an_unreadable_scan_window_fails_the_command() {
     let nested = "bench/logs/unreadable.txt";
     fs::create_dir_all(root.join("bench/logs")).unwrap();
     fs::rename(root.join("unreadable.txt"), root.join(nested)).unwrap();
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(version_probes(&sample), 1, "{doc}");
     assert_eq!(code(&out), 3, "{doc}");
     assert!(!doc.to_string().contains("FG5005"), "{doc}");
@@ -116,7 +116,7 @@ fn a_scan_window_that_cannot_start_fails_the_command() {
     std::os::unix::fs::symlink("package.json", root.join("package.json")).unwrap();
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
     fs::write(root.join("app/b.py"), "clean\n").unwrap();
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("FG9013"), "{doc}");
     assert!(!doc.to_string().contains("FG5005"), "{doc}");
@@ -195,7 +195,11 @@ fn while_the_database_writes(sample: &Sample, mode: u32) -> Option<(Value, Outpu
     if close(&volume, mode) {
         return None;
     }
-    let mut child = busy::piped(sample.command().args(["lint", "--json"]));
+    let mut child = busy::piped(
+        sample
+            .command()
+            .args(["run", "--only", "lint", "--delta", "HEAD", "--json"]),
+    );
     busy::until_beside(&mut child, "the check starts its tool", || started.exists());
     database.write_all(b"more rows\n").unwrap();
     fs::write(&written, "").unwrap();
@@ -230,7 +234,7 @@ fn an_undeclared_folder_shut_to_the_user_stops_no_check() {
     if close(&volume, 0o000) {
         return;
     }
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     fs::set_permissions(&volume, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(code(&out), 0, "{doc}");
 }
@@ -242,7 +246,7 @@ fn a_folder_the_user_can_search_but_not_list_fails_and_names_the_line_that_leave
     if close(&volume, 0o100) {
         return;
     }
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     fs::set_permissions(&volume, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(code(&out), 3, "{doc}");
     let text = doc.to_string();
@@ -266,7 +270,7 @@ fn a_folder_closed_while_the_check_runs_fails_the_command() {
         if close(&volume, mode) {
             return;
         }
-        let (doc, out) = sample.json(&["lint"]);
+        let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
         fs::set_permissions(&volume, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(code(&out), 3, "{mode:o}: {doc}");
         assert!(doc.to_string().contains("FG9013"), "{mode:o}: {doc}");
@@ -296,7 +300,7 @@ fn a_run_that_builds_beside_the_check_does_not_stop_it() {
     ruff_that(&sample, &format!("(cd ../target && {{ {builds}; }})"));
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
     fs::write(root.join("app/b.py"), "clean\n").unwrap();
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(root.join("target/release").is_dir(), "the tool built");
 }

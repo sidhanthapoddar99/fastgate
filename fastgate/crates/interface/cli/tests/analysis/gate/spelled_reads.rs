@@ -4,6 +4,7 @@
 use super::command_selection::{WAITS, paused};
 use super::command_units::boundary;
 use super::{APP, app_with, fixture, gate, guard_off, statuses, word};
+use crate::common::kinds::{kind, row};
 use crate::common::{Sample, commit};
 use serde_json::Value;
 use std::fs;
@@ -105,7 +106,7 @@ fn edited_during_the_tests(ignored: bool) {
     }
     let tests = format!("{WAITS} {}", holds("other"));
     let sample = sample(SETTINGS, (&tests, ""), "true", ignored);
-    let doc = paused(&sample, &["--all"], edit);
+    let doc = paused(&sample, &[], edit);
     assert_eq!(statuses(&doc)[..3], ["passed"; 3], "{doc:#}");
     refused(&doc, SETTINGS, "tests");
 }
@@ -132,8 +133,8 @@ fn edited_during_the_last_rung(ignored: bool) {
             let (doc, _) = sample.json(&["run", "app.tests"]);
             assert_eq!(doc["ok"], true, "{doc:#}");
         }
-        let doc = paused(&sample, &["--all"], edit);
-        let tests = &doc["rungs"][2]["details"]["targets"][0];
+        let doc = paused(&sample, &[], edit);
+        let tests = &kind(&doc, "tests")["targets"][0];
         assert_eq!(tests["reused"].is_object(), reused, "{doc:#}");
         assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
         refused(&doc, SETTINGS, "checks after the tests");
@@ -156,11 +157,11 @@ fn a_file_that_the_gate_makes_is_no_edit() {
             (&same, ""),
         ] {
             let sample = sample(SETTINGS, (tests, more), "true", ignored);
-            let doc = gate(&sample, &["--all"], 0);
+            let doc = gate(&sample, &[], 0);
             assert_eq!(statuses(&doc), ["passed"; 4], "{more}: {doc:#}");
         }
         let sample = sample_in(fixture(), (SETTINGS, glob), (&other, ""), "true", ignored);
-        let doc = gate(&sample, &["--all"], 0);
+        let doc = gate(&sample, &[], 0);
         assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
     }
 }
@@ -174,7 +175,7 @@ fn a_file_that_a_recipe_makes_is_no_edit() {
     }
     for ignored in [false, true] {
         let sample = sample("notes/settings.txt", ("true", NEEDS), "true", ignored);
-        let doc = gate(&sample, &["--all"], 0);
+        let doc = gate(&sample, &[], 0);
         assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
     }
 }
@@ -187,7 +188,7 @@ fn a_test_that_writes_an_input_of_another_part_is_told_how_to_say_so() {
     }
     let other = format!("echo ok > {SETTINGS}; echo more >> {SETTINGS}");
     let sample = sample(SETTINGS, (&other, ""), "true", true);
-    let doc = gate(&sample, &["--all"], 3);
+    let doc = gate(&sample, &[], 3);
     refused(&doc, SETTINGS, "tests");
 }
 
@@ -201,7 +202,7 @@ fn a_credential_file_counts_by_its_length() {
     for (text, exit) in [("ok", 0), ("ok more", 3)] {
         let tests = format!("echo {text} > {file}");
         let sample = sample(file, (&tests, ""), "true", true);
-        let doc = gate(&sample, &["--all"], exit);
+        let doc = gate(&sample, &[], exit);
         if exit == 3 {
             refused(&doc, file, "tests");
         }
@@ -239,12 +240,12 @@ fn an_edit_behind_a_link_during_the_tests_is_never_green() {
             let root = sample.dir.path();
             let what = format!("{to}, put back: {back}");
             // Nobody lets the test go on here, so it fails and leaves the pass of the lint alone.
-            gate(&sample, &["--all"], 1);
+            gate(&sample, &[], 1);
             if back {
                 fs::write(root.join(".git/after"), format!("echo ok > {SETTINGS}")).unwrap();
             }
-            let doc = paused(&sample, &["--all"], edit);
-            let lint = &doc["rungs"][0]["details"]["commands"]["targets"][0];
+            let doc = paused(&sample, &[], edit);
+            let lint = row(&doc, "first.ok");
             // A file outside the checkout that the config names itself leaves no pass.
             let answered = to.starts_with("..");
             assert_eq!(lint["reused"].is_object(), answered, "{what}: {doc:#}");
@@ -279,9 +280,9 @@ fn a_gate_must_recheck_an_untracked_input_named_by_a_glob() {
         );
         let (warm, _) = sample.json(&["run", "app.tests"]);
         assert_eq!(warm["ok"], true, "{warm:#}");
-        let doc = paused(&sample, &["--all"], edit);
+        let doc = paused(&sample, &[], edit);
         assert!(
-            doc["rungs"][2]["details"]["targets"][0]["reused"].is_object(),
+            kind(&doc, "tests")["targets"][0]["reused"].is_object(),
             "ignored={ignored}: {doc:#}"
         );
         refused(&doc, SETTINGS, "checks after the tests");
@@ -303,7 +304,7 @@ fn a_reader_that_ran_may_rewrite_an_untracked_file_under_its_own_glob() {
         "true",
         false,
     );
-    let doc = gate(&sample, &["--all"], 0);
+    let doc = gate(&sample, &[], 0);
     assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
 }
 
@@ -324,9 +325,9 @@ fn a_reused_reader_refuses_when_another_check_rewrites_a_file_under_its_glob() {
     );
     let (warm, _) = sample.json(&["run", "app.tests"]);
     assert_eq!(warm["ok"], true, "{warm:#}");
-    let doc = gate(&sample, &["--all"], 3);
+    let doc = gate(&sample, &[], 3);
     assert!(
-        doc["rungs"][2]["details"]["targets"][0]["reused"].is_object(),
+        kind(&doc, "tests")["targets"][0]["reused"].is_object(),
         "{doc:#}"
     );
     refused(&doc, SETTINGS, "checks after the tests");

@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate run --json",
+  "description": "One run. Each check is a row of targets, whatever its kind, and kinds says what each kind came to.",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -29,13 +30,13 @@
         "verdict": { "$ref": "#/$defs/verdict" },
         "next_action": { "$ref": "#/$defs/next_action" },
         "root": {
-          "type": "string",
-          "description": "The project root."
+          "type": ["string", "null"],
+          "description": "The project root. Null when the run ended before it read the config."
         },
         "checkout": { "$ref": "envelope.json#/$defs/checkout" },
         "run_id": {
-          "type": "string",
-          "description": "This run's ID; its logs and reports are under run_dir."
+          "type": ["string", "null"],
+          "description": "This run's ID; its logs and reports are under run_dir. Null when the run ended before it had one."
         },
         "run_dir": {
           "type": "string"
@@ -48,11 +49,11 @@
             "string",
             "null"
           ],
-          "description": "The merge base, with --changed."
+          "description": "The merge base, with --delta."
         },
         "no_work": {
-          "enum": ["every_change_ignored", "no_tests", null],
-          "description": "Verified reason an empty run passed, when there was one."
+          "enum": ["every_change_ignored", "no_tests", "nothing_changed", "nothing_reached", null],
+          "description": "Why a run that passed had nothing to check, when that is so."
         },
         "widths": { "$ref": "envelope.json#/$defs/widths" },
         "threads_used": { "$ref": "envelope.json#/$defs/threads_used" },
@@ -86,17 +87,7 @@
             "memory_floor_bytes": { "type": ["integer", "null"], "minimum": 0 }
           }
         },
-        "reserve": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["cpu", "memory", "memory_floor"],
-          "description": "Configured reserve for this invocation. A null memory amount uses the automatic reserve.",
-          "properties": {
-            "cpu": { "type": "string" },
-            "memory": { "type": ["string", "null"] },
-            "memory_floor": { "type": "string" }
-          }
-        },
+        "reserve": {"$ref":"envelope.json#/$defs/reserve_settings"},
         "queue": {
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."
@@ -137,10 +128,57 @@
             }
           }
         },
+        "kinds": {
+          "type": "array",
+          "description": "What each kind of check that the run took came to, in the order in which they run. Absent when the run ended before it chose its checks.",
+          "items": { "$ref": "#/$defs/kind" }
+        },
+        "narrowed": {
+          "type": "object",
+          "description": "What the command line left out of this run, so that nobody takes it for a check of the whole project. Absent when it left nothing out.",
+          "required": ["by", "kinds", "line"],
+          "additionalProperties": false,
+          "properties": {
+            "by": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "enum": ["names", "only", "filter", "case", "delta"] },
+              "description": "What narrowed it: names of checks, or a flag."
+            },
+            "kinds": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/kind_name" },
+              "description": "The kinds of check that the project has and the run did not take."
+            },
+            "unreached": {
+              "type": "object",
+              "description": "With --delta, how many checks the changes do not reach, and of how many. Absent when the run ended before it knew all of them.",
+              "required": ["checks", "of"],
+              "additionalProperties": false,
+              "properties": {
+                "checks": { "type": "integer", "minimum": 0 },
+                "of": { "type": "integer", "minimum": 0 }
+              }
+            },
+            "line": { "type": "string", "description": "The same in words, as the last line of the text says it." }
+          }
+        },
+        "lease": {
+          "type": ["string", "null"],
+          "description": "The grant that a run with lint, type or custom checks ran under. Null when stored passes answered everything, so it asked for none. Absent in a run of tests alone, where admission names the grant."
+        },
+        "exact": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$",
+          "description": "The commit that --exact named. Present only when the checkout was exactly that commit, with nothing changed, untracked or hidden, both before the first check and after the last."
+        },
         "targets": {
           "type": "array",
+          "description": "One row for each check that ran or that an earlier pass answered. One that the test runner ran has cases, and one of a tool that fastgate runs by itself, such as a linter, has findings.",
           "items": {
-            "$ref": "#/$defs/target"
+            "if": { "required": ["cases"] },
+            "then": { "$ref": "#/$defs/target" },
+            "else": { "$ref": "#/$defs/tool_check" }
           }
         },
         "steps": {
@@ -158,6 +196,7 @@
               "name": {
                 "type": "string"
               },
+              "kind": { "$ref": "#/$defs/kind_name" },
               "passed": {
                 "type": "boolean"
               },
@@ -179,7 +218,7 @@
         },
         "left_out": {
           "type": "array",
-          "description": "Targets selection left out, each with why.",
+          "description": "The checks that the run left out, each with why.",
           "items": {
             "type": "object",
             "required": [
@@ -205,7 +244,7 @@
           "items": {
             "$ref": "#/$defs/failure"
           },
-          "description": "Every case that did not pass, repeated causes collapsed."
+          "description": "Every case that did not pass, and every problem that a linter or a type checker counts as an error, repeated causes collapsed."
         },
         "set": {
           "type": "array",
@@ -224,7 +263,7 @@
           }
         },
         "only_when_asked": {
-          "description": "The checks with `when: asked` that a named boundary or change reached and that this run left out. Absent when there are none.",
+          "description": "The checks with `when: asked` that this run left out, although it takes their kind, or the boundary or change reaches them. Absent when there are none.",
           "type": "object",
           "properties": {
             "targets": { "type": "array", "minItems": 1, "items": { "type": "string" } },
@@ -232,6 +271,78 @@
           },
           "required": ["targets", "line"],
           "additionalProperties": false
+        },
+        "always_run_reused": {
+          "description": "The targets with `reuse: false` that a run with nothing else to do answered from a pass no older than 24 hours. Nothing outside the checkout was checked again. Absent when there are none.",
+          "type": "object",
+          "properties": {
+            "targets": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "started_ms": { "type": "integer", "description": "When the run that made the pass began, in milliseconds since 1970." }
+                },
+                "required": ["name", "started_ms"],
+                "additionalProperties": false
+              }
+            },
+            "line": { "type": "string", "description": "The same in words, as the run and a merge print it." }
+          },
+          "required": ["targets", "line"],
+          "additionalProperties": false
+        },
+        "always_run_again": {
+          "description": "The targets with `reuse: false` that ran although they have a green result of the last 24 hours, because another check had to run. Absent when there are none.",
+          "type": "object",
+          "properties": {
+            "targets": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "because": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The checks that had to run." },
+            "line": { "type": "string", "description": "The same in words, as the run prints it." }
+          },
+          "required": ["targets", "because", "line"],
+          "additionalProperties": false
+        },
+        "without_tool": {
+          "description": "The code that no tool looked at although nobody wrote so: each boundary that has no such check, because its tool or project file is missing. With `--delta` only the boundaries with changed code. Absent when there are none.",
+          "$ref": "envelope.json#/$defs/without-tool"
+        },
+        "inspect": {
+          "description": "The check of the project's rules. Only in a run of every check of the kind `checks`, in a project that has such rules.",
+          "allOf": [
+            { "$ref": "inspect.json" },
+            {
+              "type": "object",
+              "required": ["line"],
+              "properties": {
+                "command": { "const": "inspect" },
+                "line": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "secrets": {
+          "type": "object",
+          "description": "The check for leaked keys. Only in a run of every check of the kind `checks`. Only a level of fail changes the exit code.",
+          "additionalProperties": false,
+          "required": ["verdict", "level", "sure", "findings", "accepted", "less_sure", "excluded", "binary", "large", "left_out", "closed", "unknown", "line"],
+          "properties": {
+            "verdict": { "enum": ["passed", "red", "unknown"] },
+            "level": { "enum": ["hint", "fail"] },
+            "sure": { "enum": ["low", "medium", "high"] },
+            "findings": { "type": "integer", "minimum": 0 },
+            "accepted": { "type": "integer", "minimum": 0 },
+            "less_sure": { "type": "integer", "minimum": 0 },
+            "excluded": { "type": "integer", "minimum": 0 },
+            "binary": { "type": "integer", "minimum": 0 },
+            "large": { "type": "integer", "minimum": 0 },
+            "left_out": { "type": "integer", "minimum": 0, "description": "Number of files Betterleaks left out and could not read even under a plain name." },
+            "closed": { "type": "integer", "minimum": 0, "description": "Private paths that made the check incomplete." },
+            "unknown": { "type": "boolean", "description": "The check could not finish, even if a finding took precedence." },
+            "line": { "type": "string" }
+          }
         },
         "truncated": {
           "type": "boolean",
@@ -345,11 +456,8 @@
         "required": [
           "root",
           "run_id",
-          "run_dir",
           "base",
-          "queue",
-          "width",
-          "machine",
+          "kinds",
           "targets",
           "steps",
           "left_out",
@@ -361,6 +469,77 @@
     }
   ],
   "$defs": {
+    "kind_name": {
+      "enum": ["lint", "types", "tests", "checks"],
+      "description": "The kind of a check, in the words that --only takes."
+    },
+    "kind": {
+      "type": "object",
+      "required": ["name", "status", "exit_code", "elapsed_ms", "lines"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/kind_name" },
+        "status": {
+          "enum": ["passed", "failed", "could_not_run", "interrupted", "no_work", "not_run"],
+          "description": "no_work: nothing to check. not_run: an earlier kind stopped the run first."
+        },
+        "exit_code": { "enum": [0, 1, 3, 130, null], "description": "Null for one that did not run." },
+        "elapsed_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Null when it did not run, and in a run of the test runner alone, whose checks do not wait for one another by kind." },
+        "write_bytes": { "type": ["integer", "null"], "minimum": 0, "description": "What it wrote to disk. Null when nothing measured it." },
+        "no_work": { "type": ["string", "null"], "description": "Why there was nothing to check, when the tests say it." },
+        "lines": { "type": "array", "items": { "type": "string" }, "description": "What the run says of this kind beside its verdict." },
+        "no_unit": { "const": true, "description": "The project has no check of this kind." },
+        "left_out": { "const": true, "description": "`gate.without` in the config leaves this kind out on purpose." },
+        "checkers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The checker of each TypeScript type check: bun check with its version, the Bun's path and where it came from (the pin file, or PATH), or tsc and why." },
+        "lint_credit": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "Of the types: each lint check whose verified pass, such as Clippy's, covered changed source files that no type check covered, with those files. A whole run lists the check with no files when the project has no type check of its own." },
+        "waived": { "type": "array", "maxItems": 100, "items": { "type": "object", "required": ["path", "rule"], "additionalProperties": false, "properties": { "path": { "type": "string" }, "rule": { "type": "string" } } }, "description": "Up to 100 unchecked files with the glob or tool that left each one out. Absent when none was left out." },
+        "waived_count": { "type": "integer", "minimum": 0, "description": "The full number of files left unchecked, including those beyond the first 100 in waived." },
+        "older_failures": { "type": "object", "description": "What failed in the last run that did this kind, when this run was stopped before it told." },
+        "failed_before_stop": { "type": "array", "items": { "type": "object" }, "description": "What is known to have failed before the run was stopped." }
+      }
+    },
+    "tool_check": {
+      "type": "object",
+      "description": "A check that fastgate runs without the test runner, such as a linter or a type checker. One that is known only to have failed before the run was stopped has no more than its name, kind and status.",
+      "required": ["name", "kind", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/kind_name" },
+        "tool": { "type": "string" },
+        "status": { "enum": ["passed", "failed", "not_run"] },
+        "version": { "type": ["string", "null"] },
+        "findings": { "type": "array", "items": { "$ref": "envelope.json#/$defs/native-finding" } },
+        "files": { "$ref": "envelope.json#/$defs/check-count", "description": "Files supplied to the tool or selected by its project file." },
+        "checked": { "$ref": "envelope.json#/$defs/check-count", "description": "Files the tool reported checking." },
+        "unknown": { "$ref": "envelope.json#/$defs/check-count", "description": "Files for which the tool did not say what it checked. Absent when none." },
+        "cached": {
+          "$ref": "envelope.json#/$defs/check-count",
+          "description": "How many modules mypy took from the cache it keeps between runs, the standard library's among them. Absent when none."
+        },
+        "reused": {
+          "type": "object",
+          "description": "Present when the last pass of the unit answered it, so nothing of it ran.",
+          "required": ["origin"],
+          "additionalProperties": false,
+          "properties": {
+            "origin": { "type": "string", "description": "The run that made the pass." }
+          }
+        },
+        "cache": {
+          "$ref": "envelope.json#/$defs/verdict_cache",
+          "description": "Whether a pass was looked up and kept, and why. Absent when no pass of the unit was looked for."
+        },
+        "proof": { "$ref": "envelope.json#/$defs/proof" },
+        "wall_ms": { "$ref": "envelope.json#/$defs/check-count" },
+        "start_wait": { "$ref": "envelope.json#/$defs/start-wait" },
+        "stale_build_guard": { "$ref": "envelope.json#/$defs/stale-build-guard" },
+        "waited_for_build_in": {
+          "type": "string",
+          "description": "The Cargo build folder that another build, such as the tests' or an editor's, held first, so `wall_ms` counts that wait. Absent when Clippy did not wait."
+        }
+      }
+    },
     "phases": {
       "type": "object",
       "required": ["build_ms", "build_cpu_ms", "test_ms", "lock_wait_ms"],
@@ -618,6 +797,7 @@
       "type": "object",
       "required": [
         "name",
+        "kind",
         "status",
         "tool",
         "wall_ms",
@@ -636,6 +816,7 @@
         "name": {
           "type": "string"
         },
+        "kind": { "$ref": "#/$defs/kind_name" },
         "status": {
           "enum": [
             "passed",
@@ -878,7 +1059,7 @@
         "in_run_queue_ms": {
           "type": "integer",
           "minimum": 0,
-          "description": "From the run's grant, or in a gate from the start of its tests, to the start of this target, including worker setup. Excludes machine admission and the target's wall time. Absent for reused targets and in a run inside another run's grant."
+          "description": "From the run's grant, or in one of several kinds from the start of its tests, to the start of this target, including worker setup. Excludes machine admission and the target's wall time. Absent for reused targets and in a run inside another run's grant."
         },
         "in_run_queue_reason": {
           "enum": ["setup", "step", "threads", "memory", "copies", "builds", "serial"],

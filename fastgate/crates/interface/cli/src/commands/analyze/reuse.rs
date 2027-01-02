@@ -15,11 +15,11 @@ pub(super) const DOC: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate analyze reuse",
-            does: "The last 7 days of this project: how often an earlier pass answered for a test group or a unit of a gate, why the others ran and what that took",
+            does: "The last 7 days of this project: how often an earlier pass answered for a test group or another check, why the others ran and what that took",
         },
         Example {
             run: "fastgate analyze reuse --from export.zip --since 92d --until 1h --project shop --in-worktree main --target t --command run --result passed --starter person --fastgate 0.7.1 --full --top 20",
-            does: "The same from another machine's export for the check t: the green whole runs that persons made with 0.7.1 in the folder main, with at most 20 rows in a list",
+            does: "The same from another machine's export for the check t: the green full runs that persons made with 0.7.1 in the folder main, with at most 20 rows in a list",
         },
         Example {
             run: "fastgate analyze reuse --all-projects --filtered",
@@ -46,12 +46,12 @@ pub(super) fn command() -> Command {
     Command::new("reuse")
         .about("Show why checks ran though an earlier pass could have answered")
         .long_about(
-            "Show how often an earlier pass answered for a test group or for a unit of a gate's \
-             lint, typecheck and check, and why the others ran, with the time and the core time \
-             that took. fastgate records the reasons and the units of a gate since 0.7.1. The \
-             reason is unknown for older runs, and older gates are counted apart. The runs that \
+            "Show how often an earlier pass answered for a test group or for a lint, type or \
+             custom check, and why the others ran, with the time and the core time \
+             that took. fastgate records the reasons and these checks since 0.7.1. The \
+             reason is unknown for older runs, and those that do not name these checks are counted apart. The runs that \
              chose some of the cases stand apart too, because before 0.7.1 no pass answered for \
-             them. --target names a test group, and then no unit counts. It reads the \
+             them. --target names a test group, and then no other check counts. It reads the \
              records only and changes nothing.",
         )
         .arg(source::from_arg())
@@ -76,34 +76,34 @@ fn page(told: &Told, asked: &Asked, read: &Read, reuse: &Reuse) -> String {
     page.line("");
     if reuse.reused + reuse.ran.times == 0 {
         page.line("No test group ran in them, and no pass answered for one. --since reads further back, and --all-projects reads more.");
-        older_gates(&mut page, reuse);
+        older_runs(&mut page, reuse);
         return page.into_text();
     }
     page.line(format!(
-        "An earlier pass answered {} for a test group or a unit of a gate, which took {} there. {} one ran: {}, core time {}.",
+        "An earlier pass answered {} for a test group or another check, which took {} there. {} one ran: {}, core time {}.",
         count(reuse.reused, "time"),
         time(&reuse.saved),
         count(reuse.ran.times, "time"),
         time(&reuse.ran.time),
         time(&reuse.ran.core),
     ));
-    older_gates(&mut page, reuse);
+    older_runs(&mut page, reuse);
     reasons(&mut page, reuse, asked.top);
     unopened_recipes(&mut page, &reuse.unopened_recipes);
     chosen(&mut page, &reuse.chosen);
     targets(&mut page, reuse, read.projects.len() > 1);
     page.line("");
-    page.line("The time of a check is without what it is known to have waited for others, and nobody measures the core time of a unit. Checks of one run work side by side, so their times add up to more than the runs took. `fastgate why <CHECK>` tells what a pass of a check counts.");
+    page.line("The time of a check is without what it is known to have waited for others, and nobody measures the core time of a lint, type or custom check. Checks of one run work side by side, so their times add up to more than the runs took. `fastgate why <CHECK>` tells what a pass of a check counts.");
     page.into_text()
 }
 
-fn older_gates(page: &mut Page, reuse: &Reuse) {
-    if reuse.gates_unstated > 0 {
+fn older_runs(page: &mut Page, reuse: &Reuse) {
+    if reuse.runs_unstated > 0 {
         page.line(format!(
-            "{} not say what became of the units of the lint and typecheck, as every gate of a fastgate before 0.7.1, so those are in no number here.",
-            match reuse.gates_unstated {
-                1 => "1 gate does".to_owned(),
-                more => format!("{more} gates do"),
+            "{} not say what became of the lint and type checks, as every one of a fastgate before 0.7.1, so those are in no number here.",
+            match reuse.runs_unstated {
+                1 => "1 run does".to_owned(),
+                more => format!("{more} runs do"),
             }
         ));
     }

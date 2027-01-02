@@ -246,9 +246,9 @@ fn a_file_left_out_under_both_names_is_listed_and_counted_in_the_gate() {
     commit(sample.dir.path(), "add the file");
     git(sample.dir.path(), &["rm", "-q", "example.omit"]);
     git(sample.dir.path(), &["commit", "-qm", "remove the file"]);
-    let (gate, out) = sample.json_env(&["gate"], &env(&scanner("plain")));
+    let (gate, out) = sample.json_env(&["run", "--delta", "HEAD"], &env(&scanner("plain")));
     checked(&out, 0);
-    conforms(&sample, &["gate"], &gate);
+    conforms(&sample, &["run"], &gate);
     let report = &gate["secrets"];
     assert_eq!(report["verdict"], "passed");
     assert_eq!(report["left_out"], 1);
@@ -294,7 +294,7 @@ fn a_placeholder_is_counted_and_explained_without_failing_the_gate() {
     let text = stdout(&all);
     assert!(text.contains("src/lib.rs:1  ") && text.contains("No whole key: src/lib.rs:1"));
     assert!(!text.contains(&value) && !stderr(&all).contains(&value));
-    let (gate, out) = sample.json_env(&["gate"], &env(&bin));
+    let (gate, out) = sample.json_env(&["run", "--delta", "HEAD"], &env(&bin));
     assert_eq!(code(&out), 0);
     assert_eq!(gate["secrets"]["less_sure"], 1);
     assert_eq!(gate["secrets"]["verdict"], "passed");
@@ -311,7 +311,7 @@ fn a_gate_checks_only_when_enabled_and_only_fail_changes_its_exit() {
         settings(&sample, level, "");
         commit(sample.dir.path(), "the shared gate settings");
         for (bin, exit, count) in [(&found, hit_exit, 1), (&missing, missing_exit, 0)] {
-            let (doc, out) = sample.json_env(&["gate"], &env(bin));
+            let (doc, out) = sample.json_env(&["run", "--delta", "HEAD"], &env(bin));
             checked(&out, exit);
             let report = &doc["secrets"];
             if level == "off" {
@@ -332,7 +332,7 @@ fn a_gate_checks_only_when_enabled_and_only_fail_changes_its_exit() {
             assert_eq!(line.contains("not installed"), count == 0);
             assert!(!doc.to_string().contains(&"c".repeat(64)));
             if level == "fail" {
-                conforms(&sample, &["gate"], &doc);
+                conforms(&sample, &["run"], &doc);
             }
         }
     }

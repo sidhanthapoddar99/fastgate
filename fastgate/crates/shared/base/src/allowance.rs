@@ -7,9 +7,9 @@ use std::time::Duration;
 /// The threads of one run, or of all runs together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct ThreadUse {
-    /// The most it may ever get.
+    /// A run’s maximum, or the current machine budget for all runs together.
     pub maximum: u32,
-    /// The threads it may use at this moment. They change while the run goes on.
+    /// A run’s current limit. The sum across runs can exceed the budget when they share CPUs.
     pub allowed_now: u32,
     /// The threads that work at this moment. `None` when nobody could measure them.
     pub busy: Option<f64>,
@@ -28,6 +28,44 @@ impl ThreadUse {
     pub fn held_back(&self) -> Option<HeldBack> {
         self.held_back_by
             .filter(|_| self.allowed_now < self.maximum)
+    }
+}
+
+/// The most recent release to contenders. A later grant is a separate
+/// decision, so these names never imply that the entire offer was taken.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadSharing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows_jobs: Option<bool>,
+    pub returned: u32,
+    pub for_runs: Vec<String>,
+}
+
+impl ThreadSharing {
+    pub fn is_empty(&self) -> bool {
+        self.follows_jobs.is_none() && self.returned == 0
+    }
+    pub fn words(&self) -> Option<String> {
+        if self.returned > 0 {
+            let unit = if self.returned == 1 {
+                "thread"
+            } else {
+                "threads"
+            };
+            return Some(format!(
+                "Gave back {} {unit} for {}",
+                self.returned,
+                self.for_runs.join(", ")
+            ));
+        }
+        self.follows_jobs.map(|live| {
+            if live {
+                "Compiler jobs follow the queue"
+            } else {
+                "This command keeps its starting width"
+            }
+            .to_owned()
+        })
     }
 }
 

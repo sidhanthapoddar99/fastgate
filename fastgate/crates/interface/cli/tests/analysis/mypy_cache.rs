@@ -91,9 +91,9 @@ fn cached_on(sample: &Sample, args: &[&str], search: &str) -> Value {
     end_the_pass(sample);
     // mypy would keep its cache here, whatever its arguments say.
     let env = &[("MYPY_CACHE_DIR", ".mypy_cache"), ("PATH", search)];
-    let (doc, output) = sample.json_env(&[&["typecheck", UNIT], args].concat(), env);
+    let (doc, output) = sample.json_env(&[&["run", UNIT], args].concat(), env);
     assert_eq!(code(&output), 0, "{doc}");
-    doc["units"][0]["cached"].clone()
+    doc["targets"][0]["cached"].clone()
 }
 
 /// Every change to the checkout, with the files Git ignores and without those of
@@ -144,7 +144,7 @@ fn mypys_cache_lives_in_the_home_and_answers_the_next_check() {
     let dir = PathBuf::from(dir.expect("a folder of the home"));
     assert!(dir.join("a.meta.ff").is_file(), "{dir:?}");
     end_the_pass(&sample);
-    let text = stdout(&sample.run(&["typecheck", UNIT]));
+    let text = stdout(&sample.run(&["run", UNIT]));
     assert!(text.contains("2 modules from its own cache"), "{text}");
     let off = ["--set", "languages.python.mypy-incremental=false"];
     assert_eq!(cached(&sample, &off), Value::Null);
@@ -181,7 +181,7 @@ fn a_gate_names_the_answers_from_mypys_cache_and_no_cache_takes_none() {
     sample.write(APP, &format!("{CHECKED}{test}"));
     let gate = |args: &[&str]| {
         end_the_pass(&sample);
-        let out = sample.run_env(&[&["gate"], args].concat(), &[LIGHT_JOBS]);
+        let out = sample.run_env(&[&["run", "--delta", "HEAD"], args].concat(), &[LIGHT_JOBS]);
         stdout(&out)
     };
     let named = "  app.typecheck: 2 modules from its own cache\n";
@@ -200,7 +200,7 @@ fn a_refused_run_leaves_no_answer_in_mypys_cache() {
     let strange = format!("{MYPY}echo 'LOG:  something fastgate cannot read' >&2\n");
     let tool = sample.dir.path().join("app/mypy");
     fs::write(&tool, strange).unwrap();
-    let (doc, output) = sample.json(&["typecheck", UNIT]);
+    let (doc, output) = sample.json(&["run", UNIT]);
     assert_eq!(code(&output), 3, "{doc}");
     fs::write(&tool, MYPY).unwrap();
     assert_eq!(cached(&sample, &[]), Value::Null);
@@ -212,7 +212,7 @@ fn an_answer_from_a_cache_the_config_keeps_off_is_no_pass() {
     let always = MYPY.replace("if [ \"$cache\" != /dev/null ] && [ -e", "if [ ! -e");
     assert_ne!(always, MYPY);
     fs::write(sample.dir.path().join("app/mypy"), always).unwrap();
-    let (doc, output) = sample.json(&["typecheck", UNIT]);
+    let (doc, output) = sample.json(&["run", UNIT]);
     assert_eq!(code(&output), 3, "{doc}");
     let why = "a cache the config keeps off";
     assert!(doc.to_string().contains(why), "{doc}");

@@ -82,8 +82,8 @@ fn limits(declared: &Declared) -> [Row; 5] {
             "memory-soft",
             &declared.memory_soft,
             Some(basis(backend, "memory.high", "")),
-            "the gate's work is slowed by reclaim before its cap acts",
-            "nothing slows the gate's work before its memory limit acts",
+            "a run's work is slowed by reclaim before its cap acts",
+            "nothing slows a run's work before its memory limit acts",
         ),
         limit(
             "swap-off",

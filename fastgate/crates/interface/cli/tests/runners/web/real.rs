@@ -183,7 +183,10 @@ fn jest_names_the_file_hidden_by_discovery_settings() {
 fn jest_without_a_test_is_green_and_says_so_until_the_first_one() {
     let sample = project("jest", "FG_WEB_JEST", &[]);
     let mut command = sample.kept_command();
-    let out = command.arg("run").env(LIGHT_JOBS.0, LIGHT_JOBS.1).output();
+    let out = command
+        .args(["run", "--only", "tests"])
+        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
+        .output();
     let out = out.expect("a run");
     let text = crate::common::stdout(&out);
     assert_eq!(code(&out), 0, "{text}");

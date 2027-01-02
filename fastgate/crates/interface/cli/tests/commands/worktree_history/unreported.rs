@@ -55,7 +55,7 @@ fn last_names_a_newer_run_or_gate_that_still_runs_or_was_killed() {
     if guard_off() {
         return;
     }
-    for args in [&["run", "api.unit", "--headless"][..], &["gate", "--all"]] {
+    for args in [&["run", "api.unit", "--headless"][..], &["run"]] {
         let (sample, older) = green();
         running(&sample, WAITS);
         let mut child = piped(sample.command().args(args).envs([LIGHT_JOBS]));

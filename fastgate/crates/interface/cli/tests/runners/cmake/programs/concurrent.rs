@@ -177,7 +177,7 @@ fn a_moving_file_that_refuses_the_target_pass_keeps_no_program_pass() {
     let boundary = format!(
         "language: c\npaths: ['**']\ncase-limit: 20s\n\
          env: {{ RAN: '{ran}' }}\n\
-         custom:\n  writer:\n    type: check\n    run: [sh, -c, 'echo x >> notes/b.txt']\n    reuse: false\n\
+         custom:\n  writer:\n    type: test\n    run: [sh, -c, 'echo x >> notes/b.txt']\n    reuse: false\n\
          test:\n  unit:\n    parallel: true\n"
     );
     programs.project.config(&boundary, ALONE);

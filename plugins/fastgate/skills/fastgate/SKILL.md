@@ -1,6 +1,6 @@
 ---
 name: fastgate
-description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a `.fastgate/` folder or the user mentions fastgate; to add it to a project beyond what `fastgate init` writes: a monorepo, several languages, databases, containers or other services for tests, generated files, the project's own linters in the gate, or a CI to match; to write or fix the YAML in `.fastgate/`; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG code such as FG6021 or exit 3; to parse its `--json`; to find out why a check reruns, waits, is slow or is flaky, or to make a config faster. Use it too to decide a project's testing setup: which kinds of test and where they live, linters, complexity limits, dead-code, security or copy-paste checks and git hooks, or a faster suite; when a stage closes and a review pass is due (adversarial, frozen-build, security, licence, instruction); to find or convert implicit state machines; to run only the tests a change touches; or to keep agents' test runs from overloading one machine.
+description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a `.fastgate/` folder or the user mentions fastgate; to add it to a project beyond what `fastgate init` writes: a monorepo, several languages, databases, containers or other services for tests, generated files, the project's own linters, or a CI to match; to write or fix the YAML in `.fastgate/`; to run or read `fastgate run`, `plan`, `why` or `last`; to replace an old `fastgate gate`, `lint` or `typecheck` call; for an FG code such as FG6021 or exit 3; to parse its `--json`; to find out why a check reruns, waits, is slow or is flaky, or to make a config faster. Use it too to decide a project's testing setup: which kinds of test and where they live, linters, complexity limits, dead-code, security or copy-paste checks and git hooks, or a faster suite; when a stage closes and a review pass is due (adversarial, frozen-build, security, licence, instruction); to find or convert implicit state machines; to run only the tests a change touches; or to keep agents' test runs from overloading one machine.
 ---
 
 # fastgate
@@ -24,7 +24,7 @@ Find your task in the table. Open its file before your first command or edit, be
 | Your task | Open first |
 |---|---|
 | Set fastgate up in a project, or extend what `fastgate init` wrote | `references/05_setup.md`, then the nearest template below |
-| Write or change a boundary: its files, tests, lint, format, type check, or the project's own commands in the gate | `references/20_boundaries.md` |
+| Write or change a boundary: its files, tests, lint, format, type check, or the project's own commands | `references/20_boundaries.md` |
 | Set how a language is tested or built: its tools, threads, build folders | `references/20_boundaries.md` § Languages |
 | Make files before a check reads them: generated types, a built program, a prepared corpus | `references/21_recipes.md` |
 | Give tests a service: a database, a container, a Compose stack, a local server, an account elsewhere | `references/18_resources.md`, then `templates/resources/` |
@@ -33,23 +33,24 @@ Find your task in the table. Open its file before your first command or edit, be
 | Check the project's rules or look them up for a path with `fastgate inspect` | `references/03_commands.md` § `fastgate inspect` |
 | See a whole config for several languages, generated code, databases or own commands | `references/12_worked-examples.md` |
 | Look up one option and its normal value | `templates/complete/`, then `fastgate config explain <key>` |
-| Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
-| Land a branch once its merged tree passes the gate | `references/03_commands.md` § `fastgate merge` |
+| Choose a command, and which changes and kinds of check it takes: `run`, `plan` | `references/03_commands.md` |
+| A call of `fastgate gate`, `lint` or `typecheck` ends with FG1039 | `references/03_commands.md` § Old commands |
+| Land a branch once a full run passes on the merged tree | `references/03_commands.md` § `fastgate merge` |
 | A check runs every time, or a pass looks wrong | `references/04_reuse.md` § A check runs every time? |
 | Make the config fast: you wrote or changed `.fastgate/`, or a small edit runs more than it should | `optimizations/00_index.md`: its check, then the page of the trap that it finds |
 | Read a failed run or an FG code | `references/10_fg-codes.md` |
-| A run or a gate ended with a line `warning FG…`, or the user wants to ignore a warning | `references/19_analyze.md` § Ignore a warning |
+| A run ended with a line `warning FG…`, or the user wants to ignore a warning | `references/19_analyze.md` § Ignore a warning |
 | A test is flaky, slow or hangs, or ran over its time limit | `references/07_flaky-and-slow.md` |
 | A run waits, or stops for memory | `references/06_queue-and-status.md` |
 | Say where the time of runs went, why one run took so long, whether something got faster, what goes red again and again: `fastgate analyze` | `references/19_analyze.md` |
 | Parse `--json` or the event stream, or branch on the exit code | `references/08_json-and-exit-codes.md` |
-| Call fastgate from a gate script or CI | `references/09_wiring.md` |
+| Call fastgate from a script or CI | `references/09_wiring.md` |
 | Install fastgate, update it or pin its version | `references/01_install.md` |
 | See which projects fastgate keeps something of, or remove one | `references/03_commands.md` § `fastgate projects` |
 | fastgate itself crashed, kept a wrong pass or gave an unclear error, or its maintainers ask for its logs | `references/11_report.md` |
 | Choose a project's checks: linters and their complexity limits, layer rules, dead-code, security, secret or copy-paste scans, git hooks | `references/13_static-checks.md` |
 | Write, place or fix a test; choose its kind; add an integration, database, browser, property or benchmark suite | `references/14_tests-and-suites.md` |
-| Make tests or the gate faster, or slim a Rust test build | `references/15_test-speed.md`, after `references/07_flaky-and-slow.md` for a slow test |
+| Make tests or the whole run faster, or slim a Rust test build | `references/15_test-speed.md`, after `references/07_flaky-and-slow.md` for a slow test |
 | Write tests that keep their pass, write less to disk or build less after an edit; act on a suggestion of `fastgate improve` | `optimizations/12_tests-that-keep-their-pass.md` |
 | A stage closes, a brief changed, or the user asks for a review | `references/16_review.md` |
 | Code keeps state between calls; a stuck-state or lost-work bug keeps coming back; find or convert state machines | `references/17_state-machines.md` |
@@ -91,22 +92,22 @@ Shared settings in `.fastgate/` count as soon as you write them. Commit each `.f
 ```sh
 fastgate run api.unit web.unit --agent       # the checks that you work on, all in one command
 fastgate run api.unit web.unit --filter login --filter invoice --agent   # only the tests with one of these texts in their name
-fastgate run --changed main --agent          # the tests that the branch reaches, while you work
-fastgate gate --delta main                   # before you hand over: lint, type checks, tests, own commands
+fastgate run --only tests --delta main --agent   # the tests that the branch reaches, while you work
+fastgate run --delta main                    # before you hand over: lint, types, tests, own checks that the branch reaches
 fastgate drift --base main                   # did the branch weaken a test? (exit 1 if so)
-fastgate gate --all                          # the whole project
+fastgate run                                 # the whole project; what did not change answers from its last pass
 ```
 
-- **You are not the scheduler.** Name every check in one command: ten checks are one `fastgate run` with ten names, never ten runs one after another. fastgate alone decides what runs when and on how many threads, because only it sees the free cores and memory. Each further command pays its own start, build check and wait, and leaves cores idle meanwhile. After the first red test fastgate starts nothing new: add `--no-fail-fast` when you want the result of every check, on `run` and on `gate`, and never run the rest one by one. Don't split the checks for memory, threads or a database either: when they only pass one by one, something has a limit that is too small, so find and repair that (`references/07_flaky-and-slow.md`).
-- **`fastgate run` takes groups of tests and `custom` commands.** For lint, format and types run one `fastgate lint` or `fastgate typecheck` without a name, or `fastgate gate` for everything.
+- **You are not the scheduler.** Name every check in one command: ten checks are one `fastgate run` with ten names, never ten runs one after another. fastgate alone decides what runs when and on how many threads, because only it sees the free cores and memory. Each further command pays its own start, build check and wait, and leaves cores idle meanwhile. After the first red test fastgate starts nothing new: add `--no-fail-fast` when you want the result of every check, and never run the rest one by one. Don't split the checks for memory, threads or a database either: when they only pass one by one, something has a limit that is too small, so find and repair that (`references/07_flaky-and-slow.md`).
+- **`fastgate run` is the one command.** Without a name it takes lint, types, tests and the project's own checks. `--only lint,types` takes some of these kinds, and a name one check of any kind: `fastgate run api.lint`.
 - **`--filter` holds for all named checks.** A test runs when its name has one of the texts. A check without such a test runs nothing and only warns. A text that no test of any check has ends the run with exit 2 (FG6030), so take the text from a test's name.
-- **Name the changes every time**, because a bare `fastgate gate` checks only uncommitted ones, and so passes on a clean tree having tested nothing. On `run`, `--changed HEAD` means your uncommitted work and `--changed <branch>` all work since that branch. On `gate` it is `--delta <branch>`.
-- **Prove a change with `fastgate gate`**, not with `lint` and `typecheck`, because only the gate also runs the tests and the commands with `type: check`. When it exits 3 with FG9016, read `references/03_commands.md` § `fastgate gate`.
+- **Name the right changes.** `--delta <branch>` takes all work since that branch, and `--delta HEAD` only the uncommitted work, so it passes on a clean tree having tested nothing.
+- **Prove a change with `fastgate run --delta <branch>` or a bare `fastgate run`**, because a run with a name, `--only`, `--filter` or `--case` leaves checks out. Its last line, `not checked: …`, says which. When a run exits 3 with FG9016, read `references/03_commands.md` § What a run checks.
 - **Answer each `fastgate drift` finding** in your reply: say why a test changed, or undo the change.
 - **Leave out `--no-cache`**, because a reused pass counts. Only the search for a flaky test needs it. Before a release name all checks with `reuse: false` in one `fastgate run`: they run fresh without the flag.
 - `fastgate run --all` includes the groups with `when: asked`. Read their commands first, because they are often slow or reach real services.
 - **Tell the user about each open `warning FG…`** above the verdict: what it is, what it costs and what you suggest. It turns no run red (`references/19_analyze.md` § Ignore a warning).
-- **When fastgate itself is the problem, ask the user whether to report it**, and let yes or no be enough: a crash, a wrong refusal, a wait or few threads without a reason, a run that got slower with an update, or a suggestion of yours. `references/11_report.md` has the question and the two commands.
+- **When fastgate itself is the problem, ask the user whether to report it**, and let yes or no be enough: a crash, a wrong refusal, a wait or few threads without a reason, a run that got slower with an update, or a suggestion of yours. `references/11_report.md` has the question and the two commands. When a run ends with `fastgate's own fault, not reported yet …`, fastgate has found the fault itself. The line comes each time and says whether the fault was reported: you decide when to ask the user, and run the commands that the line gives for a yes or a no.
 - **Report green only for exit 0 over named changes.** Name the command that proved it, so the user can run it again.
 
 ## What you decide
@@ -135,6 +136,6 @@ fastgate gate --all                          # the whole project
 
 ## Hard limits
 
-- Never report exit 3, `could-not-run`, `not-run` or `unknown` as a pass, because fastgate uses them exactly when nothing is known.
+- Never report exit 3, `could_not_run`, `not_run` or `unknown` as a pass, because fastgate uses them exactly when nothing is known.
 - Never delete, move or edit anything else in fastgate's home (`~/.fastgate`, or `$FASTGATE_HOME`) by hand, because it holds every project's passes and timings. `fastgate cache prune` cleans it, `fastgate projects remove` takes a project out, and `fastgate help home-folder` names the few repairs.
 - Never write a password, a token or a real address into `.fastgate/`, and never read or hand on a `.env` file.

@@ -44,7 +44,7 @@ fn lane(project: Project) -> Project {
 #[test]
 fn check_and_each_run_that_rests_on_such_a_pass_say_once_that_headers_do_not_count() {
     let project = lane(Project::custom(&checks("reads: []")));
-    let every = ["run", "--all"];
+    let every = ["run", "--only", "tests", "--all"];
     for args in [&["check"][..], &every, &every, &["run", CHECK]] {
         let (warnings, report) = said(&project, args);
         assert_eq!(warnings.len(), 1, "{args:?}: {report}");
@@ -64,7 +64,7 @@ fn check_and_each_run_that_rests_on_such_a_pass_say_once_that_headers_do_not_cou
 #[test]
 fn a_target_that_keeps_no_pass_gets_no_warning() {
     let project = lane(Project::custom(&checks("reads: [], reuse: false")));
-    for args in [&["check"][..], &["run", "--all"]] {
+    for args in [&["check"][..], &["run", "--only", "tests", "--all"]] {
         let (warnings, report) = said(&project, args);
         assert!(warnings.is_empty(), "{args:?}: {report}");
     }

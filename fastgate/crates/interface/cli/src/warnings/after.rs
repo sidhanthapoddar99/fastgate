@@ -1,4 +1,4 @@
-//! The warnings at the end of a run or a gate: those that it gave, and those of an earlier run that
+//! The warnings at the end of a run: those that it gave, and those of an earlier run that
 //! still hold. Both are worked out from what the command has in hand and one read of the project's
 //! entries in the store, whose number does not grow with the history.
 
@@ -222,23 +222,10 @@ fn join(known: &mut Told, other: Told) {
     }
 }
 
-/// Calls `of` with each diagnostic of the command and of the steps of a gate.
+/// Calls `of` with each diagnostic of the run.
 fn each(doc: &mut Value, of: &mut dyn FnMut(&mut Value)) {
-    let mut lists = |part: &mut Value| {
-        let list = part.get_mut("diagnostics").and_then(Value::as_array_mut);
-        list.into_iter().flatten().for_each(&mut *of);
-    };
-    lists(doc);
-    let rungs = doc.get_mut("rungs").and_then(Value::as_array_mut);
-    for rung in rungs.into_iter().flatten() {
-        let Some(details) = rung.get_mut("details") else {
-            continue;
-        };
-        lists(details);
-        if let Some(commands) = details.get_mut("commands") {
-            lists(commands);
-        }
-    }
+    let list = doc.get_mut("diagnostics").and_then(Value::as_array_mut);
+    list.into_iter().flatten().for_each(of);
 }
 
 /// Takes the warnings of `doc` out of `text`, which a block of their own tells.

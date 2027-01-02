@@ -74,24 +74,14 @@ fn bare_fastgate_without_a_terminal_prints_the_help_and_the_view_refuses() {
     assert!(stderr.contains("fastgate status --machine"), "{stderr}");
 }
 
-/// The long help documents the worktree shorthand.
-#[test]
-fn the_root_help_documents_the_git_shorthand() {
-    let stdout = String::from_utf8(run("--help").stdout).expect("utf-8 output");
-    assert!(
-        stdout.contains("  --git <NAME>  Same as fastgate gate --git <NAME>\n"),
-        "{stdout}"
-    );
-}
-
 #[test]
 fn delta_with_another_selection_is_a_usage_error() {
     let s = crate::common::Sample::new();
-    for other in ["--all", "--changed"] {
-        let words = ["gate", "--delta", "HEAD~1", other];
+    for other in [&["--all"][..], &["--changed", "HEAD"]] {
+        let words = [&["run", "--delta", "HEAD~1"], other].concat();
         let (doc, out) = s.json(&words);
         assert_eq!(crate::common::code(&out), 2, "{words:?}: {doc}");
-        assert_eq!(doc["command"], "gate", "{words:?}: {doc}");
+        assert_eq!(doc["command"], "run", "{words:?}: {doc}");
         let cause = doc["diagnostics"][0]["cause"].as_str().unwrap_or_default();
         assert!(cause.contains("--delta"), "{words:?}: {doc}");
     }

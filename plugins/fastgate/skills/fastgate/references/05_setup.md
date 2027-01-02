@@ -2,7 +2,7 @@
 
 `fastgate init` writes the smallest config that runs the tests it finds. A real project needs more: several languages, a database, shared files, generated code, slow suites and a CI to match. Follow these steps in order, because each one feeds the next. The facts about each key stand in `02_config.md`, `20_boundaries.md`, `21_recipes.md` and `18_resources.md`.
 
-For a new project, keep the default test group. For example, after `cargo new app`, run `fastgate init` in the crate, commit the config and run `fastgate gate --all`. A successful empty inventory says `no test here yet`. Add a test and run the same gate again. Setting `test: false` disables the first test too.
+For a new project, keep the default test group. For example, after `cargo new app`, run `fastgate init` in the crate, commit the config and run `fastgate run`. A successful empty inventory says `no test here yet`. Add a test and run it again. Setting `test: false` disables the first test too.
 
 For example, with `"scripts": {"test": "vitest run"}` in `package.json`, run `fastgate init` before adding your first test file. Plain `vitest`, `vitest run`, `jest` and `bun test` can use the native group when the boundary covers the whole folder. A missed filter or a path that matches nothing still fails. Keep the project’s own command for steps that prepare the tests.
 
@@ -93,11 +93,11 @@ A test that fails for now goes in `.fastgate/skip.yaml`, with the user's yes. Un
 4. `fastgate run`. When a test also fails under the project's own command, report it as a fault of the project. Look at what `when: asked` groups do before you start one, because they can reach real services.
 5. `fastgate check --reads <group>` for a group that opens files at run time, on Linux.
 6. Commit, and run the same again: everything answers from its pass. For a check that runs again, `fastgate why <check>` says why (`04_reuse.md`).
-7. Change one file, and `fastgate run --changed HEAD` runs what you expect.
-8. `fastgate gate --all`.
+7. Change one file, and `fastgate run --delta HEAD` runs what you expect.
+8. `fastgate run`, which checks everything.
 9. Go through the check in `optimizations/00_index.md`: a config that runs too much is green too.
 
-Report the setup as working only when `fastgate gate --all` exits 0, and name the command.
+Report the setup as working only when a bare `fastgate run` exits 0, and name the command.
 
 10. Put the daily rules into the project's `AGENTS.md`, with its own check names, because an agent reads that file in every session and this skill only sometimes. Look for older lines there that say something else, such as "run one check at a time", and take them out:
 
@@ -106,7 +106,7 @@ Report the setup as working only when `fastgate gate --all` exits 0, and name th
 
 - Run all checks that you work on in one command: `fastgate run api.unit web.unit --agent`. Add `--filter <text>` for some tests, and repeat it for more texts. Every text holds for all named checks.
 - You are not the scheduler. Don't run checks one after another and don't split them, because fastgate knows the free cores and memory and decides what runs when. It starts nothing new after the first red test: add `--no-fail-fast` to see every result.
-- Before you hand over: `fastgate gate --delta main`. Exit 3 is no pass.
+- Before you hand over: `fastgate run --delta main`. Exit 3 is no pass.
 ```
 
 ## 5. Decide, record and ask
@@ -115,7 +115,7 @@ Report the setup as working only when `fastgate gate --all` exits 0, and name th
 
 Name in your reply:
 
-- every suite that CI runs on each change and that you gave `when: asked` or `change`, because no gate runs one with `asked`;
+- every suite that CI runs on each change and that you gave `when: asked` or `change`, because no run takes one with `asked` by itself;
 - every CI command that no check runs.
 
 Ask the user before you:

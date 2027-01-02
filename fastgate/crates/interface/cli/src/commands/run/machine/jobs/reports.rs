@@ -475,6 +475,9 @@ impl<'a> Reports<'a> {
             "stopped": null,
             "next": [],
         });
+        for (key, said) in crate::runview::output::not_taken(self.work.picked) {
+            doc[key] = said;
+        }
         let set_overrides = self.work.loaded.options.set_args();
         if !set_overrides.is_empty() {
             doc["set"] = json!(set_overrides);

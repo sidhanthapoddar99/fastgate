@@ -3,6 +3,7 @@
 
 use super::whole::why;
 use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::kinds::kind;
 use crate::common::{Sample, assert_json_exit, assert_reused, commit, document, git, target};
 use serde_json::Value;
 use std::fs;
@@ -123,7 +124,10 @@ impl Project {
     #[track_caller]
     fn run_in(&self, folder: &Path, words: &[&str], (exit, fresh): (i32, &[&str])) -> Value {
         let mut command = self.fastgate(folder);
-        let out = command.args(["run", "--json"]).args(words).output();
+        let out = command
+            .args(["run", "--only", "tests", "--json"])
+            .args(words)
+            .output();
         let (report, ended) = document(&out.expect("the binary runs"));
         assert_eq!(ended, exit, "{report}");
         assert_eq!(self.ran(), fresh, "{words:?}: {report}");
@@ -148,9 +152,15 @@ impl Project {
     #[track_caller]
     fn gate(&self, fresh: &[&str]) -> Value {
         let mut command = self.fastgate(self.root());
-        let report = assert_json_exit(&command.args(["gate", "--json"]).output().unwrap(), 0);
+        let report = assert_json_exit(
+            &command
+                .args(["run", "--delta", "HEAD", "--json"])
+                .output()
+                .unwrap(),
+            0,
+        );
         assert_eq!(self.ran(), fresh, "{report}");
-        report["rungs"][2]["details"].clone()
+        kind(&report, "tests").clone()
     }
 
     fn fail_alpha(&self, fails: bool) {
@@ -517,7 +527,8 @@ fn the_first_pass_of_a_part_in_a_checkout_hides_no_edit_to_the_rest() {
         let first = project.run_in(&tree, &CHANGED, (0, &["alpha"]));
         assert_eq!(target(&first, CHECK)["rust_build"], "alone", "{first}");
         commit(&tree, "the edit");
-        project.run_in(&tree, &CHANGED, (3, &[]));
+        let none = project.run_in(&tree, &CHANGED, (0, &[]));
+        assert_eq!(none["no_work"], "nothing_changed", "{none}");
         fs::write(tree.join(own), "B").expect("the edit");
         project.run_in(&tree, &CHANGED, (0, &["alpha", "beta"]));
     }

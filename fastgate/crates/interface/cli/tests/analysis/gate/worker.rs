@@ -1,5 +1,6 @@
 use super::{APP, Sample, app_with, code, fifo, fixture, guard_off, statuses};
 use crate::common::busy::until_beside;
+use crate::common::kinds::kind;
 use crate::common::{LIGHT_JOBS, interrupt, write_script};
 use fastgate_queue::{Store, store::Scan};
 use fastgate_schedule::model::Lease;
@@ -7,15 +8,18 @@ use fastgate_schedule::{Class, Priority};
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::DirBuilderExt,
+    os::unix::{fs::DirBuilderExt, process::ExitStatusExt},
     path::Path,
     process::{Command, Output},
 };
 
+/// What a run says that needs the checkout alone while another one uses it.
+pub(super) const WAITS: &str = "another run uses this checkout";
+
 fn gate_command(sample: &Sample) -> Command {
     let mut command = sample.command();
     command
-        .args(["gate", "--all", "--json"])
+        .args(["run", "--json"])
         .env(LIGHT_JOBS.0, LIGHT_JOBS.1);
     command
 }
@@ -44,7 +48,7 @@ fn interrupted(out: &Output) -> Value {
     assert_eq!(code(out), 130, "{doc}");
     assert_eq!(
         statuses(&doc),
-        ["passed", "passed", "interrupted", "not-run"]
+        ["passed", "passed", "interrupted", "not_run"]
     );
     doc
 }
@@ -79,14 +83,14 @@ fn the_gate_keeps_one_machine_grant_during_test_work() {
         &root.join(".git/native.ready"),
         |child| {
             let store = store(&sample);
-            let grant = sole_root(&store.scan().unwrap(), Class::Suite, "gate");
+            let grant = sole_root(&store.scan().unwrap(), Class::Suite, "run:kinds");
             assert_gate_cap(&store, &grant);
             fs::write(root.join(".git/native.release"), []).unwrap();
             until_beside(child, "the test to run", || {
                 root.join(".git/test.ready").exists()
             });
             let scan = store.scan().unwrap();
-            let test_grant = sole_root(&scan, Class::Suite, "gate");
+            let test_grant = sole_root(&scan, Class::Suite, "run:kinds");
             assert_eq!(
                 test_grant.ticket.registration(),
                 grant.ticket.registration()
@@ -103,8 +107,8 @@ fn the_gate_keeps_one_machine_grant_during_test_work() {
     );
     let doc = interrupted(&out);
     let grant = observed.unwrap();
-    assert_eq!(doc["rungs"][0]["details"]["lease"], grant.as_str());
-    assert_eq!(doc["rungs"][1]["details"]["lease"], grant.as_str());
+    assert_eq!(kind(&doc, "lint")["lease"], grant.as_str());
+    assert_eq!(kind(&doc, "types")["lease"], grant.as_str());
     assert_eq!(doc["lease"], grant.as_str());
     assert!(store(&sample).scan().unwrap().leases.is_empty());
 }
@@ -195,8 +199,9 @@ fn subcommand(call: &str) -> &str {
     ""
 }
 
+/// It waits without a selection, which an edit would make old, and a stop ends the wait.
 #[test]
-fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
+fn a_second_gate_waits_for_the_first_before_it_runs_any_git_selection() {
     if guard_off() {
         return;
     }
@@ -208,14 +213,16 @@ fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
         &mut gate_command(&sample),
         &root.join(".git/native.ready"),
         |child| {
-            for mode in ["--changed", "--all"] {
+            for mode in ["--delta=HEAD", "--all"] {
                 let calls = tempfile::tempdir().unwrap();
-                let second = sample
-                    .command()
-                    .args(["gate", mode, "--json"])
+                let told = calls.path().join("told");
+                let mut second = sample.command();
+                second
+                    .args(["run", mode, "--json"])
                     .env("PATH", recording_git(calls.path()))
-                    .output()
-                    .unwrap();
+                    .stderr(fs::File::create(&told).unwrap());
+                let waits = || fs::read_to_string(&told).unwrap().contains(WAITS);
+                let second = interrupt::interrupt_when(&mut second, waits);
                 seconds.push((mode, second, git_calls(calls.path())));
             }
             fs::write(root.join(".git/native.release"), []).unwrap();
@@ -234,14 +241,8 @@ fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
                 .any(|call| call != IGNORE_CONFIG && SELECTING.contains(&subcommand(call))),
             "{mode}: a selection ran before the lock: {calls:#?}"
         );
-        let doc: Value = serde_json::from_slice(&second.stdout).unwrap();
-        assert_eq!(code(&second), 3, "{doc}");
-        assert!(
-            doc.to_string().contains("could not lock the checkout"),
-            "{doc}"
-        );
-        assert_eq!(statuses(&doc), ["not-run"; 4], "{doc}");
-        assert!(doc["base"].is_null(), "{mode}: no base was resolved: {doc}");
+        // It has started nothing yet, so the signal itself ends it.
+        assert_eq!(second.status.signal(), Some(2), "{mode}: {second:?}");
     }
 }
 
@@ -295,12 +296,9 @@ fn interrupt_waiting_gate(sample: &Sample) {
     let out =
         interrupt::interrupt_after_inspecting_barrier(&mut gate_command(sample), &lock, |child| {
             until_beside(child, "the gate to ask for its grant", || {
-                store(sample)
-                    .scan()
-                    .unwrap()
-                    .tickets
-                    .iter()
-                    .any(|ticket| ticket.who.target == "gate" && ticket.who.class == Class::Suite)
+                store(sample).scan().unwrap().tickets.iter().any(|ticket| {
+                    ticket.who.target == "run:kinds" && ticket.who.class == Class::Suite
+                })
             });
             sole_root(&store(sample).scan().unwrap(), Class::Suite, "peer");
             let file = fs::File::options()
@@ -314,7 +312,7 @@ fn interrupt_waiting_gate(sample: &Sample) {
     assert_eq!(code(&out), 130, "{doc}");
     assert_eq!(
         statuses(&doc),
-        ["interrupted", "not-run", "not-run", "not-run"]
+        ["interrupted", "not_run", "not_run", "not_run"]
     );
     assert!(doc["lease"].is_null(), "{doc}");
     let scan = store(sample).scan().unwrap();

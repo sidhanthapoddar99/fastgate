@@ -2,6 +2,7 @@
 //! lead to. So a commit over a red check does not turn the next gate green.
 
 use super::Project;
+use crate::common::kinds::{kind, kinds};
 use crate::common::{Sample, code, commit, document, write};
 use serde_json::{Value, json};
 
@@ -26,13 +27,12 @@ fn project(reuse: &str) -> Project {
 
 /// The exit of a gate, the tests that it ran or reused, and those that it calls older failures.
 fn gate(project: &Project) -> (i32, Vec<String>, Vec<String>) {
-    let (report, exit) = project.ask(&["gate"]);
-    let rungs = report["rungs"].as_array().expect("rungs").iter();
-    let test = rungs
-        .map(|rung| &rung["details"])
-        .find(|details| details["targets"].is_array());
+    let (report, exit) = project.ask(&["run", "--delta", "HEAD"]);
+    let tests = kinds(&report)
+        .into_iter()
+        .find(|kind| kind["name"] == "tests");
     let names = |key: &str| {
-        let all = test.and_then(|test| test[key].as_array());
+        let all = tests.as_ref().and_then(|tests| tests[key].as_array());
         let names = all.into_iter().flatten().map(|one| &one["name"]);
         names.filter_map(Value::as_str).map(str::to_owned).collect()
     };
@@ -83,7 +83,10 @@ fn a_gate_says_that_a_failure_is_older_than_its_change() {
     assert_eq!(project.ask(&["run", "b.t"]).1, 1);
     project.write("a/t.sh", "exit 0 # edited\n");
     let mut command = project.sample.kept_command();
-    let out = command.arg("gate").output().expect("the binary runs");
+    let out = command
+        .args(["run", "--delta", "HEAD"])
+        .output()
+        .expect("the binary runs");
     assert_eq!(code(&out), 1);
     let text = String::from_utf8_lossy(&out.stdout);
     let line = "b.t is an older failure: not green in this checkout since 20";
@@ -100,10 +103,13 @@ fn a_gate_says_that_a_failure_is_older_than_its_change() {
 
 /// The exit of a gate, the files that its linter names, and its older failures.
 fn lint(sample: &Sample) -> (i32, Vec<String>, Value) {
-    let out = sample.kept_command().args(["gate", "--json"]).output();
+    let out = sample
+        .kept_command()
+        .args(["run", "--delta", "HEAD", "--json"])
+        .output();
     let (report, exit) = document(&out.expect("the binary runs"));
-    let details = &report["rungs"][0]["details"];
-    let units = details["units"].as_array().into_iter().flatten();
+    let details = &kind(&report, "lint");
+    let units = details["targets"].as_array().into_iter().flatten();
     let found = units.flat_map(|unit| unit["findings"].as_array().into_iter().flatten());
     let files = found.filter_map(|found| found["file"].as_str());
     let files = files.map(str::to_owned).collect();

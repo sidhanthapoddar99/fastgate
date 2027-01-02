@@ -10,6 +10,8 @@ pub(crate) mod events;
 pub(crate) mod exits;
 mod flood;
 pub(crate) mod folder;
+pub(crate) mod handed;
+mod moved;
 mod outcome;
 mod panic;
 mod path;
@@ -51,7 +53,7 @@ pub(crate) fn worker_args(
     plan: &WorkerPlan,
     live: Option<&fastgate_link::events::Endpoint>,
 ) -> std::io::Result<WorkerCommand> {
-    worker_args_for(lease, plan, live, crate::commands::gate::replay_args())
+    worker_args_for(lease, plan, live, handed::replay_args())
 }
 
 pub(crate) fn strip_trace_args(
@@ -88,8 +90,8 @@ pub(crate) fn worker_args_for(
         .map(|seed| serde_json::to_string(&seed))
         .transpose()?;
     let words = std::iter::once(exe.into_os_string())
-        .chain(crate::commands::gate::starter_handoff_args())
-        .chain(crate::commands::gate::rust_handoff_args())
+        .chain(handed::starter_handoff_args())
+        .chain(handed::rust_handoff_args())
         .chain(trace_seed.into_iter().flat_map(|seed| {
             [
                 OsString::from(fastgate_base::trace::ARG_MARKER),
@@ -113,15 +115,15 @@ pub(crate) fn worker_args_for(
 
 /// Runs fastgate with this process's arguments and returns its exit code.
 pub(crate) fn main() -> std::process::ExitCode {
-    if let Some((term, colorterm)) = crate::commands::gate::display_term() {
+    if let Some((term, colorterm)) = handed::display_term() {
         fastgate_base::env::set_display_term(term, colorterm);
     }
-    if let Some(starter) = crate::commands::gate::started_by() {
+    if let Some(starter) = handed::started_by() {
         starter.take_over();
     }
     let mut args: Vec<OsString> = std::env::args_os()
         .take(1)
-        .chain(crate::commands::gate::replay_args())
+        .chain(handed::replay_args())
         .collect();
     if args.len() == 1 && fastgate_queue::builds::alarm::is_program(&args[0]) {
         return match crate::commands::cache::ram::expire(true) {
@@ -186,6 +188,7 @@ pub(crate) fn main() -> std::process::ExitCode {
         stopped_worker::report_on_stop(plan);
     }
     let (stream, after_answer) = (OnceCell::new(), OnceLock::new());
+    let asks = !is_worker && is_run(&args);
     panic::set_json(wants_json(&args));
     panic::install();
     let (printed, panics) = panic::guard(AssertUnwindSafe(|| {
@@ -197,15 +200,8 @@ pub(crate) fn main() -> std::process::ExitCode {
             Some(cli_parse),
         )
     }));
-    let printed = match printed {
-        Some(p) if panics.is_empty() => p,
-        _ => emit::failed(
-            panic::json(),
-            if stream.get().is_some() { "run" } else { "" },
-            &panics,
-            exits::PANIC_EXIT,
-        ),
-    };
+    let printed = printed.filter(|_| panics.is_empty());
+    let printed = printed.unwrap_or_else(|| crash::told(&panics, stream.get().is_some(), asks));
     crash::late();
     let exit = match stream.into_inner() {
         Some(stream) => stream.finish(printed),
@@ -248,6 +244,14 @@ fn worker_channel(args: &mut Vec<OsString>) -> Option<fastgate_link::events::End
     address
 }
 
+/// Whether the first word that is no flag is `run`, read from the raw arguments, because a crash can
+/// come before the parser knows it.
+fn is_run(args: &[OsString]) -> bool {
+    let words = args.iter().skip(1);
+    let mut words = words.skip_while(|arg| arg.to_string_lossy().starts_with('-'));
+    words.next().is_some_and(|word| word == "run")
+}
+
 /// `--json` before `--`, read from the raw arguments. Only a command line the parser refuses, and a
 /// panic before parsing ends, use it; a parsed command line takes `--json` from the parser.
 fn wants_json(args: &[OsString]) -> bool {
@@ -272,6 +276,9 @@ fn invoke(
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    if let Some((name, moved)) = moved::told(&root, &words) {
+        return emit::result(panic::json(), name, Err(Failure::from(moved)));
+    }
     match root.clone().try_get_matches_from(&args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
@@ -407,8 +414,13 @@ fn dispatch(
     // Configuration can re-exec to remove session variables. That must happen before the
     // foreground registers a signal callback or its writer publishes the first event.
     if run_worker.is_some() && name == "run" {
-        // Shared Git answers are needed during configuration loading.
-        worker::receive_known(fastgate_link::report::SEAL);
+        // Shared Git answers are needed during configuration loading. The report of a worker of
+        // several kinds goes on after them, with no seal before.
+        let start = match &run_worker {
+            Some(WorkerPlan::Gate { .. }) => 0,
+            _ => fastgate_link::report::SEAL,
+        };
+        worker::receive_known(start);
     }
     let run_config =
         (name == "run").then(|| crate::commands::run::prepare(sub, run_worker.is_none()));
@@ -431,12 +443,12 @@ fn dispatch(
         admission: &admission,
     };
     let command = ctx.path.join(" ");
+    crash::for_test(&ctx);
     let result = (spec.run)(&ctx, sub);
-    if ctx
-        .run_worker
-        .as_ref()
-        .is_some_and(|worker| name == "run" || worker.target().is_some())
-    {
+    if matches!(
+        ctx.run_worker,
+        Some(WorkerPlan::Run { .. } | WorkerPlan::Target { .. })
+    ) {
         emit::job_result_with_trace(&command, result)
     } else {
         let mut printed = emit::result(json, &command, result);

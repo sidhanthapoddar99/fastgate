@@ -1,5 +1,5 @@
 //! `fastgate check` warns when the config checks a language on one gate rung and not on the other,
-//! because `fastgate gate` then cannot pass after an edit to a file of that language: the rung
+//! because a run then cannot pass after an edit to a file of that language: the rung
 //! without a check for it covers no such file.
 
 use crate::common::{Sample, code, commit};
@@ -200,7 +200,7 @@ fn a_waiver_whose_only_file_was_deleted_from_disk_is_stale() {
 }
 
 /// A lint, format, or typecheck whose files are all left out by `except` is not created, gets no
-/// missing-tool warning or hint from `fastgate check`, and is never started by `fastgate gate`.
+/// missing-tool warning or hint from `fastgate check`, and is never started by `fastgate run`.
 #[test]
 fn a_check_whose_files_are_all_left_out_by_except_needs_no_tool_and_does_not_run() {
     let sample = Sample::with_config(&[
@@ -242,7 +242,7 @@ fn a_check_whose_files_are_all_left_out_by_except_needs_no_tool_and_does_not_run
         "check must not mention missing tools for all-excluded boundaries: {check}"
     );
 
-    let (gate, out) = sample.json(&["gate", "--all"]);
+    let (gate, out) = sample.json(&["run"]);
     assert_eq!(code(&out), 0, "{gate}");
     let text = gate.to_string();
     assert!(!text.contains("ctl.lint"), "{gate}");
@@ -262,7 +262,7 @@ fn a_project_without_a_test_runs_its_other_checks() {
     ]);
     sample.write("api/app.py", "pass\n");
     commit(sample.dir.path(), "only a check");
-    for args in [&["gate", "--all"][..], &["run"]] {
+    for args in [&["run"][..], &["run"]] {
         let out = sample.run(args);
         let text = crate::common::stdout(&out);
         assert_eq!(code(&out), 0, "{text} {}", crate::common::stderr(&out));

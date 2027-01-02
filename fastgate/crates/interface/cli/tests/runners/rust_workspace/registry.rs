@@ -65,28 +65,28 @@ fn registry_twin_does_not_hide_the_local_test_or_doctest() {
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
 }
 
-fn check(command: &str, other: &str) {
+fn check(kind: &str, setting: &str, other: &str) {
     let sample = workspace(&format!(
-        "{command}: {{ flags: ['--package=leaf'] }}\n{other}: false"
+        "{setting}: {{ flags: ['--package=leaf'] }}\n{other}: false"
     ));
     let root = sample.dir.path();
     write(root, "leaf/src/second.rs", "");
     let (doc, exit) = fixture::run_json(
         root,
         &sample.home.path().join("fastgate"),
-        &[command, "rust", "--no-cache", "--json"],
+        &["run", "rust", "--only", kind, "--no-cache", "--json"],
         &[LIGHT_JOBS],
     );
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(doc["summary"]["passed"], 1, "{doc}");
+    assert_eq!(doc["verdict"]["targets"]["passed"], 1, "{doc}");
 }
 
 #[test]
 fn registry_twin_does_not_hide_the_lint_package() {
-    check("lint", "typecheck");
+    check("lint", "lint", "typecheck");
 }
 
 #[test]
 fn registry_twin_does_not_hide_the_typecheck_package() {
-    check("typecheck", "lint");
+    check("types", "typecheck", "lint");
 }

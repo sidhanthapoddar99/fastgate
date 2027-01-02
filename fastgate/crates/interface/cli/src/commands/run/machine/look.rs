@@ -140,6 +140,7 @@ impl Work<'_> {
             verdict_notes: notes,
             explain_cache: self.explain_cache,
             runs: &self.loaded.config.runs,
+            model: &self.loaded.config.model,
             setting_sources: self.loaded.setting_sources(),
             lease: None,
             reserve: &self.loaded.reserve.effective,

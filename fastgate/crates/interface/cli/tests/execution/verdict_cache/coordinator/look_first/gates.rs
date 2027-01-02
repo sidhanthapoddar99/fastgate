@@ -5,13 +5,14 @@ use super::super::refusals::{beta_edits, editing_cargo};
 use super::super::{NAMES, executions, run_all, workspace, workspace_with};
 use super::{at_once, edit};
 use crate::common::busy::{Busy, piped, tickets};
+use crate::common::kinds::kind;
 use crate::common::{assert_json_exit, assert_reused, conforms, stdout, target};
 use std::fs;
 
 #[test]
 fn a_gate_looks_first_too() {
     let project = workspace();
-    let gate = ["gate", "--test-all", "--json"];
+    let gate = ["run", "--json"];
     // The temp folder of the caller is in no key, before the wait and after it.
     let temp = tempfile::tempdir().unwrap();
     let temp = temp.path().to_str().unwrap();
@@ -22,18 +23,18 @@ fn a_gate_looks_first_too() {
     let before = tickets(&project);
     let report = at_once(piped(project.kept_command().args(gate).envs(env)));
     assert_eq!(tickets(&project), before, "{report}");
-    conforms(&project, &["gate"], &report);
+    conforms(&project, &["run"], &report);
     assert!(report["lease"].is_null(), "{report}");
-    let tests = &report["rungs"][2];
+    let tests = &kind(&report, "tests");
     assert_eq!(tests["status"], "passed", "{report}");
-    assert_reused(&tests["details"], &NAMES);
+    assert_reused(tests, &NAMES);
 
     edit(&project, "alpha", "edited");
     let (run, ticket) = busy.waiting(&gate, &env);
-    assert_eq!(ticket["who"]["target"], "gate", "{ticket}");
+    assert_eq!(ticket["who"]["target"], "run:kinds", "{ticket}");
     busy.free();
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
-    let details = &report["rungs"][2]["details"];
+    let details = &kind(&report, "tests");
     assert_reused(details, &["beta.unit", "gamma.unit"]);
     assert!(
         target(details, "alpha.unit")["reused"].is_null(),
@@ -51,12 +52,12 @@ fn a_gate_its_passes_answer_whole_sizes_no_request() {
     run_all(&project, &env);
     let gate = |code| {
         let mut gate = project.kept_command();
-        gate.args(["gate", "--test-all", "--json", "--set", "reserve.cpu=99999"]);
+        gate.args(["run", "--json", "--set", "reserve.cpu=99999"]);
         assert_json_exit(&gate.envs(env).output().unwrap(), code)
     };
     let report = gate(0);
     assert!(report["lease"].is_null(), "{report}");
-    assert_reused(&report["rungs"][2]["details"], &NAMES);
+    assert_reused(&kind(&report, "tests"), &NAMES);
     edit(&project, "alpha", "edited");
     let report = gate(3).to_string();
     assert!(report.contains("leaves fastgate nothing"), "{report}");
@@ -71,11 +72,11 @@ fn a_gate_that_waited_chooses_again_from_the_files_as_they_are() {
     run_all(&project, &env);
     edit(&project, "alpha", "edited");
     let busy = Busy::new(&project);
-    let (run, ticket) = busy.waiting(&["gate", "--test-all", "--json"], &env);
+    let (run, ticket) = busy.waiting(&["run", "--json"], &env);
     edit(&project, "beta", "edited while the gate waits");
     busy.free();
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
-    let details = &report["rungs"][2]["details"];
+    let details = &kind(&report, "tests");
     assert_reused(details, &["gamma.unit"]);
     for edited in ["alpha.unit", "beta.unit"] {
         assert!(target(details, edited)["reused"].is_null(), "{report}");
@@ -92,18 +93,18 @@ fn a_gate_that_chooses_again_says_why_to_the_one_who_watches() {
     run_all(&project, &env);
     edit(&project, "alpha", "edited");
     let busy = Busy::new(&project);
-    let (run, _) = busy.waiting(&["gate", "--test-all"], &env);
+    let (run, _) = busy.waiting(&["run"], &env);
     edit(&project, "beta", "edited while the gate waits");
     busy.free();
     let out = run.wait_with_output().unwrap();
     let text = stdout(&out);
     assert_eq!(out.status.code(), Some(0), "{text}");
     let said: Vec<_> = (text.lines())
-        .filter_map(|line| line.strip_prefix("fastgate gate: "))
+        .filter_map(|line| line.strip_prefix("fastgate run: "))
         .collect();
-    let again = "a file changed while the gate waited, so it chose its work again";
-    assert_eq!(said.len(), 2, "{text}");
-    assert!(said[0].starts_with("3 checks with tests · "), "{text}");
+    let again = "a file changed while the run waited, so it chose its work again";
+    assert_eq!(said.len(), 3, "{text}");
+    assert!(said[0].contains(" · 3 checks with tests · "), "{text}");
     assert_eq!(said[1], again, "{text}");
 }
 
@@ -116,7 +117,7 @@ fn a_gate_that_waited_goes_by_the_config_as_it_is() {
     edit(&project, "alpha", "edited");
     edit(&project, "beta", "edited");
     let busy = Busy::new(&project);
-    let (run, _) = busy.waiting(&["gate", "--test-all", "--json"], &env);
+    let (run, _) = busy.waiting(&["run", "--json"], &env);
     let beta = project.dir.path().join(".fastgate/boundaries/beta.yaml");
     let text = fs::read_to_string(&beta).unwrap();
     assert!(text.ends_with("  unit:\n    programs: [lib]\n"), "{text}");
@@ -142,7 +143,7 @@ fn a_file_that_no_check_reads_may_come_while_the_gate_looks() {
     let path = editing_cargo(tools.path(), &format!("echo new > '{}'", new.display()));
     let env = [("PATH", path.as_str()), ("FG_TEST_COLD_MEMORY_MIB", "2048")];
     run_all(&project, &env);
-    let gate = ["gate", "--test-all", "--json"];
+    let gate = ["run", "--json"];
     let run = || {
         project
             .kept_command()
@@ -153,10 +154,10 @@ fn a_file_that_no_check_reads_may_come_while_the_gate_looks() {
     };
     let before = tickets(&project);
     let whole = assert_json_exit(&run(), 0);
-    assert_reused(&whole["rungs"][2]["details"], &NAMES);
+    assert_reused(&kind(&whole, "tests"), &NAMES);
     fs::write(tools.path().join("arm"), "").unwrap();
     let report = assert_json_exit(&run(), 0);
     assert!(new.exists(), "the edit never ran: {report}");
-    assert_reused(&report["rungs"][2]["details"], &NAMES);
+    assert_reused(&kind(&report, "tests"), &NAMES);
     assert_eq!(tickets(&project), before, "{report}");
 }

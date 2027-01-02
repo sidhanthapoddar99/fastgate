@@ -1,7 +1,7 @@
 --- text ---
 Isolation: job
   memory-cap: kernel (the run Job's commit limit) · an allocation over the cap fails inside the tool
-  memory-soft: absent · nothing slows the gate's work before its memory limit acts
+  memory-soft: absent · nothing slows a run's work before its memory limit acts
   swap-off: absent · a run can swap
   cpu-weight: kernel (the run Job's CPU rate weight) · an edit run gets more CPU than a suite run when the machine is busy
   write-cap: absent · nothing limits a run's writes here, so a write cap is refused
@@ -31,7 +31,7 @@ Isolation: job
       "name": "memory-soft",
       "level": "absent",
       "basis": null,
-      "effect": "nothing slows the gate's work before its memory limit acts"
+      "effect": "nothing slows a run's work before its memory limit acts"
     },
     {
       "name": "swap-off",

@@ -15,7 +15,7 @@ fn a_red_check_is_a_result_of_its_own_and_no_green_answers_after_it() {
         };
         red();
         let failed = red();
-        let why = failed["units"][0]["cache"]["why"].as_str().unwrap();
+        let why = failed["targets"][0]["cache"]["why"].as_str().unwrap();
         assert!(
             why.contains("this work failed, and it has no green result since"),
             "{failed}"

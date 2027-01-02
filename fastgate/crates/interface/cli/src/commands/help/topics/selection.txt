@@ -1,36 +1,41 @@
-How a change selects tests
+What a run checks, and how a change selects it
+
+`fastgate run` checks the whole project in this order: lint, types, tests, then the project's own
+checks. A check whose files did not change answers from its last pass, so the whole project costs
+what changed. Four things make a run smaller, and each can narrow the others:
+
+  names                 a check such as api.unit or api.lint, or a boundary for all of its checks
+  --only lint,types     some of the four kinds: lint, types, tests and checks
+  --delta REF           what the changes since the merge base of REF and HEAD reach
+  --filter, --case      some cases of the tests
+
+The last line of a smaller run says what it did not check. `--changed` is another name of --delta.
+The changes include staged, unstaged and untracked files, so with HEAD they are the edits that no
+commit has. Repeated names run once.
 
 A boundary is one part of the code: the files that `paths` names. A file can belong to several
 boundaries. A boundary names the others whose files its checks need in its `uses` list.
 
-A run with no names checks every group of tests with `when: always`, which is the normal value. Use
---all to run every group of every boundary, also those with `when: asked`. The root flag --all is
-shorthand for run --all.
-
-A run with names takes the named groups, such as api.unit, and the tests in each named boundary.
-Repeated names run once. Adding --changed REF limits that selection to what changed since
-the merge base with REF, including staged, unstaged and untracked paths.
-
-  1. The `reads` of a group select it, even for a path that nothing else counts.
-  2. Each boundary that counts the edited path selects its tests. A shared file selects all
+  1. The `reads` of a check select it, even for a path that nothing else counts.
+  2. Each boundary that counts the edited path selects its checks. A shared file selects all
      matching boundaries, and every boundary that uses one of them, directly or through others.
   3. Adding a README or changing a file outside every boundary ordinarily selects nothing.
      A line with ! in .fastignore brings a file back that fastgate leaves out by itself.
 
-`fastgate gate` also asks a check that was not green when it last ran in this checkout, until it
-is, also after a commit. `run --changed` does not.
+A run with --delta also takes a check that was not green when it last ran in this checkout, until it
+is, also after a commit. A run of the tests alone does not.
 
-`when: change` runs a group only when a file that it reads changed. `when: asked` runs it only when
-someone names it.
+`when: asked` keeps a check out of a run until someone names it or adds --all. The root flag --all
+is shorthand for run --all.
 
 A .fastignore file applies from its folder down, even to tracked paths. For example,
 a root /logs/ line leaves bench-data/logs in scope. The same line in web/.fastignore
 applies to web/logs. To leave files out of one boundary alone, write a line with ! in its `paths`.
 Changing a .fastignore file changes the project config. Commit the file before reuse.
 
-If every change is ignored, the run does no work and exits 0. If nothing changed, the run
-exits 3. Ask for a plan to see the reasons before running tests.
+If no change reaches a check, or nothing changed, the run does no work, says so and exits 0. Ask for
+a plan to see the reasons before running.
 
-  fastgate plan --changed main
+  fastgate plan --delta main
   fastgate plan --explain docs/api.md
   fastgate help config-files    how to declare boundaries and choose warnings

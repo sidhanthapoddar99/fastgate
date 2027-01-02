@@ -203,7 +203,7 @@
             },
             "units": {
               "type": "array",
-              "description": "The units of a gate's lint, typecheck and check steps. Empty for a gate of a fastgate before 0.7.1, and for a run.",
+              "description": "The checks of the lint, typecheck and check steps. Empty for a run of tests alone, and for a fastgate before 0.7.1.",
               "items": {
                 "type": "object",
                 "required": [
@@ -240,7 +240,7 @@
                       "null"
                     ],
                     "minimum": 0,
-                    "description": "How long it ran. For a reused one: how long it took when a kept gate last ran it green, and null without such a gate. null for one that never started."
+                    "description": "How long it ran. For a reused one: how long it took when a kept run last ran it green, and null without such a run. null for one that never started."
                   },
                   "why_ran": {
                     "$ref": "envelope.json#/$defs/analyzed_why_ran"
@@ -504,7 +504,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "`test`, or the gate's step."
+          "description": "`test`, or the name of another step."
         },
         "status": {
           "type": "string"

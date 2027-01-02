@@ -19,7 +19,7 @@ pub(crate) enum Group {
     /// The few commands to start with. At most three commands take this group.
     Start,
     Results,
-    Lint,
+    Checks,
     Setup,
     Reference,
     /// Commands few runs need, such as `uninstall`. Only the long help lists them, so `-h` stays
@@ -31,7 +31,7 @@ impl Group {
     pub(crate) const ALL: [Group; 6] = [
         Self::Start,
         Self::Results,
-        Self::Lint,
+        Self::Checks,
         Self::Setup,
         Self::Reference,
         Self::Rare,
@@ -41,7 +41,7 @@ impl Group {
         match self {
             Self::Start => "Start here",
             Self::Results => "See what happened",
-            Self::Lint => "Lint and judge",
+            Self::Checks => "Other checks",
             Self::Setup => "Config, tools and storage",
             Self::Reference => "Help and reference",
             Self::Rare => "Rarely needed",
@@ -116,14 +116,12 @@ impl Doc {
 /// What `run` returns: the outcome to print, or the diagnostics that stopped the command.
 pub(crate) type Run = fn(&Ctx<'_>, &ArgMatches) -> Result<Outcome, Failure>;
 
-/// Whether the public command needs a project before it can start. A command that
-/// chooses its own checkout resolves that location before the common lookup.
+/// Whether the public command needs a project before it can start.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Project {
     Anywhere,
     Required,
     When(fn(&ArgMatches) -> bool),
-    After(fn(&ArgMatches) -> Result<(), Failure>),
 }
 
 /// One command module's definition.

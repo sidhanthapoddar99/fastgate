@@ -5,6 +5,7 @@ use super::command_units::{command_at, unit};
 use super::{
     APP, PASSES, Sample, app_with, commit, fixture, gate_with_env, guard_off, statuses, word,
 };
+use crate::common::kinds::{KINDS, kind};
 use crate::common::tools::{TOOL, Tools};
 use serde_json::Value;
 use std::fs;
@@ -23,7 +24,7 @@ fn with_contract(sample: Sample) -> Sample {
 }
 
 fn gate(tools: &Tools, sample: &Sample, expected: i32) -> Value {
-    gate_with_env(sample, &["--all"], expected, &[("PATH", &tools.path)])
+    gate_with_env(sample, &[], expected, &[("PATH", &tools.path)])
 }
 
 /// The gate's sample with the check command and the test command `test`.
@@ -135,7 +136,7 @@ fn switched_by_a_test(folders: &str, act: impl Fn(&str) -> String) {
     let sample = sample(&format!("sh '{root}/act'"));
     gate(&tools, &sample, 0);
     let doc = gate(&tools, &sample, 0);
-    let contract = &doc["rungs"][3]["details"]["commands"]["targets"][0];
+    let contract = &kind(&doc, "checks")["targets"][0];
     assert!(contract["reused"]["origin"].is_string(), "{contract:#}");
     tools.write("act", &act(&root));
     // Only the test's own input changes, so the command keeps the key of its stored pass.
@@ -177,7 +178,7 @@ fn a_command_that_changes_what_mise_sets_is_seen_by_the_check_rung() {
     let reused = |text: &str| {
         sample.write("app/s", text);
         let doc = gate(&tools, &sample, 0);
-        let check = &doc["rungs"][3]["details"]["commands"]["targets"][0];
+        let check = &kind(&doc, "checks")["targets"][0];
         check["reused"]["origin"].is_string()
     };
     assert!(reused("again\n"));
@@ -274,11 +275,11 @@ fn a_gate_with_one_fresh_command_shares_looks_and_sees_edits_through_the_last_on
     let calls = tempfile::tempdir().unwrap();
     let path = recording_git(calls.path());
     let env = [("PATH", path.as_str())];
-    gate_with_env(&sample, &["--all"], 0, &env);
+    gate_with_env(&sample, &[], 0, &env);
     fs::write(calls.path().join("git.calls"), "").unwrap();
     sample.write("app/contract", "first\n");
-    let doc = gate_with_env(&sample, &["--all"], 0, &env);
-    let unit = |i: usize| &doc["rungs"][i]["details"]["commands"]["targets"][0];
+    let doc = gate_with_env(&sample, &[], 0, &env);
+    let unit = |i: usize| kind(&doc, KINDS[i])["targets"][0].clone();
     assert!(unit(0)["reused"]["origin"].is_string() && unit(1)["reused"]["origin"].is_string());
     assert_eq!(unit(3)["cache"]["state"], "fresh", "{doc:#}");
     let asked = git_calls(calls.path());
@@ -289,7 +290,7 @@ fn a_gate_with_one_fresh_command_shares_looks_and_sees_edits_through_the_last_on
     for nth in (1..=last + 1).rev().step_by(6) {
         sample.write("app/contract", &format!("change {nth}\n"));
         edit_at(calls.path(), nth, &edit);
-        let out = sample.run_env(&["gate", "--all", "--json"], &[super::LIGHT_JOBS, env[0]]);
+        let out = sample.run_env(&["run", "--json"], &[super::LIGHT_JOBS, env[0]]);
         assert_eq!(fs::read_to_string(&lint).unwrap(), "bad\n", "call {nth}");
         assert!(matches!(super::code(&out), 1 | 3), "call {nth}: {out:?}");
         sample.write("app/s", "ok\n");

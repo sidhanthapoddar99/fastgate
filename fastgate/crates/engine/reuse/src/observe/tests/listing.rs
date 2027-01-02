@@ -7,6 +7,23 @@ use rustix::fs::inotify::{self, CreateFlags};
 use super::super::{FOLDERS, Listing, Observer, Watched, linux::Armed, table::Table, walk::walk};
 use super::support::{arm, put, quiet, read, root, set, settle};
 
+/// A second walk lists the same tree after the first observer has drained
+/// its own events. Only the first observer should report these listings.
+#[test]
+fn a_later_walk_is_a_real_listing_to_an_already_armed_observer() {
+    let (_dir, root) = root();
+    let sub = root.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let first = arm(&root);
+    let second = arm(&root);
+    let second = second.finish();
+    let first = first.finish();
+    quiet(&first);
+    quiet(&second);
+    assert!(second.listed.is_empty(), "{second:?}");
+    assert_eq!(first.listed, set(&[&root, &sub]));
+}
+
 #[test]
 fn handed_listing_skips_read_dir_so_peer_watch_sees_nothing_listed() {
     let (_dir, root) = root();

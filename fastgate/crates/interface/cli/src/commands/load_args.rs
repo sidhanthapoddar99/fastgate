@@ -107,8 +107,8 @@ pub(crate) fn load_args() -> Vec<Arg> {
     args
 }
 
-/// Repeatable `--set <key>=<value>` override in the flags layer, attached to `run`, `gate`,
-/// `lint`, `typecheck`, `plan`, `config show` and `config explain`.
+/// Repeatable `--set <key>=<value>` override in the flags layer, attached to `run`, `plan`,
+/// `config show` and `config explain`.
 pub(crate) fn set_arg() -> Arg {
     Arg::new("set")
         .long("set")

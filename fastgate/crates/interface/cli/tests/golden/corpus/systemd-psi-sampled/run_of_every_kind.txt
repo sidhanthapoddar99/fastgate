@@ -1,0 +1,1136 @@
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-cache
+exit: Some(0)
+--- stdout
+fastgate run: lint, types, tests and checks · 1 check with tests · cases unknown · time unknown
+fastgate run: green · 3 checks · 1 case · <dur> · threads <allowed> of 2, used unknown · in .<project-name> (main)
+lint: passed (<secs> s)
+types: passed (<secs> s)
+tests: passed (<secs> s)
+checks: passed (<secs> s)
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-cache --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": true,
+  "exit_code": 0,
+  "diagnostics": [],
+  "next": [
+    "fastgate times --slowest 10"
+  ],
+  "run_id": "<gate-run>",
+  "root": "<project>",
+  "started_by": "<starter>",
+  "lease": "<gate-run>",
+  "admission": {
+    "run_id": "<gate-run>",
+    "threads": 2,
+    "memory_bytes": 805306368,
+    "reserve_threads": 0,
+    "reserve_memory_bytes": 0,
+    "memory_floor_bytes": 0
+  },
+  "no_work": null,
+  "kinds": [
+    {
+      "name": "lint",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "lines": []
+    },
+    {
+      "name": "types",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "checkers": {
+        "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+      },
+      "lines": []
+    },
+    {
+      "name": "tests",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "lines": []
+    },
+    {
+      "name": "checks",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "lines": []
+    }
+  ],
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
+  },
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
+  "base": null,
+  "left_out": [],
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+  "stopped": null,
+  "queue": "machine",
+  "width": 2,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 201326592,
+    "scratch_limit_bytes": 80530636
+  },
+  "truncated": false,
+  "targets": [
+    {
+      "name": "scripts.lint",
+      "tool": "ruff",
+      "status": "passed",
+      "version": "0.17.6",
+      "findings": [],
+      "files": 1,
+      "checked": 1,
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": null,
+        "checked_why": null,
+        "first_red_ms": null
+      },
+      "kind": "lint",
+      "wall_ms": <live>
+    },
+    {
+      "name": "app.typecheck",
+      "tool": "tsc",
+      "status": "passed",
+      "version": "7.0.2",
+      "findings": [],
+      "files": 1,
+      "checked": 1,
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": null,
+        "checked_why": null,
+        "first_red_ms": null
+      },
+      "kind": "types",
+      "wall_ms": <live>
+    },
+    {
+      "name": "app.tests",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": <live>,
+      "peak_scope": "cgroup slice",
+      "write_bytes": 0,
+      "write_source": <host counter>,
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "in_run_queue_ms": <live>,
+      "in_run_queue_reason": "setup",
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": <live>,
+      "idle_ms": <live>,
+      "waiting_ms": <live>,
+      "effective_width": <live>,
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      },
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": null,
+        "checked_why": null,
+        "first_red_ms": null
+      },
+      "kind": "tests"
+    }
+  ],
+  "steps": [],
+  "cases": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "verdict": {
+    "state": "green",
+    "reason": "",
+    "targets": {
+      "selected": 3,
+      "passed": 3,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": null,
+    "finish_ms": null,
+    "queue": null
+  },
+  "effective_width": null,
+  "waiting_share": null,
+  "phases": null,
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 20,
+    "config_loads": 5,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 0,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 0,
+    "files_hashed": <live>,
+    "ignored_inventories": 0,
+    "ignored_walks": 0,
+    "ignored_folder_reads": 0,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 0,
+    "child_processes": <live>,
+    "re_execs": 1
+  },
+  "short_id": <live>,
+  "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 2,
+        "memory_bytes": 805306368,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  },
+  "threads_used": null,
+  "threads_allowed": <live>,
+  "threads_maximum": 2,
+  "warnings": [],
+  "warnings_ignored": 0
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run
+exit: Some(0)
+--- stdout
+fastgate run: lint, types, tests and checks · 1 check with tests · about 1 case · about <dur>
+fastgate run: green · 3 checks · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh · <dur> · in .<project-name> (main)
+lint: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
+types: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
+tests: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
+checks: passed (<secs> s)
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": true,
+  "exit_code": 0,
+  "diagnostics": [],
+  "next": [
+    "fastgate times --slowest 10"
+  ],
+  "run_id": "<gate-run>",
+  "root": "<project>",
+  "started_by": "<starter>",
+  "lease": null,
+  "admission": null,
+  "no_work": null,
+  "kinds": [
+    {
+      "name": "lint",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": null,
+      "lines": []
+    },
+    {
+      "name": "types",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": null,
+      "checkers": {
+        "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+      },
+      "lines": []
+    },
+    {
+      "name": "tests",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": null,
+      "lines": []
+    },
+    {
+      "name": "checks",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": null,
+      "lines": []
+    }
+  ],
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
+  },
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
+  "base": null,
+  "left_out": [],
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+  "stopped": null,
+  "queue": "machine",
+  "width": 0,
+  "machine": {
+    "load_max": null,
+    "over_full": <live>
+  },
+  "truncated": false,
+  "targets": [
+    {
+      "name": "scripts.lint",
+      "tool": "ruff",
+      "status": "passed",
+      "version": "0.17.6",
+      "findings": [],
+      "files": 1,
+      "checked": 1,
+      "reused": {
+        "origin": "<gate-run>"
+      },
+      "cache": {
+        "state": "reused",
+        "why": "the action, tools, environment and inputs match a verified pass",
+        "origin": "<gate-run>"
+      },
+      "proof": {
+        "work": "<hex>",
+        "build": null,
+        "evidence": "<hex>",
+        "checked": "reused",
+        "checked_why": null,
+        "first_red_ms": null
+      },
+      "kind": "lint",
+      "wall_ms": <live>
+    },
+    {
+      "name": "app.typecheck",
+      "tool": "tsc",
+      "status": "passed",
+      "version": "7.0.2",
+      "findings": [],
+      "files": 1,
+      "checked": 1,
+      "reused": {
+        "origin": "<gate-run>"
+      },
+      "cache": {
+        "state": "reused",
+        "why": "the action, tools, environment and inputs match a verified pass",
+        "origin": "<gate-run>"
+      },
+      "proof": {
+        "work": "<hex>",
+        "build": null,
+        "evidence": "<hex>",
+        "checked": "reused",
+        "checked_why": null,
+        "first_red_ms": null
+      },
+      "kind": "types",
+      "wall_ms": <live>
+    },
+    {
+      "name": "app.tests",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": null,
+      "peak_scope": "none",
+      "write_bytes": null,
+      "write_source": "unknown",
+      "write_reason": "reused verdict",
+      "build_placement": "disk",
+      "build_placement_reason": "reused verdict",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "reused": {
+        "origin": "<gate-run>",
+        "passed": 1,
+        "says": "reused from the last pass, nothing ran, `--no-cache` runs fresh"
+      },
+      "cache": {
+        "state": "reused",
+        "why": "the action, tools, environment and inputs match a verified pass",
+        "origin": "<gate-run>"
+      },
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": null,
+      "idle_ms": null,
+      "waiting_ms": null,
+      "effective_width": null,
+      "waiting_share": null,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      },
+      "proof": {
+        "work": "<hex>",
+        "build": null,
+        "evidence": "<hex>",
+        "checked": "reused",
+        "checked_why": null,
+        "first_red_ms": null
+      },
+      "kind": "tests"
+    }
+  ],
+  "steps": [],
+  "cases": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "verdict": {
+    "state": "green",
+    "reason": "",
+    "targets": {
+      "selected": 3,
+      "passed": 3,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 3
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": null,
+  "waiting_share": null,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 23,
+    "config_loads": 2,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 0,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 6,
+    "files_hashed": <live>,
+    "ignored_inventories": 4,
+    "ignored_walks": 6,
+    "ignored_folder_reads": 7,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 2,
+    "child_processes": <live>,
+    "re_execs": 1
+  },
+  "short_id": <live>,
+  "fastgate": "<version>",
+  "widths": null,
+  "threads_used": null,
+  "threads_allowed": null,
+  "threads_maximum": null,
+  "warnings": [],
+  "warnings_ignored": 0
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-cache
+exit: Some(1)
+--- stdout
+fastgate run: lint, types, tests and checks · 1 check with tests · about 1 case · time unknown
+fastgate run: red · 1 of 3 checks failed · 1 case, 1 failed · <dur> · threads <allowed> of 2, used unknown · in .<project-name> (main)
+lint: passed (<secs> s)
+types: passed (<secs> s)
+tests: failed (<secs> s)
+checks: not run
+rules: 1 rule, 1 place, 0 broken
+✗ app.tests app.tests the command exited 1
+  rerun: fastgate run app.tests
+next: rerun fastgate run app.tests
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-cache --json
+exit: Some(1)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": false,
+  "exit_code": 1,
+  "diagnostics": [
+    {
+      "code": "FG6010",
+      "severity": "error",
+      "exit_class": "failed",
+      "title": "a test case failed",
+      "cause": "target `app.tests`: 1 case(s) failed",
+      "location": null,
+      "next": "fastgate last",
+      "notes": [],
+      "rendered": "error[FG6010]: target `app.tests`: 1 case(s) failed\n  hint: run fastgate last\n",
+      "kind": "tests"
+    }
+  ],
+  "next": [
+    "fastgate run app.tests"
+  ],
+  "run_id": "<gate-run>",
+  "root": "<project>",
+  "started_by": "<starter>",
+  "lease": "<gate-run>",
+  "admission": {
+    "run_id": "<gate-run>",
+    "threads": 2,
+    "memory_bytes": 805306368,
+    "reserve_threads": 0,
+    "reserve_memory_bytes": 0,
+    "memory_floor_bytes": 0
+  },
+  "no_work": null,
+  "kinds": [
+    {
+      "name": "lint",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "lines": []
+    },
+    {
+      "name": "types",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "checkers": {
+        "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+      },
+      "lines": []
+    },
+    {
+      "name": "tests",
+      "status": "failed",
+      "exit_code": 1,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "lines": []
+    },
+    {
+      "name": "checks",
+      "status": "not_run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "write_bytes": null,
+      "lines": []
+    }
+  ],
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
+  },
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
+  "inspect": {
+    "schema_version": 1,
+    "command": "inspect",
+    "ok": true,
+    "exit_code": 0,
+    "diagnostics": [],
+    "next": [],
+    "summary": {
+      "rules": 1,
+      "places": 1,
+      "broken": 0,
+      "failed": 0,
+      "unchecked": 0,
+      "blocking": 0
+    },
+    "counts": [
+      {
+        "rule": "tools",
+        "places": 1,
+        "broken": 0,
+        "excepted": 0,
+        "missed": 0,
+        "folders": [],
+        "filename": null
+      }
+    ],
+    "findings": [],
+    "unread": [],
+    "line": "rules: 1 rule, 1 place, 0 broken"
+  },
+  "base": null,
+  "left_out": [],
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+  "stopped": {
+    "target": "app.tests",
+    "first_case": "app.tests",
+    "neighbourhood": [],
+    "not_run": [],
+    "untouched_targets": [],
+    "rerun": null
+  },
+  "queue": "machine",
+  "width": 2,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "failure_output": {
+    "cases": [
+      {
+        "target": "app.tests",
+        "case": "app.tests",
+        "text": "the command exited 1"
+      }
+    ],
+    "bytes_dropped": 0
+  },
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 201326592,
+    "scratch_limit_bytes": 80530636
+  },
+  "truncated": false,
+  "targets": [
+    {
+      "name": "scripts.lint",
+      "tool": "ruff",
+      "status": "passed",
+      "version": "0.17.6",
+      "findings": [],
+      "files": 1,
+      "checked": 1,
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": null,
+        "checked_why": null,
+        "first_red_ms": null
+      },
+      "kind": "lint",
+      "wall_ms": <live>
+    },
+    {
+      "name": "app.typecheck",
+      "tool": "tsc",
+      "status": "passed",
+      "version": "7.0.2",
+      "findings": [],
+      "files": 1,
+      "checked": 1,
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": null,
+        "checked_why": null,
+        "first_red_ms": null
+      },
+      "kind": "types",
+      "wall_ms": <live>
+    },
+    {
+      "name": "app.tests",
+      "status": "failed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": <live>,
+      "peak_scope": "cgroup slice",
+      "write_bytes": 0,
+      "write_source": <host counter>,
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log",
+      "cases": {
+        "selected": 1,
+        "passed": 0,
+        "failed": 1,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "in_run_queue_ms": <live>,
+      "in_run_queue_reason": "setup",
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": <live>,
+      "idle_ms": <live>,
+      "waiting_ms": <live>,
+      "effective_width": <live>,
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      },
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": "red",
+        "checked_why": null,
+        "first_red_ms": <ms>
+      },
+      "kind": "tests"
+    }
+  ],
+  "steps": [],
+  "cases": {
+    "selected": 1,
+    "passed": 0,
+    "failed": 1,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [
+    {
+      "target": "app.tests",
+      "case": "app.tests",
+      "status": "failed",
+      "why": "failed",
+      "duration_ms": <live>,
+      "location": null,
+      "cause": [
+        "the command exited 1"
+      ],
+      "cause_cut": false,
+      "same_cause": [],
+      "same_cause_count": 0,
+      "rerun": "fastgate run app.tests",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log"
+    }
+  ],
+  "verdict": {
+    "state": "red",
+    "reason": "app.tests / app.tests — the command exited 1",
+    "targets": {
+      "selected": 3,
+      "passed": 2,
+      "failed": 1,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": {
+      "target": "app.tests",
+      "case": "app.tests",
+      "status": "failed",
+      "why": "failed",
+      "duration_ms": <live>,
+      "location": null,
+      "cause": [
+        "the command exited 1"
+      ],
+      "cause_cut": false,
+      "same_cause": [],
+      "same_cause_count": 0,
+      "rerun": "fastgate run app.tests",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.tests.log"
+    }
+  },
+  "next_action": {
+    "kind": "rerun",
+    "command": "fastgate run app.tests"
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": null,
+    "finish_ms": null,
+    "queue": null
+  },
+  "effective_width": null,
+  "waiting_share": null,
+  "phases": null,
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 27,
+    "config_loads": 4,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 0,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 2,
+    "files_hashed": <live>,
+    "ignored_inventories": 2,
+    "ignored_walks": 2,
+    "ignored_folder_reads": 2,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 0,
+    "child_processes": <live>,
+    "re_execs": 1
+  },
+  "short_id": <live>,
+  "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 2,
+        "memory_bytes": 805306368,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  },
+  "threads_used": null,
+  "threads_allowed": <live>,
+  "threads_maximum": 2,
+  "warnings": [],
+  "warnings_ignored": 0
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 PATH=<home>/plain-tools fastgate run
+exit: Some(3)
+--- stdout
+fastgate run: could not run · the memory guard cannot start: the machine queue has no user systemd scope; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI · 0 checks · <dur> · in .<project-name> (main)
+lint: not run
+types: not run
+tests: not run
+checks: not run
+next: fastgate help run
+--- stderr
+error[FG6031]: the memory guard cannot start: the machine queue has no user systemd scope; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI
+  hint: run fastgate help run
+
+$ FG_TEST_COLD_MEMORY_MIB=512 PATH=<home>/plain-tools fastgate run --json
+exit: Some(3)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": false,
+  "exit_code": 3,
+  "diagnostics": [
+    {
+      "code": "FG6031",
+      "severity": "error",
+      "exit_class": "could-not-run",
+      "title": "the memory guard is required but cannot start here",
+      "cause": "the memory guard cannot start: the machine queue has no user systemd scope; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI",
+      "location": null,
+      "next": "fastgate help run",
+      "notes": [],
+      "rendered": "error[FG6031]: the memory guard cannot start: the machine queue has no user systemd scope; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI\n  hint: run fastgate help run\n"
+    }
+  ],
+  "next": [],
+  "run_id": null,
+  "root": "<project>",
+  "started_by": "<starter>",
+  "lease": null,
+  "admission": null,
+  "no_work": null,
+  "kinds": [
+    {
+      "name": "lint",
+      "status": "not_run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "write_bytes": null,
+      "lines": []
+    },
+    {
+      "name": "types",
+      "status": "not_run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "write_bytes": null,
+      "lines": []
+    },
+    {
+      "name": "tests",
+      "status": "not_run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "write_bytes": null,
+      "lines": []
+    },
+    {
+      "name": "checks",
+      "status": "not_run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "write_bytes": null,
+      "lines": []
+    }
+  ],
+  "base": null,
+  "left_out": [],
+  "targets": [],
+  "steps": [],
+  "cases": {
+    "selected": 0,
+    "passed": 0,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "truncated": false,
+  "verdict": {
+    "state": "could_not_run",
+    "reason": "the memory guard cannot start: the machine queue has no user systemd scope; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI",
+    "targets": {
+      "selected": 0,
+      "passed": 0,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "next_action": {
+    "kind": "setup",
+    "reason": "the memory guard cannot start: the machine queue has no user systemd scope; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI",
+    "command": "fastgate help run"
+  },
+  "effective_width": null,
+  "waiting_share": null,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
+  "log": null,
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 6,
+    "config_loads": 2,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 0,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 0,
+    "files_hashed": <live>,
+    "ignored_inventories": 0,
+    "ignored_walks": 0,
+    "ignored_folder_reads": 0,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 0,
+    "child_processes": <live>,
+    "re_execs": 1
+  },
+  "short_id": <live>,
+  "fastgate": "<version>",
+  "widths": null,
+  "threads_used": null,
+  "threads_allowed": null,
+  "threads_maximum": null,
+  "warnings": [],
+  "warnings_ignored": 0
+}
+--- stderr
+

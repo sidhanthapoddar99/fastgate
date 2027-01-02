@@ -32,7 +32,9 @@ fn project() -> Project {
 #[track_caller]
 fn run(project: &Project, words: &[&str], exit: i32) -> Value {
     let mut command = project.sample.kept_command();
-    command.envs(project.capacity).args(["run", "--json"]);
+    command
+        .envs(project.capacity)
+        .args(["run", "--only", "tests", "--json"]);
     let out = command.args(words).output().expect("the binary runs");
     let (report, ended) = document(&out);
     assert_eq!(ended, exit, "{words:?}: {report}");

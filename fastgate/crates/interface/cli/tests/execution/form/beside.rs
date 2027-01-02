@@ -1,5 +1,8 @@
 //! A check starts as soon as the recipes that it needs have ended, beside those that others need.
 
+#[cfg(target_os = "linux")]
+mod learned;
+
 use super::Project;
 use serde_json::Value;
 

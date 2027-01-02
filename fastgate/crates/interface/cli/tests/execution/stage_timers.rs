@@ -67,7 +67,7 @@ impl Fixture {
     }
 
     pub(super) fn run_json(&self, extra: &[&str], env: &[(&str, &str)]) -> Value {
-        let mut args = vec!["run", "--json"];
+        let mut args = vec!["run", "--only", "tests", "--json"];
         args.extend_from_slice(extra);
         args.extend_from_slice(&NAMES);
         self.run_json_args(&args, env)
@@ -285,7 +285,10 @@ fn assert_changed_lane(fixture: &Fixture) {
         "#[test]\nfn ok_alpha() { assert_eq!(2 + 2, 4); }\n// touched\n",
     )
     .unwrap();
-    let changed = fixture.run_json_args(&["run", "--json", "--changed", "HEAD"], &[]);
+    let changed = fixture.run_json_args(
+        &["run", "--only", "tests", "--json", "--changed", "HEAD"],
+        &[],
+    );
     assert_valid_spans(&changed);
     assert!(has_stage(&changed, "change_detection"));
     assert!(has_stage(&changed, "selection"));
@@ -314,7 +317,9 @@ fn a_run_that_ends_before_its_first_worker_leaves_no_handoff_file() {
     );
     let path = crate::common::fixture::cargo_shim(tools.path(), &body);
     let mut run = fixture.sample.kept_command();
-    run.args(["run", "--json"]).args(NAMES).env("PATH", path);
+    run.args(["run", "--only", "tests", "--json"])
+        .args(NAMES)
+        .env("PATH", path);
     let (doc, exit) = document(&run.output().unwrap());
     assert_eq!(exit, 3, "{doc}");
     assert_eq!(doc["targets"], Value::Null, "{doc}");

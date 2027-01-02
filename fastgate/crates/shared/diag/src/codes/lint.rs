@@ -55,7 +55,7 @@ pub const TOOL_TIMEOUT: Code = Code {
     id: "FG9005",
     exit: ExitClass::CouldNotRun,
     title: "a tool ran past its time limit and was stopped",
-    explain: "Each tool run has a time limit, so a hung tool cannot hold the gate. The tool was \
+    explain: "Each tool run has a time limit, so a hung tool cannot hold the run. The tool was \
 stopped before it finished, so the unit was not checked.",
     next: Some("fastgate config show"),
 };
@@ -86,14 +86,14 @@ pub const INPUT_CHANGED: Code = Code {
     title: "a file the check read changed while it ran",
     explain: "fastgate compares file metadata before and after a check. A tracked file, selected \
 untracked file, or checker configuration changed during the run, so the check has no verdict for \
-the current files. Stop the edits and run the check again. A gate does the same for all of its \
-parts together: it is green only when each of them read the same files, so it says this too when a \
+the current files. Stop the edits and run the check again. A run of several kinds of check \
+does the same for all of its parts together: it is green only when each of them read the same files, so it says this too when a \
 file that a part reads changed after that part had ended. That is a file that Git tracks, new \
 source code, or a file that a target's `reads` spells out by its path. Where a target itself \
 writes such a file that it reads, name the file in the target's `writes`, or in the `writes` of \
 its recipe that writes it. Neither helps when a built-in lint, format or typecheck tool reads the \
-file too, because that tool checked the older bytes: run what writes the file before the gate and \
-commit the result, since the same bytes written again end no gate. When the cause says permission \
+file too, because that tool checked the older bytes: run what writes the file before the run and \
+commit the result, since the same bytes written again end no run. When the cause says permission \
 denied, a file or folder the check reads could not be read, Git-ignored ones included, so no \
 change could be ruled out: give the user that runs fastgate read access to it, or, if no check \
 reads it, list its name in `.fastignore`, such as `/pgdata/` for a database volume. The scan \
@@ -110,15 +110,13 @@ of the check reads: no source, no config and no package.",
 pub const NO_CHECK_CONFIG: Code = Code {
     id: "FG9014",
     exit: ExitClass::CouldNotRun,
-    title: "a check rung has no unit that a change can select",
-    explain: "A lint, format or typecheck rung is planned from the units that the changes select. \
-The project's config has no such unit for this rung, so no change could select one, and an empty \
-plan would read as a pass. A boundary with a `language` has these checks by itself when the \
+    title: "the project has no check of a kind that the run asks for",
+    explain: "The command line asks for lint or types alone, and the project's config has no check of \
+that kind. An empty run would read as a pass. A boundary with a `language` has these checks by itself when the \
 project has the tool. Take `lint: false` or the like out where the config turns one off, name the \
 tool below `tools` in `.fastgate/languages/<language>.yaml`, or write the project's own command \
-under `custom`, with its `type`. A lone `fastgate lint` or `fastgate typecheck` runs the commands \
-of its own type too. Where no boundary has such a check, the gate goes on and names the code that no tool \
-looked at. When that is on purpose, write `gate: { without: [lint] }` or `[typecheck]` in \
+under `custom`, with its `type`. A run of more kinds goes on without \
+such a check and names the code that no tool looked at. When that is on purpose, write `gate: { without: [lint] }` or `[typecheck]` in \
 `.fastgate/fastgate.yaml`.",
     next: Some("fastgate config show"),
 };
@@ -130,25 +128,24 @@ pub const REPORT_LIMIT: Code = Code {
     explain: "Each lint unit has its own allowance for the bytes its tool reports and the findings \
 fastgate keeps from them. The message names the unit and the limit it passed. Its reports did not \
 fit, so fastgate cannot give a complete verdict for it. Split the unit into smaller ones.",
-    next: Some("fastgate lint --help"),
+    next: Some("fastgate run --help"),
 };
 
 pub const UNCOVERED_SOURCE: Code = Code {
     id: "FG9016",
     exit: ExitClass::CouldNotRun,
-    title: "changed source was not covered by a native gate check",
-    explain: "The gate requires verified coverage of changed source. Configure a unit that checks the file and follows the targets its changes reach.",
+    title: "changed source was not covered by a lint or a type check",
+    explain: "A run of a change with lint and types requires verified coverage of changed source. Configure a unit that checks the file and follows the targets its changes reach.",
     next: Some("fastgate check"),
 };
 
 pub const ONE_RUNG: Code = Code {
     id: "FG9017",
     exit: ExitClass::CouldNotRun,
-    title: "a language is checked on one gate rung only",
-    explain: "`fastgate gate` needs a passing native unit of a changed file's language on each \
-lint and typecheck rung it runs. A unit checks this language on one of the two, and no unit on the \
-other rung checks the same folder, so the first edit to such a file stops the gate with FG9016. Do \
-what the warning says. The warning never changes the exit code.",
+    title: "a language has a lint or a type check, and not both",
+    explain: "`fastgate run --delta` needs a passing lint and a passing type check of a changed \
+file's language. A unit does one of the two for this language, and no unit does the other for the \
+same folder, so the first edit to such a file stops the run with FG9016. Do what the warning says. The warning never changes the exit code.",
     next: Some("fastgate check"),
 };
 
@@ -177,13 +174,13 @@ fit in what was left is shown as not run, without its findings, and the message 
 count and size. A stored pass that its check contradicts is still dropped, and clean units still \
 pass. Run fewer units at a time, such as one boundary, or fix the findings the other units \
 reported first.",
-    next: Some("fastgate lint --help"),
+    next: Some("fastgate run --help"),
 };
 
 pub const WAIVER_MATCHES_NOTHING: Code = Code {
     id: "FG9020",
     exit: ExitClass::CouldNotRun,
-    title: "a gate.without-paths glob matches no tracked file",
+    title: "an `except` glob of a lint or type check matches no tracked file",
     explain: "An `except` glob below `lint` or `typecheck` in a boundary says that the changed \
 sources it matches need no such check, but no file Git tracks matches it, so it is stale or \
 misspelled. Fix the glob, or remove it. A glob that matches no file of one change is normal and \

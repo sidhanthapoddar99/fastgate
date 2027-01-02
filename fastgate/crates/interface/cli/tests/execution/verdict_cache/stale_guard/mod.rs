@@ -92,7 +92,7 @@ fn run_at_dir(
     targets: &[&str],
     env: &[(&str, &str)],
 ) -> (i32, Value) {
-    let mut args = vec!["run", "--json"];
+    let mut args = vec!["run", "--only", "tests", "--json"];
     args.extend_from_slice(extra);
     args.extend_from_slice(targets);
     let (report, exit) = fixture::run_json(dir, home, &args, env);

@@ -1,7 +1,8 @@
 //! The targets a plan leaves out because they run only by name.
 
+use super::step::Step;
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::{Rung, SelectionKind, Target};
+use fastgate_workspace::select::{SelectionKind, Target};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -16,14 +17,14 @@ pub(crate) struct LeftOut<'a> {
     description: Option<&'a str>,
 }
 
-/// The opt-in targets of `rung` that a run of `planned` leaves out.
+/// The opt-in targets of the kinds `steps` that a run of `planned` leaves out.
 pub(crate) fn left_out<'a: 'p, 'p>(
     loaded: &'a Loaded,
     planned: impl Iterator<Item = &'p str>,
-    rung: Rung,
+    steps: &[Step],
 ) -> Vec<LeftOut<'a>> {
     let left = by_name_alone(loaded, planned).into_iter();
-    let left = left.filter(|(_, target)| target.rung == rung);
+    let left = left.filter(|(_, target)| steps.contains(&Step::of(target.rung)));
     left.map(|(name, target)| LeftOut {
         name,
         description: target.description.as_deref(),
@@ -52,30 +53,25 @@ pub(crate) fn by_name_alone<'a: 'p, 'p>(
     left.collect()
 }
 
-/// `rung` is the word `--rung` took, so the command named for the whole list plans the same rung.
-pub(crate) fn text(left_out: &[LeftOut<'_>], rung: &str) -> String {
+/// `only` is the flag that named the kinds, so the command for the whole list plans the same ones.
+pub(crate) fn text(left_out: &[LeftOut<'_>], only: &str) -> String {
     let mut out = String::new();
     if left_out.is_empty() {
         return out;
     }
-    let how = match rung {
-        "test" => "by name or with `fastgate run --all`",
-        _ => "by name",
-    };
     let n = left_out.len();
-    let _ = writeln!(out, "\n{n} with `when: asked`, run only {how}:");
+    let _ = writeln!(
+        out,
+        "\n{n} with `when: asked`, run only by name or with `fastgate run --all`:"
+    );
     for target in left_out.iter().take(SHOWN) {
         let line = format!("  {:<28} {}", target.name, short(target.description));
         let _ = writeln!(out, "{}", line.trim_end());
     }
     if let Some(more) = left_out.len().checked_sub(SHOWN).filter(|more| *more > 0) {
-        let rung = match rung {
-            "test" => String::new(),
-            other => format!(" --rung {other}"),
-        };
         let _ = writeln!(
             out,
-            "  and {more} more; `fastgate plan{rung} --json` lists every one under `opt_in`"
+            "  and {more} more; `fastgate plan{only} --json` lists every one under `opt_in`"
         );
     }
     out

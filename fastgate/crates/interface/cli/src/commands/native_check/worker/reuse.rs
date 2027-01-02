@@ -38,18 +38,18 @@ pub(in crate::commands) struct Scoped<'a> {
     pub command: &'a RunId,
     /// The grant the check runs its tools under. Without one it can only answer from stored passes.
     pub lease: Option<&'a Lease>,
-    /// Queue limits when this check owns its grant and may grow it while units run.
+    /// The queue's limits, where the grant may grow while units run.
     pub limits: Option<fastgate_schedule::Limits>,
     pub home: &'a Home,
     pub project: &'a ProjectId,
     /// The units that an earlier look drew for a verification sample: each runs fresh.
     pub drawn: &'a BTreeSet<String>,
-    /// The way to the view of a gate that shows the units, when somebody reads it.
+    /// The way to the view of the run that shows the units, when somebody reads it.
     pub tells: Option<Tells<'a>>,
 }
 
 impl<'a> Scoped<'a> {
-    pub(super) fn open_ends(self) -> OpenEnds<'a> {
+    pub(in crate::commands) fn open_ends(self) -> OpenEnds<'a> {
         OpenEnds {
             home: self.home,
             project: self.project,

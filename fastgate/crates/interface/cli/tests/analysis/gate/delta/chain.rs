@@ -2,6 +2,7 @@
 //! changed since each target last passed.
 
 use super::super::{gate, guard_off};
+use crate::common::kinds::kind;
 use crate::common::{Sample, commit, git, target, write};
 use serde_json::Value;
 use std::fs;
@@ -58,7 +59,7 @@ impl Branch {
         let ran = fs::read_to_string(ran).unwrap_or_default();
         let mut ran: Vec<String> = ran.lines().map(str::to_owned).collect();
         ran.sort();
-        (doc["rungs"][2]["details"].clone(), ran)
+        (kind(&doc, "tests").clone(), ran)
     }
 }
 

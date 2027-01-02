@@ -57,7 +57,8 @@ fn subjects(doc: &Value) -> Vec<&str> {
 #[test]
 fn a_command_says_each_of_its_warnings_once_with_its_id() {
     let mut doc = document(&[outside("b", 1), outside("a", 1), outside("a", 3)]);
-    doc["rungs"] = json!([{"details": {"diagnostics": [outside("a", 2), outside("c", 1)]}}]);
+    let rows = doc["diagnostics"].as_array_mut().expect("a list");
+    rows.extend([outside("a", 2), outside("c", 1)]);
     let error = json!({"code": "FG2002", "severity": "error", "cause": "no"});
     doc["diagnostics"]
         .as_array_mut()

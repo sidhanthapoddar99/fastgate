@@ -14,6 +14,17 @@ use serde_json::Value;
 /// Documents the frame prints that belong to no command, by the name `fastgate schema` takes:
 /// `version` is `fastgate --version --json`. No command may take one of these names.
 const RUN_EVENTS: &str = "run-events";
+/// The schemas that others refer to. One that refers to another stands before it.
+const SHARED: [(&str, &str); 2] = [
+    (
+        "run",
+        include_str!("../../../../../schemas/commands/run.json"),
+    ),
+    (
+        "inspect",
+        include_str!("../../../../../schemas/commands/inspect.json"),
+    ),
+];
 pub(crate) const FRAME_DOCUMENTS: &[(&str, &str)] = &[
     (
         crate::frame::skill::NAME,
@@ -89,7 +100,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
     let path = words.join(" ");
     if let Some((_, schema)) = FRAME_DOCUMENTS.iter().find(|(name, _)| *name == path) {
-        return print(ctx, bundle_for(&path, schema)?);
+        return print(ctx, bundle_for(schema)?);
     }
     if tree::find(root, &words).is_none() {
         return Err(unknown(root, &path).into());
@@ -100,22 +111,18 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             format!("`fastgate {path}` has no JSON document of its own"),
         )
     })?;
-    print(ctx, bundle_for(&path, schema)?)
+    print(ctx, bundle_for(schema)?)
 }
 
-fn bundle_for(path: &str, schema: &str) -> Result<Value, Failure> {
+/// The command schema with every schema that it refers to under `$defs`.
+pub(crate) fn bundle_for(schema: &str) -> Result<Value, Failure> {
+    let mut read = schema.to_owned();
     let mut schema = bundle(schema)?;
-    let run = include_str!("../../../../../schemas/commands/run.json");
-    let gate = include_str!("../../../../../schemas/commands/gate.json");
-    let inspect = include_str!("../../../../../schemas/commands/inspect.json");
-    let inside: &[_] = match path {
-        RUN_EVENTS => &[("run", run)],
-        "gate" => &[("inspect", inspect)],
-        "last" => &[("run", run), ("gate", gate), ("inspect", inspect)],
-        "merge" => &[("gate", gate), ("inspect", inspect)],
-        _ => &[],
-    };
-    for (name, text) in inside {
+    for (name, text) in SHARED {
+        if !read.contains(&format!("\"{name}.json")) {
+            continue;
+        }
+        read.push_str(text);
         let mut inner = parse(text)?;
         inner
             .as_object_mut()

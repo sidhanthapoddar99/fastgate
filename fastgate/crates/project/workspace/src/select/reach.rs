@@ -31,13 +31,12 @@ impl Reach {
     }
 }
 
-/// The default test targets, in name order: what the full run stands for. A check unit is not among
-/// them; it follows what the changes reach.
+/// The test targets that run by themselves, in name order.
 pub fn default_targets(model: &Model) -> impl Iterator<Item = &str> {
     model
         .targets
         .iter()
-        .filter(|(_, t)| t.selection == SelectionKind::Default && t.rung == Rung::Test)
+        .filter(|(_, t)| t.selection != SelectionKind::OptIn && t.rung == Rung::Test)
         .map(|(n, _)| n.as_str())
 }
 

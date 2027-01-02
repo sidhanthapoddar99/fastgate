@@ -11,19 +11,13 @@ use fastgate_workspace::config::{Loaded, Run, RunKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub(in crate::commands) struct Said {
-    pub(in crate::commands) warning: Diagnostic,
-    /// The words for a verdict line.
-    pub(in crate::commands) words: String,
-}
-
 /// What to say of the Rust that `targets` build with. A target whose compiler the project's own
 /// config chooses has nothing to say.
 pub(in crate::commands) fn find(
     loaded: &Loaded,
     targets: &[String],
     answered: &Answered,
-) -> Vec<Said> {
+) -> Vec<Diagnostic> {
     let config = &loaded.config;
     // A target of `parts` starts nothing itself.
     let leaves = super::machine::selected_leaves(config, targets);
@@ -35,7 +29,7 @@ pub(in crate::commands) fn find(
     if wrapped.is_empty() && runs.is_empty() {
         return Vec::new();
     }
-    let pinned = crate::commands::gate::pinned_rust(|| None);
+    let pinned = crate::frame::handed::pinned_rust(|| None);
     let aside = pinned.and_then(|pinned| pinned.aside.as_ref());
     let (mut asked, mut judged) = (BTreeMap::new(), BTreeMap::new());
     let mut found = BTreeMap::<(String, String), Vec<&str>>::new();
@@ -109,7 +103,7 @@ fn ask<'m, 'a>(asked: &'m mut Asked<'a>, cwd: &Path, run: &'a Run) -> &'m Answer
 }
 
 /// The pinned Rust ran in place of the shell's.
-fn replaced(aside: &Aside) -> Said {
+fn replaced(aside: &Aside) -> Diagnostic {
     let Aside {
         pinned,
         used,
@@ -117,7 +111,7 @@ fn replaced(aside: &Aside) -> Said {
         named,
     } = aside;
     let name = named.as_ref().unwrap_or(used);
-    let warning = Diagnostic::warning(
+    Diagnostic::warning(
         &OTHER_COMPILER,
         format!(
             "Rust {pinned}, which the project's rust-toolchain.toml pins, ran in place of {used}, \
@@ -125,11 +119,7 @@ fn replaced(aside: &Aside) -> Said {
              \"{name}\" }}` in the boundary's file"
         ),
     )
-    .about("the Rust that this shell chose");
-    Said {
-        warning,
-        words: format!("pinned Rust {pinned}, not {used}"),
-    }
+    .about("the Rust that this shell chose")
 }
 
 /// The names of `targets`, for a message.
@@ -139,8 +129,8 @@ fn names(targets: &[&str]) -> String {
 }
 
 /// The `wrap` of `targets` names another Rust in its own words.
-fn wrapped_in(((pinned, chosen), targets): (&(String, String), &Vec<&str>)) -> Said {
-    let warning = Diagnostic::warning(
+fn wrapped_in(((pinned, chosen), targets): (&(String, String), &Vec<&str>)) -> Diagnostic {
+    Diagnostic::warning(
         &OTHER_COMPILER,
         format!(
             "the `wrap` of {} names Rust {chosen}, and the project's rust-toolchain.toml pins \
@@ -149,11 +139,7 @@ fn wrapped_in(((pinned, chosen), targets): (&(String, String), &Vec<&str>)) -> S
             names(targets)
         ),
     )
-    .about(targets.join(", "));
-    Said {
-        warning,
-        words: format!("Rust {chosen}, not the pinned {pinned}"),
-    }
+    .about(targets.join(", "))
 }
 
 /// Why it is not known which Rust builds a target.
@@ -162,8 +148,8 @@ const SILENT: &str =
 const WRAPPED: &str = "its `wrap` can choose one, and this shell chose another than the pinned one";
 
 /// Nobody can say which Rust builds `targets`.
-fn not_known(((pinned, why), targets): (&(String, &str), &Vec<&str>)) -> Said {
-    let warning = Diagnostic::warning(
+fn not_known(((pinned, why), targets): (&(String, &str), &Vec<&str>)) -> Diagnostic {
+    Diagnostic::warning(
         &OTHER_COMPILER,
         format!(
             "it is not known which Rust builds {}, because {why}. The project's \
@@ -171,15 +157,11 @@ fn not_known(((pinned, why), targets): (&(String, &str), &Vec<&str>)) -> Said {
             names(targets)
         ),
     )
-    .about(targets.join(", "));
-    Said {
-        warning,
-        words: format!("unknown Rust, {pinned} is pinned"),
-    }
+    .about(targets.join(", "))
 }
 
 /// Another Rust built `targets`, because the pinned one could not take its place.
-fn kept(((pinned, used), targets): (&(String, String), &Vec<&str>)) -> Said {
+fn kept(((pinned, used), targets): (&(String, String), &Vec<&str>)) -> Diagnostic {
     let set = |name: &&&str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     let chose = match ["RUSTC", "CARGO_BUILD_RUSTC", VARIABLE].iter().find(set) {
         Some(name) => {
@@ -188,7 +170,7 @@ fn kept(((pinned, used), targets): (&(String, String), &Vec<&str>)) -> Said {
         }
         None => "a Cargo config, a `rustup override` or a version manager chose it".to_owned(),
     };
-    let warning = Diagnostic::warning(
+    Diagnostic::warning(
         &OTHER_COMPILER,
         format!(
             "{} built with Rust {used}, and the project's rust-toolchain.toml pins {pinned}: \
@@ -196,9 +178,5 @@ fn kept(((pinned, used), targets): (&(String, String), &Vec<&str>)) -> Said {
             names(targets)
         ),
     )
-    .about(targets.join(", "));
-    Said {
-        warning,
-        words: format!("Rust {used}, not the pinned {pinned}"),
-    }
+    .about(targets.join(", "))
 }

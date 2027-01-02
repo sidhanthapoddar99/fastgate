@@ -95,20 +95,30 @@ pub(super) fn exists(path: &Path) -> io::Result<bool> {
 }
 
 pub(super) fn free_tmpfs(path: &Path) -> io::Result<u64> {
+    Ok(tmpfs_space(path)?.0)
+}
+
+pub(super) fn tmpfs_space(path: &Path) -> io::Result<(u64, u64)> {
     if !is_tmpfs_stat(&rx::statfs(path)?) {
         return Err(io::Error::other(
             "the available cache filesystem is not tmpfs",
         ));
     }
-    free(path)
+    space(path)
 }
 
 pub(super) fn free(path: &Path) -> io::Result<u64> {
+    Ok(space(path)?.0)
+}
+
+fn space(path: &Path) -> io::Result<(u64, u64)> {
     let space = rx::statvfs(path)?;
-    space
-        .f_bavail
-        .checked_mul(space.f_frsize)
-        .ok_or_else(|| io::Error::other("tmpfs capacity overflowed"))
+    let bytes = |blocks: u64| {
+        blocks
+            .checked_mul(space.f_frsize)
+            .ok_or_else(|| io::Error::other("tmpfs capacity overflowed"))
+    };
+    Ok((bytes(space.f_bavail)?, bytes(space.f_blocks)?))
 }
 
 pub(super) struct CachePin(FileLock);

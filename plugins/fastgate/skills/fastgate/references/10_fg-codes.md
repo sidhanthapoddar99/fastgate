@@ -66,9 +66,8 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6051 | warning | a Rust test program changed between its build and a listing or case. The warning names the first five affected starts and counts the rest | Results can mix builds even if all tests passed. Once the other build ends, rerun the affected group, for example `fastgate run api.unit --no-cache` |
 | FG6052 | 3 | a Rust test failed beside extra tests and passed without them, and the group could not run once more by itself | Run the same command again. It runs without extra tests now. Then repair the cause: `07_flaky-and-slow.md` § Tests that fail only when many run at once |
 | FG8006 | 2 | a `fastgate queue exec` inside a run asks for more threads than the run holds | Ask for a range, such as `--threads 1-4` |
-| FG8011 | 3 | every test needs an explicit request | Keep a default group. A gate with no tests at all can pass, but it cannot silently leave out every configured test |
+| FG8011 | 3 | every test needs an explicit request | Keep a default group. A run with no tests at all can pass, but it cannot silently leave out every configured test |
 | FG8011 | 3 | a worker report could not be relayed | Run the named check alone, for example `fastgate run api.unit`, then read `fastgate last`. A partial or second document cannot prove a pass |
-| FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works here. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The `limit` ended while the run still waited. Run again when `fastgate queue` shows room |
 | FG8011 | 3 | `stopped at its memory limit` | With exit 1, fix the test that it names first. Otherwise do what the note says (`06_queue-and-status.md` § Threads and memory) |
 | FG8024, FG8027, FG8038, FG8039 | 3, 1 or a warning | memory | the same section. FG8038 alone needs nothing: the command ran once more by itself. Otherwise, most often: run the same command again |
@@ -76,7 +75,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG8040 | 3 | something in the run used another `FASTGATE_HOME` and left a service there | `fastgate resources status` names the service, and the command that ends it. Let the test end what it starts |
 | FG8041 | 3 | a disk has too little free space for a new run | fastgate already removed what it may. Tell the user the disk and what the note names as the largest. `fastgate cache prune --apply` as the `next` command removes only builds that no run uses. The named folders can be somebody's warm builds, so ask the user before you delete one or run `cargo clean` there. A wait does not help, and neither does `disk-floor: 0` |
 
-### The gate, lint and type check
+### Lint, type checks and a run of several kinds
 
 | Code | Exit | When you see it | Do this |
 |---|---|---|---|
@@ -86,13 +85,13 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG9004 | 3 | `could not read the locked Cargo workspace` | Run `cargo metadata --locked --offline --no-deps --manifest-path <manifest>` to see why. A vendored crate often needs its own `[workspace]` table, or an `exclude` in the workspace |
 | FG9004 | 3 | unverified file or unreadable line | Check the named path or the short, escaped line. Native checks strip ANSI colour codes even when a tool forces colour in CI. A finding on a real project file outside the batch, such as `.fastgate/fastgate.yaml`, fails the check with that file and earns no pass. A missing path, a link or a file outside the project still gives FG9004 |
 | FG9004 | 3 | any other cause | Run the tool by hand to see all that it says |
-| FG9013 | 3 | a file changed while the gate ran, so its parts did not check the same files, or the edit selected a check the gate did not run | Stop the edits and run it again. When a test writes the file: `04_reuse.md` § Files that a run writes |
+| FG9013 | 3 | a file changed while the run went, so its parts did not check the same files, or the edit selected a check that the run did not take | Stop the edits and run it again. When a test writes the file: `04_reuse.md` § Files that a run writes |
 | FG9013 | 3 | `<check> was changed while it waited in this run` (settings, Rust packages, or no longer selected) | Only that check stops; the rest of the `fastgate run` finishes. Run the named check again with `fastgate run <check>` |
-| FG9013 | warning | `changed files now also select …; run again for them` | Edits during `fastgate run` reached checks outside the run's plan. Run `fastgate run --changed` again when ready |
+| FG9013 | warning | `changed files now also select …; run again for them` | Edits during `fastgate run` reached checks outside the run's plan. Run `fastgate run --delta` again when ready |
 | FG9013 | 3 | `Something is writing there` names a folder whose contents may have changed during a check | Let the writer finish, then rerun the same command. Standalone lint and type checks can retry once under the same grant if only folder times changed. A build, a recipe, a declared writer or a check keeping incremental state gets no retry. |
 | FG9013 | 3 | `permission denied at <path>` | Grant read access, or name the folder in `.fastignore`, such as `/pgdata/` |
-| FG9014 | 3 | a lone `fastgate lint` or `fastgate typecheck` found no check of its kind, built-in or `custom` | If `init` disabled the check because there is no `tsconfig.json` here or above, name the project with `typecheck: { project: web/src/tsconfig.json }` and remove `typecheck` from `gate.without` |
-| FG9016, FG9017 | 3, warning | no tool looked at a changed source file | `03_commands.md` § `fastgate gate`. Add the tool that the message names. For a gap on purpose: `lint.except` or `typecheck.except` |
+| FG9014 | 3 | `fastgate run --only lint` or `--only types` found no check of its kind, built-in or `custom` | If `init` disabled the check because there is no `tsconfig.json` here or above, name the project with `typecheck: { project: web/src/tsconfig.json }` and remove `typecheck` from `gate.without` |
+| FG9016, FG9017 | 3, warning | no tool looked at a changed source file | `03_commands.md` § What a run checks. Add the tool that the message names. For a gap on purpose: `lint.except` or `typecheck.except` |
 | FG9018 | 3 or a warning | bun check can't do what the `tsconfig.json` asks, or tsc ran in its place | Install Bun 1.5 or later, or write `tools: { typecheck: tsc }`. A plugin that changes the code needs ts-patch in the project |
 | FG9019 | 3 | the findings `do not fit in what is left of the run's report` | Fix the findings of the other checks first, or run one boundary |
 | FG9020 | warning | a glob in `except` fits no file | Correct or remove it |
@@ -125,7 +124,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2049 | a file below `docs/` is left out | `02_config.md` § Warnings |
 | FG2052 | macOS and Windows can't watch which files a test opens | Look through `paths` and `reads` once. Then ask the user whether to ignore it |
 | FG2055, FG2056 | `fastgate check --reads` could not watch, or not everything | Only Linux can. Else the cause says why |
-| FG2058 | a file in `.fastgate/local/` changes what the gate of a commit runs | Move the change into the shared config, or out of the local file before a merge |
+| FG2058 | a file in `.fastgate/local/` changes what a run of an exact commit checks | Move the change into the shared config, or out of the local file before a merge |
 | FG2059 | Git ignores a file of the config | Correct `.gitignore`, or `git add -f` the file |
 | FG2061 | a service in `.fastgate/resources/` is used by no test | Name it in `resources` of a boundary, group or `custom`, or remove it |
 | FG2062 | a service misses something important: `reads` (when fastgate can't see what its command opens), `cleanup`, `export`, `cleanup` under `refresh` for `refresh: each-test`, or `-p` on `docker compose` | Fix what the message names; write `reads: []` when a command opens nothing besides what it names |

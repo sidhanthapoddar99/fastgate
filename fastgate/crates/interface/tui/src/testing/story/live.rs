@@ -180,6 +180,7 @@ fn running(
         threads_max: Some(24),
         start: None,
         start_reason: Some(format!("Started on {threads} of the 24 requested.")),
+        thread_sharing: Default::default(),
         thread_use: None,
         memory_use: None,
         past: Vec::new(),
@@ -202,6 +203,7 @@ fn running(
 /// The first in line. It waits for memory, which the first running one gives back.
 fn web() -> Waiting {
     Waiting {
+        memory_detail: None,
         run: "1a2417b5d8d-43a99".into(),
         project: HARBOR.into(),
         worktree: tree(HARBOR, "slot-2").into(),
@@ -233,6 +235,7 @@ fn web() -> Waiting {
 
 fn fastgate() -> Waiting {
     Waiting {
+        memory_detail: None,
         run: "1a2417b5e31-43d40".into(),
         project: FASTGATE.into(),
         worktree: tree(FASTGATE, "slot-1").into(),

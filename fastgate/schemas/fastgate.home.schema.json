@@ -16,6 +16,11 @@
       "description": "Show hints after a run, such as a check whose time varies widely. Normal: `true`.",
       "default": true
     },
+    "ask-to-report": {
+      "type": "boolean",
+      "description": "Tell, at the end of a run, of a fault of fastgate itself and how to report it. Normal: `true`.",
+      "default": true
+    },
     "reserve": {
       "$ref": "#/$defs/Reserve",
       "description": "What stays free for other programs, and how the runs share the rest.",
@@ -256,7 +261,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0,
-          "description": "After a run, a gate or a lint on Linux and macOS, remove incremental copies unused for this many\ndays in checkouts and lint builds. Shared Rust build lanes use a separate rule. They\nkeep units used in the last five days on which the lane compiled code. Zero turns off\nautomatic cleanup of both kinds and of unused build folders in fastgate's home.",
+          "description": "After a run on Linux and macOS, remove incremental copies unused for this many\ndays in checkouts and lint builds. Shared Rust build lanes use a separate rule. They\nkeep units used in the last five days on which the lane compiled code. Zero turns off\nautomatic cleanup of both kinds and of unused build folders in fastgate's home.",
           "maximum": 30,
           "default": 2
         },
@@ -306,7 +311,7 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Check projects on this machine. Turned off, nothing is read or downloaded, and a project\nwith `fail-on` cannot pass its gate here, because nobody knows then.",
+          "description": "Check projects on this machine. Turned off, nothing is read or downloaded, and a project\nwith `fail-on` cannot pass a full run here, because nobody knows then.",
           "default": true
         },
         "refresh-days": {

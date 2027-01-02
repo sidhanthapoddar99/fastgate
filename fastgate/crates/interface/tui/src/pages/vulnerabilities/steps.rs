@@ -204,8 +204,8 @@ fn advice(act: Act) -> &'static str {
 
 fn gate(cx: &Cx<'_>, step: &WhatToDo) -> Line<'static> {
     let (role, gate) = match step.red {
-        true => (Role::Bad, "Makes the gate red"),
-        false => (Role::Text, "Does not make the gate red"),
+        true => (Role::Bad, "Makes a whole run red"),
+        false => (Role::Text, "Does not make a run red"),
     };
     Line::from(cx.theme.span(role, gate))
 }

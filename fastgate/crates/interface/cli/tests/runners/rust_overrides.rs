@@ -61,7 +61,7 @@ impl OverrideWorkspace {
             .kept_command()
             .envs(self.cargo.env())
             .envs(env.iter().copied())
-            .args(["run", "--json"])
+            .args(["run", "--only", "tests", "--json"])
             .args(words)
             .output()
             .expect("run fastgate")

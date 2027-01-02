@@ -64,7 +64,7 @@ fn what_a_recipe_made_counts_and_nobody_is_warned_of_it() {
         project.commit("other reads");
         let want: &[&str] = if warned { &["FG4014"] } else { &[] };
         let gate = |what: &str, ran: usize| {
-            let (report, exit) = project.ask(&["gate", "--all"]);
+            let (report, exit) = project.ask(&["run"]);
             assert_eq!(exit, 0, "{reads}, {what}: {report:#}");
             assert_eq!(project.noted().len(), ran, "{reads}, {what}: {report:#}");
             assert_eq!(told(&report), want, "{reads}, {what}: {report:#}");
@@ -143,7 +143,7 @@ fn a_change_behind_a_link_that_a_recipe_made_brings_the_test_back() {
             (".gitignore", &format!("made\n{ignored}")),
         ]);
         let gate = |what: &str, ran: usize| {
-            let (report, exit) = project.ask(&["gate", "--all"]);
+            let (report, exit) = project.ask(&["run"]);
             let noted = project.noted().len();
             let when = format!("{ignored:?} {reads}, {what}");
             assert_eq!((exit, noted), (0, ran), "{when}: {report:#}");
@@ -181,7 +181,7 @@ fn a_recipe_whose_record_is_too_large_says_so_once() {
         ("tools/test.sh", "echo ran >> NOTES/log\n"),
         (".gitignore", "made\n"),
     ]);
-    let (report, exit) = project.ask(&["gate", "--all"]);
+    let (report, exit) = project.ask(&["run"]);
     assert_eq!((exit, project.noted().len()), (0, 1), "{report:#}");
     // The step says it where it happened, and the list of open warnings names it with its ID.
     let mut steps = report.clone();
@@ -203,7 +203,7 @@ fn names_that_no_shell_knows_stop_no_recipe() {
                  t: { type: test, run: [sh, tools/test.sh], recipes: [second], reads: [] }\n";
     project.write(".fastgate/boundaries/api.yaml", check);
     project.commit("a check");
-    let (report, exit) = project.ask(&["gate", "--all"]);
+    let (report, exit) = project.ask(&["run"]);
     assert_eq!((exit, project.noted().len()), (0, 1), "{report:#}");
 }
 

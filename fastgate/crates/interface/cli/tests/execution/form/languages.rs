@@ -143,7 +143,7 @@ fn two_languages_in_one_folder_each_answer_for_what_they_read() {
     // Room for a Rust test beside a type check.
     project.env.push((LIGHT_JOBS.0, "3072"));
     let ran = |what: &str| -> BTreeSet<String> {
-        let (report, exit) = project.ask(&["gate", "--all"]);
+        let (report, exit) = project.ask(&["run"]);
         assert_eq!(exit, 0, "{what}: {report:#}");
         project.noted().into_iter().collect()
     };

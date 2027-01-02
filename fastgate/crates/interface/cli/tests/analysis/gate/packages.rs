@@ -76,7 +76,7 @@ fn the_same_refresh_brings_the_list_of_ci_steps_and_only_a_known_bad_step_ends_a
     ];
 
     // No list was ever read here, so nobody knows, and the line names the one way out.
-    let unknown = gate(&sample, &["--all"], 3);
+    let unknown = gate(&sample, &[], 3);
     assert!(line(&unknown).contains("fastgate vulnerabilities refresh"));
     let read = sample.run_env(&["vulnerabilities", "refresh"], &source);
     assert_eq!(code(&read), 0, "{}", stdout(&read));
@@ -88,15 +88,15 @@ fn the_same_refresh_brings_the_list_of_ci_steps_and_only_a_known_bad_step_ends_a
     );
 
     // Some 46.x are bad: it is said, and the gate passes.
-    let loose = gate(&sample, &["--all"], 0);
-    conforms(&sample, &["gate"], &loose);
+    let loose = gate(&sample, &[], 0);
+    conforms(&sample, &["run"], &loose);
     let said = "not known for taken/over v46 (every 46.x)";
     assert!(line(&loose).contains(said), "{loose:#}");
 
     // Every 45.x is.
     sample.write(WORKFLOW, &workflow("taken/over@v45"));
     commit(sample.dir.path(), "an older step");
-    let red = gate(&sample, &["--all"], 1);
+    let red = gate(&sample, &[], 1);
     let said = "taken/over v45 (every 45.x) (GHSA-step) → 46.0.1";
     assert!(line(&red).contains(said), "{red:#}");
 }
@@ -109,27 +109,30 @@ fn a_red_finding_ends_a_green_gate_whose_checks_are_all_reused() {
     let sample = fixture();
     sample.write("Cargo.lock", LOCK);
     commit(sample.dir.path(), "a lockfile");
-    let warned = gate(&sample, &["--all"], 0);
-    conforms(&sample, &["gate"], &warned);
+    let warned = gate(&sample, &[], 0);
+    conforms(&sample, &["run"], &warned);
     assert!(line(&warned).contains("fastgate vulnerabilities refresh"));
 
     with(&sample, "");
-    let unknown = gate(&sample, &["--all"], 3);
+    let unknown = gate(&sample, &[], 3);
     assert_eq!(
         statuses(&unknown),
         ["passed"; 4],
         "only the list is missing"
     );
-    gate(&sample, &["--test-all"], 0);
+    gate(&sample, &["--only", "tests"], 0);
 
     read_list(&sample);
-    let red = gate(&sample, &["--all"], 1);
+    let red = gate(&sample, &[], 1);
     assert_eq!(statuses(&red), ["passed"; 4]);
     assert!(red.to_string().contains("\"reused\""), "{red:#}");
     let said = "red from high on: web 1.2.0 (GHSA-web1) → 1.2.3";
     assert!(line(&red).contains(said), "{red:#}");
-    let text = stdout(&sample.run(&["gate", "--all"]));
-    assert!(text.contains(said) && text.contains("(exit 1)"), "{text}");
+    let text = stdout(&sample.run(&["run"]));
+    assert!(
+        text.contains(said) && text.contains("fastgate run: red · "),
+        "{text}"
+    );
 
     let (doc, command) = sample.json(&["vulnerabilities"]);
     assert_eq!(code(&command), 1, "{doc:#}");
@@ -138,7 +141,7 @@ fn a_red_finding_ends_a_green_gate_whose_checks_are_all_reused() {
 
     let accept = "{ id: GHSA-web1, reason: never reached, until: 2099-01-01 }";
     with(&sample, &format!("  accept: [{accept}]\n"));
-    let green = gate(&sample, &["--all"], 0);
+    let green = gate(&sample, &[], 0);
     assert_eq!(green["vulnerabilities"]["verdict"], "passed");
     assert!(green["vulnerabilities"]["line"].is_null(), "{green:#}");
 }

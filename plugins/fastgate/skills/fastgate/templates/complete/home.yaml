@@ -8,6 +8,7 @@ checks:                             # for every project; the project's own value
 
 check-updates: true                 # look once a day for a newer fastgate
 show-insights: true                 # Show hints after a run, such as a check whose time varies widely.
+ask-to-report: true                 # tell of a fault of fastgate itself, and how to report it
 
 reserve:                            # what stays free for other programs
   cpu: 25%                          # threads: a share, or a count such as 8

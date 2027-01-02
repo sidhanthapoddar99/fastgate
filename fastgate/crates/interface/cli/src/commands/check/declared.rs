@@ -81,8 +81,8 @@ fn clippy_reuse_hints(loaded: &Loaded, hints: &mut Vec<String>) {
                 hints.push(format!(
                     "typecheck unit `{tc_name}` runs its own Clippy beside lint unit \
                      `{lint_name}`, because its `lint` and `typecheck` say different values for \
-                     `all-targets` or `no-deps`; a passing `{lint_name}` already gives the gate's \
-                     typecheck rung every module it checked, so keep `{tc_name}` only for the \
+                     `all-targets` or `no-deps`; a passing `{lint_name}` already answers the \
+                     types for every module it checked, so keep `{tc_name}` only for the \
                      check it asks for on its own"
                 ));
             }

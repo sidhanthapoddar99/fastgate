@@ -76,17 +76,7 @@ const OLD_WORDS: [&str; 9] = [
 fn the_help_of_the_main_commands_speaks_in_the_words_of_the_config() {
     let s = Sample::of_the_examples();
     let guide = ["--skill"].as_slice();
-    let helps = [
-        "run",
-        "plan",
-        "why",
-        "check",
-        "gate",
-        "lint",
-        "typecheck",
-        "times",
-        "status",
-    ];
+    let helps = ["run", "plan", "why", "check", "times", "status"];
     let helps = helps.map(|command| [command, "--help"]);
     let topic = ["help", "selection"].as_slice();
     let all = helps.iter().map(|args| args.as_slice());

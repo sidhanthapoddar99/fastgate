@@ -23,7 +23,7 @@ fn newest(project: &Project, sql: &str) -> Vec<String> {
 fn a_gate_keeps_which_units_a_pass_answered_and_why_the_others_ran() {
     let project = Project::new();
     let gate = |args: &[&str]| {
-        let out = project.run(&[&["gate", "--all"], args].concat());
+        let out = project.run(&[&["run"], args].concat());
         assert_eq!(code(&out), 0, "{}", stderr(&out));
     };
     let said = "status || '|' || reused || '|' || ifnull(why_ran, 'none') || '|' || ifnull(ran_changed, '')";

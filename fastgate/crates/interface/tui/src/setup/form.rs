@@ -69,6 +69,8 @@ pub enum Kind {
 /// `filled` of `whole`, with a word for each part.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meter {
+    /// Recommended amount and unit. The far end marks the full machine.
+    pub marks: Option<(u64, String)>,
     pub filled: u64,
     /// A part already taken by something else, drawn after the filled part; 0 for none.
     pub taken: u64,

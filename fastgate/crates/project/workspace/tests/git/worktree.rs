@@ -1,26 +1,25 @@
-//! What a `--git` name means: a worktree of this repository, a local branch or a commit, read from
-//! real repositories with linked worktrees in temporary folders.
+//! Which worktree of this repository a name means, read from real repositories with linked
+//! worktrees in temporary folders.
 
 mod parse;
 
 use crate::child_tests;
 #[cfg(unix)]
 use crate::git::common::{CHILD, in_child};
-use crate::git::common::{commit, git, repo, write};
+use crate::git::common::{git, repo};
 #[cfg(unix)]
 use fastgate_workspace::git::Repo;
-use fastgate_workspace::git::{Target, Worktree};
+use fastgate_workspace::git::Worktree;
 #[cfg(unix)]
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A repo on branch `work`, with `main` and a tag `v1` at the first commit, and linked worktrees
-/// under `slots/`: `slot-1` on branch `topic`, and `same` on a branch Git also names `same`.
+/// A repo on branch `work`, with `main` at the first commit, and linked worktrees under `slots/`:
+/// `slot-1` on branch `topic`, and `same` on a branch Git also names `same`.
 fn slots() -> tempfile::TempDir {
     let tmp = repo(&["README.md"]);
     let dir = tmp.path();
-    git(dir, &["tag", "v1", "main"]);
     git(
         dir,
         &["worktree", "add", "-q", "-b", "topic", "slots/slot-1"],
@@ -34,16 +33,13 @@ fn real(path: &Path) -> PathBuf {
 }
 
 fn worktree(from: &Path, name: &str) -> PathBuf {
-    match Target::resolve(from, name) {
-        Ok(Target::Worktree(path)) => path,
-        other => panic!("`{name}` is not a worktree: {other:?}"),
-    }
+    Worktree::named(from, name).unwrap_or_else(|why| panic!("`{name}` is no worktree: {why:?}"))
 }
 
 /// The code and exit code a refused name gives, with its cause.
 fn refused(from: &Path, name: &str) -> (&'static str, u8, String) {
-    match Target::resolve(from, name) {
-        Ok(target) => panic!("`{name}` resolved to {target:?}"),
+    match Worktree::named(from, name) {
+        Ok(path) => panic!("`{name}` resolved to {path:?}"),
         Err(d) => (d.code.id, d.exit_code(), d.cause.clone()),
     }
 }
@@ -89,87 +85,37 @@ fn only_a_worktree_beside_another_git_directory_is_linked() {
 }
 
 child_tests! {
-    fn a_bare_worktree_name_resolves_to_its_canonical_absolute_path() {
+    fn a_name_is_the_branch_or_the_last_parts_of_the_path_of_one_worktree() {
         let tmp = slots();
         let dir = tmp.path();
         let slot = real(&dir.join("slots/slot-1"));
         assert!(slot.is_absolute());
-        assert_eq!(worktree(dir, "slot-1"), slot);
-        assert_eq!(worktree(dir, "slots/slot-1"), slot, "the last parts of its path");
-        assert_eq!(worktree(&slot, "slot-1"), slot, "from inside the worktree itself");
         fs::create_dir_all(slot.join("nested")).unwrap();
-        assert_eq!(worktree(&slot.join("nested"), "slot-1"), slot, "from a folder below");
-        assert_eq!(worktree(dir, "./slots/slot-1"), slot);
-        assert_eq!(worktree(&slot, "."), slot);
-        assert_eq!(worktree(&slot.join("nested"), ".."), slot);
-        assert_eq!(worktree(&slot, "../same/../slot-1"), slot);
-        assert_eq!(worktree(dir, slot.to_str().unwrap()), slot);
-        #[cfg(unix)]
-        {
-            let alias = dir.join("alias");
-            std::os::unix::fs::symlink(dir.join("slots"), &alias).unwrap();
-            let through = alias.join("slot-1");
-            assert_eq!(worktree(dir, through.to_str().unwrap()), slot, "a link is resolved");
+        for from in [dir, &slot, &slot.join("nested")] {
+            for name in ["slot-1", "slots/slot-1", "topic"] {
+                assert_eq!(worktree(from, name), slot, "{name} from {}", from.display());
+            }
         }
-        assert_eq!(worktree(dir, &format!("worktree:{}", dir.display())), real(dir));
-    }
-
-    fn the_branch_commit_and_worktree_prefixes_say_which_kind_is_meant() {
-        let tmp = slots();
-        let dir = tmp.path();
-        let first = commit_of(dir, "main");
-        assert_eq!(worktree(dir, "worktree:same"), real(&dir.join("slots/same")));
-        assert_eq!(worktree(dir, "worktree:./slots/same"), real(&dir.join("slots/same")));
-        let branch = |name: &str| Target::Branch {
-            reference: format!("refs/heads/{name}"),
-            commit: first.clone(),
-        };
-        assert_eq!(Target::resolve(dir, "branch:same").unwrap(), branch("same"));
-        assert_eq!(Target::resolve(dir, "branch:topic").unwrap(), branch("topic"));
-        assert_eq!(Target::resolve(dir, "topic").unwrap(), branch("topic"));
-        let short = &first[..12];
-        for name in ["commit:v1", "v1", &format!("commit:{short}"), short, "commit:HEAD"] {
-            assert_eq!(Target::resolve(dir, name).unwrap(), Target::Commit(first.clone()), "{name}");
-        }
-        for name in [
-            "worktree:topic",
-            "worktree:",
-            "branch:slot-1",
-            "branch:nosuch",
-            "branch:topic^0",
-            "branch:topic~0",
-            "branch:",
-            "commit:nosuch",
-            "commit:",
-            "nosuch",
-            "slots/none",
-        ] {
+        // Its folder and its branch have one name, and it is one worktree.
+        assert_eq!(worktree(dir, "same"), real(&dir.join("slots/same")));
+        assert_eq!(worktree(dir, "work"), real(dir));
+        for name in ["nosuch", "main", "slots/none", "./slots/slot-1", "slot-1/..", ""] {
             let (code, exit, cause) = refused(dir, name);
             assert_eq!((code, exit), ("FG3010", 2), "{name}: {cause}");
+            assert!(cause.contains("(topic)"), "the worktrees are listed: {cause}");
         }
     }
 
-    fn a_name_that_is_both_a_worktree_and_a_branch_is_refused() {
+    fn a_name_that_fits_two_worktrees_is_refused() {
         let tmp = slots();
         let dir = tmp.path();
-        let (code, exit, cause) = refused(dir, "same");
-        assert_eq!((code, exit), ("FG3009", 2), "{cause}");
-        assert!(cause.contains("worktree:same") && cause.contains("branch:same"), "{cause}");
         git(dir, &["worktree", "add", "-q", "-b", "topic-2", "other/slot-1"]);
-        let (code, _, cause) = refused(dir, "slot-1");
-        assert_eq!(code, "FG3009", "two worktrees end in the name: {cause}");
+        let (code, exit, cause) = refused(dir, "slot-1");
+        assert_eq!((code, exit), ("FG3009", 2), "two paths end in the name: {cause}");
         assert_eq!(worktree(dir, "slots/slot-1"), real(&dir.join("slots/slot-1")));
-        write(dir, "README.md", "two\n");
-        commit(dir);
-        git(dir, &["tag", "topic"]);
+        git(dir, &["worktree", "add", "-q", "--detach", "slots/topic"]);
         let (code, _, cause) = refused(dir, "topic");
-        assert_eq!(code, "FG3009", "a branch and a tag at other commits: {cause}");
-        let topic = Target::resolve(dir, "branch:topic").unwrap();
-        assert!(matches!(topic, Target::Branch { commit, .. } if commit == commit_of(dir, "main")));
-        git(dir, &["tag", "slot-2"]);
-        git(dir, &["worktree", "add", "-q", "--detach", "slots/slot-2"]);
-        let (code, _, cause) = refused(dir, "slot-2");
-        assert_eq!(code, "FG3009", "a worktree and a tag: {cause}");
+        assert_eq!(code, "FG3009", "the branch of one is the folder of another: {cause}");
     }
 
     fn a_detached_worktree_and_a_path_holding_a_newline_are_listed_exactly() {
@@ -194,32 +140,8 @@ child_tests! {
         assert_eq!(find(&odd).branch.as_deref(), Some("refs/heads/odd"));
         assert!(!find(&odd).detached);
         assert_eq!(listed.len(), 5);
-        assert_eq!(worktree(dir, odd.to_str().unwrap()), real(&odd));
+        assert_eq!(worktree(dir, "odd"), real(&odd));
         assert_eq!(worktree(dir, "loose"), real(&dir.join("slots/loose")));
-    }
-
-    fn a_work_tree_outside_this_repositorys_list_is_refused() {
-        let tmp = slots();
-        let dir = tmp.path();
-        let other = repo(&["a.txt"]);
-        let foreign = other.path().to_str().unwrap();
-        git(dir, &["init", "-q", "nested"]);
-        fs::create_dir_all(dir.join("slots/slot-1/sub")).unwrap();
-        fs::create_dir_all(dir.join("plain")).unwrap();
-        for name in [
-            foreign,
-            &format!("worktree:{foreign}"),
-            "./nested",
-            "./slots/slot-1/sub",
-            "./plain",
-        ] {
-            let (code, exit, cause) = refused(dir, name);
-            assert_eq!((code, exit), ("FG3011", 2), "{name}: {cause}");
-        }
-        let (code, exit, _) = refused(dir, "./slots/none");
-        assert_eq!((code, exit), ("FG3010", 2), "a path to nothing names nothing");
-        let (code, _, _) = refused(other.path(), "slot-1");
-        assert_eq!(code, "FG3010", "another repository's resolver knows no such worktree");
     }
 
     fn a_listed_worktree_whose_folder_is_gone_names_nothing() {
@@ -252,33 +174,6 @@ fn recording_git(bin: &Path) {
     );
     let path = bin.join("git");
     fastgate_base::executable::write_for_test(&path, &script, 0o755);
-}
-
-/// In the child: every form of name resolves with at most two Git processes, not counting the
-/// one-time listing of Git's own repository variables.
-#[cfg(unix)]
-fn count_git_processes(dir: &Path, log: &Path) {
-    for name in [
-        "slot-1",
-        "same",
-        "topic",
-        "v1",
-        "nosuch",
-        "./slots/slot-1",
-        "worktree:slot-1",
-        "branch:topic",
-        "commit:v1",
-    ] {
-        fs::write(log, "").unwrap();
-        let _ = Target::resolve(dir, name);
-        let calls = recorded_calls(log);
-        assert!(!calls.is_empty(), "{name}: the recording git was not used");
-        assert!(
-            calls.len() <= 2,
-            "{name} ran {} Git processes: {calls:?}",
-            calls.len()
-        );
-    }
 }
 
 #[cfg(unix)]
@@ -316,16 +211,6 @@ fn with_recorded_git(
         ("PATH", &path),
     ];
     in_child(name, &extra, || {});
-}
-
-#[cfg(unix)]
-#[test]
-fn the_resolver_runs_at_most_two_git_processes() {
-    with_recorded_git(
-        "git::worktree::the_resolver_runs_at_most_two_git_processes",
-        slots,
-        count_git_processes,
-    );
 }
 
 #[cfg(unix)]

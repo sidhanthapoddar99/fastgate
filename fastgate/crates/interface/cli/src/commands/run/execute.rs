@@ -12,6 +12,7 @@ use crate::commands::cache::daily::AfterAnswer;
 use crate::frame::WorkerPlan;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::{self, Picked};
+use crate::selection::asked::Asked;
 use clap::ArgMatches;
 use fastgate_exec::process::guard::Guard;
 use fastgate_run::contract::Filter;
@@ -28,14 +29,14 @@ pub(super) fn execute(
     ctx: &Ctx,
     args: &ArgMatches,
     (guard, loaded): &Prepared,
-    worker_command: Option<&[std::ffi::OsString]>,
+    asked: Asked,
 ) -> Result<Outcome, Failure> {
     let write_cap = args.get_one::<u64>("write-cap").copied();
     if write_cap.is_some() {
         refuse_write_cap(*guard)?;
     }
     let checkout = Checkout::new(&loaded.root);
-    let mut selected = select(ctx, args, loaded, &checkout)?;
+    let mut selected = select(ctx, (args, &asked), loaded, &checkout)?;
     let begun = begin(ctx, args, loaded, &checkout, &selected)?;
     let selection = selected.picked.targets.clone();
     // Keep the full selection for reporting when the starter settled some targets.
@@ -57,7 +58,7 @@ pub(super) fn execute(
             &begun,
             &selection,
             answered.as_ref(),
-            (args, write_cap, worker_command),
+            (args, write_cap),
         ),
     };
     match plan.open_machine(nothing, tracked)? {
@@ -79,13 +80,13 @@ struct Selected<'a> {
 
 fn select<'a>(
     ctx: &'a Ctx,
-    args: &ArgMatches,
+    (args, asked): (&ArgMatches, &Asked),
     loaded: &Loaded,
     checkout: &Checkout,
 ) -> Result<Selected<'a>, Failure> {
     runview::keep_cargo_answers(loaded, || Ok(checkout.repo()?.common_dir()?));
     let sight = WorkerPlan::sight(ctx.run_worker.as_ref());
-    let mut picked = runview::pick(loaded, checkout, args, sight)?;
+    let mut picked = runview::pick(loaded, checkout, asked, sight)?;
     let tracked = picked.tracked.take();
     let filter = filter_of(args);
     if filter.is_some() {
@@ -254,11 +255,7 @@ impl Selected<'_> {
         begun: &'a Begun,
         selection: &'a [String],
         answered: Option<&'a Answered>,
-        (args, write_cap, worker_command): (
-            &'a ArgMatches,
-            Option<u64>,
-            Option<&'a [std::ffi::OsString]>,
-        ),
+        (args, write_cap): (&'a ArgMatches, Option<u64>),
     ) -> machine::Work<'a> {
         machine::Work {
             loaded,
@@ -273,7 +270,7 @@ impl Selected<'_> {
             rerun: &self.rerun,
             fail_fast: self.fail_fast,
             explain_cache: args.get_flag("why"),
-            worker_command,
+            worker_command: None,
             write_cap,
             checkout,
             args: Some(args),

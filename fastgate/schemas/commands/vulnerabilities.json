@@ -38,7 +38,7 @@
                 "critical",
                 null
               ],
-              "description": "The least severity that makes a gate red. null: none does."
+              "description": "The least severity that makes a run red. null: none does."
             },
             "findings": {
               "type": "array",
@@ -72,7 +72,7 @@
                       "vulnerability",
                       "malware"
                     ],
-                    "description": "notice: the package is unmaintained or unsound, or its authors say something else about it; it never makes a gate red. malware: the package was published to do harm."
+                    "description": "notice: the package is unmaintained or unsound, or its authors say something else about it; it never makes a run red. malware: the package was published to do harm."
                   },
                   "severity": {
                     "enum": [
@@ -277,7 +277,7 @@
                   },
                   "red": {
                     "type": "boolean",
-                    "description": "At least one finding in the step makes a gate red."
+                    "description": "At least one finding in the step makes a run red."
                   }
                 }
               }

@@ -37,7 +37,7 @@ fn gate_whole_commit_including_always_runs_is_answered_by_the_graph() {
             &sample
                 .kept_command()
                 .env("FG_TEST_COLD_MEMORY_MIB", "2048")
-                .args(["gate", "--all", "--json"])
+                .args(["run", "--json"])
                 .output()
                 .expect("gate"),
             0,

@@ -73,13 +73,13 @@ fn a_change_with_a_file_that_no_boundary_has_makes_the_gate_red() {
         sample.write(file, "second");
     }
     std::fs::remove_file(sample.dir.path().join("old/gone.csv")).expect("a file");
-    let (doc, exit) = told(&sample, &["gate"]);
+    let (doc, exit) = told(&sample, &["run", "--delta", "HEAD"]);
     assert_eq!((exit, fault(&doc)), (0, None), "{doc}");
 
     sample.write("tools/a.sh", "second");
     sample.write("old/table.csv", "second");
     sample.write("docs/conf.py", "second");
-    let (doc, exit) = told(&sample, &["gate"]);
+    let (doc, exit) = told(&sample, &["run", "--delta", "HEAD"]);
     let fault = fault(&doc).unwrap_or_else(|| panic!("no fault: {doc}"));
     assert_ne!(exit, 0, "{doc}");
     for says in [
@@ -98,16 +98,16 @@ fn a_change_with_a_file_that_no_boundary_has_makes_the_gate_red() {
     ] {
         assert!(!fault.contains(file), "{file}: {fault}");
     }
-    // A run answers for its tests alone.
-    assert_eq!(told(&sample, &["run"]).1, 0);
+    // The tests alone answer for no file.
+    assert_eq!(told(&sample, &["run", "--only", "tests"]).1, 0);
 }
 
 #[test]
 fn a_file_from_before_the_change_is_told_by_check_and_by_a_gate_of_all_files() {
     let sample = project(STRICT);
     sample.write("web/input", "second");
-    assert_eq!(told(&sample, &["gate"]).1, 0);
-    for args in [&["check"][..], &["gate", "--all"]] {
+    assert_eq!(told(&sample, &["run", "--delta", "HEAD"]).1, 0);
+    for args in [&["check"][..], &["run"]] {
         let (doc, exit) = told(&sample, args);
         let fault = fault(&doc).unwrap_or_else(|| panic!("{args:?}: {doc}"));
         assert!(
@@ -119,7 +119,7 @@ fn a_file_from_before_the_change_is_told_by_check_and_by_a_gate_of_all_files() {
         sample.write(&format!("old/{at}.csv"), "");
     }
     sample.write("old/table.csv", "second");
-    let (doc, _) = told(&sample, &["gate"]);
+    let (doc, _) = told(&sample, &["run", "--delta", "HEAD"]);
     assert!(
         fault(&doc).is_some_and(|text| text.contains("`old/9.csv`, and 1 more")),
         "{doc}"
@@ -144,13 +144,18 @@ fn a_new_code_file_counts_like_a_tracked_one() {
     let only_new = |text: &str| {
         text.contains("tools/new.py") && !text.contains("scratch/") && !text.contains("made/")
     };
-    for args in [&["check"][..], &["gate"], &["gate", "--all"]] {
+    for args in [&["check"][..], &["run", "--delta", "HEAD"], &["run"]] {
         let (doc, exit) = told(&sample, args);
         let fault = fault(&doc).unwrap_or_else(|| panic!("{args:?}: {doc}"));
         assert!(exit != 0 && only_new(&fault), "{args:?}: {fault}");
     }
     sample.write(MAIN, "gate: { without: [lint, typecheck] }\n");
-    for args in [&["check"][..], &["gate"], &["run"], &["plan"]] {
+    for args in [
+        &["check"][..],
+        &["run", "--delta", "HEAD"],
+        &["run"],
+        &["plan"],
+    ] {
         let (doc, exit) = told(&sample, args);
         let note = noted(&doc).unwrap_or_else(|| panic!("{args:?}: {doc}"));
         assert!(exit == 0 && only_new(&note), "{args:?}: {note}");
@@ -205,7 +210,7 @@ fn a_file_that_needs_no_boundary_is_not_named() {
     {
         sample.write(file, "");
     }
-    for args in [&["check"][..], &["gate", "--all"]] {
+    for args in [&["check"][..], &["run"]] {
         let doc = told(&sample, args).0;
         let fault = fault(&doc).unwrap_or_else(|| panic!("{args:?}: {doc}"));
         let named = "no boundary has `old/gone.csv`, `old/table.csv`, `tools/uv.lock`\"";
@@ -218,6 +223,6 @@ fn without_the_word_the_gate_passes_the_same_change() {
     let sample = project("gate: { without: [lint, typecheck] }\n");
     sample.write("web/input", "second");
     sample.write("tools/a.sh", "second");
-    let (doc, exit) = told(&sample, &["gate"]);
+    let (doc, exit) = told(&sample, &["run", "--delta", "HEAD"]);
     assert_eq!((exit, fault(&doc)), (0, None), "{doc}");
 }

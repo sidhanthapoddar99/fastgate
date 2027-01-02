@@ -82,14 +82,6 @@ pub(crate) enum WorkerPlan {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         files: Option<String>,
     },
-    Native {
-        binding: String,
-        /// The units that the check's starter drew for a verification sample: each runs fresh.
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        drawn: BTreeSet<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        seen: Option<Seen>,
-    },
     Run {
         targets: Vec<String>,
         coordinator: Option<Coordinator>,
@@ -279,7 +271,7 @@ impl WorkerPlan {
         match self {
             Self::Run { coordinator, .. } => coordinator.is_some(),
             Self::Target { leaf, .. } => leaf.gate_run_began_ms.is_some(),
-            Self::Gate { .. } | Self::Native { .. } => false,
+            Self::Gate { .. } => false,
         }
     }
 
@@ -294,7 +286,7 @@ impl WorkerPlan {
 
     pub(crate) fn matches_run_selection(&self, selected: &[String]) -> bool {
         match self {
-            Self::Gate { .. } | Self::Native { .. } => false,
+            Self::Gate { .. } => false,
             Self::Run { targets, .. } => targets == selected,
             Self::Target { job, .. } if self.of_gate() => {
                 job.selection == selected && selected.iter().any(|name| name == &job.target)
@@ -306,7 +298,7 @@ impl WorkerPlan {
     /// The units beside the test targets that the starter drew for a verification sample.
     pub(crate) fn drawn(&self) -> BTreeSet<String> {
         match self {
-            Self::Native { drawn, .. } | Self::Gate { drawn, .. } => drawn.clone(),
+            Self::Gate { drawn, .. } => drawn.clone(),
             _ => BTreeSet::new(),
         }
     }
@@ -323,7 +315,7 @@ impl WorkerPlan {
     pub(crate) fn answered(&self) -> Answered {
         match self {
             Self::Gate { answered, .. } | Self::Run { answered, .. } => answered.clone(),
-            Self::Native { .. } | Self::Target { .. } => Answered::default(),
+            Self::Target { .. } => Answered::default(),
         }
     }
 
@@ -332,16 +324,14 @@ impl WorkerPlan {
     pub(crate) fn sight(plan: Option<&Self>) -> Sight<'_> {
         match plan {
             Some(Self::Target { job, .. }) => Sight::Told(&job.seen),
-            Some(Self::Gate { seen, .. } | Self::Native { seen, .. } | Self::Run { seen, .. }) => {
-                Sight::Save(seen.as_ref())
-            }
+            Some(Self::Gate { seen, .. } | Self::Run { seen, .. }) => Sight::Save(seen.as_ref()),
             None => Sight::Save(None),
         }
     }
 
     pub(crate) fn target(&self) -> Option<&TargetJob> {
         match self {
-            Self::Gate { .. } | Self::Native { .. } | Self::Run { .. } => None,
+            Self::Gate { .. } | Self::Run { .. } => None,
             Self::Target { job, .. } => Some(job),
         }
     }
@@ -390,6 +380,20 @@ pub(crate) fn rust_scope_digest(
 /// settings in [`SharedRecipe::for_job`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SharedRecipe([u8; 32]);
+
+// The queue rechecks these two live settings. They can change between
+// launching two workers without changing what either worker must execute.
+fn fixed_limits(limits: &Limits) -> impl std::fmt::Debug {
+    let Limits {
+        reserve_cpu: _,
+        reserve_memory: _,
+        memory_floor,
+        disk_floor,
+        starve_after,
+        lends,
+    } = *limits;
+    (memory_floor, disk_floor, starve_after, lends)
+}
 
 impl SharedRecipe {
     pub(crate) fn new(loaded: &Loaded, limits: &Limits) -> Self {
@@ -442,7 +446,7 @@ impl SharedRecipe {
                     &loaded.root,
                     &loaded.file,
                     (!loaded.project.resource.is_empty()).then(|| loaded.container_memory()),
-                    limits,
+                    fixed_limits(limits),
                     project_id,
                     strip_session_env,
                     strict_env,
@@ -567,7 +571,7 @@ impl Recipe {
                 &loaded.tree,
                 &loaded.config,
                 (!loaded.project.resource.is_empty()).then(|| loaded.container_memory()),
-                limits,
+                fixed_limits(limits),
                 rust_scopes,
             )
         );
@@ -762,6 +766,18 @@ mod tests {
             RustScope::Packages(vec!["crate-a".into()]),
         )]);
         let base = Recipe::for_job(&base_loaded, &limits, &target_a, &scopes_a1);
+        let mut edited = limits;
+        edited.reserve_cpu = fastgate_base::amount::Amount::Count(0);
+        edited.reserve_memory = Some(fastgate_base::amount::Amount::Count(0));
+        assert_eq!(
+            Recipe::for_job(&base_loaded, &edited, &target_a, &scopes_a1),
+            base
+        );
+        edited.memory_floor = fastgate_base::amount::Amount::Count(0);
+        assert_ne!(
+            Recipe::for_job(&base_loaded, &edited, &target_a, &scopes_a1),
+            base
+        );
         assert_eq!(
             base,
             SharedRecipe::new(&base_loaded, &limits).for_job(&base_loaded, &target_a, &scopes_a1)

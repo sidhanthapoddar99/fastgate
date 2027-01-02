@@ -12,7 +12,7 @@ pub(super) const ABOUT: &str = "See each checkout's last key check. It finds key
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Leaked keys",
-        "Projects can turn on the gate's key check. It finds keys with a shape of their own, \
+        "Projects can turn on the key check of a whole run. It finds keys with a shape of their own, \
          not passwords. You see the location. The key stays hidden.",
     ),
     (
@@ -30,7 +30,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "Checked",
-        "When a run, a gate or fastgate vulnerabilities read the project's lockfiles last. The \
+        "When a run or fastgate vulnerabilities read the project's lockfiles last. The \
          answer is by the lists as they are now, so a new finding shows without a run.",
     ),
     (
@@ -39,9 +39,9 @@ pub(super) const WORDS: &[(&str, &str)] = &[
          not be read, or a manifest has none. It never means that nothing is there.",
     ),
     (
-        "Gate",
+        "Run",
         "warns: no finding makes it red. A project sets a severity with fail-on, and then a \
-         finding from it on makes the gate red, and anything unknown stops it.",
+         finding from it on makes a whole run red, and anything unknown stops it.",
     ),
     (
         "accepted",

@@ -91,7 +91,7 @@ fn two_ruff_units() -> (Project, Unit, Unit) {
     (p, first, second)
 }
 
-/// Each unit in turn under one command's receipts, as `fastgate lint` runs them.
+/// Each unit in turn under one set of receipts, as the lint of a run has them.
 fn in_one_command(p: &Project, units: &[&Unit], receipts: &FileReceipts) -> Vec<UnitResult> {
     let ctx = Ctx {
         root: p.root(),

@@ -51,4 +51,4 @@ folders containing that name outside the pattern. These are informational.
 bounds reads beneath the root. `fastgate-diag` supplies diagnostics.
 `regex` matches captures, `serde` serializes reports, and `serde_json` and
 `toml` read data. Tests live in `src/project_rules/` and `src/drift.rs`.
-The CLI tests cover the commands and gate output.
+The CLI tests cover the commands and the output of a run.

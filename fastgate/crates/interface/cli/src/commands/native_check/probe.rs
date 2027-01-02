@@ -2,14 +2,15 @@
 
 use super::pick::Pick;
 use crate::frame::spec::Failure;
-use crate::selection::unseen::{Seen, Sight};
-use clap::ArgMatches;
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_lint::inputs::{receipt::FileReceipts, snapshot::Snapshot};
-use fastgate_lint::run::{CommandBaseline, PublicationInputs};
+use fastgate_lint::inputs::{
+    receipt::{FileReceipt, FileReceipts},
+    snapshot::Snapshot,
+};
+use fastgate_lint::run::{CommandBaseline, Loose, PublicationInputs};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// The most threads one look at the units' inputs takes.
@@ -22,19 +23,13 @@ struct AfterRecipes {
 }
 
 pub(super) struct Observation {
-    pub(super) can_repeat: bool,
+    /// Whether this is the second look, for units that run once more.
     pub(super) repeated: bool,
     before: CommandBaseline,
     before_loose: HashSet<String>,
     /// The same after the recipes behind the units ran, and the files that these made for each.
     again: OnceCell<AfterRecipes>,
     pub(super) receipts: FileReceipts,
-    pub(super) fresh_work: Cell<bool>,
-    pub(super) history: RefCell<Option<super::history::Pending>>,
-    /// Whether the worker looked at everything again after its checks, for this same plan.
-    pub(super) confirmed: Cell<bool>,
-    /// What a lone check's selection found out about the files that Git does not list.
-    pub(super) seen: Option<Seen>,
 }
 
 impl Observation {
@@ -46,16 +41,11 @@ impl Observation {
     ) -> Result<Self, Failure> {
         let (before, before_loose) = look((loaded, repo, pick), has_jobs, &BTreeSet::new(), None)?;
         Ok(Self {
-            can_repeat: false,
             repeated: false,
             before,
             before_loose,
             again: OnceCell::new(),
             receipts: Default::default(),
-            fresh_work: Default::default(),
-            history: Default::default(),
-            confirmed: Default::default(),
-            seen: None,
         })
     }
 
@@ -82,20 +72,22 @@ impl Observation {
         Ok(())
     }
 
-    /// What the units rest on, as it was before they ran, and what they proved.
+    /// What the units rest on, as it was before they ran, and what they proved. `read` says which
+    /// files they read, for those that a tool finds by itself.
     pub(super) fn finish(
         self,
-    ) -> Result<(CommandBaseline, super::worker::report::Evidence), Failure> {
-        let live = self
-            .receipts
-            .finish()
-            .map_err(|_| drift("native input receipts could not be completed"))?;
-        let evidence = super::worker::report::Evidence {
-            live,
-            fresh_work: self.fresh_work.into_inner(),
+        (loaded, pick): (&Loaded, &Pick),
+        read: impl Fn(&str) -> bool,
+    ) -> Result<(CommandBaseline, FileReceipt), Failure> {
+        let receipts = self.receipts.finish();
+        let live = receipts.map_err(|_| drift("native input receipts could not be completed"))?;
+        let (baseline, found) = match self.again.into_inner() {
+            Some(after) => (after.baseline, after.loose),
+            None => (self.before, self.before_loose),
         };
-        let after = self.again.into_inner().map(|after| after.baseline);
-        Ok((after.unwrap_or(self.before), evidence))
+        let loose = Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration);
+        let loose = loose.with_cached(&found);
+        Ok((baseline.without_unread(&loose, &found, read), live))
     }
 
     /// The files that the recipes behind `unit` made.
@@ -115,75 +107,6 @@ impl Observation {
             .get()
             .map_or(&self.before_loose, |after| &after.loose)
     }
-
-    pub(super) fn binding(
-        &self,
-        loaded: &Loaded,
-        pick: &Pick,
-        reference: &str,
-    ) -> Result<String, Failure> {
-        pick.binding(loaded, &self.before, Some(&self.before_loose), reference)
-    }
-
-    /// Fails when a lone check would select or rest on something else now than when it began.
-    pub(super) fn confirm(
-        &self,
-        m: &ArgMatches,
-        reference: &str,
-        loaded: &Loaded,
-        pick: &Pick,
-        has_jobs: bool,
-    ) -> Result<(), Failure> {
-        let kind = pick.kind;
-        let sight = Sight::Save(self.seen.as_ref());
-        let (current_config, repo, current, _) =
-            super::load_pick(kind, m, (reference, sight), &mut None, None).map_err(|_| {
-                drift(format!(
-                    "the {} plan could not be verified after checking",
-                    kind.name()
-                ))
-            })?;
-        let made = self
-            .again
-            .get()
-            .into_iter()
-            .flat_map(|after| after.made.values());
-        let made: BTreeSet<_> = made.flatten().cloned().collect();
-        if current_config.root != loaded.root || current_config.project != loaded.project {
-            return Err(drift(format!(
-                "configuration changed while {} was running",
-                kind.name()
-            )));
-        }
-        if !current.same(pick, &made) {
-            return Err(drift(format!(
-                "the changed files changed while {} was running",
-                kind.name()
-            )));
-        }
-        let (after, _) = look(
-            (&current_config, &repo, &current),
-            has_jobs,
-            &made,
-            Some(self.loose()),
-        )
-        .map_err(|_| {
-            drift(format!(
-                "the {} input baseline could not be verified after checking",
-                kind.name()
-            ))
-        })?;
-        let loose =
-            fastgate_lint::run::Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration)
-                .with_cached(self.loose());
-        if let Some(diff) = self.baseline().first_non_loose_diff(&after, &loose) {
-            return Err(drift(format!(
-                "{diff} changed while {} was running",
-                kind.name()
-            )));
-        }
-        Ok(())
-    }
 }
 
 /// Every file that the units of `pick` rest on, with those that recipes `made` for them.
@@ -202,8 +125,7 @@ fn look(
         let exclude = repo.common_dir()?.join("info/exclude");
         names.insert(exclude.display().to_string());
         // The units' looks are independent, so they share the threads of the machine.
-        let mut loose_ctx =
-            fastgate_lint::run::Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration);
+        let mut loose_ctx = Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration);
         if let Some(prior) = prior_loose {
             loose_ctx = loose_ctx.with_cached(prior);
         }

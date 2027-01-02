@@ -78,7 +78,11 @@ fn of_choice(t: &Theme, choice: &Choice, room: Room) -> Popup {
             true => keys(
                 t,
                 &[
-                    "↑↓ select",
+                    if room.width < 66 {
+                        "↑↓ pick"
+                    } else {
+                        "↑↓ select"
+                    },
                     "←→ change",
                     "PgUp/PgDn faster",
                     "Enter save",

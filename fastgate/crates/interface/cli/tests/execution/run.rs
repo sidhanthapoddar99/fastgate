@@ -53,7 +53,13 @@ fn a_waiting_graph_reports_its_shared_ticket() {
 
 fn run_with_full_queue(sample: &Sample, names: &[&str]) -> Value {
     let mut command = sample.command();
-    let out = after_a_wait(sample, command.args(["run", "--json"]).args(names), || ());
+    let out = after_a_wait(
+        sample,
+        command
+            .args(["run", "--only", "tests", "--json"])
+            .args(names),
+        || (),
+    );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     serde_json::from_slice(&out.stdout).expect("stdout contains one receipt")
 }
@@ -181,7 +187,10 @@ fn command_ceilings_share_the_grant_between_ready_targets() {
     });
     checks(&s, &both.concat());
     s.machine("cpu=8");
-    let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
+    let (doc, out) = s.json_env(
+        &["run", "--only", "tests", "--no-cache"],
+        &[common::FIXED_QUEUE],
+    );
     assert_eq!(code(&out), 0, "{doc}");
     for target in doc["targets"].as_array().unwrap() {
         assert_eq!(target["in_run_queue_reason"], "setup", "{target}");
@@ -235,7 +244,7 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
     .expect("lease proof");
     let root = s.runtime().join("fastgate/queue");
     let out = s.run_env(
-        &["run", "--json"],
+        &["run", "--only", "tests", "--json"],
         &[
             ("QUEUE_ROOT", root.to_str().expect("path")),
             (fastgate_queue::TEST_MACHINE_ENV, "cpu=2"),
@@ -304,7 +313,7 @@ custom:
 ";
     s.config(&[("recipes/build.yaml", build), ("boundaries/api.yaml", api)]);
     s.machine("cpu=4");
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 0, "{doc}");
     let build_log = doc["steps"][0]["log"].as_str().expect("build log");
     let build_log = std::fs::read_to_string(build_log).expect("build log contents");
@@ -374,7 +383,7 @@ fn a_refused_runner_has_no_build_or_test_and_exits_3() {
         ("boundaries/api.yaml", &api),
     ]);
     crate::queue::set_home(&s, "reserve: { disk-floor: 0KiB, cpu: '999999' }\n");
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(doc["ok"], false);
     assert_eq!(doc["diagnostics"][0]["code"], "FG8011");
@@ -395,7 +404,7 @@ fn a_failing_case_exits_1_with_its_cause_and_a_rerun() {
     checks(&s, OK_AND_BAD);
     let config = s.dir.path().join(".fastgate/fastgate.yaml");
     let config = config.to_str().expect("UTF-8");
-    let (doc, out) = s.json(&["run", "--config", config]);
+    let (doc, out) = s.json(&["run", "--only", "tests", "--config", config]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let failures = doc["failures"].as_array().expect("failures");
     assert_eq!(failures.len(), 1, "{doc}");
@@ -421,11 +430,11 @@ fn a_failing_case_exits_1_with_its_cause_and_a_rerun() {
 }
 
 #[test]
-fn nothing_changed_exits_3_and_an_unknown_target_exits_2() {
+fn nothing_changed_passes_and_an_unknown_target_exits_2() {
     let s = Sample::of_the_examples();
-    let (doc, out) = s.json(&["run", "--changed", "main"]);
-    assert_eq!(code(&out), 3);
-    assert_eq!(doc["diagnostics"][0]["code"], "FG6026");
+    let (doc, out) = s.json(&["run", "--only", "tests", "--changed", "main"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["verdict"]["state"], "no_work");
     assert_eq!(doc["queue"], "none", "a run of no target asks no queue");
     let (doc, out) = s.json(&["run", "api.units"]);
     assert_eq!(code(&out), 2);
@@ -545,7 +554,7 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
     let leak = "type: test, run: [sh, leak.sh], reads: [], report: junit, case-limit: 30s";
     checks(&s, &format!("  leak: {{ {leak} }}\n"));
     let secret = "s3cr3t-value-123";
-    let out = s.run_env(&["run"], &[("API_TOKEN", secret)]);
+    let out = s.run_env(&["run", "--only", "tests"], &[("API_TOKEN", secret)]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let all = format!("{}{}", stdout(&out), common::stderr(&out));
     assert!(
@@ -637,7 +646,7 @@ fn several_filters_run_the_cases_of_each_and_a_text_no_target_takes_is_an_error(
     let three = ["alpha", "beta", "gamma"].map(|name| UNIT.replace("unit", name));
     checks(&s, &three.concat());
     let run = |texts: &[&str]| {
-        let mut args = vec!["run"];
+        let mut args = vec!["run", "--only", "tests"];
         texts
             .iter()
             .for_each(|text| args.extend(["--filter", text]));
@@ -695,7 +704,7 @@ fn a_full_run_that_selects_no_target_is_never_a_pass() {
         &s,
         "  unit: { type: test, run: ['true'], reads: [], when: asked }\n",
     );
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc["diagnostics"].to_string().contains("FG4020"), "{doc}");
 }
@@ -730,7 +739,7 @@ fn a_targets_settings_never_reach_the_guards_own_programs() {
         &s,
         &format!("  unit: {{ type: test, run: [sh, settings.sh], reads: [], {env} }}\n"),
     );
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 0, "the command still gets its settings: {doc}");
     assert_eq!(doc["targets"][0]["peak_scope"], "cgroup slice", "{doc}");
     assert!(
@@ -756,7 +765,7 @@ fn target_variables_with_guard_local_names_do_not_change_the_command() {
     env: { 'n': '0', 'x': ready }
 "#,
     );
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(marker.exists(), "the work actually ran");
 }
@@ -771,13 +780,13 @@ fn guard_options_cannot_be_taken_from_the_configured_executable() {
         &s,
         "  unit: { type: test, run: ['-c', 'true'], reads: [] }\n",
     );
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_ne!(code(&out), 0, "{doc}");
     checks(
         &s,
         "  unit: { type: test, run: ['true'], reads: [], env: { UID: '1234' } }\n",
     );
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 3, "{doc}");
 }
 
@@ -796,7 +805,7 @@ fn short_marked_secrets_and_argument_url_passwords_stay_out_of_logs() {
     );
     // Without its URL, a password is known only from the command line.
     s.write("bare-output.txt", "argPass9\nwrapPass8\n");
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 0, "{doc}");
     let log = doc["targets"][0]["log"].as_str().expect("log");
     let kept = std::fs::read_to_string(log).expect("read");
@@ -820,7 +829,7 @@ fn a_runner_that_exceeds_its_scratch_cap_is_retired_and_cleaned() {
 "#,
     );
     s.machine("memory=64MiB");
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(
         doc["diagnostics"]
@@ -1109,7 +1118,10 @@ fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
     });
     checks(&s, &both.concat());
     s.machine("cpu=1");
-    let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
+    let (doc, out) = s.json_env(
+        &["run", "--only", "tests", "--no-cache"],
+        &[common::FIXED_QUEUE],
+    );
     assert_eq!(code(&out), 0, "{doc}");
     common::conforms(&s, &["run"], &doc);
     let targets = doc["targets"].as_array().unwrap();
@@ -1168,7 +1180,7 @@ cat "$1/$FASTGATE_LEASE.run" > charge
     let out = s
         .kept_command()
         .envs([common::FIXED_QUEUE])
-        .args(["run", "--no-cache", "--json"])
+        .args(["run", "--only", "tests", "--no-cache", "--json"])
         .output()
         .unwrap();
     let (doc, exit) = common::document(&out);
@@ -1238,7 +1250,7 @@ custom:
                 common::FIXED_QUEUE,
                 (fastgate_queue::TEST_MACHINE_ENV, "cpu=8"),
             ])
-            .args(["run", "--no-cache", "--json"])
+            .args(["run", "--only", "tests", "--no-cache", "--json"])
             .output()
             .unwrap();
         let (doc, exit) = common::document(&out);

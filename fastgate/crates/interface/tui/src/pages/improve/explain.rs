@@ -29,12 +29,12 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "left out",
-        "What the last gate did not find any more, and what has no measured gain, such as one \
+        "What the last run did not find any more, and what has no measured gain, such as one \
          case of a check. l shows them. One that a person marked stays in the list.",
     ),
     (
         "warning",
-        "Serious enough that every run and gate shows it too, until it is repaired or ignored. \
+        "Serious enough that every run shows it too, until it is repaired or ignored. \
          Its amount is what it cost when it was seen last.",
     ),
     (

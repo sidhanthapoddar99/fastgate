@@ -98,19 +98,19 @@ fn status() {
 }
 
 #[test]
-fn gate() {
+fn run_of_every_kind() {
     let sample = crate::analysis::gate::fixture();
     let mut r = Recorder::new(&sample);
-    r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
+    r.both(&["run", "--no-cache"], &[LIGHT_JOBS]);
     // The first gate stores the pass that answers the two of the case.
-    sample.run_env(&["gate", "--all"], &[LIGHT_JOBS, super::FIXED]);
-    r.both(&["gate", "--all"], &[LIGHT_JOBS]);
+    sample.run_env(&["run"], &[LIGHT_JOBS, super::FIXED]);
+    r.both(&["run"], &[LIGHT_JOBS]);
     sample.write(
         ".fastgate/rules/layout.yaml",
         "tools: { why: Keep the linter nearby, for-each: { file: 'app/*.py' }, needs: [./ruff] }\n",
     );
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").expect("break the test");
-    r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
+    r.both(&["run", "--no-cache"], &[LIGHT_JOBS]);
     // A PATH without `busctl` is a host with no user systemd: the gate refuses.
     let tools = sample.home.path().join("plain-tools");
     fs::create_dir(&tools).expect("a folder of plain tools");
@@ -119,20 +119,26 @@ fn gate() {
             .expect("a plain tool");
     }
     let path = tools.to_str().expect("a UTF-8 fixture path");
-    r.both(&["gate", "--all"], &[LIGHT_JOBS, ("PATH", path)]);
-    check("gate", &r);
+    r.both(&["run"], &[LIGHT_JOBS, ("PATH", path)]);
+    check("run_of_every_kind", &r);
 }
 
 #[test]
-fn lint_and_typecheck() {
+fn run_of_one_kind() {
     let sample = crate::analysis::gate::fixture();
     let mut r = Recorder::new(&sample);
-    r.both(&["lint"], &[LIGHT_JOBS]);
-    r.both(&["typecheck"], &[LIGHT_JOBS]);
+    r.both(&["run", "--only", "lint", "--delta", "HEAD"], &[LIGHT_JOBS]);
+    r.both(
+        &["run", "--only", "types", "--delta", "HEAD"],
+        &[LIGHT_JOBS],
+    );
     fs::write(sample.dir.path().join("app/lint.py"), "value = 'bad'\n").expect("a finding");
-    r.both(&["lint"], &[LIGHT_JOBS]);
-    r.both(&["typecheck", "--changed", "HEAD~1"], &[LIGHT_JOBS]);
-    check("lint_and_typecheck", &r);
+    r.both(&["run", "--only", "lint", "--delta", "HEAD"], &[LIGHT_JOBS]);
+    r.both(
+        &["run", "--only", "types", "--delta", "HEAD~1"],
+        &[LIGHT_JOBS],
+    );
+    check("run_of_one_kind", &r);
 }
 
 /// Starts `queue exec` for `run` with `threads` in the background on the fixed machine.

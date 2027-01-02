@@ -33,7 +33,10 @@ pub(super) fn runs_all(project: &Project, tools: &Tools, targets: &[&str], state
     tools.start_count();
     let mut command = project.sample.kept_command();
     command.env("PATH", &tools.path);
-    let out = command.args(["run", "--json"]).args(targets).output();
+    let out = command
+        .args(["run", "--only", "tests", "--json"])
+        .args(targets)
+        .output();
     let out = out.unwrap();
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();

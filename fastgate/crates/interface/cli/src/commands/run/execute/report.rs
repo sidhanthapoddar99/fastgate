@@ -179,6 +179,7 @@ impl Plan<'_> {
             verdict_notes: &verdicts.notes,
             explain_cache: work.explain_cache,
             runs: &loaded.config.runs,
+            model: &loaded.config.model,
             setting_sources: loaded.setting_sources(),
             lease,
             reserve: &loaded.reserve.effective,

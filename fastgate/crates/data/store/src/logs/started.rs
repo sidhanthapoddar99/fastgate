@@ -1,4 +1,4 @@
-//! What a run or a gate leaves at its start, one file for each worktree. The file goes when the
+//! What a run leaves at its start, one file for each worktree. The file goes when the
 //! report is kept, so one that stands names a newer run whose verdict no report holds: it was
 //! killed, it ended before its log opened, or it still runs. A project with one that still runs is
 //! in use, also when the run is not in the queue.
@@ -18,7 +18,7 @@ const PREFIX: &str = "started-";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Started {
-    /// `run` or `gate`. `None` when a power cut tore the file.
+    /// What was asked for, such as `run`. `None` when a power cut tore the file.
     pub command: Option<String>,
     pub started_ms: u64,
     /// The process that runs it, by its ID and its birth.
@@ -97,7 +97,7 @@ fn read(path: &Path) -> Option<Started> {
     })
 }
 
-/// Whether a run or a gate that left its start in `logs`, a project's folder in the log area, still
+/// Whether a run that left its start in `logs`, a project's folder in the log area, still
 /// runs. Two at once in one worktree leave one start, that of the newer.
 pub fn any_runs(logs: &Path) -> io::Result<bool> {
     let runs = match std::fs::read_dir(logs.join(RUNS)) {
@@ -146,14 +146,14 @@ mod tests {
         let other = |started_ms| Started {
             process: Some((0, 0)),
             started_ms,
-            ..Started::now("gate")
+            ..Started::now("merge")
         };
         let later = other(mine.started_ms + 1);
         later.write(&logs, worktree).unwrap();
         mine.write(&logs, worktree).unwrap();
         reported(&logs, worktree);
         let newest_command = || newest(&logs, worktree).and_then(|started| started.command);
-        assert_eq!(newest_command().as_deref(), Some("gate"));
+        assert_eq!(newest_command().as_deref(), Some("merge"));
 
         std::fs::remove_file(path(&logs, worktree)).unwrap();
         other(mine.started_ms - 1).write(&logs, worktree).unwrap();

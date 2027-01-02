@@ -14,6 +14,7 @@ mod start;
 mod twice;
 
 use crate::common;
+use crate::common::kinds::since;
 use crate::common::{Sample, code, commit, git, write};
 use std::fs;
 
@@ -98,7 +99,10 @@ fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
     fs::write(root.join("app/ruff"), slow).unwrap();
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
     let out = interrupt_when_ready(
-        sample.command().args(["lint", "--json"]).envs(fx.env()),
+        sample
+            .command()
+            .args(["run", "--only", "lint", "--delta", "HEAD", "--json"])
+            .envs(fx.env()),
         &ready,
     );
 
@@ -110,10 +114,10 @@ fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
     assert_eq!(code(&out), 130, "{text}");
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
     assert_eq!(doc["ok"], false, "{doc}");
-    assert_eq!(doc["base_ref"], "HEAD", "{doc}");
+    assert!(since(&doc, "HEAD"), "{doc}");
     assert_eq!(doc["base"].as_str().unwrap().len(), 40, "{doc}");
     assert!(text.contains("retirement was not proved"), "{text}");
-    common::conforms(sample, &["lint"], &doc);
+    common::conforms(sample, &["run"], &doc);
     let scan = fx.store().scan().expect("queue scan");
     let run = scan.leases.first().expect("retained grant").lease.run();
     assert!(fx.assert_retirement_pending(run) > 0);
@@ -123,15 +127,15 @@ fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
 fn agent_output_keeps_the_lint_verdict_and_json_wins() {
     let sample = fixture();
     sample.write("app/a.py", "edited\n");
-    let args = ["lint", "--agent"];
+    let args = ["run", "--only", "lint", "--delta", "HEAD", "--agent"];
     let out = sample.run(&args);
     let text = common::stdout(&out);
     assert_eq!(code(&out), 0, "{out:?}");
-    assert!(text.contains("lint passed"), "{text}");
+    assert!(text.contains("fastgate run: green · 1 check"), "{text}");
     assert!(!text.contains("✓ python.lint"), "{text}");
     let (doc, out) = sample.json(&args);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(doc["summary"]["passed"], 1, "{doc}");
+    assert_eq!(doc["verdict"]["targets"]["passed"], 1, "{doc}");
 }
 
 #[test]
@@ -139,12 +143,11 @@ fn a_working_tree_change_checks_only_its_file_under_the_lease() {
     let sample = fixture();
     let root = sample.dir.path();
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
-    let (doc, output) = sample.json(&["lint"]);
+    let (doc, output) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&output), 0, "{doc}");
-    assert_eq!(doc["base_ref"], "HEAD");
+    assert!(since(&doc, "HEAD"), "{doc}");
     assert_eq!(doc["base"].as_str().unwrap().len(), 40);
-    assert_eq!(doc["outcome"], "checked", "{doc}");
-    assert_eq!(doc["units"][0]["checked"], 1, "{doc}");
+    assert_eq!(doc["targets"][0]["checked"], 1, "{doc}");
     let lease = doc["lease"].as_str().unwrap();
     let calls = fs::read_to_string(root.join(".git/calls.log")).unwrap();
     assert!(
@@ -181,7 +184,7 @@ fi
     git(root, &["add", "app/ruff"]);
     git(root, &["commit", "-qm", "configure the fixture tool"]);
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 0, "{doc}");
     let scope = fs::read_to_string(root.join(".git/cgroup")).unwrap();
     let scope = fixture_cgroup(&scope);
@@ -206,7 +209,7 @@ fi
     }
 
     fs::write(root.join(".git-fixture-home/detach"), "").unwrap();
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 3, "{doc}");
     let pid = fs::read_to_string(root.join(".git/helper")).unwrap();
     assert!(!std::path::Path::new("/proc").join(pid.trim()).exists());
@@ -218,21 +221,26 @@ fn a_committed_change_uses_the_requested_base_and_returns_its_findings() {
     let root = sample.dir.path();
     fs::write(root.join("app/a.py"), "bad\n").unwrap();
     git(root, &["commit", "-qam", "change to lint"]);
-    let (clean, output) = sample.json(&["lint"]);
+    let (clean, output) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&output), 0, "{clean}");
-    assert_eq!(clean["outcome"], "no-work", "{clean}");
+    assert_eq!(clean["verdict"]["state"], "no_work", "{clean}");
     assert!(!root.join(".git/calls.log").exists());
-    let (doc, output) = sample.json(&["lint", "--changed", "HEAD~1"]);
+    let (doc, output) = sample.json(&["run", "--only", "lint", "--delta", "HEAD~1"]);
     assert_eq!(code(&output), 1, "{doc}");
-    assert_eq!(doc["base_ref"], "HEAD~1");
+    assert!(since(&doc, "HEAD~1"), "{doc}");
     assert_ne!(doc["base"], clean["base"]);
-    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/a.py", "{doc}");
-    let text = sample.run(&["lint", "--changed", "HEAD~1"]);
-    let header = format!(
-        "lint changes from HEAD~1 ({})",
-        doc["base"].as_str().unwrap()
+    assert_eq!(
+        doc["targets"][0]["findings"][0]["file"], "app/a.py",
+        "{doc}"
     );
-    assert!(common::stdout(&text).starts_with(&header), "{text:?}");
+    let text = sample.run(&["run", "--only", "lint", "--delta", "HEAD~1"]);
+    let text = common::stdout(&text);
+    assert!(text.starts_with("fastgate run: lint · "), "{text}");
+    let last = text.lines().last().expect("a last line");
+    assert!(
+        last.ends_with("the changes since HEAD~1 do not reach"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -243,10 +251,10 @@ fn an_unreadable_native_report_is_exit_three_with_its_base() {
     assert_ne!(broken, RUFF);
     fs::write(root.join("app/ruff"), broken).unwrap();
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
-    let (doc, output) = sample.json(&["lint"]);
+    let (doc, output) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&output), 3, "{doc}");
-    assert_eq!(doc["base_ref"], "HEAD");
-    assert_eq!(doc["units"][0]["status"], "not-run", "{doc}");
+    assert!(since(&doc, "HEAD"), "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG9004", "{doc}");
 }
 
@@ -263,7 +271,7 @@ fn a_stably_unreadable_file_behind_a_link_gives_the_lint_no_verdict() {
     fs::write(&target, "a fixture input\n").unwrap();
     fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
-    let (doc, out) = sample.json(&["lint", "python.lint"]);
+    let (doc, out) = sample.json(&["run", "python.lint"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("FG9013"), "{doc}");
     let cause = doc["diagnostics"][0]["cause"].as_str().unwrap();

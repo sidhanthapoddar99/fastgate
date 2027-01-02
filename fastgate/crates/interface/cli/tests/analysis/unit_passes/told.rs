@@ -27,12 +27,12 @@ fn why_explains_a_unit_of_the_lint_and_typecheck_rungs() {
 #[test]
 fn a_gate_says_why_a_unit_ran() {
     let project = Project::new();
-    project.run(&["gate", "--all"]);
+    project.run(&["run"]);
     project.write("app/a.py", "a = 3\n");
-    let text = stdout(&project.run(&["gate", "--all"]));
+    let text = stdout(&project.run(&["run"]));
     let line = "  py.typecheck ran: there is no matching verified pass (changed: files). ";
     assert!(text.contains(line), "{text}");
-    assert!(text.contains("  ts.typecheck reused from "), "{text}");
+    assert!(text.contains(" · 1 of 2 reused, "), "{text}");
 }
 
 /// The first gate in a new worktree runs every unit when the shell there has another `PATH`, and
@@ -61,10 +61,10 @@ fn a_first_gate_in_a_worktree_names_what_differs_from_another_one() {
     };
     let alone = "there is no matching verified pass (no earlier run of it is recorded in this \
                  checkout";
-    let text = ran(&one, &host, &["gate", "--all"]);
+    let text = ran(&one, &host, &["run"]);
     let line = format!("  py.typecheck, ts.typecheck ran: {alone}). ");
     assert!(text.contains(&line), "{text}");
-    let text = ran(&two, &longer, &["gate", "--all"]);
+    let text = ran(&two, &longer, &["run"]);
     let differs = format!(
         "{alone}, and the last run in `{}` differs in ",
         one.display()

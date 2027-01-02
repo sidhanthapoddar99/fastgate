@@ -56,7 +56,7 @@ fn web(reads: &str) -> Project {
 /// What the gate did on the rung `rung`.
 fn rung(project: &Project, words: &[&str], rung: &str) -> String {
     let (report, _) = project.ask(words);
-    let all = report["rungs"].as_array().expect("rungs");
+    let all = report["kinds"].as_array().expect("rungs");
     let ours = all.iter().find(|at| at["name"] == rung);
     let status = ours.map_or(&Value::Null, |at| &at["status"]);
     status
@@ -67,22 +67,34 @@ fn rung(project: &Project, words: &[&str], rung: &str) -> String {
 
 /// Edits `read`, which the check of `on` reads, and then `unread`, which nothing does.
 fn only_a_read_file_starts_it(project: &Project, on: &str, read: (&str, &str), unread: &str) {
-    assert_eq!(rung(project, &["gate", "--all"], on), "passed", "the start");
+    assert_eq!(rung(project, &["run"], on), "passed", "the start");
     let (path, text) = read;
     let before = std::fs::read_to_string(project.root().join(path)).expect("a file");
     project.write(path, text);
-    assert_eq!(rung(project, &["gate"], on), "failed", "{path}");
+    assert_eq!(
+        rung(project, &["run", "--delta", "HEAD"], on),
+        "failed",
+        "{path}"
+    );
     project.write(path, &before);
     // It was not green, so it is asked once more, and its pass over the same files answers.
-    assert_eq!(rung(project, &["gate"], on), "passed", "{path} as before");
+    assert_eq!(
+        rung(project, &["run", "--delta", "HEAD"], on),
+        "passed",
+        "{path} as before"
+    );
     project.write(unread, "x = 2\n");
-    assert_eq!(rung(project, &["gate"], on), "no-work", "{unread}");
+    assert_eq!(
+        rung(project, &["run", "--delta", "HEAD"], on),
+        "no_work",
+        "{unread}"
+    );
 }
 
 #[test]
 fn an_edit_of_a_json_file_that_gives_types_starts_the_type_check() {
     let read = ("shared/data.json", "{\"a\": \"text\"}\n");
-    only_a_read_file_starts_it(&web("test: false"), "typecheck", read, "shared/unread.json");
+    only_a_read_file_starts_it(&web("test: false"), "types", read, "shared/unread.json");
 }
 
 /// It takes a whole folder by the settings of TypeScript, so also a new file there.
@@ -92,9 +104,12 @@ fn a_file_without_a_boundary_starts_the_type_check_that_takes_it() {
     std::fs::remove_file(project.root().join(".fastgate/boundaries/shared.yaml")).expect("removed");
     project.commit("nobody has the JSON");
     let read = ("shared/data.json", "{\"a\": \"text\"}\n");
-    only_a_read_file_starts_it(&project, "typecheck", read, "shared/notes.txt");
+    only_a_read_file_starts_it(&project, "types", read, "shared/notes.txt");
     project.write("shared/new.json", "{}\n");
-    assert_eq!(rung(&project, &["gate"], "typecheck"), "passed");
+    assert_eq!(
+        rung(&project, &["run", "--delta", "HEAD"], "types"),
+        "passed"
+    );
 }
 
 /// A machine that never ran the check has no list of what it read.
@@ -106,7 +121,11 @@ fn the_reads_of_a_boundary_start_its_type_check_on_a_new_machine() {
     ] {
         let project = web(reads);
         project.write("shared/data.json", "{\"a\": \"text\"}\n");
-        assert_eq!(rung(&project, &["gate"], "typecheck"), "failed", "{reads}");
+        assert_eq!(
+            rung(&project, &["run", "--delta", "HEAD"], "types"),
+            "failed",
+            "{reads}"
+        );
     }
 }
 
@@ -128,7 +147,7 @@ fn an_edit_of_a_python_module_that_gives_types_starts_the_type_check() {
         ("common/unread.py", "x = 1\n"),
     ]);
     let read = ("common/one.py", "def one() -> str: ...\n");
-    only_a_read_file_starts_it(&project, "typecheck", read, "common/unread.py");
+    only_a_read_file_starts_it(&project, "types", read, "common/unread.py");
 }
 
 /// ty doesn't say which modules it read, so its check is asked for each.
@@ -147,9 +166,15 @@ fn ty_is_asked_for_an_edit_of_any_python_file() {
         ("common/guide.md", "one\n"),
     ]);
     project.write("common/guide.md", "two\n");
-    assert_eq!(rung(&project, &["gate"], "typecheck"), "no-work");
+    assert_eq!(
+        rung(&project, &["run", "--delta", "HEAD"], "types"),
+        "no_work"
+    );
     project.write("common/one.py", "one = 2\n");
-    assert_ne!(rung(&project, &["gate"], "typecheck"), "no-work");
+    assert_ne!(
+        rung(&project, &["run", "--delta", "HEAD"], "types"),
+        "no_work"
+    );
 }
 
 /// Its build says what it read. A document that tests read is nothing to it.

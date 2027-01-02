@@ -164,7 +164,7 @@ fn served<'a>(projects: &'a [(String, Vec<Build<'a>>)]) -> Option<(Seen<'a>, &'a
     let mut all = Seen::default();
     let mut most: Option<(u64, &str)> = None;
     for (project, builds) in projects {
-        // A gate does not say that the config keeps a build out of RAM, and another run does.
+        // A run with other kinds of check does not say that the config keeps a build out of RAM, and another run does.
         if builds.iter().any(Build::is_kept_out) {
             continue;
         }

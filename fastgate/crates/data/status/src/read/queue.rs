@@ -168,6 +168,9 @@ fn open<'q>(
             .map_err(|d| d.cause.clone())?
             .map(|store| Queue::new(store, *limits));
     }
+    if let Some(queue) = slot.as_mut() {
+        queue.limits = *limits;
+    }
     Ok(slot.as_ref())
 }
 
@@ -232,6 +235,7 @@ fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u
         memory: r.memory,
         memory_now: r.memory_now,
         cpu_threads: r.cpu_threads,
+        thread_sharing: r.thread_sharing.clone(),
         thread_use: Some(r.thread_use),
         memory_use: Some(r.memory_use),
         past: r.allowed.iter().map(changed).collect(),
@@ -261,6 +265,7 @@ fn changed(it: &fastgate_queue::view::Allowed) -> Moment {
 
 fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
     Waiting {
+        memory_detail: w.memory_detail.clone(),
         run: w.run.to_string(),
         project: w.project.clone(),
         worktree: w.worktree.clone(),
@@ -410,6 +415,7 @@ mod tests {
             memory: 1 << 30,
             memory_now: memory,
             cpu_threads: cpu,
+            thread_sharing: Default::default(),
             thread_use: None,
             memory_use: None,
             past: Vec::new(),

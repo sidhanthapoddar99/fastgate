@@ -1,7 +1,10 @@
 //! A gate that started narrow takes the cores and memory that come free while its tests run,
 //! after any run that already waits for room.
 
+mod small;
+
 use crate::common::busy::{Running, piped, until_beside, until_beside_all};
+use crate::common::kinds::kind;
 use crate::common::{Sample, assert_json_exit, commit, document, fixture, guard_off};
 use serde_json::Value;
 use std::path::Path;
@@ -144,7 +147,7 @@ fn a_gate_grows_in_cores_and_memory_when_other_work_ends() {
     let mut gate = piped(
         sample
             .kept_command()
-            .args(["gate", "--all", "--json"])
+            .args(["run", "--json"])
             .envs([COLD, PER_THREAD]),
     );
     until_beside(&mut gate, "first target runs on one thread", || {
@@ -198,7 +201,7 @@ fn a_gate_with_one_rust_target_grows_while_its_cases_run() {
     let mut gate = piped(
         sample
             .kept_command()
-            .args(["gate", "--all", "--json"])
+            .args(["run", "--json"])
             .envs(fixture::tool_homes())
             .envs([rust_cold, rust_each]),
     );
@@ -251,7 +254,7 @@ fn a_waiting_run_gets_its_place_before_a_gate_grows() {
     let mut gate = piped(
         sample
             .kept_command()
-            .args(["gate", "--all", "--json"])
+            .args(["run", "--json"])
             .envs([COLD, PER_THREAD]),
     );
     until_beside(&mut gate, "first target runs on one thread", || {
@@ -347,7 +350,7 @@ fn a_later_gate_rung_keeps_the_growth_of_an_earlier_one() {
     let mut gate = piped(
         sample
             .kept_command()
-            .args(["gate", "--all", "--json"])
+            .args(["run", "--json"])
             .envs([COLD, PER_THREAD]),
     );
     until_beside(&mut gate, "first target runs on one thread", || {
@@ -422,7 +425,7 @@ fn a_waiting_run_starts_between_gate_steps_when_the_first_step_grew() {
     let mut gate = piped(
         sample
             .kept_command()
-            .args(["gate", "--all", "--json"])
+            .args(["run", "--json"])
             .envs([COLD, PER_THREAD]),
     );
     until_beside(&mut gate, "first target runs on one thread", || {
@@ -576,8 +579,9 @@ fn a_gate_lint_and_typecheck_grow_in_cores_and_memory() {
     let mut gate = piped(
         sample
             .kept_command()
-            .args(["gate", "--all", "--json"])
-            .envs([cold, each]),
+            .args(["run", "--json"])
+            // A smaller outer cgroup would leave less than 16 GiB for the four typecheck units.
+            .envs([cold, each, crate::common::FIXED_QUEUE]),
     );
     until_beside(&mut gate, "first lint unit runs on one thread", || {
         prefixed_started_count(root, "lint") == 1
@@ -630,6 +634,8 @@ fn a_standalone_typecheck_grows_in_cores_and_memory() {
         sample.write(&format!("{name}/app.py"), "x: int = 2\n");
     }
     let root = sample.dir.path();
+    let cold = ("FG_TEST_COLD_MEMORY_MIB", "4096");
+    let each = ("FG_TEST_THREAD_MEMORY_MIB", "4096");
     let mut peer = hold_threads(&sample, "7", "peer");
     until_beside(&mut peer, "peer holds seven threads", || {
         root.join("peer-up").exists()
@@ -639,9 +645,8 @@ fn a_standalone_typecheck_grows_in_cores_and_memory() {
         sample
             .kept_command()
             // A smaller outer cgroup would give four of eight threads less than 16 GiB.
-            .envs([crate::common::FIXED_QUEUE])
-            .env_remove("FG_TEST_NATIVE_MEMORY_MIB")
-            .args(["typecheck", "--json"]),
+            .envs([crate::common::FIXED_QUEUE, cold, each])
+            .args(["run", "--only", "types", "--delta", "HEAD", "--json"]),
     );
     until_beside(
         &mut check,
@@ -666,18 +671,6 @@ fn a_standalone_typecheck_grows_in_cores_and_memory() {
 
     let (doc, exit) = document(&check.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(doc["outcome"], "checked", "{doc}");
-    assert_eq!(doc["threads"], 4, "{doc}");
-    assert_eq!(doc["memory_bytes"], 16 * (1u64 << 30), "{doc}");
-}
-
-fn rung<'a>(doc: &'a Value, name: &str) -> &'a Value {
-    doc["rungs"]
-        .as_array()
-        .expect("rungs")
-        .iter()
-        .find(|rung| rung["name"] == name)
-        .expect("named rung")
 }
 
 #[test]
@@ -712,7 +705,7 @@ fn a_gate_rung_commands_grow_in_cores_and_memory() {
     let mut gate = piped(
         sample
             .kept_command()
-            .args(["gate", "--all", "--json"])
+            .args(["run", "--json"])
             .envs([COLD, PER_THREAD]),
     );
     until_beside(&mut gate, "first check command runs on one thread", || {
@@ -747,7 +740,7 @@ fn a_gate_rung_commands_grow_in_cores_and_memory() {
                 && memory > first_memory),
         "expected growth during check rung commands: {entries:?}\n{doc}"
     );
-    let width = rung(&doc, "check")["details"]["commands"]["width"]
+    let width = kind(&doc, "checks")["width"]
         .as_u64()
         .expect("check commands width");
     assert!(
@@ -771,7 +764,7 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
     let mut gate = piped(
         sample
             .kept_command()
-            .args(["gate", "--all", "--json"])
+            .args(["run", "--json"])
             .envs([COLD, PER_THREAD]),
     );
     until_beside(&mut gate, "first target runs on one thread", || {
@@ -784,7 +777,7 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
             .as_array()
             .expect("running")
             .iter()
-            .find(|row| row["target"] == "gate")
+            .find(|row| row["target"] == "run:kinds")
             .expect("gate row")
             .clone()
     };
@@ -838,7 +831,11 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
         .as_array()
         .expect("status running")
         .iter()
-        .find(|row| row["target"].as_str().is_some_and(|t| t.contains("gate")))
+        .find(|row| {
+            row["target"]
+                .as_str()
+                .is_some_and(|t| t.ends_with(" checks"))
+        })
         .expect("gate in status");
     assert_eq!(status_gate["threads"], grown_threads, "{status}");
     assert_eq!(status_gate["memory"], grown_memory, "{status}");
@@ -852,7 +849,7 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
     sample.write("go", "");
     let (doc, exit) = document(&gate.wait_with_output().expect("child ends"));
     assert_eq!(exit, 0, "{doc}");
-    let width = rung(&doc, "test")["details"]["width"]
+    let width = kind(&doc, "tests")["width"]
         .as_u64()
         .expect("test rung width");
     assert!(width >= 4, "test rung reported narrow width {width}: {doc}");

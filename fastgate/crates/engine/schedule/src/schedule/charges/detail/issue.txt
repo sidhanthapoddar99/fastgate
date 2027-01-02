@@ -1,0 +1,12 @@
+  Needs at least   7.8 GiB   3.8 GiB for its tests, 4.0 GiB for its services
+  Would like      10.4 GiB   6.4 GiB for its tests, 4.0 GiB for its services
+  Free now        11.2 GiB   1.5 GiB of it always stays free
+  Can use itself   4.0 GiB   its services hold this already
+  Why not less               fastgate needs at least 75% of the request
+
+  WHO HOLDS MEMORY  PROMISED    IN USE   NOT YET USED  HOW LONG
+  service db         2.5 GiB   512 MiB        2.0 GiB  stays on, usable here
+  service mail       768 MiB   150 MiB        618 MiB  stays on, usable here
+  service files      768 MiB   126 MiB        642 MiB  stays on, usable here
+  other programs               2.7 GiB                 fastgate can't see which
+  together                                    3.2 GiB

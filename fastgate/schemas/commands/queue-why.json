@@ -184,6 +184,7 @@
             }
           ]
         },
+        "thread_sharing": { "$ref": "envelope.json#/$defs/thread_sharing" },
         "thread_use": { "$ref": "envelope.json#/$defs/thread_use" },
         "memory_use": { "$ref": "envelope.json#/$defs/memory_use" },
         "running_ms": {
@@ -295,6 +296,7 @@
           "items": {"type": "string"},
           "description": "Waiting or offered runs ahead in the plan."
         },
+        "memory_detail": {"$ref": "envelope.json#/$defs/memory_detail"},
         "holding": {
           "type": "array",
           "items": {"type": "string"},

@@ -29,7 +29,7 @@ fn first_failure_crosses_the_pipe(link: Option<(&str, &str)>) {
     let (mut cmd, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
     cmd.envs(link);
     let mut child = piped(
-        cmd.args(["run", "--events", "--no-fail-fast"])
+        cmd.args(["run", "--only", "tests", "--events", "--no-fail-fast"])
             .env(LIGHT_JOBS.0, LIGHT_JOBS.1),
     );
     let prefix = until_event(&mut child, "first_failure");
@@ -287,7 +287,7 @@ fn why_uses_the_recorded_rule_instead_of_a_later_tree() {
         current["explanation"]["selection"]["reasons"][0]["path"],
         "owned.txt"
     );
-    let (run, out) = sample.json(&["run", "--no-cache", "--changed", "HEAD"]);
+    let (run, out) = sample.json(&["run", "--only", "tests", "--no-cache", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{run}");
     fs::remove_file(root.join("owned.txt")).unwrap();
     let (record, _) = sample.json(&["why", "api.unit", "--run", run["run_id"].as_str().unwrap()]);
@@ -421,13 +421,13 @@ fn a_verified_empty_selection_has_its_own_verdict() {
     let root = sample.dir.path();
     common::commit(root, "ignore a note");
     fs::write(root.join("note.md"), "ignored").unwrap();
-    let out = sample.run(&["run", "--events", "--changed", "HEAD"]);
+    let out = sample.run(&["run", "--only", "tests", "--events", "--changed", "HEAD"]);
     let events = records(&out);
     let terminal = verify_stream(&sample, &events);
     assert_eq!(code(&out), 0, "{terminal}");
     assert_eq!(terminal["verdict"]["state"], "no_work");
     assert_eq!(terminal["verdict"]["targets"]["selected"], 0);
-    let text = stdout(&sample.run(&["run", "--changed", "HEAD"]));
+    let text = stdout(&sample.run(&["run", "--only", "tests", "--changed", "HEAD"]));
     assert!(
         text.contains("no work") && text.contains("every changed path was ignored"),
         "{text}"

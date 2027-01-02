@@ -54,7 +54,7 @@ fn recover(guard: &str) {
     running(&s, "[sh, produce.sh]", ", report: junit");
     let mut child = piped(
         s.command()
-            .args(["run"])
+            .args(["run", "--only", "tests"])
             .env("XDG_RUNTIME_DIR", runtime.path())
             .env("DBUS_SESSION_BUS_ADDRESS", &address)
             .env("FASTGATE_GUARD", guard),

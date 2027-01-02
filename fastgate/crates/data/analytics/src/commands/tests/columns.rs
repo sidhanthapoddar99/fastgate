@@ -8,7 +8,7 @@ use crate::store::{
     WIDTHS_SCHEMA, WRITTEN_SCHEMA,
 };
 use fastgate_base::rerun_cause::{RecipeCause, RerunCause};
-use fastgate_base::widths::{Cores, Kind, Saw, Width, Widths};
+use fastgate_base::widths::{Cores, FewThreads, Kind, Saw, Width, Widths};
 
 /// A run that waited, and one change that nobody looked at the queue for.
 fn widths() -> Widths {
@@ -34,6 +34,15 @@ fn widths() -> Widths {
         ],
         left_out: 4,
         container_service: true,
+        few_threads: vec![FewThreads {
+            from_ms: 1_000,
+            until_ms: 66_000,
+            threads: 3,
+            most: 16,
+            idle: Cores::of(12.5),
+            free_bytes: 40 << 30,
+            test_bytes: 700 << 20,
+        }],
     }
 }
 

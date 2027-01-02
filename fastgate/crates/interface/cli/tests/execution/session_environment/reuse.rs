@@ -85,7 +85,7 @@ impl Project {
         extra: &[&str],
         env: &[(&str, &str)],
     ) -> (i32, Value) {
-        let mut args = vec!["run", "--json"];
+        let mut args = vec!["run", "--only", "tests", "--json"];
         args.extend_from_slice(extra);
         args.push(target);
         let (report, exit) = document(&self.invoke(&args, env));

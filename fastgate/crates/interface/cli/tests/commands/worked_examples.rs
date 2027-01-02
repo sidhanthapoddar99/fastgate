@@ -20,7 +20,7 @@ const SECTIONS: [&str; 5] = [
     "Generated code that the tests read",
     "Databases",
     "Compose, and tests that start their own containers",
-    "Your own commands in the gate",
+    "Your own commands",
 ];
 
 /// The one reference page whose name ends in `_worked-examples.md`, found by that ending because

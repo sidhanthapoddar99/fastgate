@@ -60,7 +60,7 @@ Update a mise-managed copy with `mise upgrade`; `fastgate update` refuses to rep
 
 `min-version` in `.fastgate/fastgate.yaml` names the oldest release that may read the config. An older fastgate exits 2 with FG2035 and names the version to install. Raise it when the config uses a key of a newer release. There is no upper limit.
 
-To hold one exact version, let the project's gate script check it, because a newer fastgate can select or judge differently:
+To hold one exact version, let the project's check script check it, because a newer fastgate can select or judge differently:
 
 ```sh
 want=<the version the project accepts>
@@ -68,7 +68,7 @@ have=$(fastgate --version --json | jq -r .version)
 [ "$have" = "$want" ] || { echo "fastgate $want is required, found $have" >&2; exit 3; }
 ```
 
-`fastgate --version --json` prints a document with `program` and `version`. Exit 3 is the right refusal, because the gate could not run its checks.
+`fastgate --version --json` prints a document with `program` and `version`. Exit 3 is the right refusal, because the script could not run its checks.
 
 ## What the machine needs
 

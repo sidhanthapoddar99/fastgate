@@ -4,6 +4,7 @@ exit: Some(0)
 fastgate run: 1 check · cases unknown · time unknown
 fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, <share>% used · idle <share>% of the time · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+not checked: every check but app.pass
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache --json
@@ -24,7 +25,8 @@ exit: Some(0)
   "reserve": {
     "cpu": "25%",
     "memory": null,
-    "memory_floor": "1.5GiB"
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
   "admission": {
     "run_id": "<run>",
@@ -98,7 +100,8 @@ exit: Some(0)
         "checked": null,
         "checked_why": null,
         "first_red_ms": null
-      }
+      },
+      "kind": "tests"
     }
   ],
   "steps": [],
@@ -118,6 +121,13 @@ exit: Some(0)
   },
   "failures": [],
   "truncated": false,
+  "narrowed": {
+    "by": [
+      "names"
+    ],
+    "kinds": [],
+    "line": "not checked: every check but app.pass"
+  },
   "root": "<project>",
   "diagnostics": [],
   "next": [
@@ -137,6 +147,15 @@ exit: Some(0)
     "unknown": 0,
     "line": null
   },
+  "kinds": [
+    {
+      "name": "tests",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": null,
+      "lines": []
+    }
+  ],
   "verdict": {
     "state": "green",
     "reason": "",
@@ -232,6 +251,7 @@ fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · threads
   rerun: fastgate run app.fail
 next: rerun fastgate run app.fail
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+not checked: every check but app.fail
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.fail --no-cache --json
@@ -259,7 +279,8 @@ exit: Some(1)
   "reserve": {
     "cpu": "25%",
     "memory": null,
-    "memory_floor": "1.5GiB"
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
   "admission": {
     "run_id": "<run>",
@@ -333,7 +354,8 @@ exit: Some(1)
         "checked": "red",
         "checked_why": null,
         "first_red_ms": <ms>
-      }
+      },
+      "kind": "tests"
     }
   ],
   "steps": [],
@@ -372,6 +394,13 @@ exit: Some(1)
     }
   ],
   "truncated": false,
+  "narrowed": {
+    "by": [
+      "names"
+    ],
+    "kinds": [],
+    "line": "not checked: every check but app.fail"
+  },
   "failure_output": {
     "cases": [
       {
@@ -413,6 +442,15 @@ exit: Some(1)
     "unknown": 0,
     "line": null
   },
+  "kinds": [
+    {
+      "name": "tests",
+      "status": "failed",
+      "exit_code": 1,
+      "elapsed_ms": null,
+      "lines": []
+    }
+  ],
   "verdict": {
     "state": "red",
     "reason": "app.fail / app.fail — the command exited 1",
@@ -521,14 +559,20 @@ exit: Some(1)
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
-fastgate run: 2 checks · about 2 cases · about <dur>
-fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · threads <allowed> of 2, <share>% used · idle <share>% of the time · in .<project-name> (main)
+fastgate run: lint, types, tests and checks · 2 checks with tests · about 2 cases · about <dur>
+fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · threads <allowed> of 12, used unknown · idle <share>% of the time · in .<project-name> (main)
+lint: no work (<secs> s)
+  no boundary has it
+types: no work (<secs> s)
+  no boundary has it
+tests: failed (<secs> s)
+checks: passed (<secs> s)
 ✗ app.fail app.fail the command exited 1
   out
   err
   rerun: fastgate run app.fail
 next: rerun fastgate run app.fail
-log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache --json
@@ -537,25 +581,120 @@ exit: Some(1)
 {
   "schema_version": 1,
   "command": "run",
+  "ok": false,
+  "exit_code": 1,
+  "diagnostics": [
+    {
+      "code": "FG6010",
+      "severity": "error",
+      "exit_class": "failed",
+      "title": "a test case failed",
+      "cause": "target `app.fail`: 1 case(s) failed",
+      "location": null,
+      "next": "fastgate last",
+      "notes": [],
+      "rendered": "error[FG6010]: target `app.fail`: 1 case(s) failed\n  hint: run fastgate last\n",
+      "target": "app.fail",
+      "kind": "tests"
+    }
+  ],
+  "next": [
+    "fastgate run app.fail"
+  ],
+  "run_id": "<gate-run>",
   "root": "<project>",
-  "run_id": "<run>",
-  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
-  "base": null,
-  "no_work": null,
-  "queue": "machine",
+  "started_by": "<starter>",
+  "lease": "<gate-run>",
   "admission": {
-    "run_id": "<run>",
-    "threads": 2,
+    "run_id": "<gate-run>",
+    "threads": 12,
     "memory_bytes": 1342177280,
     "reserve_threads": 4,
     "reserve_memory_bytes": 8589934592,
     "memory_floor_bytes": 1610612736
   },
+  "no_work": null,
+  "kinds": [
+    {
+      "name": "lint",
+      "status": "no_work",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "no_unit": true,
+      "lines": [
+        "no boundary has it"
+      ]
+    },
+    {
+      "name": "types",
+      "status": "no_work",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "no_unit": true,
+      "lines": [
+        "no boundary has it"
+      ]
+    },
+    {
+      "name": "tests",
+      "status": "failed",
+      "exit_code": 1,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "lines": []
+    },
+    {
+      "name": "checks",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "write_bytes": 0,
+      "lines": []
+    }
+  ],
   "reserve": {
     "cpu": "25%",
     "memory": null,
-    "memory_floor": "1.5GiB"
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
+  "base": null,
+  "left_out": [],
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+  "queue": "machine",
+  "failure_output": {
+    "cases": [
+      {
+        "target": "app.fail",
+        "case": "app.fail",
+        "text": "the command exited 1\nout\nerr\n"
+      }
+    ],
+    "bytes_dropped": 0
+  },
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 335544320,
+    "scratch_limit_bytes": 134217728
+  },
+  "width": 12,
+  "truncated": false,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "stopped": null,
   "targets": [
     {
       "name": "app.fail",
@@ -569,7 +708,7 @@ exit: Some(1)
       "write_reason": null,
       "build_placement": "disk",
       "build_placement_reason": "this runner has no managed native Cargo entry",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.fail.log",
       "cases": {
         "selected": 1,
         "passed": 0,
@@ -615,7 +754,8 @@ exit: Some(1)
         "checked": "red",
         "checked_why": null,
         "first_red_ms": <ms>
-      }
+      },
+      "kind": "tests"
     },
     {
       "name": "app.pass",
@@ -629,7 +769,7 @@ exit: Some(1)
       "write_reason": null,
       "build_placement": "disk",
       "build_placement_reason": "this runner has no managed native Cargo entry",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.pass.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.pass.log",
       "cases": {
         "selected": 1,
         "passed": 1,
@@ -675,9 +815,19 @@ exit: Some(1)
         "checked": null,
         "checked_why": null,
         "first_red_ms": null
-      }
+      },
+      "kind": "tests"
     }
   ],
+  "steps": [],
+  "cases": {
+    "selected": 2,
+    "passed": 1,
+    "failed": 1,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
   "failures": [
     {
       "target": "app.fail",
@@ -695,69 +845,9 @@ exit: Some(1)
       "same_cause": [],
       "same_cause_count": 0,
       "rerun": "fastgate run app.fail",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log"
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.fail.log"
     }
   ],
-  "diagnostics": [
-    {
-      "code": "FG6010",
-      "severity": "error",
-      "exit_class": "failed",
-      "title": "a test case failed",
-      "cause": "target `app.fail`: 1 case(s) failed",
-      "location": null,
-      "next": "fastgate last",
-      "notes": [],
-      "rendered": "error[FG6010]: target `app.fail`: 1 case(s) failed\n  hint: run fastgate last\n",
-      "target": "app.fail"
-    }
-  ],
-  "cases": {
-    "selected": 2,
-    "passed": 1,
-    "failed": 1,
-    "not_run": 0,
-    "unjudged": 0,
-    "skipped": 0
-  },
-  "steps": [],
-  "left_out": [],
-  "stopped": null,
-  "next": [
-    "fastgate run app.fail"
-  ],
-  "width": 2,
-  "machine": {
-    "load_max": <live>,
-    "over_full": <live>
-  },
-  "ok": false,
-  "exit_code": 1,
-  "truncated": false,
-  "failure_output": {
-    "cases": [
-      {
-        "target": "app.fail",
-        "case": "app.fail",
-        "text": "the command exited 1\nout\nerr\n"
-      }
-    ],
-    "bytes_dropped": 0
-  },
-  "tmpfs": {
-    "tmpdir_peak_bytes": <live>,
-    "scratch_peak_bytes": <live>,
-    "shmem_peak_bytes": <live>,
-    "tmpdir_limit_bytes": 335544320,
-    "scratch_limit_bytes": 134217728
-  },
-  "vulnerabilities": {
-    "verdict": "passed",
-    "fail_on": null,
-    "findings": {},
-    "unknown": 0,
-    "line": null
-  },
   "verdict": {
     "state": "red",
     "reason": "app.fail / app.fail — the command exited 1",
@@ -786,7 +876,7 @@ exit: Some(1)
       "same_cause": [],
       "same_cause_count": 0,
       "rerun": "fastgate run app.fail",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log"
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app.fail.log"
     }
   },
   "next_action": {
@@ -809,8 +899,8 @@ exit: Some(1)
     "lock_wait_ms": null
   },
   "log": {
-    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
-    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/report.json"
   },
   "checkout": {
     "folder": ".<project-name>",
@@ -818,12 +908,12 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 15,
-    "config_loads": 5,
+    "git_processes": 25,
+    "config_loads": 7,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
     "list_calls": 0,
-    "worker_processes": 3,
+    "worker_processes": 2,
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 2,
@@ -843,7 +933,7 @@ exit: Some(1)
       {
         "kind": "started",
         "at_ms": <live>,
-        "threads": 2,
+        "threads": 12,
         "memory_bytes": 1342177280,
         "queue_saw": {
           "granted": 0.0,
@@ -855,9 +945,9 @@ exit: Some(1)
     ],
     "left_out": 0
   },
-  "threads_used": <live>,
+  "threads_used": null,
   "threads_allowed": <live>,
-  "threads_maximum": 2,
+  "threads_maximum": 12,
   "warnings": [],
   "warnings_ignored": 0
 }
@@ -869,6 +959,7 @@ exit: Some(0)
 fastgate run: 1 check · about 1 case · about <dur>
 fastgate run: green · 1 check · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh · <dur> · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+not checked: every check but app.pass
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --json
@@ -889,7 +980,8 @@ exit: Some(0)
   "reserve": {
     "cpu": "25%",
     "memory": null,
-    "memory_floor": "1.5GiB"
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
   "admission": null,
   "width": 0,
@@ -964,7 +1056,8 @@ exit: Some(0)
         "checked": "reused",
         "checked_why": null,
         "first_red_ms": null
-      }
+      },
+      "kind": "tests"
     }
   ],
   "steps": [],
@@ -984,6 +1077,13 @@ exit: Some(0)
   },
   "failures": [],
   "truncated": false,
+  "narrowed": {
+    "by": [
+      "names"
+    ],
+    "kinds": [],
+    "line": "not checked: every check but app.pass"
+  },
   "root": "<project>",
   "diagnostics": [],
   "next": [
@@ -996,6 +1096,15 @@ exit: Some(0)
     "unknown": 0,
     "line": null
   },
+  "kinds": [
+    {
+      "name": "tests",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": null,
+      "lines": []
+    }
+  ],
   "verdict": {
     "state": "green",
     "reason": "",
@@ -1201,6 +1310,7 @@ warning FG6031  3e9afa9d  the memory guard is required but cannot start here
 to ignore a warning, ask the user first, then run: fastgate improve set <ID> ignored --reason "…"
 fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, used unknown · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+not checked: every check but app.pass
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run app.pass --no-cache --json
@@ -1221,7 +1331,8 @@ exit: Some(0)
   "reserve": {
     "cpu": "25%",
     "memory": null,
-    "memory_floor": "1.5GiB"
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
   "admission": {
     "run_id": "<run>",
@@ -1295,7 +1406,8 @@ exit: Some(0)
         "checked": null,
         "checked_why": null,
         "first_red_ms": null
-      }
+      },
+      "kind": "tests"
     }
   ],
   "steps": [],
@@ -1315,6 +1427,13 @@ exit: Some(0)
   },
   "failures": [],
   "truncated": false,
+  "narrowed": {
+    "by": [
+      "names"
+    ],
+    "kinds": [],
+    "line": "not checked: every check but app.pass"
+  },
   "root": "<project>",
   "diagnostics": [
     {
@@ -1346,6 +1465,15 @@ exit: Some(0)
     "unknown": 0,
     "line": null
   },
+  "kinds": [
+    {
+      "name": "tests",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": null,
+      "lines": []
+    }
+  ],
   "verdict": {
     "state": "green",
     "reason": "",

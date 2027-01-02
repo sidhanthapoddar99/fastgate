@@ -49,7 +49,15 @@ impl Project {
 
     /// The targets that `run --changed HEAD` picks, sorted.
     fn picked(&self, to: Option<&str>) -> Vec<String> {
-        let args = ["run", "--changed", "HEAD", "--no-cache", "--json"];
+        let args = [
+            "run",
+            "--only",
+            "tests",
+            "--changed",
+            "HEAD",
+            "--no-cache",
+            "--json",
+        ];
         let said = match to {
             Some(to) => self.sent(&args, Sent::Out, to).1.into_bytes(),
             None => {
@@ -69,7 +77,11 @@ impl Project {
 
 #[test]
 fn a_run_that_writes_its_output_into_the_project_is_answered_the_next_time() {
-    for args in [&["run"][..], &["run", "--json"], &["gate", "--test-all"]] {
+    for args in [
+        &["run", "--only", "tests"][..],
+        &["run", "--only", "tests", "--json"],
+        &["run"],
+    ] {
         for sent in [Sent::Out, Sent::Err, Sent::Both] {
             let project = Project::custom(CUSTOM);
             assert_eq!(
@@ -82,7 +94,7 @@ fn a_run_that_writes_its_output_into_the_project_is_answered_the_next_time() {
                 0,
                 "{args:?} {sent:?}"
             );
-            if *args == ["run"] {
+            if *args == ["run", "--only", "tests"] {
                 // It shares its pass with a run whose output goes elsewhere, whichever came first.
                 fs::remove_file(project.root().join("out.txt")).expect("removed");
                 project.reused("the same files without the output");
@@ -102,8 +114,16 @@ fn a_rust_target_and_a_folder_that_holds_only_the_output_are_answered_too() {
         (Project::custom(CUSTOM), "logs/out.txt"),
     ] {
         fs::create_dir_all(project.root().join("logs")).expect("a folder");
-        assert_eq!(project.sending(&["run"], Sent::Both, to), 1, "{to}");
-        assert_eq!(project.sending(&["run"], Sent::Both, to), 0, "{to}");
+        assert_eq!(
+            project.sending(&["run", "--only", "tests"], Sent::Both, to),
+            1,
+            "{to}"
+        );
+        assert_eq!(
+            project.sending(&["run", "--only", "tests"], Sent::Both, to),
+            0,
+            "{to}"
+        );
         fs::remove_file(project.root().join(to)).expect("removed");
         project.reused(to);
     }
@@ -112,17 +132,23 @@ fn a_rust_target_and_a_folder_that_holds_only_the_output_are_answered_too() {
 #[test]
 fn the_output_of_another_command_and_a_persons_own_file_count() {
     let project = Project::custom(CUSTOM);
-    assert_eq!(project.sending(&["run"], Sent::Both, "out.txt"), 1);
     assert_eq!(
-        project.sending(&["run"], Sent::Both, "more.txt"),
+        project.sending(&["run", "--only", "tests"], Sent::Both, "out.txt"),
+        1
+    );
+    assert_eq!(
+        project.sending(&["run", "--only", "tests"], Sent::Both, "more.txt"),
         1,
         "out.txt is new"
     );
     fs::remove_file(project.root().join("out.txt")).expect("removed");
-    assert_eq!(project.sending(&["run"], Sent::Both, "more.txt"), 0);
+    assert_eq!(
+        project.sending(&["run", "--only", "tests"], Sent::Both, "more.txt"),
+        0
+    );
     project.write("notes.txt", "a person's own");
     assert_eq!(
-        project.sending(&["run"], Sent::Both, "more.txt"),
+        project.sending(&["run", "--only", "tests"], Sent::Both, "more.txt"),
         1,
         "notes.txt is new"
     );
@@ -138,7 +164,12 @@ fn an_output_added_to_a_persons_own_file_counts() {
         .append(true)
         .open(project.root().join("notes.txt"));
     let before = project.ran();
-    let (exit, said) = project.sent_to(&["run"], Sent::Both, "notes.txt", notes.expect("the file"));
+    let (exit, said) = project.sent_to(
+        &["run", "--only", "tests"],
+        Sent::Both,
+        "notes.txt",
+        notes.expect("the file"),
+    );
     assert_eq!(exit, Some(0), "{said}");
     assert_eq!(project.ran() - before, 1, "{said}");
 }
@@ -153,7 +184,10 @@ fn an_output_that_git_tracks_counts() {
     let project = Project::custom(CUSTOM);
     project.write("out.txt", "committed");
     commit(project.root(), "a file that Git tracks");
-    assert_eq!(project.sending(&["run"], Sent::Both, "out.txt"), 1);
+    assert_eq!(
+        project.sending(&["run", "--only", "tests"], Sent::Both, "out.txt"),
+        1
+    );
     let report = project.fresh_once("out.txt holds the last run's output");
     assert_moved(&report, CHECK, "files");
     assert_eq!(project.picked(Some("out.txt")), [CHECK]);
@@ -188,6 +222,9 @@ fn no_test_is_told_of_the_file() {
     project.fresh("no file");
     let plain = names();
     project.write("data/input.txt", "two");
-    assert_eq!(project.sending(&["run", "--json"], Sent::Out, "out.txt"), 1);
+    assert_eq!(
+        project.sending(&["run", "--only", "tests", "--json"], Sent::Out, "out.txt"),
+        1
+    );
     assert_eq!(names(), plain);
 }

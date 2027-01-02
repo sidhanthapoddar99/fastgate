@@ -211,11 +211,11 @@ fn real_use_funds_waiting_checks_above_the_measured_start_without_a_loan() {
     let mut jobs: Vec<_> = (1..=13).map(|i| launch(i).unwrap()).collect();
     let measure = |used| {
         turns
-            .measured_look(None, Some(used), Duration::from_secs(5))
+            .measured_look(None, |_| Some(used), None, Duration::from_secs(5))
             .unwrap()
     };
     assert!(launch(14).is_none());
-    assert_eq!(measure(5 * GIB), (0, true));
+    assert_eq!(measure(5 * GIB), (0, true, None));
     events
         .adjust_table(&lease, 28, &|| true, &turns, &mut width, &mut allowance)
         .unwrap();
@@ -224,7 +224,7 @@ fn real_use_funds_waiting_checks_above_the_measured_start_without_a_loan() {
     assert_eq!(lease.sync_growth().unwrap(), 28);
     assert_eq!(lease.runner_memory(), 52 * GIB);
     assert!(!lease.borrowed());
-    assert_eq!(measure(51 * GIB), (0, false));
+    assert_eq!(measure(51 * GIB), (0, false, None));
     jobs.pop().unwrap().end().unwrap();
     assert!(launch(29).is_none());
     for job in jobs {

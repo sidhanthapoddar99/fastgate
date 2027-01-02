@@ -2,7 +2,7 @@
 
 use super::rows::{Project, word};
 use super::{
-    ADVISORY, FIRST, FIXED, GATE, LOCKFILE, OPEN, PACKAGE, PROJECT, SEVERITY, UNKNOWN, WORST,
+    ADVISORY, FIRST, FIXED, LOCKFILE, OPEN, PACKAGE, PROJECT, RUN, SEVERITY, UNKNOWN, WORST,
 };
 use crate::cx::Cx;
 use crate::fmt;
@@ -71,7 +71,7 @@ pub(super) fn project(cx: &Cx<'_>, p: &Project, column: &str) -> Line<'static> {
             (None, Some(f)) => Line::raw(brief(&f.package, &f.version, f.fixed.as_deref())),
             (None, None) => Line::from(dash(t)),
         },
-        GATE => Line::from(gate(cx, p.verdict, p.fail_on)),
+        RUN => Line::from(gate(cx, p.verdict, p.fail_on)),
         _ => Line::from(t.span(Role::Dim, cx.facts.time.ago(p.checked_ms))),
     }
 }

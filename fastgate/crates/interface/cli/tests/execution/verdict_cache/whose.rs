@@ -182,8 +182,7 @@ fn project() -> Sample {
 pub(super) fn asked(sample: &Sample, args: &[&str]) -> Value {
     let mut command = sample.kept_command();
     let (doc, exit) = document(&command.args(args).arg("--json").output().unwrap());
-    let idle = doc["targets"].as_array().is_some_and(Vec::is_empty);
-    assert!(exit == 0 || exit == 3 && idle, "{doc}");
+    assert_eq!(exit, 0, "{doc}");
     doc
 }
 
@@ -196,25 +195,25 @@ fn ran(sample: &Sample, names: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The targets of both rungs that the change of `path` selects.
+/// The targets of both kinds that the change of `path` selects.
 fn selected(sample: &Sample, path: &str) -> BTreeSet<String> {
     // A recipe names what it reads as the config does.
     let because = |reason: &Value| {
         let of = reason["path"].as_str().unwrap_or("none");
         Path::new(path).starts_with(of)
     };
-    picked(sample, &["test", "lint"], &because)
+    picked(sample, &["tests", "lint"], &because)
 }
 
-/// The targets of `rungs` that the changes select for a reason that `because` takes.
+/// The targets of `kinds` that the changes select for a reason that `because` takes.
 pub(super) fn picked(
     sample: &Sample,
-    rungs: &[&str],
+    kinds: &[&str],
     because: &dyn Fn(&Value) -> bool,
 ) -> BTreeSet<String> {
     let mut selected = BTreeSet::new();
-    for rung in rungs {
-        let doc = asked(sample, &["plan", "--changed", "HEAD", "--rung", rung]);
+    for kind in kinds {
+        let doc = asked(sample, &["plan", "--delta", "HEAD", "--only", kind]);
         let rows = |of: &str| doc[of].as_array().cloned().unwrap_or_default();
         for target in rows("targets").into_iter().chain(rows("covered")) {
             if target["reasons"].as_array().unwrap().iter().any(because) {
@@ -340,7 +339,7 @@ fn a_recipe_input_selects_and_keys_its_consumer() {
         let at = dir.join(path);
         let kept = fs::read(&at).unwrap();
         fs::write(&at, [&kept[..], b"\n# two\n"].concat()).unwrap();
-        let got = picked(&sample, &["test"], &|_| true);
+        let got = picked(&sample, &["tests"], &|_| true);
         assert_eq!(got, names(&["app.t"]), "{path}");
         assert_eq!(ran(&sample, &["app.t"]), names(&["app.t"]), "{path}");
         fs::write(&at, kept).unwrap();

@@ -76,11 +76,11 @@ fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
     let _ = fs::remove_dir_all(root.join(".fastgate"));
     for args in [
         &["run"][..],
-        &["gate"],
+        &["run", "--delta", "HEAD"],
         &["check"],
         &["plan"],
-        &["lint"],
-        &["typecheck"],
+        &["run", "--only", "lint", "--delta", "HEAD"],
+        &["run", "--only", "types", "--delta", "HEAD"],
         &["why", "client.browser"],
         &["times"],
         &["last"],
@@ -278,12 +278,13 @@ fn ignoring_a_warning_costs_no_pass_and_starts_no_check() {
     let mut stages = after["stages"].as_array().expect("its stages").iter();
     assert!(stages.any(|one| one["name"] == "warnings"), "{after}");
     // Git finds the new file, and the run says that no path changed.
-    let (changed, exit) = ask(&["run", "--changed", "HEAD", "--json"]);
-    assert_eq!((exit, changed["width"].as_u64()), (3, Some(0)), "{changed}");
-    let said = changed["diagnostics"].as_array().expect("diagnostics");
-    let errors = said.iter().filter(|one| one["severity"] == "error");
-    let errors: Vec<_> = errors.map(|one| &one["code"]).collect();
-    assert_eq!(errors, ["FG6026"], "the list is no change: {changed}");
+    let tests = ["run", "--only", "tests", "--changed", "HEAD", "--json"];
+    let (changed, exit) = ask(&tests);
+    assert!(exit == 0 && changed["lease"].is_null(), "{changed}");
+    assert_eq!(
+        changed["no_work"], "nothing_changed",
+        "the list is no change: {changed}"
+    );
 }
 
 /// An ignored warning stays in the document with its mark, and its line in the output goes.
@@ -358,8 +359,9 @@ fn an_unowned_or_default_ignored_edit_never_runs_the_whole_project() {
     let sample = sample();
     sample.write("apps/web/README.md", "a reference");
     sample.write("outside/extra.rs", "external change");
-    let doc = selected(&sample, &["run", "--changed", "HEAD"], &[]);
-    assert_eq!(doc["width"], 0, "{doc}");
+    let words = ["run", "--only", "tests", "--changed", "HEAD"];
+    let doc = selected(&sample, &words, &[]);
+    assert!(doc["lease"].is_null(), "{doc}");
 }
 
 #[test]

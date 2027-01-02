@@ -60,9 +60,12 @@
               "rule": {
                 "enum": [
                   "secret",
+                  "credential",
                   "checkout",
                   "home",
                   "path",
+                  "file",
+                  "name",
                   "project",
                   "host",
                   "user"

@@ -98,7 +98,7 @@ fn an_interrupt_before_the_landing_moves_nothing_and_frees_the_lease() {
     let ended = Fake::giving(GateVerdict::Interrupted).merge(&repo.request("feature"));
     assert!(matches!(
         ended.stop,
-        Some(Stop::Interrupted { stage: Stage::Gate })
+        Some(Stop::Interrupted { stage: Stage::Run })
     ));
     assert_eq!(repo.tip("main"), base);
     let mut asked = Fake::passing();

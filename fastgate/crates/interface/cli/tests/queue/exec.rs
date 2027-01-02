@@ -700,7 +700,7 @@ fn a_payload_gets_the_callers_runtime_folder_and_bus_unchanged() {
         ]);
         let want = format!("{runtime}|{}|gone", address.unwrap_or("unset"));
         assert_eq!(read_log(&doc, &doc["exec"]["output"]).trim(), want, "exec");
-        let doc = run(&["run", "--json", "--no-cache"]);
+        let doc = run(&["run", "--only", "tests", "--json", "--no-cache"]);
         let seen = std::fs::read_to_string(&shown).unwrap_or_else(|e| panic!("{e}\n{doc}"));
         // A run keeps the login session's variables, such as its bus, from every target.
         assert_eq!(seen, format!("{runtime}|unset|gone"), "a target");
@@ -1327,7 +1327,10 @@ fn queue_exec_and_queue_commands_go_on_past_a_faulty_boundary_with_a_warning() {
     }
 
     // `run` and `gate` still stop with FG2013.
-    for args in [&["run", "--json"][..], &["gate", "--json"][..]] {
+    for args in [
+        &["run", "--only", "tests", "--json"][..],
+        &["run", "--delta", "HEAD", "--json"][..],
+    ] {
         let out = s.run(args);
         let err = assert_json_exit(&out, 2);
         assert!(

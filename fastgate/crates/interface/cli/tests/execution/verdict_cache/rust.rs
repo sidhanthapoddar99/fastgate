@@ -78,7 +78,7 @@ pub(super) fn run_targets(
     targets: &[&str],
     env: &[(&str, &str)],
 ) -> (i32, Value) {
-    let mut args = vec!["run", "--json"];
+    let mut args = vec!["run", "--only", "tests", "--json"];
     args.extend_from_slice(extra);
     args.extend_from_slice(targets);
     let out = project
@@ -153,8 +153,7 @@ fn cargo_version_is_asked_with_the_jobs_the_gate_funds() {
     let out = sample
         .kept_command()
         .args([
-            "gate",
-            "--test-target",
+            "run",
             CHECK,
             "--max-threads",
             "4",

@@ -4,6 +4,7 @@
 
 use super::{LINTED, RUFF, RUN, code, commit, fs, git, ruff_run_by, write};
 use crate::common::Sample;
+use crate::common::kinds::kind;
 use serde_json::Value;
 
 const OXLINT: &str = r#"
@@ -60,9 +61,10 @@ impl Project {
     /// The lint rung's units in a full gate, which ends with `exit`, and whether it had a lease.
     #[track_caller]
     fn gate(&self, exit: i32) -> (Vec<Value>, bool) {
-        let (doc, out) = self.0.json(&["gate", "--all"]);
+        let (doc, out) = self.0.json(&["run"]);
         assert_eq!(code(&out), exit, "{doc:#}");
-        let units = doc["rungs"][0]["details"]["units"].as_array();
+        let lint = kind(&doc, "lint");
+        let units = lint["targets"].as_array();
         let units = units.unwrap_or_else(|| panic!("{doc:#}")).clone();
         (units, doc["lease"].is_string())
     }
@@ -239,14 +241,14 @@ fn a_gate_after_an_edit_shares_one_listing_between_the_looks_before_the_queue() 
     let calls = |text: &str| {
         write(project.0.dir.path(), "web/src/a.ts", text);
         fs::write(&log, "").unwrap();
-        let (doc, out) = project.0.json_env(&["gate", "--all"], &[("PATH", &path)]);
+        let (doc, out) = project.0.json_env(&["run"], &[("PATH", &path)]);
         assert_eq!(code(&out), 0, "{doc:#}");
         (doc, fs::read_to_string(&log).unwrap())
     };
     calls("export {}\n");
     calls("export {}\n");
     let (doc, calls) = calls("export const a = 1\n");
-    let tests = &doc["rungs"][2]["details"]["targets"][0];
+    let tests = &kind(&doc, "tests")["targets"][0];
     assert!(!tests["reused"].is_null(), "{doc:#}");
     let ignored = |call: &&str| call.contains("--directory --ignored");
     // The first look at the tests and the one that confirms it, then in the worker the linters'
@@ -308,12 +310,12 @@ fn a_listing_and_a_count_both_name_omissions_only_once() {
         {"path": "web/src/other.py", "rule": "oxfmt"}
     ]);
     for reused in [false, true] {
-        let (doc, out) = sample.json(&["gate", "--all"]);
+        let (doc, out) = sample.json(&["run"]);
         assert_eq!(code(&out), 0, "{doc:#}");
-        let lint = &doc["rungs"][0]["details"];
+        let lint = &kind(&doc, "lint");
         assert_eq!(lint["waived"], expected, "{lint:#}");
         assert_eq!(lint["waived_count"], 3);
-        let units = lint["units"].as_array().unwrap();
+        let units = lint["targets"].as_array().unwrap();
         for (tool, files, checked) in [("oxfmt", 5, 1), ("ruff", 3, 2)] {
             let unit = units.iter().find(|u| u["tool"] == tool).unwrap();
             assert_eq!(unit["files"], files, "{unit:#}");
@@ -327,9 +329,9 @@ fn a_listing_and_a_count_both_name_omissions_only_once() {
 fn a_changed_file_ruff_left_out_needs_proof_instead_of_a_waiver() {
     let sample = skipping();
     sample.write("app/left.py", "left = 3\n");
-    let (doc, out) = sample.json(&["gate", "--changed"]);
+    let (doc, out) = sample.json(&["run", "--delta", "HEAD"]);
     assert_eq!(code(&out), 3, "{doc:#}");
-    let lint = &doc["rungs"][0]["details"];
+    let lint = &kind(&doc, "lint");
     let errors = lint["diagnostics"].as_array().unwrap();
     let missing = errors.iter().find(|d| d["code"] == "FG9016").unwrap();
     assert_eq!(missing["notes"], serde_json::json!(["app/left.py"]));

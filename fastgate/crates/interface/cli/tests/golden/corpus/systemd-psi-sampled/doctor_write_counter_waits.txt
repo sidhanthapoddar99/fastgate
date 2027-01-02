@@ -4,6 +4,7 @@ exit: Some(0)
 Write accounting: getrusage
 the change is in place and waits for your next login: restart the computer, or log out of every session and in again
 Without cgroup I/O accounting, fastgate counts writes by children it waits for. A total it cannot attribute is shown as `not recorded`.
+Reserve  CPU from default, memory from default
 RAM build cache: disk
   0 B occupied
 provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation
@@ -12,7 +13,7 @@ Disk space for known output locations
   4.0 KiB · fastgate home (includes results cache) · <home>/fastgate
 Isolation: systemd
   memory-cap: kernel (the run slice's memory.max) · a run over its cap is reclaimed, then killed by the kernel
-  memory-soft: kernel (the run slice's memory.high) · the gate's work is slowed by reclaim before its cap acts
+  memory-soft: kernel (the run slice's memory.high) · a run's work is slowed by reclaim before its cap acts
   swap-off: kernel (the run slice's memory.swap.max) · a run cannot swap
   cpu-weight: kernel (the run slice's cpu.weight) · an edit run gets more CPU than a suite run when the machine is busy
   write-cap: policed (the launcher reads the tree's write counter) · a run past its write cap is stopped
@@ -43,6 +44,12 @@ exit: Some(0)
     "reason": "the change is in place and waits for your next login: restart the computer, or log out of every session and in again",
     "proposal": null,
     "applied": false
+  },
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
   "ram_builds": {
     "shutdown_unit": null,
@@ -93,7 +100,7 @@ exit: Some(0)
         "name": "memory-soft",
         "level": "kernel",
         "basis": "the run slice's memory.high",
-        "effect": "the gate's work is slowed by reclaim before its cap acts"
+        "effect": "a run's work is slowed by reclaim before its cap acts"
       },
       {
         "name": "swap-off",

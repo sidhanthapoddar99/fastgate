@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate report decline --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "envelope.json#/$defs/fault_kind"
+        },
+        "declined": {
+          "type": "boolean",
+          "description": "Whether a no to this kind stands now. While it does, no run on this computer tells of it. false after `--undo`."
+        }
+      }
+    }
+  ]
+}

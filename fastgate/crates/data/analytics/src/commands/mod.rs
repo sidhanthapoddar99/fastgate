@@ -26,7 +26,7 @@ mod wrote;
 pub use cause::{Cause, cause_key};
 pub use clear::{Cleared, clear, would_clear};
 pub use disk::{DiskReading, Last, so_far};
-pub use parts::{LANE_WAIT, Parts, Span, extent, spent_in, split};
+pub use parts::{LANE_WAIT, Parts, Span, extent, is_test, spent_in, split};
 pub(crate) use read::duration;
 pub use read::{
     Activity, Anchor, Bucket, BuildDay, By, CommandDayRow, DayRow, DiskDay, Find, Listing,
@@ -36,7 +36,7 @@ pub use read::{
 };
 pub use records::{
     BuildUse, Changed, Graph, Kept, Listed, Needs, Proof, Question, Records, SharedBuild, StepCost,
-    case_mark, edits_in, passed_before, records, shared_builds, started_before,
+    case_mark, edits_in, passed_before, records, same_work, shared_builds, started_before,
 };
 pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};
@@ -85,7 +85,7 @@ pub struct Command {
     /// ignores. `None` when nobody looked, the answer came too late, or fastgate was older than
     /// 0.7.1.
     pub uncommitted: Option<u32>,
-    /// What was asked for, such as `run` or `gate`.
+    /// What was asked for: `run`, or `gate`, `lint` or `typecheck` of an older fastgate.
     pub command: String,
     /// Its own arguments, already free of secrets. `None` when they are not known.
     pub args: Option<Vec<String>>,
@@ -199,7 +199,7 @@ impl Command {
 /// What one target that ran cost.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TargetCost {
-    /// `test`, or the name of the gate's step: `lint`, `typecheck` or `check`.
+    /// `test`, or the name of another step: `lint`, `typecheck` or `check`.
     pub kind: String,
     pub target: String,
     pub status: String,

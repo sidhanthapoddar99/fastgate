@@ -104,10 +104,10 @@ fn cause(parts: &track::Parts<'_>) -> Option<Rule> {
 pub fn advice(findings: &[&Finding], suggested: &[Suggested<'_>]) -> Vec<Advice> {
     let mut all: Vec<Advice> = findings.iter().enumerate().map(found).collect();
     let mut places: Vec<usize> = (0..suggested.len()).collect();
-    // One of a gate does not know the kind of its target, so it comes after those that do.
-    let of_gate =
+    // One of a whole run does not know the kind of its target, so it comes after those that do.
+    let of_whole =
         |at: &usize| track::parts(suggested[*at].key).is_some_and(|p| p.kind == track::GATE);
-    places.sort_by_key(|at| (of_gate(at), suggested[*at].rank()));
+    places.sort_by_key(|at| (of_whole(at), suggested[*at].rank()));
     for at in places {
         add(&mut all, findings, at, &suggested[at]);
     }
@@ -236,12 +236,12 @@ impl Advice {
     }
 }
 
-/// How many the list leaves out and why, such as `3 that the last gate did not find any more`.
+/// How many the list leaves out and why, such as `3 that the last run did not find any more`.
 /// `None` when it leaves out none.
 pub fn left_out(all: &[Advice]) -> Option<(usize, String)> {
     let of = |why: Aside| all.iter().filter(|one| one.aside == Some(why)).count();
     let (gone, no_gain) = (of(Aside::NotFound), of(Aside::NoGain));
-    let gone_words = format!("{gone} that the last gate did not find any more");
+    let gone_words = format!("{gone} that the last run did not find any more");
     let no_gain_words = format!("{no_gain} with no measured gain");
     let words = match (gone, no_gain) {
         (0, 0) => return None,

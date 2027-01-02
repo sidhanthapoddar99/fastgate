@@ -58,7 +58,7 @@ fn planned() -> Stream {
     };
     stream.live.plan(Plan {
         limits: Default::default(),
-        command: "run",
+        kinds: None,
         targets: vec![plan("target"), plan("other")],
         header: "one named target".into(),
         log: None,

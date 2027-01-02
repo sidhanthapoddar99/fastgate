@@ -32,8 +32,8 @@ $ fastgate status
 exit: Some(0)
 --- stdout
 <project> (<project-name>-<hex>)
-  app.fail  failed · run <run> · started <dur> ago · 0 changed path(s) against <hex>
-  app.pass  passed · run <run> · started <dur> ago · 0 changed path(s) against <hex>
+  app.fail  failed · run <gate-run> · started <dur> ago · 0 changed path(s) against <hex>
+  app.pass  passed · run <gate-run> · started <dur> ago · 0 changed path(s) against <hex>
 --- stderr
 
 $ fastgate status --json
@@ -49,7 +49,7 @@ exit: Some(0)
     "project": "<project-name>-<hex>",
     "targets": {
       "app.fail": {
-        "run_id": "<run>",
+        "run_id": "<gate-run>",
         "started_ms": <live>,
         "commit": <live>,
         "filter": null,
@@ -57,7 +57,7 @@ exit: Some(0)
         "complete": true
       },
       "app.pass": {
-        "run_id": "<run>",
+        "run_id": "<gate-run>",
         "started_ms": <live>,
         "commit": <live>,
         "filter": null,

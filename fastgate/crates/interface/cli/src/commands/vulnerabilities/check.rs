@@ -31,9 +31,8 @@ pub(crate) struct Judged {
     verdict: Verdict,
     /// The project has a rule, so an unknown answer stops its gate.
     ruled: bool,
-    /// The one line a person or an agent reads, when there is something to say.
-    pub(crate) line: Option<String>,
-    /// The short form for a document. The command's own document has every finding.
+    /// The short form for a document, with the one line that a person or an agent reads when there is
+    /// something to say. The command's own document has every finding.
     pub(crate) document: Value,
 }
 
@@ -124,7 +123,7 @@ impl Project {
             "unknown": report.unknown.len(),
             "line": line,
         });
-        Judged::new(report.verdict, report.fail_on.is_some(), line, document)
+        Judged::new(report.verdict, report.fail_on.is_some(), document)
     }
 
     fn policy(&self, every: Every) -> Policy {
@@ -145,16 +144,10 @@ impl Project {
 }
 
 impl Judged {
-    pub(crate) fn new(
-        verdict: Verdict,
-        ruled: bool,
-        line: Option<String>,
-        document: Value,
-    ) -> Self {
+    pub(crate) fn new(verdict: Verdict, ruled: bool, document: Value) -> Self {
         Self {
             verdict,
             ruled,
-            line,
             document,
         }
     }
@@ -193,7 +186,6 @@ mod tests {
         let judged = |verdict, ruled| Judged {
             verdict,
             ruled,
-            line: None,
             document: Value::Null,
         };
         let exits = |judged: Judged| [0, 1, 3, 130].map(|own| judged.exit(own));

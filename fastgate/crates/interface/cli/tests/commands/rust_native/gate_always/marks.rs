@@ -52,7 +52,7 @@ fn worktree(root: &Path) -> (tempfile::TempDir, PathBuf) {
 const RUNS: [&[&str]; 3] = [
     &["run", SCAN, PROBE, "--json"],
     &["run", SCAN, PROBE, "--no-cache", "--json"],
-    &["gate", "--all", "--no-cache", "--json"],
+    &["run", "--no-cache", "--json"],
 ];
 
 /// The start of a unit ends its pass in this checkout, however the run ends.
@@ -112,8 +112,8 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
     let (_beside, other) = worktree(root);
     // The first run holds the queue, so the other one gets a queue of its own.
     let queue = crate::common::fixture::runtime();
-    // What a gate starts for its units.
-    let run = ["run", SCAN, PROBE, "--no-fail-fast", "--json"];
+    // What a gate starts for its units of one kind.
+    let run = ["run", SCAN, "--no-fail-fast", "--json"];
     let gates = [&run[..], &["--keeps-always"]].concat();
     let beside: [Option<(&Path, i32)>; 3] = [None, Some((&other, 1)), Some((root, 0))];
     for between in beside {
@@ -123,7 +123,7 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
             held.mark("held").exists()
         });
         if let Some((at, exit)) = between {
-            // The first run's other unit may still be running, so only this checkout is red.
+            // Only this checkout is red, because the first run reads the other.
             let red = at.join("private/red");
             if exit != 0 {
                 fs::create_dir_all(at.join("private")).unwrap();

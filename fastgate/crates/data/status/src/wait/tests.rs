@@ -44,6 +44,7 @@ pub(crate) fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Runnin
         memory: 2 << 30,
         memory_now: None,
         cpu_threads: None,
+        thread_sharing: Default::default(),
         thread_use: None,
         memory_use: None,
         past: Vec::new(),
@@ -62,6 +63,7 @@ pub(crate) fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Runnin
 
 fn waiter(run: &str, place: usize, estimate_ms: Option<u64>) -> Waiting {
     Waiting {
+        memory_detail: None,
         run: run.into(),
         project: "p".into(),
         worktree: PathBuf::from("/w"),

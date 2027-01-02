@@ -258,3 +258,188 @@ fn gains_threads_while_it_runs(first: &str, each: &str) {
         assert!(marks.join(mark).exists(), "{mark} did not run: {doc}");
     }
 }
+
+/// A running command with a full share at the old setting has more work ready.
+#[test]
+fn changing_the_home_reserve_grows_a_running_suite_without_a_peer_exit() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let s = sample();
+    s.config(&GROW);
+    super::set_home(&s, &super::GLOBAL.replace("'0'", "'15'"));
+    let ready = start_signal(&s);
+    let mut run = piped(
+        s.command()
+            .env(FIXED.0, FIXED.1)
+            .env("FG_TEST_THREAD_MEMORY_MIB", "256")
+            .args(["run", "--no-cache", "--json", "app.first", "app.second"]),
+    );
+    wait_for_first(&mut run, ready);
+    super::set_home(&s, super::GLOBAL);
+    let output = run.wait_with_output().unwrap();
+    let doc = crate::common::stdout(&output);
+    assert!(
+        output.status.success(),
+        "{doc} {}",
+        crate::common::stderr(&output)
+    );
+    assert_eq!(
+        std::fs::read_to_string(s.dir.path().join("width"))
+            .unwrap()
+            .trim(),
+        "15",
+        "{doc}"
+    );
+}
+
+#[test]
+fn changing_the_home_reserve_wakes_a_waiter_beside_a_live_grant() {
+    let s = sample();
+    super::set_home(&s, "reserve: {cpu: 15, memory: 8GiB}\n");
+    let _peer = ordinary_peer(&s);
+    let mut next = super::Bg::spawn(
+        &s,
+        &[
+            "queue",
+            "exec",
+            "--run",
+            "next",
+            "--threads",
+            "1",
+            "--memory",
+            "64MiB",
+            "--",
+            "true",
+        ],
+        &[FIXED],
+        std::process::Stdio::null(),
+        None,
+    );
+    until_beside(&mut next.child, "waiting behind peer", || {
+        s.queue_entries("tickets").count() == 1
+    });
+    super::set_home(&s, super::GLOBAL);
+    let (doc, _) = s.json_env(&["queue"], &[FIXED]);
+    let budget = &doc["queue"]["budget"];
+    assert_eq!(budget["threads"], 16, "{doc}");
+    assert_eq!(budget["reserve_memory"], 0, "{doc}");
+    assert_eq!(next.ends(), Some(0));
+}
+
+#[test]
+fn a_smaller_memory_budget_counts_the_live_grant_until_it_ends() {
+    let s = sample();
+    let peer = ordinary_peer(&s);
+    super::set_home(&s, "reserve: {cpu: 0%, memory: 127GiB, memory-floor: 0%}\n");
+    let args = [
+        "queue",
+        "exec",
+        "--run",
+        "next",
+        "--threads",
+        "1",
+        "--memory",
+        "1GiB",
+        "--",
+        "true",
+    ];
+    let mut next = super::Bg::spawn(&s, &args, &[FIXED], std::process::Stdio::null(), None);
+    until_beside(&mut next.child, "waiting for the old grant", || {
+        s.queue_entries("tickets").count() == 1
+    });
+    let (doc, _) = s.json_env(&["queue"], &[FIXED]);
+    assert_eq!(doc["queue"]["budget"]["memory"], 1u64 << 30, "{doc}");
+    assert_eq!(
+        doc["queue"]["waiting"][0]["reason"]["kind"], "memory",
+        "{doc}"
+    );
+    drop(peer);
+    assert_eq!(next.ends(), Some(0));
+}
+
+/// A running build starts with one job and must see returned CPU through its
+/// inherited jobserver. Its original environment cannot change after exec.
+#[test]
+fn a_cargo_command_can_take_threads_after_it_has_started() {
+    grows_through(&[]);
+}
+
+#[test]
+fn a_wrapped_cargo_command_can_take_threads_after_it_has_started() {
+    grows_through(&["env", "BUILD_LABEL=test", "nice", "-n", "1"]);
+}
+
+fn grows_through(prefix: &[&str]) {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::common::guard_off() {
+        return;
+    }
+    let s = sample();
+    let bin = s.dir.path().join("cargo");
+    std::fs::write(
+        &bin,
+        r#"#!/bin/bash
+set -eu
+touch ready-cargo
+if [[ ${CARGO_MAKEFLAGS:-} =~ jobserver-auth=([0-9]+),([0-9]+) ]]; then
+    read -r -t 12 -N 1 -u "${BASH_REMATCH[1]}" token
+    echo ok > got-token
+else
+    exit 2
+fi
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let hold = super::held::hold_script();
+    let peer = Bg::held(
+        &s,
+        &[
+            "queue",
+            "exec",
+            "--run",
+            "peer",
+            "--threads",
+            "15",
+            "--memory",
+            "128MiB",
+            "--",
+            "/bin/bash",
+            "-c",
+            &hold,
+        ],
+        &[FIXED],
+    );
+    let mut cmd = s.command();
+    for key in ["CARGO_BUILD_JOBS", "CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"] {
+        cmd.env_remove(key);
+    }
+    let mut run = piped(
+        cmd.env(FIXED.0, FIXED.1)
+            .args([
+                "queue",
+                "exec",
+                "--edit",
+                "--threads",
+                "1-16",
+                "--memory",
+                "256MiB",
+                "--",
+            ])
+            .args(prefix)
+            .arg(&bin)
+            .arg("build"),
+    );
+    until_beside(&mut run, "Cargo is running", || {
+        s.dir.path().join("ready-cargo").exists()
+    });
+    drop(peer);
+    let output = run.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        crate::common::stderr(&output)
+    );
+    assert!(s.dir.path().join("got-token").exists());
+}

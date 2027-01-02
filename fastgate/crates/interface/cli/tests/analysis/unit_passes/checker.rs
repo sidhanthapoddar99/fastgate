@@ -3,7 +3,7 @@
 
 use super::bun::{BUN, UNIT, WEB, configure};
 use super::{Project, TSC};
-use crate::common::{guard_off, write_script};
+use crate::common::{guard_off, kinds::kind, write_script};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -79,7 +79,8 @@ fn the_project_can_keep_tsc() {
     assert_eq!(bun_calls(&project), 0, "{doc:#}");
     assert!(!notes(&doc).contains("FG9018"), "{doc:#}");
     // The report still names the tsc it runs, as configured, since nothing verified it.
-    let checker = doc["checkers"][UNIT].as_str().unwrap_or_default();
+    let types = kind(&doc, "types");
+    let checker = types["checkers"][UNIT].as_str().unwrap_or_default();
     assert!(
         checker.starts_with("tsc 7.0.2")
             && checker.contains("configured")
@@ -197,7 +198,7 @@ fn a_gate_checks_with_bun_and_no_state() {
         return;
     }
     let project = project();
-    let out = project.run(&["gate", "--changed"]);
+    let out = project.run(&["run", "--delta", "HEAD"]);
     let text = crate::common::stdout(&out);
     assert_eq!(out.status.code(), Some(0), "{text}");
     let calls = fs::read_to_string(project.root().join(".git/bun.calls")).unwrap_or_default();
@@ -232,7 +233,7 @@ fn an_unrelated_units_transform_plugin_stops_nothing() {
     assert_eq!(exit, 3, "the unit itself still stops: {doc:#}");
 }
 
-/// How often Bun was asked its version while `fastgate typecheck` checked the project, with a second
+/// How often Bun was asked its version while `fastgate run` checked the project, with a second
 /// check over the same folder or not.
 fn versions_asked(twin: bool) -> usize {
     let project = project();
@@ -242,10 +243,10 @@ fn versions_asked(twin: bool) -> usize {
         let config = fs::read(project.root().join("web/tsconfig.json")).unwrap();
         fs::write(project.root().join("web/tsconfig.node.json"), config).unwrap();
     }
-    let out = project.run(&["typecheck", "--json"]);
+    let out = project.run(&["run", "--only", "types", "--delta", "HEAD", "--json"]);
     let (doc, exit) = crate::common::document(&out);
     assert_eq!(exit, 0, "{doc:#}");
-    let units = doc["units"].as_array().expect("units").len();
+    let units = doc["targets"].as_array().expect("units").len();
     assert_eq!(units, 1 + usize::from(twin), "{doc:#}");
     assert_eq!(bun_calls(&project), units, "{doc:#}");
     let asked = fs::read_to_string(project.root().join(".git/bun.versions")).unwrap_or_default();
@@ -342,7 +343,7 @@ fn the_report_and_why_name_the_bun_and_where_it_came_from() {
     let noted = notes(&doc).contains("FG9018");
     assert!(!noted, "no note for a plain setup: {doc:#}");
     assert!(doc.to_string().contains("bun-check"), "{doc:#}");
-    let checker = doc["checkers"][UNIT]
+    let checker = kind(&doc, "types")["checkers"][UNIT]
         .as_str()
         .unwrap_or_default()
         .to_owned();
@@ -374,7 +375,7 @@ fn the_report_and_why_name_the_bun_and_where_it_came_from() {
     );
     project.write("web/.bun-version", "1.5.0\n");
     let (doc, _) = project.check(UNIT);
-    let checker = doc["checkers"][UNIT]
+    let checker = kind(&doc, "types")["checkers"][UNIT]
         .as_str()
         .unwrap_or_default()
         .to_owned();

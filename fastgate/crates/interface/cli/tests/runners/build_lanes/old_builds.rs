@@ -83,14 +83,7 @@ fn a_run_or_a_gate_that_failed_still_fails_and_says_nothing_more_in_json() {
         return;
     };
     Lab::give(lab.first(), 1, 2);
-    let gate = [
-        "gate",
-        "--test-target",
-        "app.unit",
-        "--no-cache",
-        "--max-memory",
-        "4GiB",
-    ];
+    let gate = ["run", "app.unit", "--no-cache", "--max-memory", "4GiB"];
     for words in [&RUN[..], &gate] {
         plant(&target);
         a_day_later(&lab, &target);

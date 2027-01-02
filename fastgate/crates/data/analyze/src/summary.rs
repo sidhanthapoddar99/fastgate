@@ -122,7 +122,7 @@ pub struct OfResult {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OfTarget {
     pub project: String,
-    /// `test`, or the gate's step: `lint`, `typecheck` or `check`. `None` for a target whose
+    /// `test`, or another step: `lint`, `typecheck` or `check`. `None` for a target whose
     /// every pass was reused.
     pub kind: Option<String>,
     pub target: String,

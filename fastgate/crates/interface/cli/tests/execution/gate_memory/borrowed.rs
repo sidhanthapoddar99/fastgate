@@ -1,6 +1,7 @@
 //! A check that used a service can finish before the rest of its run stops.
 
 use super::{COLD, TAKES, read, said};
+use crate::common::kinds::kind;
 use crate::common::{
     Sample, assert_reused,
     busy::{piped, until_beside},
@@ -81,7 +82,7 @@ fn beside(sample: &Sample) -> (serde_json::Value, i32) {
 
 fn beside_with(sample: &Sample, cmd: &mut std::process::Command) -> (serde_json::Value, i32) {
     sample.write("held", "");
-    let mut gate = piped(cmd.args(["gate", "--all", "--json"]).envs([COLD]));
+    let mut gate = piped(cmd.args(["run", "--json"]).envs([COLD]));
     until_beside(
         &mut gate,
         "one borrower passed and the other is running",
@@ -237,7 +238,7 @@ fn check_database(sample: &Sample) {
     assert_eq!(said(&doc, "FG8038").len(), 1, "{doc}");
     let early = read(sample, ".git/early");
     let work = read(sample, ".git/work");
-    crate::common::assert_reused(&doc["rungs"][2]["details"], &["api.early"]);
+    crate::common::assert_reused(&kind(&doc, "tests"), &["api.early"]);
     assert_eq!(early.lines().count(), 1, "{doc}");
     assert_eq!(work, early.repeat(2), "{doc}");
 }

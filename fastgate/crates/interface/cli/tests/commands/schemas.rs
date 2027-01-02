@@ -24,16 +24,23 @@ fn read_schema(name: &str) -> Value {
     serde_json::from_str(&text).expect("schema is JSON")
 }
 
-/// A schema file with the envelope under `$defs`, as `fastgate schema` bundles it.
+/// A schema file with the ones it refers to under `$defs`, as `fastgate schema` bundles it.
 pub(crate) fn bundled(name: &str) -> Value {
     let mut schema = read_schema(name);
-    let mut envelope = read_schema("envelope.json");
-    envelope.as_object_mut().expect("object").remove("$schema");
-    envelope["$id"] = Value::from("envelope.json");
+    let mut read = schema.to_string();
     if schema.get("$defs").is_none() {
         schema["$defs"] = Value::Object(Default::default());
     }
-    schema["$defs"]["envelope"] = envelope;
+    for other in ["run.json", "inspect.json", "envelope.json"] {
+        if other == name || !read.contains(other) {
+            continue;
+        }
+        let mut inner = read_schema(other);
+        inner.as_object_mut().expect("object").remove("$schema");
+        inner["$id"] = Value::from(other);
+        read += &inner.to_string();
+        schema["$defs"][other.trim_end_matches(".json")] = inner;
+    }
     schema
 }
 
@@ -181,7 +188,6 @@ macro_rules! every_example_exits_as_it_says_and_passes_its_commands_schema {
 every_example_exits_as_it_says_and_passes_its_commands_schema! {
     plan: "plan";
     run: "run";
-    gate: "gate";
     merge: "merge";
     times: "times";
     improve: "improve";
@@ -206,8 +212,6 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     check: "check";
     drift: "drift";
     inspect: "inspect";
-    lint: "lint";
-    typecheck: "typecheck";
     vulnerabilities: "vulnerabilities";
     vulnerabilities_refresh: "vulnerabilities refresh";
     vulnerabilities_show: "vulnerabilities show";
@@ -240,6 +244,7 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     report: "report";
     report_draft: "report draft";
     report_send: "report send";
+    report_decline: "report decline";
     export: "export";
 }
 
@@ -270,7 +275,7 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
         .into_iter()
         .map(|e| (e, false));
     for ((run, does), fails) in all.chain(failing.into_iter().map(|e| (e, true))) {
-        if matches!(path, "gate" | "merge") && !fails && common::guard_off() {
+        if path == "merge" && !fails && common::guard_off() {
             continue;
         }
         if !fails
@@ -322,7 +327,6 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
 /// The project and the home that the examples of the command run in.
 fn sample_of(path: &str) -> Sample {
     match path {
-        "lint" | "typecheck" | "gate" => Sample::of_the_python_examples(),
         "merge" => Sample::of_the_merge_examples(),
         "run" => Sample::of_the_run_examples(),
         "init" => init_sample(),

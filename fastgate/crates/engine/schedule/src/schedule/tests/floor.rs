@@ -235,6 +235,10 @@ fn of_two_suites_that_wait_for_their_floor_the_older_starts_first() {
     let younger = as_planned_by(1, second(), 60_000);
     assert!(granted(&younger).is_empty(), "{younger:?}");
     assert_eq!(reason(&younger, "first"), narrow(10_000));
+    let crate::schedule::Verdict::Granted { memory, .. } = &first.entries[0].1 else {
+        panic!("first must start")
+    };
+    assert_eq!(younger.early.get(&first.entries[0].0), Some(memory));
     let early = as_planned_by(1, second(), 9_999);
     assert_eq!(granted(&early), [("second".to_owned(), 1)], "{early:?}");
 }

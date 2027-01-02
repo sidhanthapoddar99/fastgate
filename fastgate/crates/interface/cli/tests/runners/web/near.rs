@@ -78,7 +78,15 @@ fn edited(sample: &Sample, price: u32) -> Value {
         &format!("module.exports = {{ price: {price} }};\n"),
     );
     commit(sample, "an edit");
-    let args = ["run", "--json", "--no-fail-fast", "--changed", "HEAD~1"];
+    let args = [
+        "run",
+        "--only",
+        "tests",
+        "--json",
+        "--no-fail-fast",
+        "--changed",
+        "HEAD~1",
+    ];
     let (doc, out) = sample.json_env(&args, &[LIGHT_JOBS]);
     assert_eq!(code(&out), 0, "{doc:#}");
     doc

@@ -5,6 +5,7 @@ use super::{Plan, Role};
 use crate::commands::resources::funding;
 use crate::frame::spec::{Failure, Outcome};
 use crate::runview::EmptyPlan;
+use crate::selection::asked::Asked;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_queue::{Lease, Queue};
 use std::borrow::Cow;
@@ -98,7 +99,8 @@ impl<'a> Plan<'a> {
             return Err(machine::fault("the project changed during admission"));
         }
         let checkout = self.work.checkout;
-        let mut selected = super::select(self.ctx, self.args, loaded, checkout)?;
+        let asked = Asked::of(self.args, loaded)?;
+        let mut selected = super::select(self.ctx, (self.args, &asked), loaded, checkout)?;
         let (tracked, nothing) = (selected.tracked.take(), selected.nothing.take());
         let commit = super::head_of(checkout);
         let plan = self.revised(loaded, &selected, commit.as_deref());

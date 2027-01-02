@@ -47,8 +47,8 @@ pub(crate) const SPEC: Spec = Spec {
                     does: "The last 7 days of this project: core time, time to the verdict, threads used, where the time went, and the checks and runs that took the most",
                 },
                 Example {
-                    run: "fastgate analyze --since 2026-12-01 --until 24h --all-projects --command gate --result failed --starter codex --full --top 5",
-                    does: "The failed whole gates that Codex started in any project, from that day until a day ago",
+                    run: "fastgate analyze --since 2026-12-01 --until 24h --all-projects --command run --result failed --starter codex --full --top 5",
+                    does: "The failed full runs that Codex started in any project, from that day until a day ago",
                 },
                 Example {
                     run: "fastgate analyze --from export.zip --since 92d --project shop --in-worktree main --target t --fastgate 0.7.0 --filtered",

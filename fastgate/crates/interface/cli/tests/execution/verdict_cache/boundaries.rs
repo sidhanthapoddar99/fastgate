@@ -239,7 +239,7 @@ fn changed_lane_keeps_its_pass_after_a_workspace_build() {
         let out = fixture
             .sample
             .kept_command()
-            .args(["run", "--json", "--changed", "HEAD"])
+            .args(["run", "--only", "tests", "--json", "--changed", "HEAD"])
             .output()
             .unwrap();
         let (doc, exit) = document(&out);
@@ -385,7 +385,7 @@ fn a_listed_file_under_an_ignored_folder_name_in_the_lane_is_stamped() {
 fn changed_targets(sample: &Sample) -> (Vec<String>, Value) {
     let out = sample
         .kept_command()
-        .args(["run", "--json", "--changed", "HEAD"])
+        .args(["run", "--only", "tests", "--json", "--changed", "HEAD"])
         .output()
         .unwrap();
     let (doc, exit) = document(&out);

@@ -199,7 +199,7 @@ fn way_facts(cx: &Cx<'_>, way: &Stored<'_>, is_chosen: bool) -> Vec<Group> {
     let evidence = way.found.map(|found| sentences(&found.message).1);
     let evidence = Fact::maybe("Evidence", evidence.filter(|rest| !rest.is_empty()));
     let gone = way.found.is_none();
-    let gone = gone.then(|| Fact::new("Last gate", "did not find it any more"));
+    let gone = gone.then(|| Fact::new("Last run", "did not find it any more"));
     vec![
         wins,
         evidence.into_iter().chain(gone).collect(),

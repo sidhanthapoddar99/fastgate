@@ -10,7 +10,13 @@ use fastgate_tui::setup::{Meter, Sketch};
 pub(in crate::commands::setup) fn idle_cores(machine: &Machine) -> Def {
     // The cores of the machine and the ones the queue uses of them.
     let cores = machine.threads.and_then(|all| {
-        let free = kept(machine.reserve_cpu.as_deref().unwrap_or("25%"), all)?;
+        let free = kept(
+            machine
+                .reserve_cpu
+                .as_deref()
+                .unwrap_or(if machine.ci { "0%" } else { "25%" }),
+            all,
+        )?;
         Some((all, all - free))
     });
     let of = |used: fn((u64, u64)) -> u64, words: &str| match cores {
@@ -58,6 +64,7 @@ pub(in crate::commands::setup) fn idle_cores(machine: &Machine) -> Def {
 
 fn meter(used: u64, all: u64) -> Sketch {
     Sketch::Meter(Meter {
+        marks: None,
         filled: used,
         taken: 0,
         whole: all,

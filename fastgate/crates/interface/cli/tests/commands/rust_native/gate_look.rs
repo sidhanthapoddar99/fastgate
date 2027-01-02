@@ -6,11 +6,12 @@ use super::{
 };
 use crate::analysis::gate::worker::{edit_at, git_calls, recording_git};
 use crate::common::busy::{Busy, piped, tickets};
+use crate::common::kinds::{KINDS, kind, row};
 use crate::common::{LIGHT_JOBS, assert_json_exit, commit, conforms, interrupt::output_within};
 use fastgate_base::test_wait::HUNG;
 use std::process::Command;
 
-const GATE: [&str; 3] = ["gate", "--all", "--json"];
+const GATE: [&str; 2] = ["run", "--json"];
 /// A command unit of each rung beside the tests, with the index of its rung.
 const COMMANDS: [(usize, &str, &str); 3] = [
     (0, "style", "lint"),
@@ -70,7 +71,7 @@ pub(super) fn sample_as(config: &Config, files: &[(&str, &str)]) -> Sample {
 /// [`sample_as`], after a gate that stored the pass of each unit.
 fn stored_as(config: &Config) -> Sample {
     let sample = sample_as(config, &[]);
-    let doc = report(&sample, &["gate", "--all"], 0);
+    let doc = report(&sample, &["run"], 0);
     assert!(doc["lease"].is_string(), "{doc:#}");
     sample
 }
@@ -89,8 +90,9 @@ pub(super) fn kept(sample: &Sample, args: &[&str]) -> Command {
 
 type State = fn(&Value) -> Value;
 
-fn command(doc: &Value, rung: usize) -> &Value {
-    &doc["rungs"][rung]["details"]["commands"]["targets"][0]
+/// The command unit of the rung `rung`, which stands in the boundary `name`.
+fn command(doc: &Value, (rung, name): (usize, &str)) -> Value {
+    row(&kind(doc, KINDS[rung]), &format!("{name}.note")).clone()
 }
 
 #[test]
@@ -106,21 +108,20 @@ fn an_unchanged_gate_ends_while_another_run_holds_the_machine() {
     let doc = assert_json_exit(&output_within(run, HUNG, why), 0);
     assert_eq!(tickets(&sample), before, "{doc:#}");
     assert!(doc["lease"].is_null(), "{doc:#}");
-    conforms(&sample, &["gate"], &doc);
-    let rungs = doc["rungs"].as_array().unwrap();
+    conforms(&sample, &["run"], &doc);
+    let rungs = doc["kinds"].as_array().unwrap();
     assert!(rungs.iter().all(|rung| rung["status"] == "passed"));
     for (rung, name, _) in COMMANDS {
-        let command = command(&doc, rung);
-        assert_eq!(command["name"], format!("{name}.note"), "{doc:#}");
+        let command = command(&doc, (rung, name));
         assert!(!command["reused"].is_null(), "{doc:#}");
     }
 
     sample.write("notes/shapes.txt", "bad\n");
     let (run, ticket) = busy.waiting_for(&mut kept(&sample, &GATE));
-    assert_eq!(ticket["who"]["target"], "gate", "{ticket}");
+    assert_eq!(ticket["who"]["target"], "run:kinds", "{ticket}");
     busy.free();
     let doc = assert_json_exit(&run.wait_with_output().unwrap(), 1);
-    assert_eq!(doc["rungs"][1]["status"], "failed", "{doc:#}");
+    assert_eq!(kind(&doc, "types")["status"], "failed", "{doc:#}");
     assert!(doc["lease"].is_string(), "{doc:#}");
 }
 
@@ -156,9 +157,9 @@ fn a_look_that_ends_at_the_last_rung_records_no_run() {
             sample.write(name, &format!("{text}\n"));
         }
         let before = rung_runs(&sample);
-        let doc = report(&sample, &["gate", "--changed"], 0);
+        let doc = report(&sample, &["run", "--delta", "HEAD"], 0);
         assert!(doc["lease"].is_string(), "{doc:#}");
-        (command(&doc, 0).clone(), rung_runs(&sample) - before)
+        (command(&doc, (0, "style")), rung_runs(&sample) - before)
     };
     let (_, runs) = gate(&["notes/style.txt", "notes/shapes.txt"]);
     assert!(runs > 0);
@@ -173,8 +174,8 @@ fn a_look_that_ends_at_the_last_rung_records_no_run() {
 fn a_unit_drawn_for_a_sample_by_the_gates_look_runs_fresh_after_the_wait() {
     let config = config_with_test_apart();
     let style = vec![note("style", "lint")];
-    let native = |doc: &Value| doc["rungs"][0]["details"]["units"][0]["cache"]["state"].clone();
-    let commands = |doc: &Value| command(doc, 0)["cache"]["state"].clone();
+    let native = |doc: &Value| kind(doc, "lint")["targets"][0]["cache"]["state"].clone();
+    let commands = |doc: &Value| command(doc, (0, "style"))["cache"]["state"].clone();
     let cases: [(Config, &str, State); 2] = [
         (config.clone(), "src/child.rs", native),
         ([config, style].concat(), "notes/style.txt", commands),
@@ -186,7 +187,7 @@ fn a_unit_drawn_for_a_sample_by_the_gates_look_runs_fresh_after_the_wait() {
         let marks = tempfile::tempdir().unwrap();
         let draw = marks.path().join("draw");
         let env = [("FG_TEST_DRAW_SAMPLES", draw.to_str().unwrap())];
-        let gate = ["gate", "--changed", "--json"];
+        let gate = ["run", "--delta", "HEAD", "--json"];
         let run = || kept(&sample, &gate).envs(env).output().unwrap();
         assert_json_exit(&run(), 0);
         let doc = assert_json_exit(&run(), 0);
@@ -209,9 +210,9 @@ fn an_edit_at_any_moment_of_the_look_is_never_a_green_gate() {
     let calls = tempfile::tempdir().unwrap();
     let path = recording_git(calls.path());
     let env = [("PATH", path.as_str())];
-    report_with_env(&sample, &["gate", "--all"], 0, &env);
+    report_with_env(&sample, &["run"], 0, &env);
     fs::write(calls.path().join("git.calls"), "").unwrap();
-    let doc = report_with_env(&sample, &["gate", "--all"], 0, &env);
+    let doc = report_with_env(&sample, &["run"], 0, &env);
     assert!(doc["lease"].is_null(), "{doc:#}");
     let asked = git_calls(calls.path());
     // The gate lists the files here to look at each of them, and an edit after it is a later one.
@@ -255,7 +256,7 @@ fn command_rungs_share_one_pair_of_looks_and_notice_a_changed_script() {
         let sample = sample_as(&config, &files);
         let calls = tempfile::tempdir().unwrap();
         let path = recording_git(calls.path());
-        let gate = |exit| report_with_env(&sample, &["gate", "--all"], exit, &[("PATH", &path)]);
+        let gate = |exit| report_with_env(&sample, &["run"], exit, &[("PATH", &path)]);
         gate(0);
         fs::write(calls.path().join("git.calls"), "").unwrap();
         let doc = gate(0);

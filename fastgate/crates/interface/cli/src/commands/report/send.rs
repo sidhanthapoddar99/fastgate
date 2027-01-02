@@ -8,6 +8,7 @@ use crate::frame::confirm::{self, Answer};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
+use fastgate_store::Home;
 use std::path::{Path, PathBuf};
 
 /// The most characters GitHub takes in an issue's body.
@@ -88,8 +89,20 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             format!("gh could not create the issue: {words}"),
         )
     })?;
+    note(&report, &url);
     let text = format!("Sent: {url}\n");
     Ok(outcome(&report, reach, Some(&url), None, &text))
+}
+
+/// Notes that the fault that the report is about is the issue at `url`, so the next run that shows it
+/// says so. Without the note it says that nobody reported it, and the sent report is still a success.
+fn note(report: &Report, url: &str) {
+    let home = || Home::existing(&fastgate_store::locate().ok()?).ok()?;
+    if let Some(kind) = super::draft::about(what_happened(&report.text))
+        && let Some(home) = home()
+    {
+        let _ = crate::fault::sent(home.root(), kind, url);
+    }
 }
 
 /// A report file as it will go out.

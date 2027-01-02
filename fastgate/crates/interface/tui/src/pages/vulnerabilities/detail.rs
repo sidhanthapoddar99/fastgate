@@ -52,7 +52,7 @@ pub(super) fn finding(cx: &Cx<'_>, f: &KnownVulnerability, room: Room) -> Detail
     }
     if f.red {
         let red = vec![t.span(Role::Bad, "✗ red by this finding")];
-        parts.push((1, vec![label(t, "Gate", NAMES, red)]));
+        parts.push((1, vec![label(t, "Run", NAMES, red)]));
     }
     if let Some(accepted) = &f.accepted {
         let state = match accepted.over {
@@ -138,7 +138,7 @@ pub(super) fn project(cx: &Cx<'_>, p: &Project, room: Room) -> Detail {
         None => "  no severity makes it red".into(),
     };
     let gate = vec![cells::gate(cx, p.verdict, p.fail_on), Span::raw(rule)];
-    parts.push((1, vec![label(t, "Gate", NAMES, gate)]));
+    parts.push((1, vec![label(t, "Run", NAMES, gate)]));
     let looked = format!(
         "{} in {}, {}",
         fmt::count(p.packages, "package", "packages"),

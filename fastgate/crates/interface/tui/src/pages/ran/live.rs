@@ -176,9 +176,9 @@ pub(crate) fn tip(target: &Target, now_ms: u64) -> Tip {
     let means = match target.state {
         _ if reused(target) => "Nothing it reads has changed since it last passed.",
         State::Queued if of_rung => "It starts when one before it has ended.",
-        State::Building | State::Running if of_rung => "The gate runs it.",
+        State::Building | State::Running if of_rung => "It runs.",
         State::Passed if of_rung => "It passed.",
-        State::Failed if of_rung => "It failed. The gate says more when it ends.",
+        State::Failed if of_rung => "It failed. The run says more when it ends.",
         State::Queued => "It starts when the run has room for it.",
         State::Building => "It builds, or its first test has not ended yet.",
         State::Running => "Its tests run.",

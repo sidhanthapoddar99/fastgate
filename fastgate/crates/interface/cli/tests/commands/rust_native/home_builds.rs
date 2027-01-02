@@ -41,7 +41,9 @@ impl Case {
     fn lint(&self, root: &Path, change: &str) -> String {
         fs::write(root.join("src/lib.rs"), format!("{LIB}// {change}\n")).expect("a change");
         let env = [crate::common::LIGHT_JOBS];
-        let out = self.sample.run_in(root, &["lint"], &env);
+        let out = self
+            .sample
+            .run_in(root, &["run", "--only", "lint", "--delta", "HEAD"], &env);
         assert_eq!(code(&out), 0, "{out:?}");
         stderr(&out)
     }
@@ -125,9 +127,10 @@ fn a_lint_in_json_and_a_prune_remove_them_too() {
     fs::remove_dir_all(&case.other).expect("a checkout that goes");
     case.a_day_later();
     fs::write(root.join("src/lib.rs"), format!("{LIB}// json\n")).expect("a change");
-    let out = case
-        .sample
-        .run_env(&["lint", "--json"], &[crate::common::LIGHT_JOBS]);
+    let out = case.sample.run_env(
+        &["run", "--only", "lint", "--delta", "HEAD", "--json"],
+        &[crate::common::LIGHT_JOBS],
+    );
     assert_eq!((code(&out), &*stderr(&out)), (0, ""));
     assert_eq!(case.folders().len(), 1);
     case.second_checkout("again");
@@ -173,10 +176,18 @@ fn a_run_or_a_lint_below_the_disk_floor_removes_them_and_stops_with_its_own_code
     let low = "reserve: { disk-floor: 2MiB }\n";
     let off = "retention: { old-builds-after-days: 0 }\n";
     for (words, config, left) in [
-        (&["lint"][..], format!("{low}{off}"), 2),
-        (&["lint"], low.to_owned(), 1),
+        (
+            &["run", "--only", "lint", "--delta", "HEAD"][..],
+            format!("{low}{off}"),
+            2,
+        ),
+        (
+            &["run", "--only", "lint", "--delta", "HEAD"],
+            low.to_owned(),
+            1,
+        ),
         (&["run", "app.unit", "--no-cache"], low.to_owned(), 1),
-        (&["gate", "--no-cache"], low.to_owned(), 1),
+        (&["run", "--delta", "HEAD", "--no-cache"], low.to_owned(), 1),
     ] {
         case.set("reserve: { disk-floor: 0KiB }\n");
         if !case.other.exists() {

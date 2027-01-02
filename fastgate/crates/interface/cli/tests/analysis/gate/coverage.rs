@@ -1,4 +1,5 @@
 use super::{APP, PASSES, app_with, commit, fixture, gate, git, guard_off, statuses};
+use crate::common::kinds::kind;
 use std::fs;
 
 #[test]
@@ -16,10 +17,10 @@ fn changed_source_outside_all_boundaries_triggers_no_rung() {
     )
     .unwrap();
     git(root, &["add", "outside.ts", "app/docs/example.txt"]);
-    let report = gate(&sample, &["--changed"], 0);
+    let report = gate(&sample, &["--delta", "HEAD"], 0);
     assert_eq!(
         statuses(&report),
-        ["no-work", "no-work", "no-work", "passed"]
+        ["no_work", "no_work", "no_work", "passed"]
     );
     assert!(
         report["diagnostics"].to_string().contains("FG2046"),
@@ -40,10 +41,10 @@ fn changed_source_requires_native_coverage() {
     for file in files {
         fs::write(root.join(file), "export const outside = 1;\n").unwrap();
     }
-    let uncovered = gate(&sample, &["--changed"], 3);
-    assert_eq!(statuses(&uncovered)[1], "could-not-run");
-    let rung = &uncovered["rungs"][1];
-    let diagnostics = rung["details"]["diagnostics"].as_array().unwrap();
+    let uncovered = gate(&sample, &["--delta", "HEAD"], 3);
+    assert_eq!(statuses(&uncovered)[1], "could_not_run");
+    let rung = &kind(&uncovered, "types");
+    let diagnostics = rung["diagnostics"].as_array().unwrap();
     let named = |file: &str| {
         let mut faults = diagnostics.iter().filter(|d| d["code"] == "FG9016");
         faults.any(|d| {
@@ -67,8 +68,8 @@ fn ignored_documentation_stays_no_work() {
     sample.write(".fastignore", "*.md\n");
     commit(root, "scope documentation");
     fs::write(root.join("app/README.md"), "documentation only\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 0);
-    assert_eq!(statuses(&doc), ["no-work", "no-work", "no-work", "passed"]);
+    let doc = gate(&sample, &["--delta", "HEAD"], 0);
+    assert_eq!(statuses(&doc), ["no_work", "no_work", "no_work", "passed"]);
 }
 
 #[test]
@@ -101,9 +102,9 @@ fi
     )
     .unwrap();
     fs::write(root.join("app/a.ts"), "export const changed = 1;\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
-    assert_eq!(statuses(&doc)[1..], ["failed", "not-run", "not-run"]);
-    let typecheck = doc["rungs"][1].to_string();
+    let doc = gate(&sample, &["--delta", "HEAD"], 1);
+    assert_eq!(statuses(&doc)[1..], ["failed", "not_run", "not_run"]);
+    let typecheck = kind(&doc, "types").to_string();
     assert!(typecheck.contains("TS6046"));
     assert!(!typecheck.contains("FG9016"));
 }
@@ -130,11 +131,14 @@ fn javascript_coverage_normalizes_the_checker_root() {
         "// the project has it, and tsc names it nowhere\n",
     )
     .unwrap();
-    let doc = gate(&sample, &["--changed"], 3);
-    assert_eq!(statuses(&doc)[1], "could-not-run");
-    let rung = &doc["rungs"][1]["details"];
-    assert_eq!(rung["outcome"], "could-not-run");
-    assert!(rung["diagnostics"].to_string().contains("app/unchecked.js"));
+    let doc = gate(&sample, &["--delta", "HEAD"], 3);
+    assert_eq!(statuses(&doc)[1], "could_not_run");
+    let types = kind(&doc, "types");
+    assert!(
+        types["diagnostics"]
+            .to_string()
+            .contains("app/unchecked.js")
+    );
 }
 
 #[test]
@@ -153,6 +157,6 @@ fn a_project_that_no_check_uses_does_not_require_javascript_typechecking() {
         &["commit", "-qm", "configure unrelated JavaScript projects"],
     );
     fs::write(root.join("app/web/vite.config.js"), "export default {};\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 0);
-    assert!(!doc.to_string().contains("FG9016"), "{}", doc["rungs"]);
+    let doc = gate(&sample, &["--delta", "HEAD"], 0);
+    assert!(!doc.to_string().contains("FG9016"), "{}", doc["kinds"]);
 }

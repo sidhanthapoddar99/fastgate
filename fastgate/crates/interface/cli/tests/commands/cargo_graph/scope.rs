@@ -2,6 +2,7 @@
 
 use super::{crates_in, json_with};
 use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::kinds::kind;
 use crate::common::{LIGHT_JOBS, Sample, commit, fixture, guard_off, write};
 use std::{fs, path::Path};
 
@@ -30,17 +31,21 @@ fn changed_builds_follow_the_package_graph_and_named_test_source() {
         assert_eq!(plan["targets"][0]["name"], "all.unit");
 
         fs::write(&calls, "").unwrap();
-        let (run, exit) = json_with(&sample, &["run", "--changed", "HEAD"], &env);
+        let (run, exit) = json_with(
+            &sample,
+            &["run", "--only", "tests", "--changed", "HEAD"],
+            &env,
+        );
         assert_eq!(exit, 0, "{run}");
         assert_builds(&calls, packages, test);
         if test.is_some() && !guard_off() {
             fs::write(&calls, "").unwrap();
             let (gate, _) = json_with(
                 &sample,
-                &["gate", "--delta", "HEAD", "--max-memory", "3GiB"],
+                &["run", "--delta", "HEAD", "--max-memory", "3GiB"],
                 &env,
             );
-            assert_eq!(gate["rungs"][2]["status"], "passed", "{gate}");
+            assert_eq!(kind(&gate, "tests")["status"], "passed", "{gate}");
             assert_builds(&calls, packages, test);
         }
         fs::write(file, before).unwrap();
@@ -52,7 +57,11 @@ fn changed_builds_follow_the_package_graph_and_named_test_source() {
     let text = fs::read_to_string(&manifest).unwrap();
     fs::write(manifest, format!("{text}\n# changed workspace settings\n")).unwrap();
     fs::write(&calls, "").unwrap();
-    let (run, exit) = json_with(&sample, &["run", "--changed", "HEAD"], &env);
+    let (run, exit) = json_with(
+        &sample,
+        &["run", "--only", "tests", "--changed", "HEAD"],
+        &env,
+    );
     assert_eq!(exit, 1, "{run}");
     assert_builds(&calls, &EVERY, None);
 }
@@ -71,7 +80,11 @@ fn a_changed_data_file_runs_every_package_of_the_boundary() {
     );
     write(root, "provider/data/x.txt", "two\n");
     let env = [LIGHT_JOBS, ("PATH", path.as_str())];
-    let (run, exit) = json_with(&sample, &["run", "--changed", "HEAD"], &env);
+    let (run, exit) = json_with(
+        &sample,
+        &["run", "--only", "tests", "--changed", "HEAD"],
+        &env,
+    );
     assert_eq!(exit, 1, "{run}");
     assert_builds(&calls, &EVERY, None);
 }
@@ -105,24 +118,24 @@ fn a_file_that_the_group_names_runs_every_package() {
     let run = |args: &[&str]| {
         let (report, exit) = json_with(&sample, args, &[LIGHT_JOBS]);
         let rung = match args {
-            ["gate", ..] => report["rungs"][2]["details"].clone(),
+            ["run", "--delta", "HEAD", ..] => kind(&report, "tests").clone(),
             _ => report,
         };
         (exit, rung["cases"]["selected"].clone(), rung)
     };
-    let (exit, cases, report) = run(&["run"]);
+    let (exit, cases, report) = run(&["run", "--only", "tests"]);
     assert_eq!((exit, cases), (0, 2.into()), "{report}");
 
     // A change of one package alone still runs the tests of that package alone.
     write(root, "one/src/lib.rs", "#[test]\nfn still_fine() {}\n");
-    let (exit, cases, report) = run(&["run", "--changed", "HEAD"]);
+    let (exit, cases, report) = run(&["run", "--only", "tests", "--changed", "HEAD"]);
     assert_eq!((exit, cases), (0, 1.into()), "{report}");
 
     write(root, "data/x.txt", "two");
     let changed: [&[&str]; 3] = [
-        &["gate", "--max-memory", "3GiB"],
-        &["run", "--changed", "HEAD"],
-        &["run"],
+        &["run", "--delta", "HEAD", "--max-memory", "3GiB"],
+        &["run", "--only", "tests", "--changed", "HEAD"],
+        &["run", "--only", "tests"],
     ];
     for args in changed.into_iter().skip(usize::from(guard_off())) {
         let (exit, cases, report) = run(args);

@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 
 /// The checks that the report says were left out, and those that ran.
 fn left_and_ran(report: &Value) -> (Value, Vec<&str>) {
-    let rungs = report["rungs"].as_array().into_iter().flatten();
-    let parts = rungs.flat_map(|rung| [&rung["details"], &rung["details"]["commands"]]);
-    let targets = parts.flat_map(|at| at["targets"].as_array().into_iter().flatten());
+    let targets = report["targets"].as_array().into_iter().flatten();
     let ran = targets.filter_map(|target| target["name"].as_str());
     (report["only_when_asked"]["targets"].clone(), ran.collect())
 }
@@ -38,25 +36,25 @@ fn a_gate_names_the_checks_that_run_only_when_asked() {
     let api = json!(["api.scan", "api.slow"]);
     let web = json!(["web.slow"]);
     for (edit, words, left, ran) in [
-        ("api/code", &["gate"][..], &api, &["api.unit"][..]),
-        ("web/code", &["gate"], &web, &["web.unit"]),
-        ("conf/slow.txt", &["gate"], &web, &[]),
+        (
+            "api/code",
+            &["run", "--delta", "HEAD"][..],
+            &api,
+            &["api.unit"][..],
+        ),
+        ("web/code", &["run", "--delta", "HEAD"], &web, &["web.unit"]),
+        ("conf/slow.txt", &["run", "--delta", "HEAD"], &web, &[]),
         (
             ".fastgate/boundaries/web.yaml",
-            &["gate"],
+            &["run", "--delta", "HEAD"],
             &web,
             &["web.unit"],
         ),
-        ("README.md", &["gate"], &Value::Null, &[]),
+        ("README.md", &["run", "--delta", "HEAD"], &Value::Null, &[]),
+        ("api/code", &["run"], &all, &["api.unit", "web.unit"]),
         (
             "api/code",
-            &["gate", "--all"],
-            &all,
-            &["api.unit", "web.unit"],
-        ),
-        (
-            "api/code",
-            &["gate", "--test-target", "web.unit"],
+            &["run", "web.unit"],
             &Value::Null,
             &["web.unit"],
         ),
@@ -81,7 +79,11 @@ fn a_gate_names_the_checks_that_run_only_when_asked() {
         }
     }
     project.write("web/code", "2");
-    let out = project.sample.kept_command().arg("gate").output();
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "--delta", "HEAD"])
+        .output();
     let text = String::from_utf8(out.expect("the binary runs").stdout).expect("text");
     let line = "\nnot run: web.slow (when: asked). fastgate run web.slow\n";
     assert!(text.contains(line), "{text}");

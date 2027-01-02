@@ -92,6 +92,11 @@ pub struct Running {
     /// What its slice uses now, when it has one that could be read.
     pub memory_now: Option<u64>,
     pub cpu_threads: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "fastgate_base::allowance::ThreadSharing::is_empty"
+    )]
+    pub thread_sharing: fastgate_base::allowance::ThreadSharing,
     /// How many threads it may use and does use, and why not more. `None` in the document of an
     /// older fastgate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +149,8 @@ pub struct Moment {
 /// A run that waits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Waiting {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_detail: Option<fastgate_schedule::schedule::MemoryWait>,
     pub run: String,
     pub project: String,
     pub worktree: PathBuf,

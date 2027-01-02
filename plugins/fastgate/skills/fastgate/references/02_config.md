@@ -109,11 +109,11 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | `min-version` | the oldest fastgate that may read this config. It is read before every other key, so an older one says which version to install (FG2035). Raise it when you use a key of a newer release |
 | `id` | the project's name in fastgate's home. Normal: its Git folder, which all worktrees share |
 | `checks` | the normal values for every check, below |
-| `gate` | `without: [lint, typecheck]`: this project has no such check, on purpose. Without it the gate goes on too, and names the code that no tool looked at. It is an error when a boundary has such a check |
+| `gate` | `without: [lint, typecheck]`: this project has no such check, on purpose. Without it a run goes on too, and names the code that no tool looked at. It is an error when a boundary has such a check |
 | `merge` | for `fastgate merge`: `into`, the branch that takes the work; `version`, a command that sets the versions; `after`, a command once the merge landed. `03_commands.md` § `fastgate merge` |
 | `vulnerabilities` | § Known vulnerabilities |
 | `secrets` | § Leaked keys |
-| `strict` | `[unowned-code]`: a changed or new file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore`. Documents don't count, nor does a file only for Git or an editor, such as `.editorconfig`. A file that every test counts, such as `.gitignore` or a lock file at the top, needs no boundary |
+| `strict` | `[unowned-code]`: a changed or new file that belongs to no boundary makes the run red, and the run names it. Put it in a boundary, or in `.fastignore`. Documents don't count, nor does a file only for Git or an editor, such as `.editorconfig`. A file that every test counts, such as `.gitignore` or a lock file at the top, needs no boundary |
 
 `checks` holds for lint, format, type check, every test and `custom`. A boundary or a group writes one of these again only for an exception:
 
@@ -158,6 +158,7 @@ If fastgate warns about an old settings file beside `fastgate.yaml`, keep that f
 |---|---|
 | `checks` | `limit`, `case-limit`, `parallel` and `fail-fast` for all projects. The project's own value wins |
 | `check-updates`, `show-insights` | look once a day for a newer fastgate; show hints after a run. Both `true` |
+| `ask-to-report` | say at the end of each run that shows a fault of fastgate itself whether it was reported, with the commands to report it. Normally `true`. `11_report.md` |
 | `reserve` | what stays free for other programs: `cpu`, `memory`, `memory-floor`, `disk-floor` (normal `5%` of the disk, and never more than 40 GiB; a value that stands there counts as written), `starve-after` (normal `10m`: who waited this long can't be overtaken), `idle-cores` (`keep`, or `lend` to a run that is alone), `priority` (`normal`, `low`). `06_queue-and-status.md` |
 | `ram` | `budget` limits Rust builds in memory (off by default). `empty-after` sets the idle time per checkout. Use a positive duration or `never`. Example `ram: { budget: 8GiB, empty-after: 4h }` uses the default delay. |
 | `retention` | `max-pass-bytes` (512 MiB for each project), `max-trace-bytes`, `history-days` (`90`), `cache-days` (`30`), `checkout-builds` (`40GiB` per folder, `0` or `never` disables the limit), `old-builds-after-days` (`2`; `0` never), `old-builds-keep` (`8`), `listed-runs` (`1000`). `04_reuse.md` § Cleaning up |
@@ -285,8 +286,8 @@ widget-layout:
   unique across files. Use `instead` to suggest a repair. Each `except`
   entry needs a project-relative `path` and a `reason`. Unused exceptions
   produce findings.
-- Every saved rule runs in `fastgate inspect` and the gate. The default
-  `level` is `hint`. Use `level: fail` to stop the gate on a violation.
+- Every saved rule runs in `fastgate inspect` and in a `fastgate run` that takes `checks` whole. The default
+  `level` is `hint`. Use `level: fail` to make the run red on a violation.
   **A rule that matches nothing always fails**, even at `hint`. Check the
   number of places reported before you trust a pattern.
 
@@ -295,7 +296,7 @@ Use `fastgate config schema --rules` for the file format. See
 
 ## Known vulnerabilities
 
-fastgate looks up the packages of every lockfile and the steps of GitHub's workflows without any setting (`03_commands.md` § `fastgate vulnerabilities`). This makes a finding stop the gate:
+fastgate looks up the packages of every lockfile and the steps of GitHub's workflows without any setting (`03_commands.md` § `fastgate vulnerabilities`). This makes a finding turn a full run red:
 
 ```yaml
 # .fastgate/fastgate.yaml
@@ -310,26 +311,26 @@ vulnerabilities:
       until: 2027-03-01
 ```
 
-- With `fail-on` a gate exits 1 for a finding as bad or worse, and 3 for what could not be checked: a list that was never read here, a manifest without a lockfile, a finding without a severity.
-- A step with a loose version, such as `@v4`, stops the gate only when every version that it stands for is affected. When only some are, the line names it and the gate goes on.
-- A computer or a CI cache from before fastgate knew CI steps has no list of them yet, so the first gate with `fail-on` exits 3. `fastgate vulnerabilities refresh` brings it with the others, 0.1 MB.
+- With `fail-on` a full run exits 1 for a finding as bad or worse, and 3 for what could not be checked: a list that was never read here, a manifest without a lockfile, a finding without a severity.
+- A step with a loose version, such as `@v4`, turns the run red only when every version that it stands for is affected. When only some are, the line names it and the run goes on.
+- A computer or a CI cache from before fastgate knew CI steps has no list of them yet, so the first run with `fail-on` exits 3. `fastgate vulnerabilities refresh` brings it with the others, 0.1 MB.
 - Ask the user before you accept a finding or widen `exclude`, because the risk is theirs.
 - `development: false` trusts the lockfile. Cargo, Go, NuGet, yarn and `requirements.txt` do not say what only development needs, so there every finding counts.
 
-Take these steps in this order, because the gate exits 3 while anything is unknown:
+Take these steps in this order, because a full run exits 3 while anything is unknown:
 
 1. `fastgate vulnerabilities refresh`, then `fastgate vulnerabilities`. Read each finding and each line under "Not known".
 2. Raise the packages that have a fix, and run the tests. Commit a missing lockfile, or list the manifest in `exclude` when nothing there is installed.
 3. Ask the user which of the rest to accept, and until when.
 4. Add `fail-on`. `fastgate vulnerabilities` must exit 0.
-5. In CI, refresh before the gate and keep the lists between jobs (`09_wiring.md` § In CI).
+5. In CI, refresh before the run and keep the lists between jobs (`09_wiring.md` § In CI).
 6. Take out the project's own `cargo audit`, `npm audit`, `bun audit` or `pip-audit`, because it asks the same lists.
 
 On the computer, `vulnerabilities.enabled: false` looks up nothing, `refresh-days` (0 to 30, normal 1) says how old a list may be, and `npm-malware: true` also keeps npm's history of malicious packages.
 
 ## Leaked keys
 
-Try `fastgate secrets --base main` before the first push. Start with `hint` to see which findings count. Once everyone who runs the gate has Betterleaks 2, use `fail` to stop the gate for a leaked key or an incomplete check.
+Try `fastgate secrets --base main` before the first push. Start with `hint` to see which findings count. Once everyone who runs fastgate there has Betterleaks 2, use `fail` to turn the run red for a leaked key or an incomplete check.
 
 ```yaml
 # .fastgate/fastgate.yaml
@@ -344,8 +345,8 @@ secrets:
 ```
 
 - Only the shared `.fastgate/fastgate.yaml` can set `secrets`. The home, `.fastgate/local/` and `--set` cannot override it.
-- `level` defaults to `off`, so the gate starts no check. A check by hand still runs. `hint` adds a line to the gate and leaves its exit alone. With `fail`, a finding exits 1 and an incomplete check exits 3. A gate for tests alone answers only for those tests. `fastgate run` never starts this check.
-- With `level: hint`, every gate also tells you when Betterleaks is missing.
+- `level` defaults to `off`, so no run starts the check. A check by hand still runs. `hint` adds a line to a full run and leaves its exit alone. With `fail`, a finding exits 1 and an incomplete check exits 3. A run that takes only some checks, by a name or `--only`, does not start it.
+- With `level: hint`, every full run also tells you when Betterleaks is missing.
 - `sure` sets the least confidence that counts. It takes `high` (the default), `medium` or `low`. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` lists the less certain ones, among them some passwords.
 - `exclude` leaves out findings by path, using globs from the project root. Prefer a narrow `accept` for a false alarm. Use the reported `fingerprint` (64 lowercase hex digits) and a nonempty `reason`. Never paste a key into the file. An accepted finding stays visible. With an optional `until`, it counts again at midnight UTC at the start of that day.
 - Ask the user before accepting a finding or excluding a path. `03_commands.md` § `fastgate secrets` explains how to handle an exposed key.

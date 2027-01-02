@@ -84,7 +84,7 @@ custom:
     }
 
     fn run(&self, targets: &[&str], env: &[(&str, PathBuf)]) -> (Option<i32>, Value) {
-        self.json(&[&["run"], targets].concat(), env)
+        self.json(&[&["run", "--only", "tests"], targets].concat(), env)
     }
 }
 

@@ -11,7 +11,7 @@ fn an_invalid_utf8_guard_value_is_a_usage_error() {
     let s = Sample::new();
     let out = s
         .command()
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .env("FASTGATE_GUARD", std::ffi::OsStr::from_bytes(b"off\xff"))
         .output()
         .expect("run");
@@ -30,7 +30,10 @@ fn an_unguarded_workload_gets_its_ready_setting() {
     let s = Sample::new();
     let run = "run: [sh, -c, 'test \"$ready\" = target']";
     command(&s, &format!("{run}, env: {{ ready: target }}"));
-    let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let out = s.run_env(
+        &["run", "--only", "tests", "--json"],
+        &[("FASTGATE_GUARD", "off")],
+    );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
 }
 
@@ -47,7 +50,10 @@ fn a_missing_executable_and_a_started_program_exiting_127_differ() {
             if guard == "required" && common::guard_off() {
                 continue;
             }
-            let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", guard)]);
+            let out = s.run_env(
+                &["run", "--only", "tests", "--json"],
+                &[("FASTGATE_GUARD", guard)],
+            );
             let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
             assert_eq!(code(&out), expected, "{guard}: {doc}");
             assert_eq!(doc["targets"][0]["status"], case, "{guard}: {doc}");
@@ -61,7 +67,7 @@ fn a_missing_executable_and_a_started_program_exiting_127_differ() {
 fn a_whole_command_killed_by_a_signal_is_exit_3() {
     let s = Sample::new();
     command(&s, "run: [sh, -c, 'kill -KILL $$']");
-    let (doc, out) = s.json(&["run"]);
+    let (doc, out) = s.json(&["run", "--only", "tests"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
     assert_eq!(doc["failures"][0]["status"], "failed", "{doc}");
@@ -72,7 +78,10 @@ fn unguarded_checks_keep_unix_keys_that_are_not_shell_variables() {
     let s = Sample::new();
     let env = "env: { my.setting: value-sent }";
     command(&s, &format!("run: [/usr/bin/printenv, my.setting], {env}"));
-    let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let out = s.run_env(
+        &["run", "--only", "tests", "--json"],
+        &[("FASTGATE_GUARD", "off")],
+    );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
     let log = doc["targets"][0]["log"].as_str().expect("log");
@@ -141,7 +150,7 @@ exec /bin/bash "$@"
 fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
     let mut child = piped(
         s.command()
-            .args(["run", "--json"])
+            .args(["run", "--only", "tests", "--json"])
             .env("PATH", path)
             .envs([common::SHORT_RETIREMENT]),
     );
@@ -173,7 +182,8 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
     let bus = FakeSystemd::start(vec![Rule::when(of_a_command).answer(answer)]).expect("fake bus");
     command(&s, "run: ['true'], limit: 120s");
     let mut cmd = s.command();
-    bus.point(&mut cmd).args(["run", "--json"]);
+    bus.point(&mut cmd)
+        .args(["run", "--only", "tests", "--json"]);
     let out = cmd.env("FASTGATE_GUARD", "required").output().expect("run");
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(stdout(&out).contains(refusal), "{}", stdout(&out));
@@ -215,7 +225,7 @@ exec /bin/bash "$@"
     );
     command(&s, "run: [touch, workload-done]");
     let out = s.run_env(
-        &["run", "--json"],
+        &["run", "--only", "tests", "--json"],
         &[("PATH", &path), ("FASTGATE_GUARD", "required")],
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));

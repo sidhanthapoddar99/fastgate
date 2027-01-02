@@ -74,7 +74,7 @@ fn marks(names: &[&str]) -> BTreeSet<u64> {
 
 /// What the newest command left, after a run that ends with `exit`.
 fn run(sample: &Sample, exit: i32) -> Kept {
-    let (doc, out) = sample.json(&["run", "--json", "--no-fail-fast"]);
+    let (doc, out) = sample.json(&["run", "--only", "tests", "--json", "--no-fail-fast"]);
     assert_eq!(code(&out), exit, "{doc}");
     newest(sample)
 }
@@ -205,7 +205,7 @@ custom:
     fs::write(root.join("held/b.txt"), waits).expect("script");
     commit(root, "held");
     let mut run = sample.command();
-    run.args(["run", "--json"]);
+    run.args(["run", "--only", "tests", "--json"]);
     let out = interrupt_when(&mut run, || Path::new(&ready).exists());
     assert_eq!(out.status.code(), Some(130), "{out:?}");
     let kept = newest(&sample);

@@ -30,8 +30,8 @@ fn a_stop_ends_a_question_to_cargo() {
         assert!(!left, "{asks}: Cargo goes on");
         let (report, exit) = document(&out);
         assert_eq!(exit, 130, "{asks}: {report}");
-        let told = &report["diagnostics"][0]["code"];
-        assert_eq!(told, "FG6027", "{asks}: {report}");
+        let told = report["diagnostics"][0]["cause"].as_str();
+        assert_eq!(told, Some("the run was interrupted"), "{asks}: {report}");
         fs::remove_file(&pid).unwrap();
     }
 }

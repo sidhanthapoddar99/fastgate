@@ -210,10 +210,10 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
         .map(|i| format!("<testcase name=\"c{i}\"><failure message=\"boom {i}\"/></testcase>"))
         .collect();
     reports(&s, &format!("{}; exit 1", report(&cases)));
-    let out = s.run(&["run", "app.j", "--max-output", "5"]);
+    let out = s.run(&["run", "app.j", "--max-output", "6"]);
     let text = stdout(&out);
     assert_eq!(code(&out), 1, "{text}");
-    assert!(text.lines().count() <= 5, "{text}");
+    assert!(text.lines().count() <= 6, "{text}");
     assert_eq!(text.matches("failure(s) in the log").count(), 1, "{text}");
 }
 

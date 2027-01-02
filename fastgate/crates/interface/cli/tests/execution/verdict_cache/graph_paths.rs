@@ -1,6 +1,7 @@
 //! `plan`, `why`, native checks, custom checks, and the gate under `decide`.
 
 use super::whole::{CHECK, CUSTOM, Project};
+use crate::common::kinds::kind;
 use crate::common::{Sample, assert_json_exit, commit, stdout};
 use serde_json::Value;
 use std::fs;
@@ -176,37 +177,19 @@ fn reuse_whole_narrowed_check_answers_from_graph_with_a_filter() {
     assert_reused(&narrowed, &["all.unit"]);
 }
 
-fn assert_gate_all_reused(gate: &Value, expected_min: usize) {
+fn assert_gate_all_reused(gate: &Value, expected: usize) {
     assert!(
         gate["lease"].is_null(),
         "whole gate must reuse from graph alone without taking a lease: {gate:#}"
     );
-    let mut reused_checks = 0usize;
-    for rung in gate["rungs"].as_array().expect("rungs") {
-        let details = &rung["details"];
-        let rows = details["units"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain(details["targets"].as_array().into_iter().flatten())
-            .chain(
-                details["commands"]["targets"]
-                    .as_array()
-                    .into_iter()
-                    .flatten(),
-            );
-        for row in rows {
-            assert_eq!(
-                row["cache"]["state"], "reused",
-                "gate rung must reuse from graph alone: {rung:#}"
-            );
-            reused_checks += 1;
-        }
+    let rows = gate["targets"].as_array().expect("the targets");
+    for row in rows {
+        assert_eq!(
+            row["cache"]["state"], "reused",
+            "each check must answer from the graph alone: {row:#}"
+        );
     }
-    assert!(
-        reused_checks >= expected_min,
-        "expected >={expected_min} native + custom checks reused, got {reused_checks}: {gate:#}"
-    );
+    assert_eq!(rows.len(), expected, "{gate:#}");
 }
 
 #[test]
@@ -243,7 +226,7 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
         )
     };
     let check_unit = |doc: &Value, expected_state: &str| {
-        let units = doc["units"]
+        let units = doc["targets"]
             .as_array()
             .or_else(|| doc["targets"].as_array())
             .expect("units or targets");
@@ -256,8 +239,8 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
         }
     };
 
-    let lint = &["lint", "all.lint", "--json"][..];
-    let gate = &["gate", "--json"][..];
+    let lint = &["run", "all.lint", "--json"][..];
+    let gate = &["run", "--delta", "HEAD", "--json"][..];
 
     // 1. Prime native lint (Clippy), custom lint, custom typecheck, custom check, and test (via gate).
     run_cmd(lint);
@@ -273,17 +256,9 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
     fs::remove_dir_all(sample.home.path().join("fastgate/run-graphs")).expect("drop graph");
     check_unit(&run_cmd(lint), "fresh");
     let gate_fresh = run_cmd(gate);
-    for rung_name in ["typecheck", "check"] {
-        let rung = gate_fresh["rungs"]
-            .as_array()
-            .expect("rungs")
-            .iter()
-            .find(|rung| rung["name"] == rung_name)
-            .expect("rung");
-        let rows = rung["details"]["commands"]["targets"]
-            .as_array()
-            .or_else(|| rung["details"]["targets"].as_array())
-            .expect("custom targets");
+    for rung_name in ["types", "checks"] {
+        let rung = kind(&gate_fresh, rung_name);
+        let rows = rung["targets"].as_array().expect("custom targets");
         assert!(!rows.is_empty(), "{rung:#}");
         for row in rows {
             assert_eq!(
@@ -381,7 +356,7 @@ fn agent_gate(settings: &str) {
         command
             .current_dir(tree)
             .env("FG_TEST_COLD_MEMORY_MIB", "4096");
-        let out = command.args(["gate", "--all", "--json"]).output().unwrap();
+        let out = command.args(["run", "--json"]).output().unwrap();
         assert_json_exit(&out, 0)
     };
     let root = sample.dir.path();

@@ -169,7 +169,7 @@ pub(super) fn moved(into: &str) -> Box<fastgate_diag::Diagnostic> {
     refuse(
         &code::MERGE_TARGET_MOVED,
         format!(
-            "{into} moved while the merge ran and kept its new commit; run the merge again, and its gate reuses every pass the new commit did not touch"
+            "{into} moved while the merge ran and kept its new commit; run the merge again, and its run reuses every pass the new commit did not touch"
         ),
     )
 }

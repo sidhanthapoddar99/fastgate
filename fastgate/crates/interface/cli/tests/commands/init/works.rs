@@ -1,7 +1,8 @@
 //! What `fastgate init` writes for one small project of each language works at once: `fastgate run`
-//! runs its tests, a second run has nothing left to do, and `fastgate gate` passes after an edit.
+//! runs its tests, a second run has nothing left to do, and it passes after an edit.
 
 use super::fresh;
+use crate::common::kinds::kind;
 use crate::common::{LIGHT_JOBS, Sample, code, commit, fixture, go_seed, stderr, write};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -27,32 +28,22 @@ impl Fresh<'_> {
         assert_eq!(code(&out), 0, "{}", stderr(&out));
         commit(root, "its config");
 
-        let first = self.passes("run");
-        assert_eq!(states(&first), [(check, "fresh")]);
+        let first = self.passes();
+        assert_eq!(states(&kind(&first, "tests")), [(check, "fresh")]);
         assert_eq!(first["cases"]["passed"], 1, "{first:#}");
-        assert_eq!(states(&self.passes("run")), [(check, "reused")]);
+        assert_eq!(states(&kind(&self.passes(), "tests")), [(check, "reused")]);
         write(root, self.edit.0, self.edit.1);
-        let gate = self.passes("gate");
-        let tests = rungs(&gate).find(|rung| rung["name"] == "test");
-        let tests = &tests.expect("the tests of the gate")["details"];
-        assert_eq!(states(tests), [(check, "fresh")]);
+        assert_eq!(states(&kind(&self.passes(), "tests")), [(check, "fresh")]);
     }
 
-    fn passes(&self, command: &str) -> Value {
+    fn passes(&self) -> Value {
         let mut run = self.sample.kept_command();
-        run.args([command, "--json"]).envs(self.env.iter().copied());
+        run.args(["run", "--json"]).envs(self.env.iter().copied());
         let out = run.output().expect("fastgate runs");
         let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
-        let parts = rungs(&doc).map(|rung| &rung["details"]);
-        let why: Vec<_> = parts.chain([&doc]).map(|one| &one["diagnostics"]).collect();
-        assert_eq!(code(&out), 0, "{command}: {why:#?}");
+        assert_eq!(code(&out), 0, "{}", doc["diagnostics"]);
         doc
     }
-}
-
-/// The parts of a gate; none for a run.
-fn rungs(doc: &Value) -> impl Iterator<Item = &Value> {
-    doc["rungs"].as_array().into_iter().flatten()
 }
 
 /// Each check that ran or was reused, and which of the two.
@@ -111,7 +102,7 @@ fn a_project_without_a_test_picks_up_its_first_failure() {
     let (doc, out) = sample.json(&["init"]);
     assert_eq!(code(&out), 0, "{doc:#}");
     commit(root, "its config");
-    for args in [&["gate", "--all"][..], &["run"]] {
+    for args in [&["run"][..], &["run"]] {
         let out = sample
             .kept_command()
             .args(args)
@@ -129,7 +120,7 @@ fn a_project_without_a_test_picks_up_its_first_failure() {
     );
     let out = sample
         .kept_command()
-        .args(["gate", "--all"])
+        .args(["run"])
         .env(LIGHT_JOBS.0, "6144")
         .output()
         .unwrap();
@@ -312,7 +303,7 @@ fn first_test(sample: Sample, script: &str, module: &str) {
     };
     call(&["init"], 0);
     commit(root, "the config");
-    for args in [&["gate", "--all"][..], &["run"]] {
+    for args in [&["run"][..], &["run"]] {
         let text = call(args, 0);
         assert!(text.contains("no test here yet"), "{text}");
     }
@@ -320,7 +311,7 @@ fn first_test(sample: Sample, script: &str, module: &str) {
         "import {{ test, expect }} from '{module}'; test('first', () => expect(1).toBe(2));\n"
     );
     write(root, "first.test.js", &test);
-    let text = call(&["gate", "--all"], 1);
+    let text = call(&["run"], 1);
     assert!(text.contains("first"), "{text}");
     write(root, "first.test.js", &test.replace("toBe(2)", "toBe(1)"));
     let text = call(&["run", "--filter", "nothingmatches", "--json"], 2);

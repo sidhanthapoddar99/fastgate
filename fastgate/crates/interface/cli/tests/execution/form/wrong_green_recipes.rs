@@ -286,7 +286,7 @@ fn project_reuse_false_reaches_native_lint_format_and_typecheck() {
     project.commit("lockfile");
     project.env.push(RUN_MEMORY);
     for round in [1, 2] {
-        let (doc, exit) = project.ask(&["gate", "--all"]);
+        let (doc, exit) = project.ask(&["run"]);
         assert_eq!(exit, 0, "round {round}: {doc}");
         let text = doc.to_string();
         assert!(

@@ -68,7 +68,10 @@ fn ran(sample: &Sample, args: &[&str], exit: i32) -> (usize, Value) {
     let root = sample.dir.path();
     let before = ran_count(root, "one");
     let mut command = sample.kept_command();
-    let out = command.args(["run", "--json"]).args(args).output();
+    let out = command
+        .args(["run", "--only", "tests", "--json"])
+        .args(args)
+        .output();
     let (report, ended) = document(&out.expect("the binary runs"));
     assert_eq!(ended, exit, "{args:?}: {report}");
     (ran_count(root, "one") - before, report)

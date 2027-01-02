@@ -1,20 +1,19 @@
 //! How much of a run's grant its builds and test processes share.
 
-use super::is_gate;
 use fastgate_queue::lease::Lease;
 use fastgate_schedule::run_table::Allowance;
 use fastgate_workspace::config::Loaded;
 
 /// Fund compiler jobs and tests first. Optional copies can only use the headroom
 /// above a measured disk build, so their placement cannot reduce either width.
-/// A gate, or a run whose services' memory is split off its grant, whose share
-/// holds no compiler job or no case stops before it starts one. Any other run may have a cap below
-/// that size and still pass, because a small build takes less than the size it is charged, so it
-/// counts as one compiler job and runs under its own hard limit. `copies` are the bytes of services
-/// inside the run's own grant.
+/// A run whose services' memory is split off its grant, and whose share holds no compiler job or no
+/// case, stops before it starts one. Any other run may have a cap below that size and still pass,
+/// because a small build takes less than the size it is charged, so it counts as one compiler job
+/// and runs under its own hard limit. `copies` are the bytes of services inside the run's own
+/// grant.
 pub(super) fn allowance(lease: &Lease, copies: u64) -> Allowance {
     let memory = lease.runner_memory();
-    let whole = is_gate(lease) || lease.external_memory() > 0;
+    let whole = lease.external_memory() > 0;
     left(memory, copies, whole, lease.threads())
 }
 
@@ -56,7 +55,7 @@ pub(super) fn shared_copies(lease: &Lease, loaded: &Loaded, targets: &[String]) 
 }
 
 /// Services inside the run's own grant leave less of it, once, and never too little for one build
-/// job and one case. What a plain run's case is charged follows what is left.
+/// job and one case. What a case is charged follows what is left.
 #[cfg(test)]
 #[test]
 fn services_in_the_runs_own_grant_leave_room_for_one_job_and_one_case() {

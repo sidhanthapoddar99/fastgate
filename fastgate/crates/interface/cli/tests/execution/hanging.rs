@@ -79,12 +79,8 @@ fn stopped(s: &Sample, args: &[&str], hangs: (&str, &str)) -> (String, Vec<Strin
         .status()
         .expect("kill runs");
     let out = run.wait_with_output().expect("the run ends");
-    let mut shown = common::stdout(&out);
+    let shown = common::stdout(&out);
     assert_eq!(code(&out), 130, "{shown}{}", common::stderr(&out));
-    if args[0] == "gate" {
-        // Its errors stand on stderr.
-        shown.push_str(&common::stderr(&out));
-    }
     let ran = |line: &str| {
         let test = line.strip_prefix("  = note: ran until the stop: ")?;
         Some(test.to_owned())
@@ -100,15 +96,14 @@ type Hangs = (
     (&'static str, &'static str),
 );
 
-/// The lines by which `shown` says what the command `name` does while it goes on.
-fn progress<'s>(shown: &'s str, name: &str) -> Vec<&'s str> {
-    let begins = format!("fastgate {name}: ");
-    let said = |line: &&str| line.starts_with(&begins) || line.starts_with("… ");
+/// The lines by which `shown` says what the run does while it goes on.
+fn progress(shown: &str) -> Vec<&str> {
+    let said = |line: &&str| line.starts_with("fastgate run: ") || line.starts_with("… ");
     shown.lines().filter(said).collect()
 }
 
 /// A run of one target has a worker, and one of more has a worker for each and one above them. A
-/// gate has one above those.
+/// run of every kind has one above those.
 #[test]
 fn a_test_that_hangs_is_named_by_the_run_the_queue_and_the_report_of_a_stopped_run() {
     let (file, case) = (("api.files", "hangs.spec"), ("api.unit", "fixture hangs"));
@@ -118,7 +113,7 @@ fn a_test_that_hangs_is_named_by_the_run_the_queue_and_the_report_of_a_stopped_r
         (rust_project, &["run", "api.unit"], case),
     ];
     if !common::guard_off() {
-        runs.push((project, &["gate", "--all"], file));
+        runs.push((project, &["run"], file));
     }
     let ended: Vec<_> = std::thread::scope(|scope| {
         let started = runs
@@ -131,25 +126,25 @@ fn a_test_that_hangs_is_named_by_the_run_the_queue_and_the_report_of_a_stopped_r
             .collect()
     });
     for ((_, args, (target, test)), (shown, ran)) in runs.iter().zip(&ended) {
-        let said = format!("fastgate {}: {target}: {test} has run 1", args[0]);
+        let said = format!("fastgate run: {target}: {test} has run 1");
         let lines: Vec<_> = shown.lines().filter(|l| l.starts_with(&said)).collect();
         assert_eq!(lines.len(), 1, "once, not each second: {shown}");
         assert!(lines[0].ends_with(LIMIT), "{shown}");
         let begins = format!("{target}: {test}, for 1");
         let named = ran.iter().find(|line| line.starts_with(&begins));
         assert!(named.is_some_and(|line| line.ends_with(LIMIT)), "{shown}");
-        let targets = if args[0] == "gate" { 2 } else { args.len() - 1 };
+        let targets = if args.len() == 1 { 2 } else { args.len() - 1 };
         assert_eq!(ran.len(), targets, "{shown}");
     }
     for (shown, both) in ended.iter().skip(1).step_by(2) {
         let whole = both.iter().any(|l| l.starts_with("api.whole, for 1"));
         assert!(whole, "{shown}");
     }
-    if let Some((gate, _)) = ended.get(3) {
-        let of_a_run = progress(&ended[1].0, "run").len();
-        let own = progress(gate, "gate");
-        assert!(own.len() <= of_a_run, "{own:#?}");
-        let begins = "fastgate gate: 2 checks with tests · ";
+    if let Some((whole, _)) = ended.get(3) {
+        let named = progress(&ended[1].0).len();
+        let own = progress(whole);
+        assert!(own.len() <= named, "{own:#?}");
+        let begins = "fastgate run: lint, types, tests and checks · 2 checks with tests · ";
         assert!(own[0].starts_with(begins), "{own:#?}");
     }
 }

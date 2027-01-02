@@ -4,12 +4,13 @@
 use super::gate_look::{every_rung, kept, sample_as};
 use super::{MAIN, Sample, Value, fs};
 use crate::analysis::gate::packages::{LOCK, served_list};
+use crate::common::kinds::kind;
 use crate::common::{assert_json_exit, conforms, git};
 use std::path::PathBuf;
 
 mod marks;
 
-const GATE: [&str; 3] = ["gate", "--all", "--json"];
+const GATE: [&str; 2] = ["run", "--json"];
 const SCAN: &str = "style.scan";
 const PROBE: &str = "style.probe";
 
@@ -153,7 +154,7 @@ fn an_unchanged_gate_answers_for_the_units_that_always_run_and_says_so() {
     let before = always.runs();
     always.json(&["run", SCAN, PROBE, "--json"], 0);
     assert_eq!(always.runs(), before.map(|ran| ran + 1));
-    always.json(&["gate", "--all", "--no-cache", "--json"], 0);
+    always.json(&["run", "--no-cache", "--json"], 0);
     assert_eq!(always.runs(), before.map(|ran| ran + 2));
     looks_for_no_pass_that_it_only_keeps(&always);
 }
@@ -162,7 +163,7 @@ fn an_unchanged_gate_answers_for_the_units_that_always_run_and_says_so() {
 /// of its pass, in its document and in its text.
 fn says_what_it_reused(always: &Always) {
     let doc = always.at_once("nothing changed");
-    conforms(&always.sample, &["gate"], &doc);
+    conforms(&always.sample, &["run"], &doc);
     let said = &doc["always_run_reused"];
     let mut named = said["targets"].as_array().unwrap().clone();
     named.sort_by_key(|target| target["name"].to_string());
@@ -188,7 +189,7 @@ fn says_what_it_reused(always: &Always) {
 /// Nothing can answer for such a unit in a run that only keeps its pass, so the look before the
 /// queue leaves it out. The look of the whole checkout costs a large project the most of all.
 fn looks_for_no_pass_that_it_only_keeps(always: &Always) {
-    let doc = always.json(&["run", SCAN, PROBE, "--keeps-always", "--json"], 0);
+    let doc = always.json(&["run", SCAN, "--keeps-always", "--json"], 0);
     let stages = doc["stages"].as_array().unwrap();
     let looks = |process: &str| {
         let snapshot = |row: &&Value| row["name"] == "cache_before_snapshot";
@@ -196,8 +197,8 @@ fn looks_for_no_pass_that_it_only_keeps(always: &Always) {
         rows.filter(|row| row["process"] == process).count()
     };
     assert_eq!(looks("starter"), 0, "{doc:#}");
-    assert_eq!(looks("coordinator"), 2, "{doc:#}");
-    // The warning is for a unit that keeps its passes, which these two do not.
+    assert_eq!(looks("worker"), 1, "{doc:#}");
+    // The warning is for a unit that keeps its passes, which this one does not.
     let said = doc.to_string();
     assert!(!said.contains("computes a program name"), "{doc:#}");
 }
@@ -246,7 +247,7 @@ fn a_red_gate_stays_red_on_every_repeat_although_the_passes_are_there() {
     always.sample.write("notes/layout.txt", "bad\n");
     for _ in 0..2 {
         let doc = always.gate(1);
-        assert_eq!(doc["rungs"][3]["status"], "failed", "{doc:#}");
+        assert_eq!(kind(&doc, "checks")["status"], "failed", "{doc:#}");
         assert!(doc["always_run_reused"].is_null(), "{doc:#}");
     }
     always.sample.write("notes/layout.txt", "ok\n");
@@ -291,7 +292,7 @@ fn a_gate_names_the_unit_that_keeps_the_others_from_their_day_old_passes() {
     let before = always.runs();
     let doc = always.gate(0);
     assert_eq!(always.runs(), before.map(|ran| ran + 1), "{doc:#}");
-    conforms(&always.sample, &["gate"], &doc);
+    conforms(&always.sample, &["run"], &doc);
     let again = &doc["always_run_again"];
     assert_eq!(
         again["because"],
@@ -303,14 +304,13 @@ fn a_gate_names_the_unit_that_keeps_the_others_from_their_day_old_passes() {
     assert_eq!(named, [PROBE, SCAN], "{doc:#}");
     let line = again["line"].as_str().unwrap();
     assert!(line.contains("Here style.other had to"), "{line}");
-    let rungs = doc["rungs"].as_array().unwrap();
-    let check = rungs.iter().find(|rung| rung["name"] == "check").unwrap();
-    let units = check["details"]["commands"]["targets"].as_array().unwrap();
+    let check = kind(&doc, "checks");
+    let units = check["targets"].as_array().unwrap();
     let scan = units.iter().find(|unit| unit["name"] == SCAN);
     let scan = scan.unwrap_or_else(|| panic!("{check:#}"));
     let why = scan["cache"]["why"].as_str().unwrap();
     assert!(
-        why.contains("only a gate with nothing else to run"),
+        why.contains("only a run of several kinds that names no check"),
         "{why}"
     );
 

@@ -6,6 +6,7 @@
 
 mod capacity;
 mod charges;
+pub use charges::detail::MemoryWait;
 mod child;
 mod floor;
 pub use floor::{SETTLE_MOST_MS, expected};
@@ -30,8 +31,8 @@ use crate::model::{Ask, Budget, CgroupMemory, Lease, Machine, Registration, Tick
 use fastgate_base::RunId;
 use room::Room;
 pub use room::{
-    CpuShares, Reach, beside, cpu_shares, even_part, lent_width, live_growth, live_loan,
-    live_width, outside_threads, reach, saw,
+    CpuShares, Reach, Spare, beside, cpu_shares, even_part, lent_width, live_growth, live_loan,
+    live_width, outside_threads, reach, saw, spare,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -338,6 +339,12 @@ pub struct Plan {
     /// Minimum host headroom over the live floor after any grant in this plan.
     #[serde(skip)]
     pub above_floor: u64,
+    /// The same point in time the plan used for expiring asks.
+    #[serde(skip)]
+    pub boot_ms: u64,
+    /// Memory already set aside for a waiter whose width is still settling.
+    #[serde(skip)]
+    pub early: BTreeMap<RunId, u64>,
 }
 
 impl Plan {
@@ -422,6 +429,7 @@ pub fn plan_with_child_rooms(
         ahead_below: BTreeMap::new(),
         passing: false,
         starts_first: false,
+        early: BTreeMap::new(),
         spent,
         child_rooms,
     };
@@ -512,6 +520,8 @@ pub fn plan_with_child_rooms(
     Plan {
         entries,
         above_floor,
+        boot_ms,
+        early: walk.early,
     }
 }
 

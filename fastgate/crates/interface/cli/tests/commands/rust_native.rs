@@ -1,5 +1,6 @@
 //! Drive the real CLI and lease through Cargo and rustfmt's native result boundaries.
 
+use crate::common::kinds::{kind, kinds};
 use crate::common::{Sample, code, commit, git, write, write_script};
 use serde_json::Value;
 use std::fs;
@@ -116,24 +117,34 @@ fn clippy_names_the_build_it_waited_for() {
     let sample = project();
     let source = sample.dir.path().join("src/lib.rs");
     let clippy = |doc: &Value| {
-        let unit = unit(&doc["units"], "app.lint");
+        let unit = unit(&doc["targets"], "app.lint");
         assert_eq!(unit["status"], "passed", "{doc:#}");
         unit["waited_for_build_in"].clone()
     };
     fs::write(&source, format!("{LIB}// one\n")).unwrap();
-    assert!(clippy(&report(&sample, &["lint"], 0)).is_null());
+    assert!(
+        clippy(&report(
+            &sample,
+            &["run", "--only", "lint", "--delta", "HEAD"],
+            0
+        ))
+        .is_null()
+    );
     fs::write(&source, format!("{LIB}// another-build-first\n")).unwrap();
-    let doc = report(&sample, &["lint"], 0);
+    let doc = report(&sample, &["run", "--only", "lint", "--delta", "HEAD"], 0);
     let folder = clippy(&doc);
     assert!(
         folder.as_str().is_some_and(|f| f.contains("/rust-")),
         "{doc:#}"
     );
     fs::write(&source, format!("{LIB}// another-build-first, as text\n")).unwrap();
-    let out = sample.run_env(&["lint"], &[crate::common::LIGHT_JOBS]);
+    let out = sample.run_env(
+        &["run", "--only", "lint", "--delta", "HEAD"],
+        &[crate::common::LIGHT_JOBS],
+    );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("  waited for another Cargo build in "),
+        text.contains("  app.lint waited for another Cargo build in "),
         "{text}"
     );
 }
@@ -143,9 +154,9 @@ fn rust_native_fresh_full_gate_runs_identical_clippy_once() {
     let sample = project();
     let (doc, invocations) = fresh_gate_invocations(&sample);
     assert_eq!(invocations, 1, "{doc:#}");
-    let rows = doc["rungs"].as_array().unwrap();
+    let rows = doc["kinds"].as_array().unwrap();
     assert!(rows.iter().all(|row| row["status"] == "passed"), "{doc:#}");
-    unit(&doc["rungs"][0]["details"]["units"], "app.lint");
+    unit(&kind(&doc, "lint")["targets"], "app.lint");
 }
 
 #[test]
@@ -161,7 +172,7 @@ fn fresh_gate_invocations(sample: &Sample) -> (Value, usize) {
     fs::write(&path, "").unwrap();
     let report = report_with_env(
         sample,
-        &["gate", "--all"],
+        &["run"],
         0,
         &[("FG_FIXTURE_CLIPPY_INVOCATIONS", path.to_str().unwrap())],
     );
@@ -171,15 +182,15 @@ fn fresh_gate_invocations(sample: &Sample) -> (Value, usize) {
 #[test]
 fn rust_native_typecheck_needs_fresh_package_evidence_after_an_edit() {
     let sample = project();
-    report(&sample, &["gate", "--all"], 0);
+    report(&sample, &["run"], 0);
     sample.write("src/lib.rs", &format!("{LIB}// bad-type\n"));
-    let doc = report(&sample, &["typecheck"], 1);
-    assert_eq!(doc["units"][0]["status"], "failed", "{doc:#}");
-    assert_eq!(doc["units"][0]["findings"][0]["rule"], "E0308");
+    let doc = report(&sample, &["run", "--only", "types", "--delta", "HEAD"], 1);
+    assert_eq!(doc["targets"][0]["status"], "failed", "{doc:#}");
+    assert_eq!(doc["targets"][0]["findings"][0]["rule"], "E0308");
 
     sample.write("src/lib.rs", &format!("{LIB}// no-package\n"));
-    let doc = report(&sample, &["typecheck"], 3);
-    assert_eq!(doc["units"][0]["status"], "not-run", "{doc:#}");
+    let doc = report(&sample, &["run", "--only", "types", "--delta", "HEAD"], 3);
+    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc:#}");
 }
 
 #[test]
@@ -189,20 +200,20 @@ fn rust_native_rustfmt_checks_only_the_changed_file_and_binds_that_scope() {
     fs::write(root.join("src/child.rs"), "// formatter-fault\n").unwrap();
     git(root, &["commit", "-qam", "pre-existing format issue"]);
     fs::write(root.join("src/lib.rs"), format!("{LIB}// edit\n")).unwrap();
-    let first = report(&sample, &["lint", "app.format"], 0);
-    assert_eq!(first["units"][0]["checked"], 1);
-    let second = report(&sample, &["lint", "app.format"], 0);
-    assert_eq!(second["units"][0]["checked"], 1, "{second:#}");
+    let first = report(&sample, &["run", "app.format", "--delta", "HEAD"], 0);
+    assert_eq!(first["targets"][0]["checked"], 1);
+    let second = report(&sample, &["run", "app.format", "--delta", "HEAD"], 0);
+    assert_eq!(second["targets"][0]["checked"], 1, "{second:#}");
 
-    let full = report(&sample, &["lint", "app.format", "--changed", "HEAD~1"], 1);
-    assert_eq!(full["units"][0]["findings"][0]["file"], "src/child.rs");
+    let full = report(&sample, &["run", "app.format", "--delta", "HEAD~1"], 1);
+    assert_eq!(full["targets"][0]["findings"][0]["file"], "src/child.rs");
 }
 
 #[test]
 fn rust_native_refuses_cargo_source_drift() {
     let sample = project();
     sample.write("src/lib.rs", &format!("{LIB}// change-during-check\n"));
-    let doc = report(&sample, &["typecheck"], 3);
+    let doc = report(&sample, &["run", "--only", "types", "--delta", "HEAD"], 3);
     assert!(
         doc["diagnostics"]
             .as_array()
@@ -222,9 +233,9 @@ fn a_gate_refuses_a_failed_check_whose_source_moved_while_it_ran() {
         "src/lib.rs",
         &format!("{LIB}// change-during-check bad-type\n"),
     );
-    let doc = report(&sample, &["gate", "--changed"], 3);
-    let lint = &doc["rungs"][0];
-    assert_eq!(lint["status"], "could-not-run", "{doc:#}");
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 3);
+    let lint = &kind(&doc, "lint");
+    assert_eq!(lint["status"], "could_not_run", "{doc:#}");
     assert!(lint.to_string().contains("FG9013"), "{doc:#}");
 }
 
@@ -238,16 +249,16 @@ fn a_gate_refuses_a_check_whose_ignore_rules_moved_while_it_ran() {
         "src/lib.rs",
         &format!("{LIB}// exclude-during-check bad-type\n"),
     );
-    let doc = report(&sample, &["gate", "--changed"], 1);
-    assert_eq!(doc["rungs"][0]["status"], "failed", "{doc:#}");
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 1);
+    assert_eq!(kind(&doc, "lint")["status"], "failed", "{doc:#}");
     sample.write("src/lib.rs", &format!("{LIB}// exclude-during-check\n"));
-    let doc = report(&sample, &["gate", "--changed"], 3);
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 3);
     let said = doc["diagnostics"].to_string();
     assert!(
         said.contains("FG9013") && said.contains("exclude"),
         "{doc:#}"
     );
-    assert_eq!(doc["rungs"][2]["status"], "not-run", "{doc:#}");
+    assert_eq!(kind(&doc, "tests")["status"], "not_run", "{doc:#}");
 }
 
 /// The scan of the tool that ran beside it refuses the lint rung. The tests, which read the very
@@ -256,10 +267,10 @@ fn a_gate_refuses_a_check_whose_ignore_rules_moved_while_it_ran() {
 fn a_source_that_the_build_generates_again_leaves_the_tests_running() {
     let sample = project();
     sample.write("src/lib.rs", &format!("{LIB}// generated-during-check\n"));
-    let doc = report(&sample, &["gate", "--changed"], 3);
-    let lint = &doc["rungs"][0];
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 3);
+    let lint = &kind(&doc, "lint");
     assert!(lint.to_string().contains("scan refused"), "{doc:#}");
-    assert_eq!(doc["rungs"][2]["status"], "passed", "{doc:#}");
+    assert_eq!(kind(&doc, "tests")["status"], "passed", "{doc:#}");
 }
 
 /// A lint command unit, the rung's only work, adds a Rust file. The typecheck rung chose no work
@@ -278,8 +289,8 @@ fn a_file_that_a_lint_command_unit_adds_stops_a_typecheck_rung_that_had_no_work(
     let message = "a command unit alone on the lint rung";
     commit(sample.dir.path(), message);
     sample.write("note.txt", "a note\n");
-    let doc = report(&sample, &["gate", "--changed"], 3);
-    assert_eq!(doc["rungs"][1]["status"], "not-run", "{doc:#}");
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 3);
+    assert_eq!(kind(&doc, "types")["status"], "not_run", "{doc:#}");
     let said = doc["diagnostics"].to_string();
     assert!(
         said.contains("FG9013") && said.contains("src/extra.rs"),
@@ -296,10 +307,10 @@ fn an_unchanged_gate_takes_its_tests_from_one_look() {
     let calls = tempfile::tempdir().unwrap();
     let path = recording_git(calls.path());
     let env = [("PATH", path.as_str())];
-    report_with_env(&sample, &["gate", "--all"], 0, &env);
+    report_with_env(&sample, &["run"], 0, &env);
     fs::write(calls.path().join("git.calls"), "").unwrap();
-    let doc = report_with_env(&sample, &["gate", "--all"], 0, &env);
-    let reused = doc["rungs"][0]["details"]["units"][0]["reused"].clone();
+    let doc = report_with_env(&sample, &["run"], 0, &env);
+    let reused = kind(&doc, "lint")["targets"][0]["reused"].clone();
     assert!(!reused.is_null(), "{doc:#}");
     assert!(doc["lease"].is_null(), "{doc}");
     let looks = git_calls(calls.path())
@@ -327,9 +338,8 @@ fn a_test_input_that_a_lint_command_unit_writes_stops_the_test_rung() {
     let message = "a lint command unit that writes a test input";
     commit(sample.dir.path(), message);
     for _ in 0..2 {
-        let doc = report(&sample, &["gate", "--all"], 3);
-        let rungs = doc["rungs"].as_array().unwrap();
-        let tests = rungs.iter().find(|rung| rung["name"] == "test").unwrap();
+        let doc = report(&sample, &["run"], 3);
+        let tests = kind(&doc, "tests");
         assert_ne!(tests["status"], "passed", "{doc:#}");
         assert!(
             doc["diagnostics"].to_string().contains("changed"),
@@ -342,15 +352,15 @@ fn a_test_input_that_a_lint_command_unit_writes_stops_the_test_rung() {
 fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
     let sample = project();
     sample.write("src/lib.rs", &format!("{LIB}// warning-only\n"));
-    let doc = report(&sample, &["typecheck"], 1);
-    let warning = doc["units"][0]["findings"]
+    let doc = report(&sample, &["run", "--only", "types", "--delta", "HEAD"], 1);
+    let warning = doc["targets"][0]["findings"]
         .as_array()
         .unwrap()
         .iter()
         .find(|finding| finding["rule"] == "dead_code")
         .expect("native warning");
     assert_eq!(warning["level"], "warning");
-    assert_eq!(doc["units"][0]["checked"], 2);
+    assert_eq!(doc["targets"][0]["checked"], 2);
 }
 
 #[test]
@@ -362,14 +372,14 @@ fn gate_counts_clippy_submodule_coverage_but_refuses_orphans() {
     git(root, &["commit", "-qm", "declare a build script"]);
     fs::write(root.join("build.rs"), "fn main() { /* changed */ }\n").unwrap();
     write(root, "src/child.rs", "pub fn child() { /* changed */ }\n");
-    let doc = report(&sample, &["gate", "--changed"], 0);
-    assert_eq!(doc["rungs"][0]["status"], "passed");
-    assert_eq!(doc["rungs"][1]["status"], "passed");
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 0);
+    assert_eq!(kind(&doc, "lint")["status"], "passed");
+    assert_eq!(kind(&doc, "types")["status"], "passed");
     fs::write(root.join("src/orphan.rs"), "pub fn orphan() {}\n").unwrap();
-    let doc = report(&sample, &["gate", "--changed"], 3);
-    for rung in &doc["rungs"].as_array().unwrap()[..2] {
-        assert_eq!(rung["status"], "could-not-run");
-        let diagnostics = rung["details"]["diagnostics"].to_string();
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 3);
+    for rung in &kinds(&doc)[..2] {
+        assert_eq!(rung["status"], "could_not_run");
+        let diagnostics = rung["diagnostics"].to_string();
         assert!(diagnostics.contains("src/orphan.rs"), "{rung}");
         assert!(!diagnostics.contains("src/child.rs"), "{rung}");
     }
@@ -381,9 +391,9 @@ fn a_rust_compile_error_stops_the_changed_ladder() {
     set_app(&sample, &app(&[NO_FORMAT, TYPES, UNIT]));
     commit(sample.dir.path(), "use Clippy as the only lint unit");
     sample.write("src/lib.rs", &format!("{LIB}// bad-type\n"));
-    let doc = report(&sample, &["gate", "--changed"], 1);
-    let rows = doc["rungs"].as_array().unwrap();
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 1);
+    let rows = doc["kinds"].as_array().unwrap();
     assert_eq!(rows[0]["status"], "failed");
-    assert!(rows[1..].iter().all(|row| row["status"] == "not-run"));
+    assert!(rows[1..].iter().all(|row| row["status"] == "not_run"));
     assert!(!doc.to_string().contains("FG9016"));
 }

@@ -60,7 +60,7 @@
  │ Speed            5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Disk             6 │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
  │ Activity         7 │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
- │ Remote CI        · │ │ gate`, newest first. What runs and waits now     │ │            j and k, Tab and Shift+Tab  │
+ │ Remote CI        · │ │ run`, newest first. What runs and waits now      │ │            j and k, Tab and Shift+Tab  │
  │                    │ │ stands in a box of its own on top. Every bar has │ │ Enter      go into the page, also →    │
  │ Analytics          │ │ the same length, so it shows what a run spent    │ │ 1 to 9     go to a page                │
  │ Analytics        · │ │ its time on, and the number beside it says how   │ │ ↑↓         select a row, also j and k  │

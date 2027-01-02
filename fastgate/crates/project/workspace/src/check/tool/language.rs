@@ -1,4 +1,4 @@
-//! The languages whose changed files `fastgate gate` requires a passing native check for.
+//! The languages whose changed files a run of a change requires a passing native check for.
 
 /// A language the gate checks file by file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

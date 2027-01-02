@@ -37,13 +37,13 @@ int main(int argc, char **argv) {
     let payload = support.join("payload");
     write_script(&payload, &format!("#!/bin/sh\n{RUFF}"));
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
-    let (green, out) = sample.json(&["lint"]);
+    let (green, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 0, "{green}");
     write_script(
         &payload,
         &format!("#!/bin/sh\n{}", RUFF.replace("0.17.6", "0.17.5")),
     );
-    let (red, out) = sample.json(&["lint"]);
+    let (red, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 3, "{red}");
     assert!(red.to_string().contains("FG9003"), "{red}");
 }
@@ -77,7 +77,7 @@ exec sh "$@"
     git(root, &["add", ".fastgate"]);
     git(root, &["commit", "-qm", "configure an external launcher"]);
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
-    let (report, out) = sample.json(&["lint"]);
+    let (report, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 3, "{report}");
     assert!(report.to_string().contains("FG9013"), "{report}");
     let calls = fs::read_to_string(root.join(".git/calls.log")).unwrap();
@@ -114,7 +114,7 @@ fn a_linked_package_payload_is_bound_even_when_realpath_leaves_node_modules() {
     starts_with(&sample, "sh, ./node_modules/.bin/ruff");
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
 
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("FG9013"), "{doc}");
     assert_eq!(fs::read_to_string(payload).unwrap(), "changed\n");
@@ -155,7 +155,7 @@ exec sh "$@"
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
     fs::write(root.join("app/b.py"), "clean\n").unwrap();
 
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("FG9013"), "{doc}");
     assert!(root.join(".git/launcher.used").exists());

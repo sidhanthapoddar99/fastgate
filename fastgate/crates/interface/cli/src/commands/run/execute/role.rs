@@ -58,7 +58,7 @@ impl<'a> Role<'a> {
                 selected.retain(|name| name == &job.target);
                 Ok(Self::Target { plan, job, leaf })
             }
-            WorkerPlan::Gate { .. } | WorkerPlan::Native { .. } => Err(changed().into()),
+            WorkerPlan::Gate { .. } => Err(changed().into()),
         }
     }
 
@@ -244,22 +244,16 @@ mod tests {
     }
 
     #[test]
-    fn gate_and_native_plans_cannot_be_run_workers() {
-        for plan in [
-            WorkerPlan::Native {
-                binding: "b".into(),
-                drawn: Default::default(),
-                seen: None,
-            },
-            WorkerPlan::Gate {
-                commands: None,
-                binding: "b".into(),
-                answered: Default::default(),
-                drawn: Default::default(),
-                seen: None,
-                files: None,
-            },
-        ] {
+    fn the_plan_of_a_ladder_cannot_be_a_run_worker() {
+        let plan = WorkerPlan::Gate {
+            commands: None,
+            binding: "b".into(),
+            answered: Default::default(),
+            drawn: Default::default(),
+            seen: None,
+            files: None,
+        };
+        {
             let mut selection = vec!["t".to_owned()];
             let mut warnings = Vec::new();
             let Err(failure) = Role::select(Some(&plan), &mut selection, &mut warnings) else {

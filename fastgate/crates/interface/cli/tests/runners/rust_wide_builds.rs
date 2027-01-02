@@ -203,7 +203,12 @@ fn run(sample: &Sample, checks: &[&str]) -> Value {
 
 /// [`run`], with `extra` set in the run's environment as well.
 fn run_with(sample: &Sample, checks: &[&str], extra: &[(&str, &str)]) -> Value {
-    let args = [&["run"], checks, &["--json", "--no-fail-fast"]].concat();
+    let args = [
+        &["run", "--only", "tests"][..],
+        checks,
+        &["--json", "--no-fail-fast"],
+    ]
+    .concat();
     let home = sample.home.path().join("fastgate");
     let vars = [&[FIXED_QUEUE, RUN_MEMORY], extra].concat();
     let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &args, &vars);
@@ -219,7 +224,7 @@ fn run_with(sample: &Sample, checks: &[&str], extra: &[(&str, &str)]) -> Value {
 /// A gate over every check with eight threads and `memory`.
 fn gate(sample: &Sample, memory: &str) -> Value {
     let limits = ["--max-threads", "8", "--max-memory", memory];
-    let args = [&["gate", "--test-all", "--json"], &limits[..]].concat();
+    let args = [&["run", "--only", "tests", "--json"], &limits[..]].concat();
     let home = sample.home.path().join("fastgate");
     let settings = [FIXED_QUEUE, LIGHT_JOBS];
     let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &args, &settings);
@@ -572,8 +577,9 @@ fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
     let sleeps = "fn main() { std::thread::sleep(std::time::Duration::from_secs(600)); }";
     write(root, "stuck/build.rs", sleeps);
     let words = [
-        "gate",
-        "--test-all",
+        "run",
+        "--only",
+        "tests",
         "--json",
         "--set",
         "checks.fail-fast=false",

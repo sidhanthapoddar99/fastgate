@@ -2,6 +2,7 @@
 
 use super::super::notes;
 use super::*;
+use crate::common::kinds::kind;
 
 const STORAGE: &str = "\
 services:
@@ -23,7 +24,7 @@ fn a_memory_retry_keeps_a_check_of_a_service_with_no_refresh_command() {
     let (doc, exit) = beside(&sample);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(said(&doc, "FG8038").len(), 1, "{doc}");
-    assert_reused(&doc["rungs"][2]["details"], &["api.early"]);
+    assert_reused(&kind(&doc, "tests"), &["api.early"]);
     assert_eq!(read(&sample, "early"), "yes\n", "{doc}");
 }
 

@@ -107,10 +107,15 @@ fn thread_words(it: &ThreadUse) -> Vec<Phrase> {
     };
     let busy = it.busy.map(|n| format!("{} busy", fmt::threads(n)));
     let used = it.used.map(|part| format!("{:.0}% used", part * 100.0));
+    let (now, most) = if it.allowed_now > it.maximum {
+        ("in run limits", "budget")
+    } else {
+        ("allowed now", "maximum")
+    };
     vec![
         known(busy, "busy unknown"),
-        (Role::Text, format!("{} allowed now", it.allowed_now)),
-        (Role::Text, format!("{} maximum", it.maximum)),
+        (Role::Text, format!("{} {now}", it.allowed_now)),
+        (Role::Text, format!("{} {most}", it.maximum)),
         known(used, "used unknown"),
     ]
 }
@@ -182,6 +187,7 @@ fn also(it: &ThreadUse, q: &QueueView, r: &Running) -> Vec<(&'static str, String
     let beyond = (busy > f64::from(it.allowed_now) * 10.0)
         .then(|| "than allowed, because its tests can start programs of their own".to_owned());
     let said = [
+        ("Sharing", r.thread_sharing.words()),
         ("On loan", lent),
         ("At start", start),
         ("More busy", beyond),
@@ -243,6 +249,20 @@ mod tests {
             let line = said(|q| held_by(q, Some(why)), SMALL).swap_remove(2);
             assert!(line.contains(&format!("Held back by {words}")), "{line}");
         }
+    }
+
+    #[test]
+    fn a_release_names_the_run_that_could_use_the_threads() {
+        let words = said(
+            |q| {
+                let sharing = &mut q.running[0].thread_sharing;
+                sharing.returned = 4;
+                sharing.for_runs = vec!["peer".into()];
+            },
+            BESIDE,
+        )
+        .join(" ");
+        assert!(words.contains("Gave back 4 threads for peer"), "{words}");
     }
 
     #[test]

@@ -327,7 +327,7 @@ impl<'a> TargetCosts<'a> {
         if kind != track::GATE {
             return self.ends.time(About { kind, target }, most);
         }
-        // A gate knows the names of what it ran and not their kinds.
+        // A suggestion about a whole run knows the names of what it ran and not their kinds.
         let named = self.ends.abouts().filter(|about| about.target == target);
         named.filter_map(|about| self.ends.time(about, most)).max()
     }

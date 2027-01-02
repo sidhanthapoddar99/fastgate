@@ -53,7 +53,7 @@ fn what_a_line_of_a_service_names_brings_its_groups_back_and_starts_it_anew() {
             assert!(out.status.success(), "{words:?}: {doc:#} {}", stderr(&out));
             ["lower", "top", "test"].map(|word| said(state, word).len())
         };
-        let mut before = ask(&["gate", "--all"]);
+        let mut before = ask(&["run"]);
         assert_eq!(before, [1, 1, 1]);
         let mut wrong = Vec::new();
         for (file, starts) in [
@@ -74,7 +74,7 @@ fn what_a_line_of_a_service_names_brings_its_groups_back_and_starts_it_anew() {
             ("conf/b.conf", [0; 3]),
         ] {
             common::write(root, file, "true # other\n");
-            let gate = ask(&["gate"]);
+            let gate = ask(&["run", "--delta", "HEAD"]);
             let run = ask(&["run"]);
             let more: Vec<_> = gate
                 .iter()
@@ -180,11 +180,11 @@ fn a_name_built_at_run_time_counts_every_file_only_without_reads() {
             common::write(root, ".fastgate/resources/named.yaml", &services);
             common::commit(root, "a script that builds a name");
             let ask = || {
-                let (doc, out) = p.json(&["gate", "--json"], env);
+                let (doc, out) = p.json(&["run", "--delta", "HEAD", "--json"], env);
                 assert!(out.status.success(), "{doc:#} {}", stderr(&out));
                 said(state, "test").len()
             };
-            let all = p.json(&["gate", "--all", "--json"], env).0;
+            let all = p.json(&["run", "--json"], env).0;
             assert_eq!(said(state, "test").len(), 1, "{all:#}");
             common::write(root, "far", "other\n");
             assert_eq!(ask(), 1 + more, "`{reads}`");

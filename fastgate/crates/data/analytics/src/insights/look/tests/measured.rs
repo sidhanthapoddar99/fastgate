@@ -254,8 +254,8 @@ fn a_target_that_was_never_red_is_named_with_its_cost_and_its_runs() {
         found.message,
         "Look at what t guards, and run it less often if that seldom changes. It was never red in \
          100 full runs over 7 days, and costs 10m00s a week. That does not show that it guards \
-         nothing. `when: asked` leaves it out of a plain `fastgate run` and of the \
-         gate, and `fastgate run t` still runs it."
+         nothing. `when: asked` leaves it out of a plain `fastgate run`, and \
+         `fastgate run t` still runs it."
     );
     assert_eq!(most_wins(&found), None);
     let none = |kept: Kept| assert!(kept.found("FG6922").is_empty());

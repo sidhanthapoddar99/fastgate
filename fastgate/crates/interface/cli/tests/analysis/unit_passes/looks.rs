@@ -3,7 +3,7 @@
 
 use super::Project;
 use crate::analysis::gate::worker::{edit_at, git_calls, recording_git};
-use crate::common::{document, git, stdout};
+use crate::common::{commit, document, git, stdout};
 use fastgate_base::fs::inspect::Identity;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -29,52 +29,61 @@ fn looks(calls: &Path) -> Vec<usize> {
         .collect()
 }
 
-/// The command looks before it asks for its turn. Its worker looks before the check and after it,
-/// and the command does not look once more. With no worker, the command looks at its end itself.
+/// A type check compares the checkout with Git before it asks for its turn, and its worker does so
+/// once more. What the tool read is looked at by itself. A stored pass needs no worker.
 #[test]
-fn a_check_looks_three_times_and_one_that_a_pass_answers_twice() {
+fn a_check_looks_twice_and_one_that_a_pass_answers_once() {
     let (project, calls) = recorded();
-    for (words, expected) in [
-        (["typecheck", "ts", "--json"], [3, 2]),
-        (["gate", "--changed", "--json"], [3, 1]),
-    ] {
-        for expected in expected {
+    let counts = [
+        &["run", "ts", "--json"][..],
+        &["run", "--only", "types", "--delta", "HEAD", "--json"],
+    ]
+    .map(|words| {
+        project.write("web/a.ts", &format!("// {}\n", words.len()));
+        [(); 2].map(|()| {
             let _ = fs::remove_file(calls.path().join("git.calls"));
-            let (doc, exit) = document(&project.run(&words));
+            let (doc, exit) = document(&project.run(words));
             assert_eq!(exit, 0, "{doc}");
-            assert_eq!(looks(calls.path()).len(), expected, "{doc}");
-        }
-    }
+            looks(calls.path()).len()
+        })
+    });
+    assert_eq!(counts, [[2, 1], [2, 1]]);
 }
 
-/// `notes.md` belongs to no unit, so only a look can see its edit. The edits come right after each
-/// look but the last one, and before the last call of Git.
+/// The edits come right after each look that Git still has a call behind.
 #[test]
-fn an_edit_between_any_two_looks_of_a_check_is_never_green() {
+fn an_edit_of_the_source_after_any_look_of_a_check_is_never_green() {
     let (project, calls) = recorded();
-    let notes = project.root().join("notes.md");
+    let fails = "if grep -qs broken a.ts || [ -e ../.git/fail ];";
+    let tsc = super::TSC.replace("if [ -e ../.git/fail ];", fails);
+    project.write("web/tsc", &tsc);
+    commit(project.root(), "a check that reads its source");
     for passed in [false, true] {
         let begin = || {
-            fs::write(&notes, "one\n").unwrap();
-            if !passed {
-                let text = format!("export const at = {}\n", project.checks("ts"));
-                project.write("web/a.ts", &text);
+            let text = format!("export const at = {}\n", project.checks("ts"));
+            project.write("web/a.ts", &text);
+            if passed {
+                let (doc, exit) = project.check("ts");
+                assert_eq!(exit, 0, "{doc}");
             }
             let _ = fs::remove_file(calls.path().join("git.calls"));
         };
         begin();
         let (doc, exit) = project.check("ts");
         assert_eq!(exit, 0, "{doc}");
-        assert_eq!(doc["units"][0]["reused"].is_null(), !passed, "{doc}");
-        let mut moments = looks(calls.path());
-        *moments.last_mut().unwrap() = git_calls(calls.path()).len() - 1;
+        assert_eq!(doc["targets"][0]["reused"].is_null(), !passed, "{doc}");
+        let last = git_calls(calls.path()).len();
+        let moments = looks(calls.path()).into_iter().filter(|nth| *nth < last);
         for nth in moments {
             begin();
-            let edit = format!("echo two > '{}'", notes.display());
-            edit_at(calls.path(), nth + 1, &edit);
+            edit_at(calls.path(), nth + 1, "echo broken > web/a.ts");
             let (doc, exit) = project.check("ts");
-            assert_eq!(fs::read_to_string(&notes).unwrap(), "two\n", "call {nth}");
-            assert_eq!(exit, 3, "after call {nth}: {doc}");
+            let now = fs::read_to_string(project.root().join("web/a.ts"));
+            assert_eq!(now.unwrap(), "broken\n", "call {nth}");
+            assert_ne!(
+                exit, 0,
+                "passed {passed}, after call {nth} of {last}: {doc}"
+            );
         }
     }
 }
@@ -145,10 +154,10 @@ fn every_command_in_a_new_checkout_shares_one_refreshed_index() {
     let new = Fresh::new();
     let own = Identity::of_plain_file(&new.index);
     for words in [
-        &["typecheck", "ts"][..],
+        &["run", "ts"][..],
         &["run", "--changed", "HEAD"],
-        &["gate", "--changed"],
-        &["gate", "--all"],
+        &["run", "--delta", "HEAD"],
+        &["run"],
         &["plan", "--changed", "HEAD"],
     ] {
         new.remove();

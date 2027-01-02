@@ -35,7 +35,7 @@ fn the_merge_gates_the_config_the_branchs_link_selects() {
         .sample
         .json_env(&["merge", "feature"], &[LIGHT_JOBS]);
     assert_ne!(code(&out), 0, "the branch's config cannot pass: {doc:#}");
-    assert_eq!(doc["stopped_at"], "gate", "{doc:#}");
+    assert_eq!(doc["stopped_at"], "run", "{doc:#}");
     assert_eq!(tip(root, "main"), base, "main did not move");
 }
 
@@ -57,7 +57,7 @@ fn a_tracked_link_to_an_ignored_config_lands_nothing() {
         .sample
         .json_env(&["merge", "feature"], &[LIGHT_JOBS]);
     assert_ne!(code(&out), 0, "the commit lacks its config: {doc:#}");
-    assert_eq!(doc["stopped_at"], "gate", "{doc:#}");
+    assert_eq!(doc["stopped_at"], "run", "{doc:#}");
     let said = doc.to_string();
     assert!(
         said.contains("local.yaml") && said.contains("does not track"),

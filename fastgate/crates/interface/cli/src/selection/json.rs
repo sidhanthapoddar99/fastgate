@@ -1,6 +1,6 @@
 //! A plan as the fields of `plan --json`. The shape is `schemas/commands/plan.json`.
 
-use super::Times;
+use super::{Times, step::Step};
 use fastgate_workspace::select::{
     Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
@@ -89,7 +89,7 @@ fn target(compiled: &Compiled, times: &Times, p: &Planned) -> Value {
     let paths: BTreeSet<&str> = p.reasons.iter().filter_map(|r| r.path.as_deref()).collect();
     json!({
         "name": p.name,
-        "rung": t.rung.name(),
+        "kind": Step::of(t.rung).word(),
         "selection": t.selection,
         "last_time": times.get(&p.name),
         "paths": paths,
@@ -119,7 +119,7 @@ fn path(t: &PathTrace) -> Value {
     })
 }
 
-/// The same fields for a full run of a rung that has nothing to check, which passes.
+/// The same fields for a project that has nothing to check, which passes.
 pub(crate) fn nothing() -> Vec<(&'static str, Value)> {
     vec![
         ("outcome", json!(outcome(Outcome::FullRun))),

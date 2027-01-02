@@ -44,7 +44,7 @@ impl Project {
         fs::remove_file(self.root().join(".git/fail")).unwrap();
         self.write("web/tsc", TSC);
         assert_eq!(exit, 1, "{doc}");
-        let found = doc["units"][0]["findings"].as_array().expect("findings");
+        let found = doc["targets"][0]["findings"].as_array().expect("findings");
         found.iter().map(|found| found["file"].clone()).collect()
     }
 }

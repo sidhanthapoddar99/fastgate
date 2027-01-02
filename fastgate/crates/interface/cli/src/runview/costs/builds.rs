@@ -1,7 +1,7 @@
 //! The builds that served more than one target of a run, and what each target waited for before its
 //! own work began.
 
-use super::{rows, targets};
+use super::{kinds, rows, targets};
 use crate::runview::proof;
 use fastgate_analytics::commands::{BuildUse, Held};
 use fastgate_analytics::outcome;
@@ -11,10 +11,8 @@ use std::time::Duration;
 
 /// Each target's use of a build that another one made. `None` when no target of the run says what it
 /// did, as when each of them reused a pass.
-pub(super) fn used(tests: &Value, started_ms: i64) -> Option<Vec<BuildUse>> {
-    let mut told = rows(tests, "targets")
-        .filter(|t| targets::told(t))
-        .peekable();
+pub(super) fn used(doc: &Value, started_ms: i64) -> Option<Vec<BuildUse>> {
+    let mut told = kinds::tests(doc).filter(|t| targets::told(t)).peekable();
     told.peek()?;
     let of_target = |target| {
         let name = target_name(target);

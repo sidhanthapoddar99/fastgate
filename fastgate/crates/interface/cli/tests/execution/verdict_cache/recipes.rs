@@ -65,7 +65,7 @@ fn a_block_runs_for_the_tests_that_must_run_and_its_content_decides_the_rest() {
         let project = project();
         let all = names.len();
         let run = |words: &[&str]| {
-            let words = [&["run", "--no-fail-fast"][..], words].concat();
+            let words = [&["run", "--only", "tests", "--no-fail-fast"][..], words].concat();
             asked(&project, &words, names)
         };
         let check = |want: (usize, usize, i32), what: &str| {
@@ -102,7 +102,7 @@ fn a_block_runs_for_the_tests_that_must_run_and_its_content_decides_the_rest() {
 #[test]
 fn a_gate_runs_the_block_once_and_then_keeps_it() {
     let project = project();
-    let gate = || asked(&project, &["gate", "--all"], &[]);
+    let gate = || asked(&project, &["run", "--only", "tests"], &[]);
     let (got, report) = gate();
     assert_eq!(got, (1, 0, 0), "{report:#}");
     let (got, report) = gate();
@@ -124,7 +124,7 @@ fn a_recipe_output_counts_execute_permission_but_not_its_other_mode_bits() {
     let names = &BOTH[..1];
     for (mode, want) in [("700", (1, 0, 0)), ("755", (1, 1, 0)), ("644", (1, 0, 1))] {
         project.write("seed/input.txt", mode);
-        let (got, report) = asked(&project, &["run"], names);
+        let (got, report) = asked(&project, &["run", "--only", "tests"], names);
         assert_eq!(got, want, "mode {mode}: {report:#}");
     }
 }
@@ -151,7 +151,7 @@ fn changing_one_execute_bit_reruns_the_check_without_reading_other_settled_outpu
     }
     project.write("made/tool", "same bytes");
     commit(project.root(), "a generator that changes permissions");
-    let run = || asked(&project, &["run"], &BOTH[..1]);
+    let run = || asked(&project, &["run", "--only", "tests"], &BOTH[..1]);
     assert_eq!(run().0, (1, 0, 0));
     // The next look must be past the filesystem's quiet window to save settled stamps.
     std::thread::sleep(fastgate_base::fs::file::QUIET);

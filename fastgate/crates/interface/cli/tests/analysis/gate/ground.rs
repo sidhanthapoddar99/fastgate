@@ -5,6 +5,7 @@ use super::command_selection::{WAITS, paused};
 use super::command_units::{command_at, commands, unit_at};
 use super::worker::{edit_at, git_calls, recording_git};
 use super::{APP, PASSES, app_with, fixture, gate, gate_with_env, guard_off, statuses};
+use crate::common::kinds::kind;
 use crate::common::{LIGHT_JOBS, Sample, commit};
 use serde_json::Value;
 use std::fs;
@@ -51,7 +52,7 @@ fn an_edit_at_any_moment_of_a_gate_is_never_green() {
     let calls = tempfile::tempdir().unwrap();
     let path = recording_git(calls.path());
     let env = [("PATH", path.as_str())];
-    gate_with_env(&sample, &["--all"], 0, &env);
+    gate_with_env(&sample, &[], 0, &env);
     let (style, log) = (root.join("notes/style.txt"), root.join("notes/log.txt"));
     let mut round = 1;
     let mut run = |nth: usize, edit: &str| {
@@ -63,12 +64,12 @@ fn an_edit_at_any_moment_of_a_gate_is_never_green() {
         )
         .unwrap();
         edit_at(calls.path(), nth, edit);
-        let (doc, _) = sample.json_env(&["gate", "--all"], &[LIGHT_JOBS, env[0]]);
+        let (doc, _) = sample.json_env(&["run"], &[LIGHT_JOBS, env[0]]);
         (doc, git_calls(calls.path()))
     };
     let (doc, asked) = run(usize::MAX, "");
     assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
-    let tests = &doc["rungs"][2]["details"]["targets"][0];
+    let tests = &kind(&doc, "tests")["targets"][0];
     assert!(tests["reused"].is_object(), "{tests:#}");
     assert_eq!(commands(&doc, 3), ["layout.ok"], "{doc:#}");
     // The gate lists the files here to look at each of them, and an edit after it is a later one.
@@ -89,7 +90,7 @@ fn an_edit_at_any_moment_of_a_gate_is_never_green() {
         // What the gate chose holds the whole diff, until its worker has chosen the same.
         let waited = doc
             .to_string()
-            .contains("changed while waiting for its lease");
+            .contains("changed while it waited for its lease");
         assert!(
             doc["exit_code"] == 0 || waited,
             "call {nth}, {call}: {doc:#}"
@@ -117,21 +118,21 @@ fn an_edit_during_the_tests_matters_when_a_part_reads_the_file() {
         let was = fs::read_to_string(root.join(file)).unwrap();
         // The test runs each time.
         fs::write(root.join("app/note.txt"), format!("before {file}\n")).unwrap();
-        let doc = paused(&sample, &["--all"], |root| {
+        let doc = paused(&sample, &[], |root| {
             fs::write(root.join(file), text).unwrap();
         });
         let want = format!("`{file}`, which `{reader}` reads, changed while the tests ran");
         assert!(cause(&doc).starts_with(&want), "{want}: {doc:#}");
         assert_eq!(
             statuses(&doc),
-            ["passed", "passed", "passed", "not-run"],
+            ["passed", "passed", "passed", "not_run"],
             "{doc:#}"
         );
         fs::write(root.join(file), was).unwrap();
     }
     // Nobody reads the log, and a test may leave a file that Git does not track.
     fs::write(root.join("app/note.txt"), "at last\n").unwrap();
-    let doc = paused(&sample, &["--all"], |root| {
+    let doc = paused(&sample, &[], |root| {
         fs::write(root.join("notes/log.txt"), "another line\n").unwrap();
         fs::write(root.join("app/report.json"), "{}\n").unwrap();
         fs::write(root.join("notes/style.txt"), "ok\n").unwrap();
@@ -145,7 +146,7 @@ fn an_edit_during_the_last_rung_matters_when_a_part_read_the_file() {
         return;
     }
     let sample = sample(PASSES, WAITS);
-    let doc = paused(&sample, &["--all"], |root| {
+    let doc = paused(&sample, &[], |root| {
         fs::write(root.join("verdict.txt"), "fail\n").unwrap();
     });
     let want =
@@ -155,7 +156,7 @@ fn an_edit_during_the_last_rung_matters_when_a_part_read_the_file() {
     assert_eq!(doc["ok"], false, "{doc:#}");
     fs::write(sample.dir.path().join("verdict.txt"), "pass\n").unwrap();
     fs::write(sample.dir.path().join("layout/rules.txt"), "ok\n\n").unwrap();
-    let doc = paused(&sample, &["--all"], |root| {
+    let doc = paused(&sample, &[], |root| {
         fs::write(root.join("notes/log.txt"), "another line\n").unwrap();
     });
     assert_eq!(doc["exit_code"], 0, "{doc:#}");
@@ -172,9 +173,9 @@ fn a_file_written_again_during_the_look_is_read_again() {
     let calls = tempfile::tempdir().unwrap();
     let path = recording_git(calls.path());
     let env = [("PATH", path.as_str())];
-    gate_with_env(&sample, &["--all"], 0, &env);
+    gate_with_env(&sample, &[], 0, &env);
     fs::write(calls.path().join("git.calls"), "").unwrap();
-    let doc = gate_with_env(&sample, &["--all"], 0, &env);
+    let doc = gate_with_env(&sample, &[], 0, &env);
     assert!(doc["lease"].is_null(), "{doc:#}");
     let last = git_calls(calls.path()).len();
     let root = sample.dir.path().display();
@@ -182,7 +183,7 @@ fn a_file_written_again_during_the_look_is_read_again() {
         let file = format!("'{root}/notes/{file}.txt'");
         let again = format!("cp {file} '{root}/.git/kept'; cat '{root}/.git/kept' > {file}");
         edit_at(calls.path(), last, &again);
-        let doc = gate_with_env(&sample, &["--all"], 0, &env);
+        let doc = gate_with_env(&sample, &[], 0, &env);
         assert!(!calls.path().join("at").exists(), "{file} was not written");
         assert_eq!(doc["lease"].is_string(), waits, "{file}: {doc:#}");
     }
@@ -200,14 +201,14 @@ fn a_file_that_the_test_rewrites_is_named_in_its_config() {
     let root = sample.dir.path();
     fs::write(root.join("app/seen.txt"), "0\n").unwrap();
     commit(root, "what the test writes");
-    let doc = gate(&sample, &["--all"], 3);
+    let doc = gate(&sample, &[], 3);
     let want = "`app/seen.txt`, which `app.tests` reads, changed while the tests ran";
     assert!(cause(&doc).starts_with(want), "{doc:#}");
     let says_so = app_with(&writes) + "    writes: [app/seen.txt]\n";
     sample.write(APP, &says_so);
     commit(root, "the config names it");
-    gate(&sample, &["--all"], 0);
-    gate(&sample, &["--all"], 0);
+    gate(&sample, &[], 0);
+    gate(&sample, &[], 0);
 }
 
 /// The gate does its work all the same, and says what it cannot tell.

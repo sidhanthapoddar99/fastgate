@@ -26,7 +26,7 @@ fn mypy_refuses_plugin_paths_and_modules_before_they_can_change() {
         );
         fs::write(root.join("app/mypy"), driver).unwrap();
         fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
-        let (doc, out) = sample.json(&["typecheck", PYTHON]);
+        let (doc, out) = sample.json(&["run", PYTHON]);
         assert_eq!(code(&out), 3, "{doc}");
         assert!(doc.to_string().contains("mypy plugins"), "{doc}");
         assert!(!root.join(".git/python.calls").exists(), "{doc}");
@@ -49,7 +49,7 @@ fn a_plugin_added_by_the_version_probe_is_refused_before_the_checker_loads_it() 
     fs::write(root.join("app/mypy"), tool).unwrap();
     fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
 
-    let (doc, out) = sample.json(&["typecheck", PYTHON]);
+    let (doc, out) = sample.json(&["run", PYTHON]);
     assert_eq!(code(&out), 3, "{doc}");
     let calls = fs::read_to_string(root.join(".git/python.calls")).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");
@@ -89,7 +89,7 @@ fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
     sample.write(".fastgate/languages/python.yaml", &run);
     fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
 
-    let (doc, out) = sample.json(&["typecheck", PYTHON]);
+    let (doc, out) = sample.json(&["run", PYTHON]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("FG9013"), "{doc}");
     assert!(root.join(".git/checker.ran").exists());
@@ -152,7 +152,7 @@ fn an_external_mypy_path_and_literal_pth_import_are_scanned() {
         }
         fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
 
-        let (doc, out) = sample.json(&["typecheck", PYTHON]);
+        let (doc, out) = sample.json(&["run", PYTHON]);
         assert_eq!(code(&out), 3, "{source}: {doc}");
         if source == "pth-ambiguous" {
             assert!(
@@ -194,7 +194,7 @@ fn a_new_external_user_site_invalidates_the_typecheck() {
     fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
 
     let out = sample.run_env(
-        &["typecheck", PYTHON, "--json"],
+        &["run", PYTHON, "--json"],
         &[("PYTHONUSERBASE", outside.path().to_str().unwrap())],
     );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();

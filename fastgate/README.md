@@ -13,17 +13,17 @@ cargo build --release          # target/release/fastgate
 
 ## Test it
 
-From the repository root, run `fastgate run` for the workspace's unit tests,
-integration tests and doctests. It is the installed fastgate that tests this
+From the repository root, run `fastgate run --only tests` for the workspace's unit
+tests, integration tests and doctests. It is the installed fastgate that tests this
 one. Run `fastgate run tui --filter theme::` for the tests of one crate group
-whose names hold a text. `fastgate gate` runs the whole ladder on what a change
-reaches: rustfmt and Clippy, Clippy for the macOS and Windows targets, the tests
+whose names hold a text. `fastgate run` checks everything, and with `--delta main`
+what a change reaches: rustfmt and Clippy, Clippy for the macOS and Windows targets, the tests
 and `./ctl check`. `fastgate merge <branch>` lands a branch on main after one
-gate of the merged tree.
+full run on the merged tree.
 
 ## How it behaves
 
-[`plugins/fastgate/skills/fastgate/references/`](../plugins/fastgate/skills/fastgate/references/) says how to configure and use fastgate: boundaries, languages, recipes, resources, the gate, the queue and the cache. This section holds only what those pages leave out. Inside the program a group of tests and a `custom` are both a target, a lint, format or type check is a unit, and a block of a recipe is a step. Messages and `--json` use these words too.
+[`plugins/fastgate/skills/fastgate/references/`](../plugins/fastgate/skills/fastgate/references/) says how to configure and use fastgate: boundaries, languages, recipes, resources, the commands, the queue and the cache. This section holds only what those pages leave out. Inside the program a group of tests and a `custom` are both a target, a lint, format or type check is a unit, and a block of a recipe is a step. Messages use these words too. In `--json`, `targets` lists them all, each with its `kind`.
 
 ### Languages and tools
 
@@ -169,7 +169,7 @@ By default fastgate leaves 25% of CPU threads free. On a dedicated machine,
 width. Active grants, project limits and the process's own limits still apply.
 Use `--set reserve.memory=10%` or `--set reserve.memory-floor=1GiB` to
 change the memory reserve or minimum free memory for this invocation.
-These settings also work with gate, lint, typecheck and queue exec.
+These settings also work with queue exec.
 
 Only the home's `fastgate.yaml` can keep `reserve`. A project cannot set it.
 `fastgate config show --set reserve.cpu=0` identifies the flag. Both
@@ -249,7 +249,7 @@ caps, the build lanes no run holds, and the build folders of CMake and of lints 
 nobody needs. Add `--apply` to remove them. It keeps refusal records.
 
 fastgate keeps builds in its home: the build lanes, CMake's folders, and the folders that
-lints and typechecks build in. Once a day, after a run, a gate or a lint printed its answer,
+lints and typechecks build in. Once a day, after a run printed its answer,
 it removes such a folder of any project when its checkout is gone, or when nobody used it for
 30 days, and says so in one line. It never removes a folder that a run holds, and never a project's
 own `target/`, `node_modules` or output. When a disk is below its floor, the run that the floor would
@@ -289,7 +289,7 @@ applies to files eligible for manual pruning. Graphs have their own retention.
 
 ### Rust build folders
 
-On local Linux and macOS disks, fastgate checks for growth after a Rust run or gate, at most
+On local Linux and macOS disks, fastgate checks for growth after a Rust run, at most
 once every 15 minutes per checkout. It walks the Cargo build folder only when its layout
 changed since the last look, without holding Cargo's locks during the walk. A large folder
 gets one warning a day.
@@ -313,7 +313,7 @@ Run `fastgate cache prune` to preview or add `--apply` to clean now. On macOS th
 saved results and traces. For more space, `cargo clean --workspace` removes even the newest
 workspace builds. Use `0` or `never` to turn off size checks and trimming completely.
 
-A run, a gate or a lint also cleans Cargo's `incremental` folders, at
+A run also cleans Cargo's `incremental` folders, at
 most once a day for each build folder: the checkout's own, when it lies in the checkout, and
 the build lanes and lint folders of every project. It removes a crate's version when no build wrote it for two
 days, the profile was built in on two later days, and eight newer versions of that crate are there.

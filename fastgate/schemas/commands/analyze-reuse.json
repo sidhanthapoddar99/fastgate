@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate analyze reuse --json",
-  "description": "What earlier passes answered of the test targets and of the units of a gate's lint, typecheck and check, and why the others ran.",
+  "description": "What earlier passes answered of the test targets and of the lint, type and custom checks, and why the others ran.",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -29,7 +29,7 @@
             "ran",
             "reasons",
             "chosen",
-            "gates_unstated",
+            "runs_unstated",
             "targets",
             "targets_in_all"
           ],
@@ -38,7 +38,7 @@
             "reused": {
               "type": "integer",
               "minimum": 0,
-              "description": "How often an earlier pass answered for a test target or a unit of a gate."
+              "description": "How often an earlier pass answered for a test target or another check."
             },
             "saved": {
               "$ref": "envelope.json#/$defs/analyzed_time",
@@ -46,7 +46,7 @@
             },
             "ran": {
               "type": "object",
-              "description": "The test targets and the units of gates that ran.",
+              "description": "The test targets and the other checks that ran.",
               "required": [
                 "times",
                 "time",
@@ -120,10 +120,10 @@
                 }
               }
             },
-            "gates_unstated": {
+            "runs_unstated": {
               "type": "integer",
               "minimum": 0,
-              "description": "The gates that do not say what became of the units of their lint and typecheck, as those of a fastgate before 0.7.1. Their units are in no number here."
+              "description": "The runs that do not say what became of their lint and type checks, as those of a fastgate before 0.7.1. These checks are in no number here."
             },
             "targets": {
               "type": "array",
@@ -152,7 +152,7 @@
                       "typecheck",
                       "check"
                     ],
-                    "description": "`test` for a test target, or the gate's step for one of its units."
+                    "description": "`test` for a test target, or the step of another check."
                   },
                   "target": {
                     "type": "string",

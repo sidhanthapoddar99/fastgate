@@ -195,6 +195,49 @@ fn a_green_that_a_fresh_run_contradicts_is_taken_back() {
     assert!(off.why.contains("30 days"), "{}", off.why);
 }
 
+fn beside_part(c: &Checkout, during: impl FnOnce()) {
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let dir = c.claim("other");
+    let part = narrowed(c);
+    let mut asked = scope(&c.loaded, (&c.home, &c.project), &dir, &languages);
+    asked.scoped = &part;
+    let mut other = drawn_run(asked);
+    other.part_of("other");
+    other.drawn.insert("t.unit".to_owned());
+    other.decide_all(&c.asked(&c.names[..1]));
+    other.graph_start("t.unit");
+    during();
+}
+
+/// Starting a part leaves the whole pass intact. It cannot be reused while
+/// the part is open, but a sample drawn earlier must still check it.
+#[test]
+fn a_drawn_whole_check_keeps_its_comparison_while_a_part_runs() {
+    let case = only_the_graph();
+    let c = &case.checkout;
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let checking = c.claim("checking");
+    let mut check = drawn_run(scope(
+        &c.loaded,
+        (&c.home, &c.project),
+        &checking,
+        &languages,
+    ));
+    check.part_of("checking");
+    check.sample(&BTreeSet::from(["t.unit".to_owned()]));
+
+    beside_part(c, || {
+        assert!(!is_reused(&case, "ordinary", || {}));
+        let decided = check.decide_all(&c.asked(&c.names[..1]));
+        assert!(decided.reused.is_empty());
+        assert!(decided.sampled.contains("t.unit"));
+        let pass = check.pending["t.unit"].choice.sampled.as_ref().unwrap();
+        assert_eq!(pass.origin, "test-run");
+    });
+}
+
 /// The look at the end of a run asks whether what answered at its start still stands.
 #[test]
 fn a_run_ends_with_the_answer_that_it_began_with() {
@@ -210,18 +253,10 @@ fn a_run_ends_with_the_answer_that_it_began_with() {
             .contains_key("t.unit")
     };
     assert!(!moved("nothing"));
-    // Another run of a part began meanwhile, and nobody knows its end.
-    let dir = c.claim("other");
-    let part = narrowed(c);
-    let mut asked = scope(&c.loaded, (&c.home, &c.project), &dir, &languages);
-    asked.scoped = &part;
-    let mut other = drawn_run(asked);
-    other.part_of("other");
-    other.drawn.insert("t.unit".to_owned());
-    let _ = other.decide_all(&c.asked(&c.names[..1]));
-    other.graph_start("t.unit");
-    assert!(!is_reused(&case, "a-new-run", || {}), "nobody knows");
-    assert!(!moved("another-run"));
-    fs::write(&case.read, "after").unwrap();
-    assert!(moved("a-file"));
+    beside_part(c, || {
+        assert!(!is_reused(&case, "a-new-run", || {}), "nobody knows");
+        assert!(!moved("another-run"));
+        fs::write(&case.read, "after").unwrap();
+        assert!(moved("a-file"));
+    });
 }

@@ -78,7 +78,10 @@ fn a_recipe_runs_again_when_the_code_of_its_packages_changed() {
         let (got, report) = project.ask(words, flavour);
         assert_eq!(got, want, "{what}: {report:#}");
     };
-    let (typecheck, test) = (&["typecheck"][..], &["run", "app.unit"][..]);
+    let (typecheck, test) = (
+        &["run", "--only", "types", "--delta", "HEAD"][..],
+        &["run", "app.unit"][..],
+    );
     check(typecheck, "", (1, 0), "the type check needs its file");
     check(typecheck, "", (0, 0), "nothing changed");
     check(test, "", (0, 0), "the tests take the same file");
@@ -103,7 +106,10 @@ fn a_file_that_git_tracks_may_change_under_the_checks_that_wait_for_its_recipe()
         let text = format!("pub fn number() -> u32 {{\n    {n}\n}}\n");
         project.0.write("used/src/lib.rs", &text);
     };
-    for (words, n) in [(&["typecheck"][..], 2), (&["gate", "--all"], 3)] {
+    for (words, n) in [
+        (&["run", "--only", "types", "--delta", "HEAD"][..], 2),
+        (&["run"], 3),
+    ] {
         number(n);
         let (got, report) = project.ask(words, "");
         assert_eq!(got, (1, 0), "{words:?}: {report:#}");
@@ -120,9 +126,9 @@ fn a_file_that_the_code_takes_in_from_outside_its_package_counts_too() {
         for (path, text) in edits {
             project.0.write(path, text);
         }
-        let (got, report) = project.ask(&["typecheck"], "");
+        let (got, report) = project.ask(&["run", "--only", "types", "--delta", "HEAD"], "");
         assert_eq!(got, (want, 0), "{what}: {report:#}");
-        let (got, report) = project.ask(&["typecheck"], "");
+        let (got, report) = project.ask(&["run", "--only", "types", "--delta", "HEAD"], "");
         assert_eq!(got, (0, 0), "nothing changed after {what}: {report:#}");
     };
     let code = "pub fn number() -> u32 {\n    \

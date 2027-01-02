@@ -16,7 +16,7 @@ fn tsc_input_change(sample: &Sample, inventory_tail: &str, action: &str, marker:
         );
     fs::write(root.join("web/tsc"), tool).unwrap();
     fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
-    let (doc, out) = sample.json(&["typecheck", WEB]);
+    let (doc, out) = sample.json(&["run", WEB]);
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("FG9013"), "{doc}");
     assert!(
