@@ -386,7 +386,7 @@
  │                    │ │                                                                                                   First run  5 Dec 16:32                                          │
  │ Analytics          │ │                                                                                                   Last run   Fri 21:42                                            │
  │▌Analytics        · │ │                                                                                                                                                                   │
- │ Improve          8 │ │                                                                                                   Not in it  the lint and types of 21 gates                       │
+ │ Improve          8 │ │                                                                                                   Not in it  the lint and types of 21 runs                        │
  │ Vulnerable    !2 · │ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ AI slop guard    · │ ╭ Why they ran ──────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────╮
  │ Code quality     · │ │ WHY                                                TIMES  CORE TIME   SHARE       TIME │ │ Not recorded, as before fastgate 0.7.1                                 │

@@ -156,7 +156,7 @@ pub(super) fn after_clear(store: &Store, home: Option<&Path>) -> io::Result<bool
     drop(lock);
     if store.is_account_queue() {
         // Recheck dirty slots before stopping the shared shutdown saver.
-        super::super::packages::arm(true);
+        super::super::packages::arm();
     }
     Ok(empty)
 }
@@ -178,7 +178,7 @@ pub fn expire(
     let interval = after.map_or(NEVER, millis);
     let mut next = NEVER;
     let result = if let Some(cutoff) = now.checked_sub(interval) {
-        super::clear_before(store, cutoff, stage, &mut next)
+        super::clear_before(store, cutoff, stage, &mut next, None)
     } else {
         Ok(0)
     };
@@ -234,6 +234,22 @@ mod tests {
         // Older readers expect only checkout directories in this generation.
         assert_eq!(root.read_dir().unwrap().count(), 1);
         drop(cache);
+    }
+
+    #[test]
+    fn an_empty_cache_remembers_the_zero_budget_instead_of_rescanning() {
+        let dir = fixture_tmpfs();
+        let home = dir.path();
+        let store = Store::at(&home.join("queue")).unwrap();
+        let cache = fixture_cache(&store, home);
+        let root = disk::path(&store);
+        let stage: Stage = |_, _, _| panic!("fixture has no packages");
+        crate::builds::tests::end_with(&store, cache, 8192);
+        crate::builds::clear_idle(&store, u64::MAX, stage).unwrap();
+        std::fs::write(home.join("fastgate.yaml"), "ram: { budget: 0GiB }").unwrap();
+        assert!(due_in(&root, home, false));
+        crate::builds::clear_home(&store, home, stage).unwrap();
+        assert!(!due_in(&root, home, false));
     }
 
     #[test]

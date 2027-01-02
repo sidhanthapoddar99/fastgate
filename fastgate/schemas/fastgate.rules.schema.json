@@ -25,7 +25,7 @@
         },
         "level": {
           "$ref": "#/$defs/InspectLevel",
-          "description": "Set `fail` to stop the gate on a finding. A rule matching nothing always fails. Normal: `hint`.",
+          "description": "Set `fail` to stop the run on a finding. A rule matching nothing always fails. Normal: `hint`.",
           "default": "hint"
         },
         "instead": {
@@ -176,7 +176,7 @@
         {
           "type": "string",
           "const": "fail",
-          "description": "Show the finding and fail the gate."
+          "description": "Show the finding and fail the run."
         }
       ],
       "description": "What happens when a rule finds something."

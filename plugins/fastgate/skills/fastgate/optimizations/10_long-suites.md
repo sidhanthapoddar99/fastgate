@@ -66,8 +66,7 @@ When the tests are files of their own, `each` is better: fastgate runs them side
 
 | Write | For |
 |---|---|
-| `when: change` | a slow group left out of a plain `fastgate run` (no `--changed`); it runs when `--changed` or `--delta` reaches a file it counts (lockfiles included), or by name or `--all` |
-| `when: asked` | a benchmark, a long search with random input, a suite that reaches a real service. No gate starts it, so CI must name it |
+| `when: asked` | a benchmark, a long search with random input, a suite that reaches a real service. No run starts it by itself, so CI must name it |
 
 ## Prove it
 

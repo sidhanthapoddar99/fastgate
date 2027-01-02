@@ -82,14 +82,6 @@ pub(crate) enum WorkerPlan {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         files: Option<String>,
     },
-    Native {
-        binding: String,
-        /// The units that the check's starter drew for a verification sample: each runs fresh.
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        drawn: BTreeSet<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        seen: Option<Seen>,
-    },
     Run {
         targets: Vec<String>,
         coordinator: Option<Coordinator>,
@@ -279,7 +271,7 @@ impl WorkerPlan {
         match self {
             Self::Run { coordinator, .. } => coordinator.is_some(),
             Self::Target { leaf, .. } => leaf.gate_run_began_ms.is_some(),
-            Self::Gate { .. } | Self::Native { .. } => false,
+            Self::Gate { .. } => false,
         }
     }
 
@@ -294,7 +286,7 @@ impl WorkerPlan {
 
     pub(crate) fn matches_run_selection(&self, selected: &[String]) -> bool {
         match self {
-            Self::Gate { .. } | Self::Native { .. } => false,
+            Self::Gate { .. } => false,
             Self::Run { targets, .. } => targets == selected,
             Self::Target { job, .. } if self.of_gate() => {
                 job.selection == selected && selected.iter().any(|name| name == &job.target)
@@ -306,7 +298,7 @@ impl WorkerPlan {
     /// The units beside the test targets that the starter drew for a verification sample.
     pub(crate) fn drawn(&self) -> BTreeSet<String> {
         match self {
-            Self::Native { drawn, .. } | Self::Gate { drawn, .. } => drawn.clone(),
+            Self::Gate { drawn, .. } => drawn.clone(),
             _ => BTreeSet::new(),
         }
     }
@@ -323,7 +315,7 @@ impl WorkerPlan {
     pub(crate) fn answered(&self) -> Answered {
         match self {
             Self::Gate { answered, .. } | Self::Run { answered, .. } => answered.clone(),
-            Self::Native { .. } | Self::Target { .. } => Answered::default(),
+            Self::Target { .. } => Answered::default(),
         }
     }
 
@@ -332,16 +324,14 @@ impl WorkerPlan {
     pub(crate) fn sight(plan: Option<&Self>) -> Sight<'_> {
         match plan {
             Some(Self::Target { job, .. }) => Sight::Told(&job.seen),
-            Some(Self::Gate { seen, .. } | Self::Native { seen, .. } | Self::Run { seen, .. }) => {
-                Sight::Save(seen.as_ref())
-            }
+            Some(Self::Gate { seen, .. } | Self::Run { seen, .. }) => Sight::Save(seen.as_ref()),
             None => Sight::Save(None),
         }
     }
 
     pub(crate) fn target(&self) -> Option<&TargetJob> {
         match self {
-            Self::Gate { .. } | Self::Native { .. } | Self::Run { .. } => None,
+            Self::Gate { .. } | Self::Run { .. } => None,
             Self::Target { job, .. } => Some(job),
         }
     }

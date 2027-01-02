@@ -34,7 +34,7 @@ fn only_a_target_with_a_fault_of_its_own_is_kept_as_a_failure() {
              slow-a: {{ {slow} }}\n  slow-b: {{ {slow} }}\n"
         ),
     );
-    let (doc, out) = sample.json(&["run", "--json"]);
+    let (doc, out) = sample.json(&["run", "--only", "tests", "--json"]);
     assert_eq!(code(&out), 1, "{doc}");
     let failures = "SELECT f.target || '|' || f.status || '|' || c.cause FROM command_failure f
         JOIN failure_cause c USING (cause_key)";
@@ -48,7 +48,7 @@ fn only_a_target_with_a_fault_of_its_own_is_kept_as_a_failure() {
         &sample,
         &format!("  good: {{ {PASSES} }}\n  gone: {{ {gone} }}\n"),
     );
-    let (doc, out) = sample.json(&["run", "--json", "--no-fail-fast"]);
+    let (doc, out) = sample.json(&["run", "--only", "tests", "--json", "--no-fail-fast"]);
     assert_eq!(code(&out), 3, "{doc}");
     let kept = rows(&sample, &format!("{failures} WHERE f.target <> 'api.bad'"));
     let [gone] = kept.as_slice() else {
@@ -69,7 +69,13 @@ fn a_runs_row_holds_the_numbers_its_report_printed() {
         &format!("  good: {{ {PASSES} }}\n  bad: {{ {bad} }}\n"),
     );
     let both = ["api.good", "api.bad"];
-    let (doc, out) = sample.json(&[&["run", "--json", "--no-fail-fast"], &both[..]].concat());
+    let (doc, out) = sample.json(
+        &[
+            &["run", "--only", "tests", "--json", "--no-fail-fast"],
+            &both[..],
+        ]
+        .concat(),
+    );
     assert_eq!(code(&out), 1, "{doc}");
     let whole = doc["verdict"]["elapsed_ms"].as_u64().expect("elapsed");
     assert_eq!(
@@ -317,14 +323,14 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
     let sample = crate::analysis::gate::fixture();
     for _ in 0..2 {
         // Without it the second gate answers from passes and asks for no share of the machine.
-        let (doc, out) = sample.json(&["gate", "--all", "--no-cache", "--json"]);
+        let (doc, out) = sample.json(&["run", "--no-cache", "--json"]);
         assert_eq!(code(&out), 0, "{doc}");
     }
     let commands = rows(
         &sample,
         "SELECT command || '|' || exit || '|' || ifnull(parts_reason, 'whole') FROM command_run",
     );
-    assert_eq!(commands, ["gate|0|whole", "gate|0|whole"]);
+    assert_eq!(commands, ["run|0|whole", "run|0|whole"]);
     assert_eq!(
         rows(
             &sample,
@@ -342,7 +348,7 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
             &sample,
             "SELECT DISTINCT args || '|' || (grant_bytes > 0 AND grant_threads > 0) FROM command_run"
         ),
-        [r#"["--all","--no-cache","--json","--json"]|1"#],
+        [r#"["--no-cache","--json","--json"]|1"#],
         "as they were given, and the fixture adds one of its own"
     );
     let timed = "SELECT kind FROM command_target WHERE start_ns IS NULL OR end_ns < start_ns";
@@ -362,7 +368,7 @@ fn a_gate_says_its_verdict_while_another_program_holds_the_history() {
         return;
     }
     let sample = crate::analysis::gate::fixture();
-    let (doc, out) = sample.json(&["gate", "--all", "--no-cache", "--json"]);
+    let (doc, out) = sample.json(&["run", "--no-cache", "--json"]);
     assert_eq!(code(&out), 0, "{doc}");
     let located = fastgate_store::Located {
         path: sample.home.path().join("fastgate"),
@@ -371,7 +377,7 @@ fn a_gate_says_its_verdict_while_another_program_holds_the_history() {
     let home = fastgate_store::Home::open(&located).expect("the home");
     let mut store = fastgate_analytics::Store::open(&home).expect("the history");
     let mut command = sample.kept_command();
-    command.args(["gate", "--all", "--no-cache"]);
+    command.args(["run", "--no-cache"]);
     // The lock is let go when the verdict was read. A gate that writes first gives up on it before,
     // and its row is missing then.
     let gate = store
@@ -379,7 +385,7 @@ fn a_gate_says_its_verdict_while_another_program_holds_the_history() {
             let mut gate = piped(&mut command);
             let mut output = gate.stdout.take().expect("its output");
             until_output(&mut gate, &mut output, "the verdict", |bytes| {
-                String::from_utf8_lossy(bytes).contains("gate passed")
+                String::from_utf8_lossy(bytes).contains("fastgate run: green")
             });
             gate.stdout = Some(output);
             Ok(gate)
@@ -482,7 +488,7 @@ fn a_run_keeps_its_uncommitted_files_and_when_the_newest_was_saved() {
                  ORDER BY started_ms DESC LIMIT 1";
     let files = "SELECT ifnull(uncommitted, 'unknown') || '' FROM command_run \
                  ORDER BY started_ms DESC LIMIT 1";
-    let (doc, _) = sample.json(&["run", "--json"]);
+    let (doc, _) = sample.json(&["run", "--only", "tests", "--json"]);
     assert_eq!(rows(&sample, saved), ["none"], "{doc}");
     assert_eq!(rows(&sample, files), ["0"], "a clean checkout: {doc}");
     for (name, age) in [("older.txt", 90), ("newest.txt", 30)] {
@@ -490,7 +496,7 @@ fn a_run_keeps_its_uncommitted_files_and_when_the_newest_was_saved() {
         let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
         file.set_modified(time).expect("its time");
     }
-    let (doc, _) = sample.json(&["run", "--json"]);
+    let (doc, _) = sample.json(&["run", "--only", "tests", "--json"]);
     let age: i64 = rows(&sample, saved)[0].parse().expect("a number");
     assert!((29_000..45_000).contains(&age), "{age}: {doc}");
     assert_eq!(rows(&sample, files), ["2"], "{doc}");

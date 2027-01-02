@@ -66,17 +66,9 @@ fn a_crash_and_an_internal_error_are_faults_and_no_other_error_is() {
     let cause = "no file /home/ana/payroll/x";
     let error = |code: &str| json!({"code": code, "severity": "error", "cause": cause});
     let run = |row: Value| all(&json!({"exit_code": 3, "diagnostics": [row]}), None);
-    let gate = |row: Value| {
-        let rung = json!({"name": "test", "details": {"diagnostics": [row]}});
-        all(
-            &json!({"exit_code": 3, "diagnostics": [], "rungs": [rung]}),
-            None,
-        )
-    };
-    for found in [run(error("FG1900")), gate(error("FG1900"))] {
-        names_nothing(&found[0]);
-        assert_eq!(found[0].title, "fastgate crashed (FG1900)");
-    }
+    let found = run(error("FG1900"));
+    names_nothing(&found[0]);
+    assert_eq!(found[0].title, "fastgate crashed (FG1900)");
     let found = run(error("FG1999"));
     names_nothing(&found[0]);
     assert_eq!(found[0].title, "fastgate hit an internal error (FG1999)");

@@ -11,7 +11,7 @@ use crate::runview::failures::Failure;
 use crate::runview::model::Model;
 use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::model::{Snapshot, TargetSnapshot};
-use crate::runview::{rows, verdict::single_line};
+use crate::runview::{kinds, rows, verdict::single_line};
 use crate::warnings;
 use fastgate_base::progress::{Late, State, longest_late, waits_for_room};
 use fastgate_base::wait_for::WaitFor;
@@ -22,8 +22,9 @@ use std::time::Instant;
 /// The cause lines one failure shows beside its first.
 const MORE_CAUSE: usize = 2;
 
-/// `fastgate run: 14 checks · about 1,203 cases · about 1m40s`, with the queue wait if any.
-pub(super) fn start_line(command: &str, snap: &Snapshot, limits: RunLimits) -> String {
+/// `fastgate run: 14 checks · about 1,203 cases · about 1m40s`, with the queue wait if any. A run of
+/// more than tests names its `kinds` first, because the numbers are those of its tests alone.
+pub(super) fn start_line(kinds: Option<&str>, snap: &Snapshot, limits: RunLimits) -> String {
     let expected = snap.cases.expected.map_or_else(
         || "cases unknown".to_owned(),
         |n| format!("about {}", cases(n)),
@@ -32,15 +33,13 @@ pub(super) fn start_line(command: &str, snap: &Snapshot, limits: RunLimits) -> S
         || "time unknown".to_owned(),
         |ms| format!("about {}", millis(Some(ms))),
     );
-    // A gate counts only its tests here, not its lint, format and type checks.
-    let kind = if command == "gate" { " with tests" } else { "" };
-    let mut line = match snap.targets_total {
-        0 => format!("fastgate {command}: no tests · {time}"),
-        n => format!(
-            "fastgate {command}: {}{kind} · {expected} · {time}",
-            checks(n)
-        ),
+    let tests = match (snap.targets_total, kinds) {
+        (0, None) => "no tests · ".to_owned(),
+        (0, Some(kinds)) => format!("{kinds} · "),
+        (n, None) => format!("{} · {expected} · ", checks(n)),
+        (n, Some(kinds)) => format!("{kinds} · {} with tests · {expected} · ", checks(n)),
     };
+    let mut line = format!("fastgate run: {tests}{time}");
     if let Some(queue) = &snap.queue {
         line.push_str(&format!(" · {}", wait_text(&queue.wait, queue.start_ms)));
     }
@@ -315,12 +314,7 @@ pub(super) fn end(
     }
     // With a log kept, stderr is cleared, so an error's notes are printed here; without one, stderr
     // prints every error whole.
-    let says = Says {
-        log: kept,
-        notes: kept.is_some(),
-        warnings: false,
-    };
-    text.push_str(&with_limits(doc, max, says, limits));
+    text.push_str(&result(doc, max, kept, limits));
     if let Some(ask) = crate::fault::for_agent(doc) {
         text.push_str(&ask);
         text.push('\n');
@@ -328,45 +322,21 @@ pub(super) fn end(
     printed.stdout = text;
 }
 
-/// What a result says beside its verdict and its failures.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Says<'a> {
-    /// The log, when one was kept.
-    pub(crate) log: Option<&'a str>,
-    /// The notes of an error, which often hold its cause.
-    pub(crate) notes: bool,
-    /// The warnings, of a command that has no block of its own for them.
-    pub(crate) warnings: bool,
-}
-
-/// What `end` prints under the warnings. `gate` shows the same for its test step.
-pub(crate) fn result(doc: &Value, max: usize, says: Says<'_>) -> String {
-    let cores = doc
-        .get("cores")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
-    with_limits(
-        doc,
-        max,
-        says,
-        RunLimits {
-            cores,
-            serial: None,
-        },
-    )
-}
-
-fn with_limits(doc: &Value, max: usize, says: Says<'_>, limits: RunLimits) -> String {
-    let (kept, noted) = (says.log, says.notes);
+/// What `end` prints between the warnings and the question.
+fn result(doc: &Value, max: usize, kept: Option<&str>, limits: RunLimits) -> String {
+    let noted = kept.is_some();
     let mut lines = stale_guard_lines(doc);
     lines.push(verdict_line(doc, limits));
+    for (kind, said) in kinds::told(doc) {
+        let mut said = said.into_iter();
+        lines.extend(said.next().map(|first| format!("{kind}: {first}")));
+        lines.extend(said.map(|more| format!("  {more}")));
+    }
     if noted {
         lines.extend(crate::runview::faults::verdict_notes(doc));
     }
     lines.extend(crate::runview::skip_list::lines(doc));
     lines.extend(crate::runview::untested::lines(doc));
-    if says.warnings {
-        lines.extend(warning_lines(doc));
-    }
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
     lines.extend(crate::runview::costs::chain_line(doc));
@@ -374,14 +344,15 @@ fn with_limits(doc: &Value, max: usize, says: Says<'_>, limits: RunLimits) -> St
     lines.extend(crate::runview::costs::run_notice_lines(doc));
     lines.extend(crate::runview::waited::lines(doc));
     lines.extend(not_run_line(doc));
-    if let Some(line) = doc["only_when_asked"]["line"].as_str() {
-        lines.push(line.to_owned());
-    }
-    let packages = doc["vulnerabilities"]["line"].as_str();
-    lines.extend(packages.map(str::to_owned));
+    lines.extend(kinds::beside(doc));
     let before = lines.len();
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
-    let fixed = 1 + before + usize::from(next.is_some()) + usize::from(kept.is_some());
+    let ends = [
+        next.is_some(),
+        kept.is_some(),
+        kinds::narrowed(doc).is_some(),
+    ];
+    let fixed = 1 + before + ends.into_iter().filter(|stands| *stands).count();
     lines.extend(failure_lines(doc, max.saturating_sub(fixed)));
     lines.extend(next);
     lines.extend(kept.map(|log| format!("log: {log}")));
@@ -448,40 +419,6 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The warnings that a command of its own, such as `lint`, tells under its verdict.
-fn warning_lines(doc: &Value) -> Vec<String> {
-    use fastgate_diag::codes::config::SKIP_OVER;
-    use fastgate_diag::codes::run::{
-        BUILDS_NOT_SHARED, OPEN_HANDLES, OVER_BUDGET, PROGRAM_REPLACED, RUN_LEAVES_INPUT,
-        RUN_WRITES_INPUT, SHARED_BUILD_CHANGED, SKIP_MATCHES_NOTHING, STORED_PASS_WRONG,
-    };
-    use fastgate_diag::codes::select::{COMPUTED_PROGRAM, TOOL_UNANSWERED, WRAPPER_UNSEEN};
-    const SHOWN: [&str; 14] = [
-        COMPUTED_PROGRAM.id,
-        TOOL_UNANSWERED.id,
-        WRAPPER_UNSEEN.id,
-        OVER_BUDGET.id,
-        OPEN_HANDLES.id,
-        PROGRAM_REPLACED.id,
-        SHARED_BUILD_CHANGED.id,
-        BUILDS_NOT_SHARED.id,
-        STORED_PASS_WRONG.id,
-        RUN_WRITES_INPUT.id,
-        RUN_LEAVES_INPUT.id,
-        SKIP_MATCHES_NOTHING.id,
-        SKIP_OVER.id,
-        fastgate_diag::codes::queue::DISK_LOW.id,
-    ];
-    doc["diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|d| Some((d["code"].as_str()?, d["cause"].as_str()?)))
-        .filter(|(code, _)| SHOWN.contains(code))
-        .map(|(code, cause)| format!("warning[{code}]: {}", single_line(cause)))
-        .collect()
-}
-
 /// Coded notes and passes that matched in vain need a line on every run.
 pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '_ {
     rows(doc, "targets")
@@ -531,10 +468,14 @@ fn verdict_line(doc: &Value, limits: RunLimits) -> String {
     } else {
         parts.push(checks(n("selected")));
     }
-    let failed = (failed_cases > 0).then(|| format!("{} failed", count(failed_cases)));
-    let said = [cases(selected)].into_iter().chain(failed);
-    let said = said.chain(crate::runview::overlap::text(tally));
-    parts.push(said.collect::<Vec<_>>().join(", "));
+    if selected > 0 || kinds::only_tests(doc) {
+        let failed = (failed_cases > 0).then(|| format!("{} failed", count(failed_cases)));
+        let said = [cases(selected)].into_iter().chain(failed);
+        let said = said.chain(crate::runview::overlap::text(tally));
+        parts.push(said.collect::<Vec<_>>().join(", "));
+    }
+    let untested = kinds::no_test_ran(doc).filter(|_| v["state"] == "green");
+    parts.extend(untested.map(str::to_owned));
     parts.extend(skipped(tally));
     parts.extend(crate::runview::cached::text(
         doc["targets"].as_array().into_iter().flatten(),
@@ -657,7 +598,12 @@ fn failure_lines(doc: &Value, room: usize) -> Vec<String> {
     }
     let mut lines = Vec::new();
     for (shown, f) in failures.iter().enumerate() {
-        let block = failure_block(f);
+        let mut block = failure_block(f);
+        // The problems that one tool found have one command, which stands under the last of them.
+        let next = failures.get(shown + 1);
+        if f.log.is_empty() && next.is_some_and(|next| next.rerun == f.rerun) {
+            block.pop();
+        }
         let last = shown + 1 == failures.len();
         let space = if last { room } else { room.saturating_sub(1) };
         if lines.len() + block.len() > space {

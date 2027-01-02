@@ -21,8 +21,8 @@ fn many_files(faults: &[(usize, &str)]) -> Sample {
 /// The format unit's row of a lint over the changed files, which ends with `exit`.
 #[track_caller]
 fn format(sample: &Sample, exit: i32, env: &[(&str, &str)]) -> Value {
-    let doc = report_with_env(sample, &["lint", "app.format"], exit, env);
-    doc["units"][0].clone()
+    let doc = report_with_env(sample, &["run", "app.format", "--delta", "HEAD"], exit, env);
+    doc["targets"][0].clone()
 }
 
 #[test]
@@ -73,5 +73,5 @@ fn batches_report_what_one_call_reports_and_one_thread_makes_it_one() {
 fn a_batch_that_fails_leaves_the_unit_not_run() {
     let sample = many_files(&[(5, "formatter-fault"), (110, "formatter-crash")]);
     let unit = format(&sample, 3, &[]);
-    assert_eq!(unit["status"], "not-run", "{unit:#}");
+    assert_eq!(unit["status"], "not_run", "{unit:#}");
 }

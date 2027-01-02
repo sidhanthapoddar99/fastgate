@@ -5,8 +5,7 @@
 //! the index, to the working tree, and the untracked files, with both ends of a rename. A union can
 //! only select more, and a staged file whose working copy is gone is still in the commit.
 //!
-//! It also lists the repository's worktrees and says what a `--git` name means among them, the
-//! local branches and the commits: [`Target::resolve`].
+//! It also lists the repository's worktrees and says which one a name means: [`Worktree::named`].
 
 mod checkout;
 mod diff;
@@ -36,7 +35,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 pub use uncommitted::{Differs, Uncommitted};
-pub use worktree::{Target, Worktree};
+pub use worktree::Worktree;
 
 #[cfg(unix)]
 fn git_path(bytes: &[u8]) -> Result<PathBuf, std::str::Utf8Error> {

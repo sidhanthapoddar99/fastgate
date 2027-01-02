@@ -14,6 +14,7 @@ pub(super) mod builds;
 mod ends;
 pub(super) mod forecast;
 mod growth;
+pub(in crate::commands) use growth::WidthWatch;
 mod idle;
 mod jobs;
 pub(super) mod last_round;
@@ -83,7 +84,7 @@ pub(super) type Teller = dyn Fn(Told<'_>) + Send + Sync;
 
 /// Whether `lease` is a native gate's own grant.
 fn is_gate(lease: &Lease) -> bool {
-    lease.record().ticket.who.target == crate::commands::gate::TARGET
+    lease.record().ticket.who.target == crate::commands::ladder::TARGET
 }
 
 /// Whether the work of `lease` is its own to size: that of the run `run_id`, or of any rung of a
@@ -495,7 +496,7 @@ impl Work<'_> {
             Some(args) => crate::frame::worker_args_for(lease, plan, channel, args.iter().cloned()),
             None => {
                 let mut replay =
-                    crate::frame::strip_trace_args(crate::commands::gate::replay_args()).peekable();
+                    crate::frame::strip_trace_args(crate::frame::handed::replay_args()).peekable();
                 if replay.next_if(|word| word == "__run").is_some() {
                     let _ = replay.next();
                     if replay.next_if(|word| word == "__live").is_some() {
@@ -641,7 +642,7 @@ fn round(
         warnings.push(raise.said("the run"));
     }
     let rust = super::other_rust::find(work.loaded, &work.picked.targets, &answered);
-    warnings.extend(rust.into_iter().map(|said| said.warning));
+    warnings.extend(rust);
     let picked = look::left(work.picked, &answered);
     if picked.targets.is_empty() {
         // No worker will render the change set's own warnings.
@@ -739,7 +740,7 @@ pub(super) fn gate_launch(
     let exit = match result.map_err(jobs::capture_fault)? {
         ObservedExit::Exited(Some(exit)) => u8::try_from(exit).map_err(output_fault)?,
         ObservedExit::Exited(None) if interrupt.requested() => 130,
-        ObservedExit::Exited(None) => return Err(fault("the gate's test worker supplied no exit")),
+        ObservedExit::Exited(None) => return Err(fault("the run's test worker supplied no exit")),
         ObservedExit::Stopped => 130,
     };
     let (outcome, timing) = match settled_run(ctx, report, exit, Default::default(), None) {
@@ -1267,7 +1268,7 @@ fn with_handoff_waits(
     Ok(Outcome::supervised(printed))
 }
 
-pub(in crate::commands) fn queue_fault(d: Box<Diagnostic>) -> Failure {
+fn queue_fault(d: Box<Diagnostic>) -> Failure {
     if d.exit_code() == 3 {
         d.into()
     } else {

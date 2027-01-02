@@ -2,6 +2,7 @@
 //! answer from their stored pass when nothing they read changed.
 
 use super::{code, fixture, gate, guard_off, statuses, word};
+use crate::common::kinds::{KINDS, kind};
 use crate::common::{Sample, commit, stderr, stdout};
 use serde_json::Value;
 use std::fs;
@@ -55,10 +56,10 @@ pub(super) fn with_command_units() -> Sample {
 
 /// The names of the command units a rung's row ran or reused.
 pub(super) fn commands(doc: &Value, rung: usize) -> Vec<String> {
-    let targets = doc["rungs"][rung]["details"]["commands"]["targets"].as_array();
-    targets
-        .into_iter()
-        .flatten()
+    let of_it = kind(doc, KINDS[rung]);
+    let rows = of_it["targets"].as_array().into_iter().flatten();
+    // Only a check that fastgate runs itself names its tool.
+    rows.filter(|target| target["tool"].is_null())
         .filter_map(|target| target["name"].as_str().map(str::to_owned))
         .collect()
 }
@@ -72,34 +73,34 @@ fn command_units_run_on_their_rungs_and_fail_them() {
     }
     let sample = with_command_units();
     let root = sample.dir.path();
-    let doc = gate(&sample, &["--all"], 0);
+    let doc = gate(&sample, &[], 0);
     assert_eq!(statuses(&doc), ["passed", "passed", "passed", "passed"]);
     assert_eq!(commands(&doc, 0), ["style.ok"], "{doc:#}");
     assert_eq!(commands(&doc, 1), ["shapes.ok"], "{doc:#}");
     assert_eq!(commands(&doc, 3), ["layout.ok"], "{doc:#}");
 
-    let doc = gate(&sample, &["--all"], 0);
+    let doc = gate(&sample, &[], 0);
     for rung in [0, 1, 3] {
-        let targets = &doc["rungs"][rung]["details"]["commands"]["targets"];
+        let targets = &kind(&doc, KINDS[rung])["targets"];
         let reused = targets[0]["reused"]["origin"].as_str();
         assert!(reused.is_some(), "rung {rung} ran again: {doc:#}");
     }
 
     fs::write(root.join("app/layout.txt"), "bad\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
+    let doc = gate(&sample, &["--delta", "HEAD"], 1);
     assert_eq!(statuses(&doc)[3], "failed", "{doc:#}");
     assert_eq!(commands(&doc, 3), ["layout.ok"], "{doc:#}");
     let style = commands(&doc, 0);
     assert!(style.is_empty(), "the style did not change: {doc:#}");
     commit(root, "a layout the check command refuses");
-    let doc = gate(&sample, &["--all"], 1);
+    let doc = gate(&sample, &[], 1);
     assert_eq!(statuses(&doc), ["passed", "passed", "passed", "failed"]);
 
     fs::write(root.join("app/layout.txt"), "ok\n").unwrap();
     fs::write(root.join("app/style.txt"), "bad\n").unwrap();
     commit(root, "a style the lint command refuses");
-    let doc = gate(&sample, &["--all"], 1);
-    assert_eq!(statuses(&doc), ["failed", "not-run", "not-run", "not-run"]);
+    let doc = gate(&sample, &[], 1);
+    assert_eq!(statuses(&doc), ["failed", "not_run", "not_run", "not_run"]);
 }
 
 #[test]
@@ -111,10 +112,10 @@ fn a_lone_rung_runs_its_command_units() {
     let root = sample.dir.path();
     for (rung, unit, file) in [
         ("lint", "style.ok", "style.txt"),
-        ("typecheck", "shapes.ok", "shapes.txt"),
+        ("types", "shapes.ok", "shapes.txt"),
     ] {
         fs::write(root.join("app").join(file), "changed\n").unwrap();
-        let out = sample.run(&[rung]);
+        let out = sample.run(&["run", "--only", rung, "--delta", "HEAD"]);
         let said = format!("{}{}", stdout(&out), stderr(&out));
         assert_eq!(code(&out), 1, "{rung}: {said}");
         assert!(said.contains(unit), "{rung}: {said}");

@@ -112,15 +112,6 @@ fn work(link: &Link<'_>) -> Value {
     }
 }
 
-/// The gate prints the same closing lines on screen and in its log. The last line of a run has its
-/// threads, and a gate has no such line.
-pub(crate) fn line(doc: &Value) -> Option<String> {
-    let threads = threads_text(doc).map(|text| text.replacen("threads", "threads:", 1));
-    let lines = [chain_line(doc), queue_wait_line(doc), threads];
-    let lines: Vec<String> = lines.into_iter().flatten().collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
 /// `threads 4 to 12 of 28, 71% used`: the fewest and the most that the command was allowed, the
 /// most it could ever get, and the part of what it was allowed that worked, over its whole time.
 /// `None` when nobody knows what it was allowed, as in a run inside another run.
@@ -192,13 +183,13 @@ pub(super) mod tests {
         assert_eq!(of(3_999), None);
         let doc = json!({"end_set_by": of(4_000)});
         let said = "gen 1.0s, then api 4.0s set the end of the run";
-        assert_eq!(line(&doc).as_deref(), Some(said));
+        assert_eq!(chain_line(&doc).as_deref(), Some(said));
         let works = json!([
             {"kind": "step", "name": "gen", "ms": 1_000},
             {"kind": "target", "name": "api", "ms": 4_000},
         ]);
         assert_eq!(doc["end_set_by"]["works"], works);
-        assert_eq!(line(&json!({})), None);
+        assert_eq!(chain_line(&json!({})), None);
     }
 
     /// A run that had 4 threads for 30 s and 12 for 60 s, of at most 28.
@@ -222,12 +213,7 @@ pub(super) mod tests {
         let text = |doc: &Value| threads_text(doc);
         let said = "threads 4 to 12 of 28, 71% used";
         assert_eq!(text(&doc).as_deref(), Some(said));
-        assert_eq!(
-            line(&doc).as_deref(),
-            Some("threads: 4 to 12 of 28, 71% used"),
-            "in a gate"
-        );
-        // A target was not measured, as the lint of a gate.
+        // A target was not measured, as the lint of a whole run.
         doc["threads_used"] = Value::Null;
         assert_eq!(text(&doc).as_deref(), Some("threads 4 to 12 of 28"));
         doc["threads_maximum"] = Value::Null;

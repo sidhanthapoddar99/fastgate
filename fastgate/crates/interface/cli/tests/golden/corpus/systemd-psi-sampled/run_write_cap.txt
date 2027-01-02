@@ -4,6 +4,7 @@ exit: Some(0)
 fastgate run: 1 check · about 1 case · about <dur>
 fastgate run: green · 1 check · 1 case · <dur> · threads <allowed> of 12, <share>% used · idle <share>% of the time · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+not checked: every check but app.pass
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache --write-cap 1073741824 --json
@@ -99,7 +100,8 @@ exit: Some(0)
         "checked": null,
         "checked_why": null,
         "first_red_ms": null
-      }
+      },
+      "kind": "tests"
     }
   ],
   "steps": [],
@@ -119,6 +121,13 @@ exit: Some(0)
   },
   "failures": [],
   "truncated": false,
+  "narrowed": {
+    "by": [
+      "names"
+    ],
+    "kinds": [],
+    "line": "not checked: every check but app.pass"
+  },
   "root": "<project>",
   "diagnostics": [],
   "next": [
@@ -139,6 +148,15 @@ exit: Some(0)
     "unknown": 0,
     "line": null
   },
+  "kinds": [
+    {
+      "name": "tests",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": null,
+      "lines": []
+    }
+  ],
   "verdict": {
     "state": "green",
     "reason": "",

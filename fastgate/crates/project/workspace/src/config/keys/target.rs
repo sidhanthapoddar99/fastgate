@@ -28,7 +28,7 @@ pub enum CacheInputs {
     #[default]
     Auto,
     /// No files can tell, such as for a test that calls a live service: the target always runs. Only
-    /// a gate with nothing else to run reuses its green result, for a day and with a note.
+    /// a full run with nothing else to do reuses its green result, for a day and with a note.
     Never,
 }
 
@@ -106,7 +106,7 @@ macro_rules! definitions {
 definitions! {
     /// Which files decide whether this target's earlier pass still holds, so a run can reuse it.
     /// `auto` uses the boundary and the runner's build inputs. `never` runs the target every time.
-    /// Only a gate with nothing else to run reuses its green result, for up to 24 hours.
+    /// Only a full run with nothing else to do reuses its green result, for up to 24 hours.
     #[serde(default)]
     pub cache_inputs: CacheInputs,
     /// Which earlier passes it may reuse, where that is not what `cache.reuse` says.

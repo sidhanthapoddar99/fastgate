@@ -15,7 +15,7 @@ fn a_check_that_lost_its_worker_ends_its_pass() {
         "[ \"${{PWD##*/}}\" = web ] || exit 0\n{}",
         kills_fastgate("1")
     );
-    for words in [&["typecheck", "ts"][..], &["gate", "--all"]] {
+    for words in [&["run", "ts"][..], &["run"]] {
         let before = project.checks("ts");
         project.write(".git/during", &kills);
         let words = [words, &["--no-cache", "--json"]].concat();
@@ -40,7 +40,7 @@ fn a_check_that_was_killed_whole_ends_the_pass_that_came_beside_it() {
     // A lease of one thread leaves room for the other command.
     let mut command = project.sample.kept_command();
     command.args("queue exec --edit --threads 1 --memory 256MiB --".split(' '));
-    command.args([env!("CARGO_BIN_EXE_fastgate"), "typecheck", "ts"]);
+    command.args([env!("CARGO_BIN_EXE_fastgate"), "run", "ts"]);
     let mut killed = busy::piped(&mut command);
     busy::until_beside(&mut killed, "the first check starts", || {
         project.root().join(".git/first").is_dir()
@@ -62,12 +62,12 @@ fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
     let leased = "queue exec --edit --threads 1 --memory 256MiB --";
     let leased: Vec<&str> = leased.split(' ').collect();
     let program = env!("CARGO_BIN_EXE_fastgate");
-    let nested = [&leased[..], &[program, "typecheck"]].concat();
+    let nested = [&leased[..], &[program, "run", "--only", "types"]].concat();
     // A file that makes the tool of `ts` find something, or die before it can say.
     let ways = [
-        (&["typecheck"][..], "fail"),
-        (&["typecheck"], "dies"),
-        (&["gate", "--all"], "fail"),
+        (&["run", "--only", "types", "--delta", "HEAD"][..], "fail"),
+        (&["run", "--only", "types", "--delta", "HEAD"], "dies"),
+        (&["run"], "fail"),
         (&nested, "fail"),
     ];
     let during = "[ \"${PWD##*/}\" != web ] || [ ! -e ../.git/dies ] || kill -9 $PPID\n\
@@ -104,7 +104,7 @@ fn a_check_that_was_killed_beside_another_one_ends_its_pass() {
     project.settled("ts", "the first check");
     let during = ": > \"../.git/${PWD##*/}.up\"\n[ ! -e ../.git/waits ] || sleep 600\n";
     let program = env!("CARGO_BIN_EXE_fastgate");
-    let start = |unit: &str| format!("'{program}' typecheck {unit} --no-cache & {unit}=$!");
+    let start = |unit: &str| format!("'{program}' run {unit} --no-cache & {unit}=$!");
     let up = |folder: &str| format!("while [ ! -e .git/{folder}.up ]; do sleep 0.05; done");
     let (ts, py) = (start("ts"), start("py"));
     let (web, app) = (up("web"), up("app"));

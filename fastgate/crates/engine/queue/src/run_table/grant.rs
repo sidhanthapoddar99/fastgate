@@ -72,6 +72,14 @@ impl Grant {
             Held::Launch(room) => Ask::CaseEnded { room },
             Held::Settled => return Ok(Room::default()),
         };
+        // End the token reader before another build can take this turn.
+        if let Some(mut pipe) = self.tokens.take()
+            && let Err(why) = pipe.owner.finish()
+        {
+            return Err(self
+                .turns
+                .fault(&self.member, &format!("jobserver failed: {why}")));
+        }
         let why = match self.turns.ask(&self.member, ask) {
             Ok(Answer::Granted(room)) => return Ok(room),
             Ok(Answer::Wait(_)) => "the table refused a return".to_owned(),

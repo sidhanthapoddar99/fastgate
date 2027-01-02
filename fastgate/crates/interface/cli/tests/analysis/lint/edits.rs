@@ -45,20 +45,20 @@ fn two_linters() -> crate::common::Sample {
 #[test]
 fn an_ignored_candidate_can_change_in_the_queue_but_a_listed_input_must_hold() {
     let sample = two_linters();
-    let args = ["lint", "python.lint", "--json"];
+    let args = ["run", "python.lint", "--json"];
     let check = || sample.kept_command().args(args).output().unwrap();
     let busy = Busy::new(&sample);
     let (run, _) = busy.waiting(&args, &[]);
     sample.write("app/generated/item.pyc", "new\n");
     busy.free();
     let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
-    assert_eq!(doc["units"][0]["checked"], 3, "{doc}");
+    assert_eq!(doc["targets"][0]["checked"], 3, "{doc}");
     let warm = assert_json_exit(&check(), 0);
-    assert!(!warm["units"][0]["reused"].is_null(), "{warm}");
+    assert!(!warm["targets"][0]["reused"].is_null(), "{warm}");
 
     // Only the second unit needs a grant. The first loses its pass during the wait.
     let busy = Busy::new(&sample);
-    let (run, _) = busy.waiting(&["lint", "--json"], &[]);
+    let (run, _) = busy.waiting(&["run", "--only", "lint", "--delta", "HEAD", "--json"], &[]);
     sample.write("app/generated/item.custom", "bad\n");
     busy.free();
     let red = assert_json_exit(&run.wait_with_output().unwrap(), 1);
@@ -74,8 +74,8 @@ fn an_ignored_candidate_can_change_in_the_queue_but_a_listed_input_must_hold() {
     assert_eq!(fs::read(root.join(".git/read-it")).unwrap(), b"other\n");
     fs::remove_file(root.join(".git/race")).unwrap();
     let next = assert_json_exit(&check(), 0);
-    assert_eq!(next["units"][0]["checked"], 3, "{next}");
-    assert!(next["units"][0]["reused"].is_null(), "{next}");
+    assert_eq!(next["targets"][0]["checked"], 3, "{next}");
+    assert!(next["targets"][0]["reused"].is_null(), "{next}");
 }
 
 #[test]
@@ -103,7 +103,10 @@ fn an_edit_between_worker_selection_and_capture_setup_refuses_the_report() {
         fs::write(root.join("app/a.py"), "edited\n").unwrap();
         // A project configuration edit exercises the separately scoped capture path.
         sample.write(PYTHON, &format!("{LINTED}\n"));
-        let output = sample.run_env(&["lint", "--json"], &bus.env());
+        let output = sample.run_env(
+            &["run", "--only", "lint", "--delta", "HEAD", "--json"],
+            &bus.env(),
+        );
         let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(
             fs::read_to_string(source).unwrap(),
@@ -158,7 +161,7 @@ fn a_later_unit_cannot_invalidate_an_earlier_native_only_input() {
         fs::write(root.join(dir).join("ruff.toml"), "# check the full unit\n").unwrap();
     }
 
-    let (doc, out) = sample.json(&["lint"]);
+    let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert!(root.join(".git/checked-first").is_file(), "{doc}");
     assert_eq!(
         fs::read_to_string(root.join("app/b.py")).unwrap(),

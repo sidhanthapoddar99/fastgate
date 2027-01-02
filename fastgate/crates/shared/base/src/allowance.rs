@@ -31,6 +31,44 @@ impl ThreadUse {
     }
 }
 
+/// The most recent release to contenders. A later grant is a separate
+/// decision, so these names never imply that the entire offer was taken.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadSharing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows_jobs: Option<bool>,
+    pub returned: u32,
+    pub for_runs: Vec<String>,
+}
+
+impl ThreadSharing {
+    pub fn is_empty(&self) -> bool {
+        self.follows_jobs.is_none() && self.returned == 0
+    }
+    pub fn words(&self) -> Option<String> {
+        if self.returned > 0 {
+            let unit = if self.returned == 1 {
+                "thread"
+            } else {
+                "threads"
+            };
+            return Some(format!(
+                "Gave back {} {unit} for {}",
+                self.returned,
+                self.for_runs.join(", ")
+            ));
+        }
+        self.follows_jobs.map(|live| {
+            if live {
+                "Compiler jobs follow the queue"
+            } else {
+                "This command keeps its starting width"
+            }
+            .to_owned()
+        })
+    }
+}
+
 /// The memory of one run, or of all runs together, in bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryUse {

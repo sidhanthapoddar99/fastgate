@@ -363,6 +363,8 @@ pub struct StepReport {
 pub enum NoWork {
     NoTests,
     EveryChangeIgnored,
+    /// Nothing changed since the ref that the run was given.
+    NothingChanged,
 }
 
 /// A whole run's result.

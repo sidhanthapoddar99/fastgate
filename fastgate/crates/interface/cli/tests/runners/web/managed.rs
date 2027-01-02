@@ -96,7 +96,11 @@ fn a_bun_that_never_says_its_version_is_named_once() {
         let starts = asked.lines().filter(|line| *line == "1").count();
         assert_eq!(starts, 1, "{targets} targets: {asked}");
     }
-    let out = project.sample.kept_command().args(["run"]).output();
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "--only", "tests"])
+        .output();
     let text = crate::common::stdout(&out.expect("fastgate"));
     for part in ["warning FG4026  ", "\n  `bun --version`"] {
         assert_eq!(text.matches(part).count(), 1, "{part}: {text}");
@@ -177,7 +181,8 @@ fn silent(keys: &str) -> Project {
 fn waited(project: &Project, names: &[&str]) -> (Value, usize, u64) {
     let _ = std::fs::remove_file(project.bin.path().join("asked"));
     let env = [crate::common::LIGHT_JOBS, ("FG_TEST_ASK_LIMIT_MS", "2000")];
-    let (doc, out) = (project.sample).json_env(&[&["run"], names].concat(), &env);
+    let (doc, out) =
+        (project.sample).json_env(&[&["run", "--only", "tests"], names].concat(), &env);
     assert_eq!(code(&out), 0, "{doc:#}");
     let all = doc["diagnostics"].as_array().expect("diagnostics");
     let told: Vec<_> = all.iter().filter(|d| d["code"] == "FG4026").collect();

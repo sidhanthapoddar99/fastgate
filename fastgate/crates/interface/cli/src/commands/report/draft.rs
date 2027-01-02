@@ -56,7 +56,7 @@ pub(super) fn command() -> Command {
              kind and a number, such as check-1. It prints the file's path and every rule it \
              applied. Nothing is sent: when gh is logged in, only the run's FG codes go to \
              GitHub, to list open issues that may be the same. With --fault, which the line at the \
-             end of a run or a gate gives, fastgate writes the title and what happened from the \
+             end of a run gives, fastgate writes the title and what happened from the \
              run's own numbers, with no name of yours in them. Then --title replaces its title, and \
              --what adds to its text.",
         )

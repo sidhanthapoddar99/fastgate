@@ -26,8 +26,9 @@ const SYSTEMD: (&str, &str) = (
 /// its log goes.
 pub(crate) struct Plan {
     pub limits: super::RunLimits,
-    /// The command that shows itself by it: `run`, or a gate, which runs the targets as one rung.
-    pub command: &'static str,
+    /// The kinds of check that a run of more than tests takes, such as `lint and tests`. Only the
+    /// tests are among its `targets`.
+    pub kinds: Option<String>,
     pub targets: Vec<Planned>,
     /// What was selected and why, in one line.
     pub header: String,
@@ -42,8 +43,7 @@ pub(crate) struct Plan {
 pub(super) struct Progress {
     pub(super) limits: super::RunLimits,
     model: Option<Model>,
-    /// What the lines call the command.
-    command: &'static str,
+    kinds: Option<String>,
     /// When a command that begins again did so: its next selection takes its time from there.
     again: Option<Instant>,
     /// The estimate the run started with, once it was shown.
@@ -210,7 +210,7 @@ impl Live {
             ));
             p.theme = plan.theme;
         }
-        p.command = plan.command;
+        p.kinds = plan.kinds;
         p.limits = plan.limits;
         p.model = Some(Model::new(self.started, plan.targets));
         match plan.log {
@@ -221,10 +221,7 @@ impl Live {
                     p.log_open = true;
                     self.logging.store(true, Ordering::Relaxed);
                     self.enqueue(Line::OpenLog(Box::new(file)));
-                    self.log(
-                        now,
-                        format!("fastgate {} {run_id}: {}", plan.command, plan.header),
-                    );
+                    self.log(now, format!("fastgate run {run_id}: {}", plan.header));
                 }
                 Err(why) => p.log_fault = Some(why),
             },
@@ -245,7 +242,7 @@ impl Live {
         }
         match self.mode {
             Mode::Agent => {
-                self.enqueue(Line::Out(format!("fastgate {}: {why}", p.command)));
+                self.enqueue(Line::Out(format!("fastgate run: {why}")));
                 p.printed = Some(now);
             }
             Mode::Live => p.phases.push(super::live::again(why)),
@@ -320,8 +317,7 @@ impl Live {
         self.announce(state, now);
         match self.mode {
             Mode::Agent => {
-                let command = state.progress.command;
-                let line = format!("fastgate {command}: waiting for {what}: {why}");
+                let line = format!("fastgate run: waiting for {what}: {why}");
                 self.enqueue(Line::Out(line));
             }
             Mode::Live => state.progress.phases.push(super::live::waiting(what, why)),
@@ -446,7 +442,11 @@ impl Live {
             return;
         }
         let snap = self.snapshot(state, now);
-        let line = agent::start_line(state.progress.command, &snap, state.progress.limits);
+        let line = agent::start_line(
+            state.progress.kinds.as_deref(),
+            &snap,
+            state.progress.limits,
+        );
         if self.mode == Mode::Agent {
             state.progress.printed = Some(now);
             self.enqueue(Line::Out(line.clone()));

@@ -72,12 +72,9 @@ fn a_retargeted_config_file_selects_both_automatic_checks() {
     retarget(&link, "../../a.yaml");
     let (plan, out) = sample.json(&["plan", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{plan}");
-    require_targets(&plan, file, &["main.consumer", "main.other"]);
+    require_targets(&plan, file, &["main.style", "main.consumer", "main.other"]);
     let text = sample.run(&["plan", "--changed", "HEAD"]);
     assert!(stdout(&text).contains(&format!("{file}: a tracked symlink changed")));
-    let (lint, out) = sample.json(&["plan", "--changed", "HEAD", "--rung", "lint"]);
-    assert_eq!(code(&out), 0, "{lint}");
-    require_targets(&lint, file, &["main.style"]);
     let (run, out) = sample.json(&["run", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{run}");
     assert_eq!(
@@ -273,7 +270,7 @@ fn changed_plan_and_run_refuse_unmerged_paths_even_when_the_link_is_absent() {
     for command in ["plan", "run"] {
         let (doc, out) = sample.json(&[command, "--changed", "HEAD~1"]);
         assert_eq!(code(&out), 3, "{doc}");
-        let diag = &doc["diagnostics"][0];
+        let diag = common::kinds::error(&doc);
         assert_eq!(diag["code"], "FG3008", "{doc}");
         let cause = diag["cause"].as_str().unwrap();
         for word in ["resolve", "pivot", "other.txt"] {

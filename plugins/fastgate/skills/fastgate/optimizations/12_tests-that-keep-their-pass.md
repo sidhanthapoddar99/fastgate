@@ -7,7 +7,7 @@ The other pages repair the config. This one repairs the tests. A test whose resu
 ```sh
 fastgate improve                    # what comes back, and what it costs
 fastgate analyze reuse              # why checks ran again, by reason
-fastgate gate --all                 # twice: what ran the second time?
+fastgate run                        # twice: what ran the second time?
 ```
 
 | You see | The cause in the tests | Section |

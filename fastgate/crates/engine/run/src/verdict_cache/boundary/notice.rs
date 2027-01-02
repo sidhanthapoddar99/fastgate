@@ -17,6 +17,7 @@ use fastgate_diag::{
 };
 use fastgate_reuse::observe::Gap;
 use fastgate_workspace::config::FastIgnore;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 impl Run<'_> {
@@ -98,12 +99,45 @@ impl Run<'_> {
         super::super::cargo_advice::program(self.loaded, repo, self.redactor(), path, true)
     }
 
+    /// A declaration identifies the producer, but the watch cannot prove that
+    /// this check did not read the output. Never suggest claiming it as its own.
+    fn recipe_advice<'p>(
+        &self,
+        target: &str,
+        paths: impl Iterator<Item = &'p Path>,
+    ) -> Option<String> {
+        let others = self.loaded.config.recipes.made_by_others(target);
+        let mut outputs = BTreeMap::new();
+        for path in paths {
+            if let Some(own) = self.own(&self.place.repo.top.join(path))
+                && let Some(recipe) = others.maker(&own)
+            {
+                outputs.entry(recipe).or_insert(path);
+            }
+        }
+        if outputs.is_empty() {
+            return None;
+        }
+        let mut text = String::new();
+        for (recipe, path) in outputs {
+            let file = self.redactor().ignored_description(path);
+            text.push_str(&format!(
+                " Recipe `{recipe}` lists {file} as an output. If `{target}` reads it, \
+                 add `recipes: [{recipe}]` to `{target}` so it waits for the recipe."
+            ));
+        }
+        Some(text)
+    }
+
     /// The lines that say the run writes `files` and `put_back`, and for one file alone the rule that
     /// leaves it out.
     fn changed_remedy(&self, target: &str, files: &[&PathBuf], put_back: &FoundFiles) -> String {
         let mut text = String::new();
         let all = files.iter().copied().chain(&put_back.files);
         let all = all.map(PathBuf::as_path);
+        if let Some(advice) = self.recipe_advice(target, all.clone()) {
+            return advice;
+        }
         if let Some(offer) = self.rewrites_line(all, put_back.more) {
             let spot = self.loaded.spot(target);
             text.push_str(&format!(

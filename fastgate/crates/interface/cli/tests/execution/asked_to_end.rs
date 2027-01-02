@@ -173,12 +173,12 @@ const EXEC: [&str; 11] = [
 
 #[test]
 fn every_target_of_a_stopped_run_cleans_up() {
-    cleans_up(&["one", "two"], &["run"]);
+    cleans_up(&["one", "two"], &["run", "--only", "tests"]);
 }
 
 #[test]
 fn the_one_target_of_a_stopped_run_cleans_up() {
-    cleans_up(&["one"], &["run"]);
+    cleans_up(&["one"], &["run", "--only", "tests"]);
 }
 
 #[test]
@@ -193,8 +193,8 @@ fn a_second_ctrl_c_ends_a_run_at_once() {
     endless[10] = "600";
     std::thread::scope(|scope| {
         for (suites, args) in [
-            (&["one", "two"][..], &["run"][..]),
-            (&["one"], &["run"]),
+            (&["one", "two"][..], &["run", "--only", "tests"][..]),
+            (&["one"], &["run", "--only", "tests"]),
             (&["one"], &endless),
         ] {
             scope.spawn(move || {
@@ -232,7 +232,7 @@ fn coordinator(run: &Running) -> Pid {
 /// The launcher then asks what the coordinator left behind, and no process twice.
 #[test]
 fn the_targets_of_a_coordinator_that_died_clean_up() {
-    let mut run = Running::start(&["one", "two"], "1", &["run"], &[]);
+    let mut run = Running::start(&["one", "two"], "1", &["run", "--only", "tests"], &[]);
     kill_process(coordinator(&run), Signal::KILL).expect("end the coordinator");
     let out = run.ends();
     run.cleaned_up("without a coordinator");
@@ -242,7 +242,12 @@ fn the_targets_of_a_coordinator_that_died_clean_up() {
 /// It is asked and says nothing, so the launcher ends the run when the time is over.
 #[test]
 fn nothing_is_left_of_a_run_whose_coordinator_does_not_answer() {
-    let mut run = Running::start(&["one", "two"], "600", &["run"], &[SHORT_RETIREMENT]);
+    let mut run = Running::start(
+        &["one", "two"],
+        "600",
+        &["run", "--only", "tests"],
+        &[SHORT_RETIREMENT],
+    );
     kill_process(coordinator(&run), Signal::STOP).expect("hold the coordinator");
     run.stop(How::Cancel);
     assert_eq!(code(&run.ends()), 3);

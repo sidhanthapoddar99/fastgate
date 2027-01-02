@@ -420,3 +420,23 @@ fn a_quarantined_neighbour_does_not_hide_retained_bytes() {
     fs::create_dir(parent(&pair.old).unwrap().join("quarantined")).unwrap();
     assert_eq!(bytes(), OLD);
 }
+
+#[test]
+fn a_different_home_turning_ram_off_does_not_pin_or_measure_the_checkout() {
+    let pair = Pair::new();
+    let mut entry = disk::entry(&pair.old, &pair.current.boot).unwrap();
+    entry.idle = None;
+    entry.home = Some(pair.root.path().join("builder"));
+    disk::save(&pair.old, &entry).unwrap();
+    let other = pair.root.path().join("other");
+    assert_eq!(
+        crate::builds::clear_home(&pair.current.store, &other, no_copy).unwrap(),
+        0
+    );
+    let untouched = disk::entry(&pair.old, &pair.current.boot).unwrap();
+    assert!(untouched.idle.is_none());
+    assert!(packages::needs_saver(
+        parent(&pair.old).unwrap(),
+        &pair.current.boot
+    ));
+}

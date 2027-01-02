@@ -4,18 +4,18 @@
 use super::{ALL, Project};
 use crate::analysis::gate::worker::{edit_at, git_calls, recording_git};
 use crate::common::busy::{Busy, piped, tickets};
-use crate::common::{assert_json_exit, conforms, interrupt::output_within};
+use crate::common::{assert_json_exit, conforms, interrupt::output_within, kinds::error};
 use fastgate_base::test_wait::HUNG;
 use std::fs;
 
-const EVERY: [&str; 2] = ["typecheck", "--json"];
+const EVERY: [&str; 6] = ["run", "--only", "types", "--delta", "HEAD", "--json"];
 
 /// Stores the pass of every unit.
 fn stored() -> Project {
     let project = Project::new();
     let (doc, exit) = crate::common::document(&project.run(&EVERY));
     assert_eq!(exit, 0, "{doc}");
-    for field in ["lease", "threads", "memory_bytes"] {
+    for field in ["lease", "admission"] {
         assert!(!doc[field].is_null(), "{field}: {doc}");
     }
     project
@@ -30,19 +30,19 @@ fn an_unchanged_check_ends_while_another_run_holds_the_machine() {
     let why = "the check did not end while the machine was held";
     let doc = assert_json_exit(&output_within(run, HUNG, why), 0);
     assert_eq!(tickets(&project.sample), before, "{doc}");
-    conforms(&project.sample, &["typecheck"], &doc);
-    for row in doc["units"].as_array().unwrap() {
+    conforms(&project.sample, &["run"], &doc);
+    for row in doc["targets"].as_array().unwrap() {
         assert_eq!(row["cache"]["state"], "reused", "{doc}");
     }
-    assert_eq!(doc["units"].as_array().unwrap().len(), ALL.len(), "{doc}");
-    for field in ["lease", "threads", "memory_bytes"] {
+    assert_eq!(doc["targets"].as_array().unwrap().len(), ALL.len(), "{doc}");
+    for field in ["lease", "admission"] {
         assert!(doc[field].is_null(), "{field}: {doc}");
     }
     assert_eq!(ALL.map(|unit| project.checks(unit)), [1; 2], "{doc}");
 
     project.write("web/a.ts", "export const a = 2\n");
     let (run, ticket) = busy.waiting(&EVERY, &[]);
-    assert_eq!(ticket["who"]["target"], "typecheck", "{ticket}");
+    assert_eq!(ticket["who"]["target"], "run:kinds", "{ticket}");
     busy.free();
     let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
     assert!(doc["lease"].is_string(), "{doc}");
@@ -71,7 +71,7 @@ fn what_the_callers_shell_sets_for_itself_does_not_hide_a_pass() {
     check.env("NODE_OPTIONS", "--no-warnings");
     let doc = assert_json_exit(&check.args(EVERY).output().unwrap(), 0);
     assert!(
-        doc["units"][0]["reused"].is_null(),
+        doc["targets"][0]["reused"].is_null(),
         "a tool sees this one: {doc}"
     );
 }
@@ -92,7 +92,7 @@ fn a_unit_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
     fs::remove_file(&draw).unwrap();
     busy.free();
     let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
-    for row in doc["units"].as_array().unwrap() {
+    for row in doc["targets"].as_array().unwrap() {
         assert_eq!(row["cache"]["state"], "sampled", "{doc}");
     }
     assert_eq!(ALL.map(|unit| project.checks(unit)), [3; 2], "{doc}");
@@ -120,7 +120,7 @@ fn a_checkout_edited_while_the_check_looks_is_no_pass() {
     let (doc, exit) = project.check("ts");
     assert!(new.exists(), "the edit never ran: {doc}");
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+    assert_eq!(error(&doc)["code"], "FG9013", "{doc}");
     let after = (tickets(&project.sample), project.checks("ts"));
     assert_eq!(
         after, before,
@@ -133,7 +133,7 @@ fn an_ignored_json_file_while_typecheck_waits_does_not_stop_it() {
     let project = Project::new();
     project.write(".gitignore", "log/\n");
     crate::common::commit(project.root(), "ignore log/");
-    let args = ["typecheck", "--json", "ts.typecheck"];
+    let args = ["run", "ts.typecheck", "--json"];
     let log = project.root().join("log/run.json");
     fs::create_dir_all(log.parent().unwrap()).unwrap();
 
@@ -152,7 +152,7 @@ fn an_ignored_json_file_while_typecheck_waits_does_not_stop_it() {
         }
         busy.free();
         let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
-        assert_eq!(doc["units"][0]["status"], "passed", "{step}: {doc}");
+        assert_eq!(doc["targets"][0]["status"], "passed", "{step}: {doc}");
     }
 }
 
@@ -172,7 +172,7 @@ fn a_waiting_typecheck_uses_updated_ignored_source_and_never_reuses_it_for_old_c
     fs::write(&gen_file, "export const v = 1;\n").unwrap();
     fs::write(root.join(".git/read"), format!("{}\n", gen_file.display())).unwrap();
 
-    let args = ["typecheck", "--json", "ts.typecheck"];
+    let args = ["run", "ts.typecheck", "--json"];
     project.write("web/a.ts", "export const a = 10;\n");
     let busy = Busy::new(&project.sample);
     let (run, _) = busy.waiting(&args, &[]);
@@ -180,7 +180,7 @@ fn a_waiting_typecheck_uses_updated_ignored_source_and_never_reuses_it_for_old_c
     fs::write(&gen_file, "export const v = 2;\n").unwrap();
     busy.free();
     let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
-    assert_eq!(doc["units"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
     let after_first = project.checks("ts");
 
     // Changing back to v = 1 must NOT reuse the pass stored for v = 2.
@@ -200,28 +200,30 @@ fn a_waiting_typecheck_uses_updated_ignored_source_and_never_reuses_it_for_old_c
     fs::write(&gen_file, "export const broken = 1;\n").unwrap();
     busy.free();
     let doc = assert_json_exit(&run.wait_with_output().unwrap(), 1);
-    assert_eq!(doc["units"][0]["status"], "failed", "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
 }
 
+/// The worker selects from the files as it finds them, so its verdict and its pass are those of the
+/// tree with the new file.
 #[test]
-fn an_untracked_source_or_tsconfig_still_stops_a_waiting_typecheck() {
-    let args = ["typecheck", "--json", "ts.typecheck"];
-
-    let project = Project::new();
-    project.write("web/a.ts", "export const a = 2;\n");
-    let busy = Busy::new(&project.sample);
-    let (run, _) = busy.waiting(&args, &[]);
-    project.write("web/untracked.ts", "export const u = 1;\n");
-    busy.free();
-    let doc = assert_json_exit(&run.wait_with_output().unwrap(), 3);
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
-
-    let project = Project::new();
-    project.write("web/a.ts", "export const a = 2;\n");
-    let busy = Busy::new(&project.sample);
-    let (run, _) = busy.waiting(&args, &[]);
-    project.write("web/tsconfig.json", "{\"strict\": true}\n");
-    busy.free();
-    let doc = assert_json_exit(&run.wait_with_output().unwrap(), 3);
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+fn an_untracked_source_or_tsconfig_that_comes_while_a_typecheck_waits_is_checked() {
+    let args = ["run", "ts.typecheck", "--json"];
+    for (file, text, later) in [
+        ("web/untracked.ts", "export const u = 1;\n", "export {};\n"),
+        ("web/tsconfig.json", "{\"strict\": true}\n", "{}\n"),
+    ] {
+        let project = Project::new();
+        project.write("web/a.ts", "export const a = 2;\n");
+        let busy = Busy::new(&project.sample);
+        let (run, _) = busy.waiting(&args, &[]);
+        project.write(file, text);
+        busy.free();
+        let doc = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+        let checked = project.checks("ts");
+        let (again, _) = project.check("ts");
+        assert_eq!(project.checks("ts"), checked, "{file}: {doc}\n{again}");
+        project.write(file, later);
+        project.check("ts");
+        assert_eq!(project.checks("ts"), checked + 1, "{file} is an input");
+    }
 }

@@ -1,7 +1,7 @@
 //! How the running build hears of its jobs, which can change while it runs.
 
+use super::Turns;
 use std::fmt::Debug;
-use std::fs::File;
 use std::io;
 use std::panic::RefUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// `folder` is the table's own, the same for all of them.
 pub trait Feed: Debug + RefUnwindSafe + Send + Sync {
     /// A new pipe with `tokens`. After an error the build keeps the jobs it starts with.
-    fn make(&self, folder: &Path, tokens: u32) -> io::Result<Pipe>;
+    fn make(&self, folder: &Path, tokens: u32, turns: &Turns) -> io::Result<Pipe>;
 
     /// Adds all of `tokens`, or none and an error.
     fn add(&self, folder: &Path, tokens: u32) -> io::Result<()>;
@@ -25,9 +25,15 @@ pub trait Feed: Debug + RefUnwindSafe + Send + Sync {
     fn remove(&self, folder: &Path);
 }
 
+/// The lifetime of a build's channels. Stop before relinquishing its turn,
+/// so a late job cannot change the next owner's grant.
+pub trait PipeOwner: Debug + Send + Sync {
+    fn finish(&mut self) -> io::Result<()>;
+}
+
 /// The pipe of one build, open. It holds its tokens only while someone has it open.
 #[derive(Debug)]
 pub struct Pipe {
     pub path: PathBuf,
-    pub open: File,
+    pub owner: Box<dyn PipeOwner>,
 }

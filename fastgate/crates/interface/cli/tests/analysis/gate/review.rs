@@ -1,4 +1,5 @@
 use super::{APP, PASSES, app_with, code, fifo, fixture, gate, git, guard_off, statuses};
+use crate::common::kinds::kind;
 use crate::common::{interrupt, stderr, stdout};
 use std::fs;
 
@@ -13,9 +14,9 @@ fn a_clean_project_with_only_native_checks_reports_no_test_work() {
     let (native, _) = app.split_once("custom:").unwrap();
     sample.write(APP, native);
     git(root, &["commit", "-qam", "keep native checks only"]);
-    let doc = gate(&sample, &["--changed"], 0);
-    assert_eq!(statuses(&doc), ["no-work", "no-work", "no-work", "passed"]);
-    assert_eq!(doc["rungs"][2]["details"]["no_work"], "no_tests");
+    let doc = gate(&sample, &["--delta", "HEAD"], 0);
+    assert_eq!(statuses(&doc), ["no_work", "no_work", "no_work", "passed"]);
+    assert_eq!(kind(&doc, "tests")["no_work"], "no_tests");
 }
 
 #[test]
@@ -35,8 +36,8 @@ fn a_linter_that_runs_only_when_asked_cannot_make_a_broken_edit_green() {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "run the lint only when asked"]);
     fs::write(root.join("app/lint.py"), "value = 'bad'\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 3);
-    assert_eq!(statuses(&doc)[0], "could-not-run", "{doc:#}");
+    let doc = gate(&sample, &["--delta", "HEAD"], 3);
+    assert_eq!(statuses(&doc)[0], "could_not_run", "{doc:#}");
 }
 
 #[test]
@@ -54,7 +55,7 @@ fn a_gate_with_limits_of_its_own_lets_another_worktree_finish_beside_it() {
     sample.machine("cpu=2 memory=2GiB");
     fifo(&root.join(".git/gate.release"));
     let mut command = sample.command();
-    command.args(["gate", "--all", "--json"]).args(limits);
+    command.args(["run", "--json"]).args(limits);
     let mut observed = None;
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut command,
@@ -72,7 +73,7 @@ fn a_gate_with_limits_of_its_own_lets_another_worktree_finish_beside_it() {
                 sample
                     .command()
                     .current_dir(peer.dir.path())
-                    .args(["gate", "--all", "--json"])
+                    .args(["run", "--json"])
                     .args(limits)
                     .output()
             });
@@ -95,10 +96,9 @@ fn native_checks_can_use_more_threads_than_the_explicit_test_leaf() {
     }
     let sample = fixture();
     sample.write(APP, &(app_with(PASSES) + "    parallel: false\n"));
-    let report = gate(&sample, &["--all"], 0);
-    assert_eq!(report["rungs"][0]["details"]["threads"], 2, "{report}");
-    assert_eq!(report["rungs"][1]["details"]["threads"], 2, "{report}");
-    assert_eq!(report["rungs"][2]["details"]["width"], 1, "{report}");
+    let report = gate(&sample, &[], 0);
+    assert_eq!(report["admission"]["threads"], 2, "{report}");
+    assert_eq!(report["width"], 1, "{report}");
 }
 
 #[test]
@@ -109,10 +109,13 @@ fn the_check_rung_refuses_config_changed_by_a_test() {
     let sample = fixture();
     let edits = r"printf 'checks: { limit: 5m }\n' >> .fastgate/fastgate.yaml";
     sample.write(APP, &app_with(edits));
-    let report = gate(&sample, &["--all"], 3);
-    assert_eq!(statuses(&report), ["passed", "passed", "passed", "not-run"]);
+    let report = gate(&sample, &[], 3);
+    assert_eq!(statuses(&report), ["passed", "passed", "passed", "not_run"]);
     let said = report["diagnostics"].to_string();
-    assert!(said.contains("the gate config changed"), "{report:#}");
+    assert!(
+        said.contains("the config changed while the run went on"),
+        "{report:#}"
+    );
 }
 
 #[test]
@@ -127,12 +130,6 @@ fn two_tests_can_share_gate_memory_while_they_wait_for_each_other() {
     let peer = "  peer:\n    type: test\n    run: [/bin/sh, -c, printf x > .git/together]\n";
     let tests = app_with("cat .git/together") + alone + peer + alone;
     sample.write(APP, &tests);
-    let doc = gate(&sample, &["--all"], 0);
-    assert_eq!(
-        doc["rungs"][2]["details"]["targets"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    let doc = gate(&sample, &[], 0);
+    assert_eq!(kind(&doc, "tests")["targets"].as_array().unwrap().len(), 2);
 }

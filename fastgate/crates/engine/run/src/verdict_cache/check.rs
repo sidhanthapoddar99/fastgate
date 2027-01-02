@@ -30,13 +30,9 @@ impl Checks {
         rate.draw(matches)
     }
 
-    /// How often a lookup turns a match into a check.
-    pub(super) fn rate(self, drawn: bool) -> SampleRate {
-        match self {
-            Self::Every => SampleRate::ALWAYS,
-            _ if drawn => SampleRate::ALWAYS,
-            _ => SampleRate::NEVER,
-        }
+    /// Once drawn, the check must run fresh. No second draw can undo it.
+    pub(super) fn verifies(self, drawn: bool) -> bool {
+        drawn || self == Self::Every
     }
 }
 

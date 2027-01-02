@@ -77,7 +77,7 @@ language: typescript
 - **Rust packages follow the manifest or a matching `.rs` file.** With `paths: [crates/a/**, crates/b/limits.json]`, an edit to the JSON file selects the boundary and counts when the build reads it. Only `a` joins Clippy and the default test group. Rustfmt checks Rust files. Add `crates/b/Cargo.toml` or a matching Rust source to include `b` too.
 - **Boundaries share one run.** Those of one language with the same root, `flags` and `platform` are checked in one call, which names the packages of these boundaries. It is then called `lint.<root>`, such as `lint.backend`; `lint.rust` when the root is the main folder; `lint.web-python` when two languages share a root. `api.lint` finds it all the same.
 - Lint and format wait for nothing, so they take no `recipes`. Only Rust's Clippy, which is lint and type check in one run, waits for `typecheck.recipes` (unless `typecheck: false`).
-- Before the first gate, format the whole project once with the tool itself. No check edits a file.
+- Before the first run, format the whole project once with the tool itself. No check edits a file.
 
 ```yaml
 lint:
@@ -92,7 +92,7 @@ typecheck:
 | Key | In | Meaning |
 |---|---|---|
 | `false` | all three | this check is off for the boundary |
-| `except` | all three | files that are not checked. An edit to one still runs the tests. In Rust, excluding a whole Cargo package takes that package out of Clippy's call and of the type check. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
+| `except` | all three | files that are not checked. An edit to one still runs the tests. In Rust, excluding a whole Cargo package takes that package out of Clippy's call and of the type check. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the run (FG9016) |
 | `flags` | all three | more words for the tool. Only options, no paths, and not those that fastgate sets: edits, report, exit code, threads. See below what each tool takes |
 | `alone` | all three, and `also` | run this check in a tool call of its own instead of sharing one with other boundaries; use it when another crate in the same call would switch on features that this one must not see. Normal `false` |
 | `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform`, `features` and `alone`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
@@ -138,10 +138,10 @@ fastgate does not leave a test out of one group because another one has it, so s
 | Python, TypeScript, JavaScript: a test file outside the folders of its projects | FG2013. Name the folder where it runs in `root`, beside the others |
 | Rust: `.rs` files that belong to no package fastgate can find | FG2013. Check the workspace members and the boundary's `root` |
 
-- `test: false` says that fastgate should not run them, as `lint: false` does for lint. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one.
+- `test: false` says that fastgate should not run them, as `lint: false` does for lint. A full run still needs one test somewhere in the project, and a `custom` with `type: test` is one.
 - A `custom` with `type: test` in the boundary is an answer too, and so is a group of another boundary that runs the file.
 - **Rust packages left out of every group also get FG2069.** For a boundary with two crates, `test: { unit: { packages: [app, core] } }` includes both. To select an exact version, use `packages: [app@0.1.0]`. The prefix `app@0.1` also matches `0.1.2` and leaves out `0.10.0`. If a test tool depends on a registry copy of the same name and version, keep `packages: [app]`. For tests, doctests and Clippy checks, fastgate passes Cargo the workspace package ID when the lockfile shows both copies. A package of the same name in another workspace still needs its own matching group. The warning cannot tell which individual tests `only` or `except` leaves out.
-- **With groups under `test`, a test file that no group takes warns with FG2069** in `fastgate check`, `gate` and `run`. Add its folder to a group's `files` (with `when: asked` if it runs only by name), or set `test: false`.
+- **With groups under `test`, a test file that no group takes warns with FG2069** in `fastgate check` and `run`. Add its folder to a group's `files` (with `when: asked` if it runs only by name), or set `test: false`.
 
 **Which tests:**
 
@@ -173,9 +173,9 @@ fastgate does not leave a test out of one group because another one has it, so s
 
 | `when` | The group runs |
 |---|---|
-| `always` | in every run and gate that a change reaches, and in a run of everything |
-| `change` | only when a file that it reads changed |
-| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. Neither `fastgate gate` nor `fastgate run <boundary>` starts it, and both say `not run: web.browser (when: asked)`; a boundary with only `when: asked` groups is an error naming them |
+| `always` | in every run that a change reaches, and in a run of everything |
+| `change` | the same as `always` |
+| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. Neither a bare `fastgate run` nor `fastgate run <boundary>` starts it, and both say `not run: web.browser (when: asked)`; a boundary with only `when: asked` groups is an error naming them |
 
 ### A group with its own root
 
@@ -251,7 +251,7 @@ custom:
 
 | Key | Meaning |
 |---|---|
-| `type` | `lint`, `format`, `typecheck`, `test` or `check`: its place in the gate. `check` runs after the tests. Must stand there |
+| `type` | `lint`, `format`, `typecheck`, `test` or `check`: its place in a run. `check` runs after the tests. Must stand there |
 | `run` | the command. Must stand there |
 | `each` | globs: one run for each file, whose path is `{file}` |
 | `report` | `junit`: the command writes its list of tests to `{junit}`, which is `$FASTGATE_JUNIT`. Then each test is judged, timed and kept by itself. Without it the exit code decides |
@@ -271,15 +271,15 @@ custom:
 
 It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`. With `each` it runs for several files side by side, unless `parallel` is `false`.
 
-- `fastgate gate` runs all of them but those with `when: asked`. `fastgate lint` also runs those with `type: lint` or `format`, and `fastgate typecheck` those with `type: typecheck`.
+- `fastgate run` takes all of them but those with `when: asked`. `--only lint` takes those with `type: lint` or `format`, `--only types` those with `type: typecheck`, `--only tests` those with `type: test`, and `--only checks` those with `type: check`.
 - With `paths: ["src/**"]`, a tool that lists files decides whether to check a link under `src`. A formatter that takes file names gets links to files. A change to the link or its target invalidates the pass. If a file the tool reads through a folder link falls outside the recorded inputs, expect the check to run again.
 - Ruff, mypy and oxlint may add fields to their JSON reports. A missing required field or an unknown severity still means fastgate could not read the result.
-- A `custom` lint does not stand for a built-in one that the project also has: a changed Python file that Ruff should have seen still stops the gate (FG9016). Name such files in `lint.except`, or write `lint: false`.
+- A `custom` lint does not stand for a built-in one that the project also has: a changed Python file that Ruff should have seen still stops the run (FG9016). Name such files in `lint.except`, or write `lint: false`.
 - It must not edit files. Run the tool's fix command yourself.
 
 ## What a change runs
 
-A run over a change, such as `fastgate run --changed main`, takes these:
+A run over a change, such as `fastgate run --delta main`, takes these:
 
 1. Every check whose boundary holds a changed file, and those of the boundaries that use it, at any distance.
 2. Every check that counts the file in another way: by its `reads`, by a command that names it, as settings of its test tool, or through a recipe or a service.
@@ -287,9 +287,9 @@ A run over a change, such as `fastgate run --changed main`, takes these:
 4. Within a group of Rust or Go tests, only the packages that the change reaches.
 5. For a file of the config: the checks that use the boundary, the recipe or the service in it. For any other file in `.fastgate/`, every check. Those whose settings are still the same answer from their pass.
 
-`fastgate gate` also takes every check that was not green when it last ran in this checkout, also after you commit. It asks only for what was red: a group of Rust tests for those packages, and a linter over changed files for those files. A green run over at least as much ends this. A check with `when: asked` stays out. `fastgate run --changed` never takes more for an older failure.
+`fastgate run --delta` also takes every check that was not green when it last ran in this checkout, also after you commit. It asks only for what was red: a group of Rust tests for those packages, and a linter over changed files for those files. A green run over at least as much ends this. A check with `when: asked` stays out. A run of tests alone takes none for an older failure.
 
-`fastgate plan --explain <path>` says what one path runs, and `fastgate why api.unit --changed main` says why. A file that no check counts runs nothing.
+`fastgate plan --explain <path>` says what one path runs, and `fastgate why api.unit --delta main` says why. A file that no check counts runs nothing.
 
 ## Languages
 
@@ -355,7 +355,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 A JavaScript boundary takes these too. `javascript.yaml` holds only what differs there. JavaScript has no type check.
 
 - With Bun 1.5 or newer the type check runs as `bun check`, which is several times faster than `tsc`. It stays on `tsc`, and FG9018 says why, when no such Bun is there, the project pins another one, or the `tsconfig.json` has `references`. `typecheck: tsc` under `tools` keeps `tsc`.
-- An automatic type check needs `tsconfig.json` at the boundary root or above it in the repository. If only a nested project exists, the gate names the missing file and leaves types unchecked. A standalone `fastgate typecheck` with no checks exits 3 with FG9014. Use `typecheck: { project: web/src/tsconfig.json }` to check that project. An explicit `typecheck: true` or `tools: { typecheck: tsc }` still starts the tool, so a missing project can fail the check.
+- An automatic type check needs `tsconfig.json` at the boundary root or above it in the repository. If only a nested project exists, a run names the missing file and leaves types unchecked. `fastgate run --only types` with no checks exits 3 with FG9014. Use `typecheck: { project: web/src/tsconfig.json }` to check that project. An explicit `typecheck: true` or `tools: { typecheck: tsc }` still starts the tool, so a missing project can fail the check.
 - **A `tsconfig.json` with `"files": []` and `references`,** as in a new Vite project, stands for the projects that it names. Each has a type check of its own, such as `web.typecheck-app` for `tsconfig.app.json`, and nothing is built. A `project` in the config wins.
 - Vitest must be 3 or newer, Jest 29 or newer. Run an older one as a `custom`.
 - Leave the reporter, the number of workers and the snapshot mode out of `flags`, because fastgate sets them. A missing snapshot is red. Update snapshots with the tool itself.
@@ -367,7 +367,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 - Go links test programs in a short, private folder on disk shared by the project’s worktrees, so tests calling `t.TempDir()` can reuse their saved results. If another project owns that short name, Go uses the longer project folder. If a long home path still puts a socket over the system limit, set `env: { GOTMPDIR: /work/go-tmp }` to a short, private directory you created for that project. A nonempty value in the project or the shell wins. You clean that folder yourself.
 - Go's flags go in `env`: `GOFLAGS: "-race -tags=integration"`. A group takes `packages`, and no `flags`, `only` or `except` yet; `-run` and `-skip` in `GOFLAGS` do nothing. To run some tests by name, write a `custom`.
 - On a repeat such as `fastgate run api.unit` after editing a fixture, packages that can start other programs may run with `-count=1` alongside the rest. A new worktree sharing the module's Go cache can try this on its first run if another worktree saw both kinds of package. The current `go list` still decides which packages run fresh. Each worktree keeps its own lists of opened files.
-- The two commands share the group's threads. Their log lines can interleave. A cold build, a single thread, a filter, or flags such as `-p`, `-failfast` or `-cover` keep the original order. A source-only `--changed` run can still leave unaffected packages to Go.
+- The two commands share the group's threads. Their log lines can interleave. A cold build, a single thread, a filter, or flags such as `-p`, `-failfast` or `-cover` keep the original order. A source-only `--delta` run can still leave unaffected packages to Go.
 - For lint write a `custom` with `go vet`, as the template `go` does.
 
 ### C and C++

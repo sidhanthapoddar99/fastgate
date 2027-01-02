@@ -24,7 +24,7 @@ fn the_lint_looks_at_the_platform_and_the_tests_stay_on_this_computer() {
     let here = i32::from(cfg!(windows));
     for (more, exit) in [("", here), ("platform: x86_64-pc-windows-msvc\n", 1)] {
         project.write(".fastgate/boundaries/app.yaml", &boundary(more));
-        let (report, code) = project.ask(&["lint"]);
+        let (report, code) = project.ask(&["run", "--only", "lint", "--delta", "HEAD"]);
         assert_eq!(code, exit, "{more}: {report:#}");
         assert_eq!(
             report.to_string().contains("equality checks against true"),

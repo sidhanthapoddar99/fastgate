@@ -42,9 +42,8 @@ fn a_file_that_a_boundary_leaves_out_is_checked_by_the_one_that_has_it() {
     for (file, checked) in [("api/gen/a.py", "gen.lint"), ("api/a.py", "api.lint")] {
         project.write(file, "a = 2\n");
         for words in [
-            &["plan", "--rung", "lint", "--changed", "HEAD"][..],
-            &["lint"],
-            &["gate"],
+            &["plan", "--only", "lint", "--delta", "HEAD"][..],
+            &["run", "--only", "lint", "--delta", "HEAD"],
         ] {
             let (report, exit) = project.ask(words);
             assert_eq!(
@@ -59,14 +58,7 @@ fn a_file_that_a_boundary_leaves_out_is_checked_by_the_one_that_has_it() {
 
 /// The names of the lints in a report, wherever its command has them.
 fn units(report: &Value) -> Vec<&str> {
-    let rungs = report["rungs"].as_array().into_iter().flatten();
-    let rungs = rungs
-        .filter(|rung| rung["name"] == "lint")
-        .map(|rung| &rung["details"]);
-    let lists = [report]
-        .into_iter()
-        .chain(rungs)
-        .flat_map(|at| [&at["units"], &at["targets"]]);
+    let lists = [&report["targets"]].into_iter();
     let rows = lists.filter_map(Value::as_array).flatten();
     rows.filter_map(|row| row["name"].as_str()).collect()
 }

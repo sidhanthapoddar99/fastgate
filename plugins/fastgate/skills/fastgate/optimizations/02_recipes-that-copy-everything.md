@@ -85,5 +85,5 @@ env: { GIT_COMMIT: "0000000" }                    # else each commit makes anoth
 
 ## Prove it
 
-1. Edit a file outside the part, and `fastgate run --changed HEAD`: the group is reused.
+1. Edit a file outside the part, and `fastgate run --delta HEAD`: the group is reused.
 2. Edit a file inside the part: the group runs. Without this step you may have made it blind.

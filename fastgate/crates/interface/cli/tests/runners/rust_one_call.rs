@@ -304,7 +304,7 @@ fn a_package_that_breaks_only_with_another_checks_feature_builds_alone() {
 fn run_shared(sample: &Sample, checks: &[&str]) -> Value {
     let out = sample
         .kept_command()
-        .arg("run")
+        .args(["run", "--only", "tests"])
         .args(checks)
         .args(["--json", "--no-fail-fast"])
         .output()

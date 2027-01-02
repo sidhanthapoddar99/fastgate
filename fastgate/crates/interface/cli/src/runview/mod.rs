@@ -2,9 +2,6 @@
 //! out, the project's home folder and ID, the slow-first order from history, the timings a run
 //! records, and the run's output.
 
-pub(crate) mod boundaries;
-pub(crate) mod retained;
-
 pub(crate) mod cache;
 pub(crate) mod cached;
 pub(crate) mod cap;
@@ -15,8 +12,10 @@ pub(crate) mod facts;
 pub(crate) mod failure_output;
 pub(crate) mod failures;
 pub(crate) mod faults;
+pub(crate) mod kinds;
 pub(crate) mod listed;
 pub(crate) mod model;
+pub(crate) mod narrowed;
 pub(crate) mod not_asked;
 pub(crate) mod order;
 pub(crate) mod output;
@@ -25,6 +24,7 @@ pub(crate) mod phases;
 pub(crate) mod progress;
 pub(crate) mod proof;
 pub(crate) mod record;
+pub(crate) mod retained;
 pub(crate) mod reused;
 pub(crate) mod settle;
 pub(crate) mod skip_list;
@@ -34,8 +34,7 @@ pub(crate) mod verdict;
 pub(crate) mod waited;
 
 use crate::frame::spec::Failure;
-use crate::selection::{Times, unseen};
-use clap::ArgMatches;
+use crate::selection::{Times, asked::Asked, step::Step, unseen};
 use fastgate_analytics::Reader;
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
@@ -44,7 +43,7 @@ use fastgate_run::session::Report;
 use fastgate_store::{Area, CacheShare, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
-use fastgate_workspace::select::{Plan, SelectionKind};
+use fastgate_workspace::select::{Plan, Rung, SelectionKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -56,6 +55,8 @@ pub(crate) struct Picked {
     pub(crate) tracked: Option<Vec<String>>,
     pub header: String,
     pub left_out: Vec<(String, String)>,
+    /// What the command line left out of a whole run, for the report's last line.
+    pub(crate) narrowed: Option<narrowed::Narrowed>,
     pub selection: Option<fastgate_workspace::select::Outcome>,
     pub base: Option<String>,
     pub reasons: BTreeMap<String, Vec<fastgate_workspace::select::Reason>>,
@@ -71,30 +72,6 @@ pub(crate) struct Picked {
     pub(crate) warnings: Vec<Diagnostic>,
     /// What the selection found out about the files that Git does not list, over a change set.
     pub(crate) seen: Option<unseen::Seen>,
-}
-
-/// Every automatic test target in a whole test rung.
-pub(crate) fn automatic_tests(loaded: &Loaded) -> impl Iterator<Item = &String> {
-    automatic(loaded, fastgate_workspace::select::Rung::Test)
-}
-
-/// Every automatic target on `rung` that the test runner runs: on the test rung every test
-/// target, and on the others their command units.
-pub(crate) fn automatic(
-    loaded: &Loaded,
-    rung: fastgate_workspace::select::Rung,
-) -> impl Iterator<Item = &String> {
-    loaded
-        .config
-        .model
-        .targets
-        .iter()
-        .filter_map(move |(name, target)| {
-            (target.rung == rung
-                && target.selection != SelectionKind::OptIn
-                && loaded.config.runs.contains_key(name))
-            .then_some(name)
-        })
 }
 
 /// The most targets an unknown name is answered with. `fastgate plan` lists them all.
@@ -149,11 +126,6 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
     if !faults.is_empty() {
         return Err(Failure(faults));
     }
-    let left_out = known
-        .iter()
-        .filter(|k| !resolved.contains(k))
-        .map(|k| (k.clone(), "not named".to_owned()))
-        .collect();
     // A name given twice runs once: two runs of one target in one run would share its log and
     // its row in the history.
     let mut seen = std::collections::BTreeSet::new();
@@ -167,7 +139,8 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
             n => format!("{n} named checks"),
         },
         targets,
-        left_out,
+        left_out: Vec::new(),
+        narrowed: None,
         selection: None,
         base: None,
         reasons: BTreeMap::new(),
@@ -182,32 +155,14 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
     })
 }
 
-/// The targets a plan runs, and every other target with why selection left it out.
-pub(crate) fn from_plan(
-    loaded: &Loaded,
-    plan: &Plan,
-    header: String,
-    base: Option<String>,
-) -> Picked {
+/// The targets a plan runs.
+fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<String>) -> Picked {
     let targets: Vec<String> = plan.run_names().map(str::to_owned).collect();
-    let mut left_out = Vec::new();
-    for (name, t) in &loaded.config.model.targets {
-        if targets.contains(name) {
-            continue;
-        }
-        let why = match t.selection {
-            SelectionKind::OptIn => "`when: asked`: runs only by name or with `fastgate run --all`",
-            SelectionKind::Affected if base.is_none() => {
-                "`when: change`: runs only when changes reach it"
-            }
-            _ => "the changes do not reach it",
-        };
-        left_out.push((name.clone(), why.to_owned()));
-    }
     Picked {
         targets,
         header,
-        left_out,
+        left_out: Vec::new(),
+        narrowed: None,
         selection: Some(plan.outcome),
         base,
         rust_scopes: BTreeMap::new(),
@@ -496,8 +451,16 @@ fn asked(loaded: &Loaded, plan: &Plan) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -> Picked {
+/// What the changes reach of the checks that `asked` takes.
+pub(crate) fn from_changed(
+    loaded: &Loaded,
+    asked: &Asked,
+    made: crate::commands::plan::Made,
+) -> Picked {
     let mut picked = from_plan(loaded, &made.plan, made.header, made.base);
+    if let Some(names) = &asked.names {
+        picked.asked.retain(|name| names.asked.contains(name));
+    }
     picked.rust_scopes = made.rust_scopes;
     picked.tracked = made.tracked;
     picked.only_go_source = made.only_go_source;
@@ -517,66 +480,74 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
                 .into_iter()
                 .all(|target| !loaded.config.has_prerequisites_for_leaf(leaf, Some(target)))
     });
+    narrowed::tell(loaded, asked, &mut picked);
     picked
 }
 
-/// The targets the command line names, or those `--changed` selects in `opened` by `sight`, or
-/// every default target.
+/// The tests that `asked` takes in `opened`, or the commands of the one other kind it names. The
+/// changes narrow them by `sight`.
 pub(crate) fn pick(
     loaded: &Loaded,
     opened: &crate::commands::queue::project::Checkout,
-    m: &ArgMatches,
+    asked: &Asked,
     sight: unseen::Sight<'_>,
 ) -> Result<Picked, Failure> {
-    let names: Vec<String> = m
-        .get_many::<String>("targets")
-        .map(|v| v.cloned().collect())
-        .unwrap_or_default();
-    // A case has another ID under a target with parts than in the part itself, so the choice of
-    // one case leaves every target that may hold it.
-    let one_case = m.get_one::<String>("case").is_some();
-    if m.get_flag("all") {
-        let all: Vec<_> = loaded.config.runs.keys().cloned().collect();
-        let mut picked = named(loaded, &all)?;
-        picked.header = "every test in every boundary".into();
-        if !one_case {
-            covered::leave_out(loaded, &mut picked);
-        }
-        return Ok(picked);
-    }
-    let changed = m.get_one::<String>("changed").map(String::as_str);
-    if !names.is_empty() {
+    let names = taken(loaded, asked, &asked.steps)?;
+    let Some(reference) = &asked.since else {
         let _span = fastgate_base::trace::span("selection");
-        let (mut picked, _typed) = boundaries::explicit(loaded, opened, &names, (changed, sight))?;
-        if !one_case {
-            covered::leave_out(loaded, &mut picked);
-        }
-        return Ok(picked);
-    }
-    choose(loaded, opened, changed, sight)
+        return whole(loaded, asked, &names);
+    };
+    let made = crate::commands::plan::changed(
+        loaded,
+        reference,
+        &[Rung::Test],
+        opened.repo()?,
+        (asked.names.is_some().then_some(&names[..]), sight),
+    )?;
+    Ok(from_changed(loaded, asked, made))
 }
 
-/// The targets `changed` selects in `opened`, which is opened only then, or every default target.
-pub(crate) fn choose(
+/// The names of the checks that `asked` takes on `steps`. A project whose every test waits for its
+/// name is told so, because a run of none of them would read as a pass.
+pub(crate) fn taken(
     loaded: &Loaded,
-    opened: &crate::commands::queue::project::Checkout,
-    changed: Option<&str>,
-    sight: unseen::Sight<'_>,
-) -> Result<Picked, Failure> {
-    let compiled = &loaded.compiled;
-    if let Some(reference) = changed {
-        let made = crate::commands::plan::changed(
-            loaded,
-            reference,
-            fastgate_workspace::select::Rung::Test,
-            opened.repo()?,
-            (None, sight),
-        )?;
-        return Ok(from_changed(loaded, made));
+    asked: &Asked,
+    steps: &[Step],
+) -> Result<Vec<String>, Failure> {
+    let on = steps.iter().flat_map(|step| asked.on(loaded, *step));
+    let names: Vec<String> = on.cloned().collect();
+    if names.is_empty() && steps == [Step::Test] && loaded.config.model.has_tests() {
+        return Err(Diagnostic::error(
+            &fastgate_diag::codes::select::NO_DEFAULT_TARGETS,
+            "the project has no test that runs without being asked for",
+        )
+        .into());
     }
-    let _span = fastgate_base::trace::span("selection");
-    let plan = fastgate_workspace::select::full(compiled)?;
-    Ok(from_plan(loaded, &plan, "the full run".into(), None))
+    Ok(names)
+}
+
+/// All of `names`, which `asked` takes, with no change to narrow them.
+pub(crate) fn whole(loaded: &Loaded, asked: &Asked, names: &[String]) -> Result<Picked, Failure> {
+    let mut picked = named(loaded, names)?;
+    picked.header = match (&asked.names, asked.everything) {
+        (Some(_), _) => picked.header,
+        (None, true) => "every test in every boundary".into(),
+        (None, false) => "every test".into(),
+    };
+    picked.asked = match &asked.names {
+        Some(names) => names.asked.clone(),
+        None => left_to_a_name(loaded, &picked.targets),
+    };
+    narrowed::tell(loaded, asked, &mut picked);
+    Ok(picked)
+}
+
+/// The tests with `when: asked` that a run of `targets` leaves out.
+fn left_to_a_name(loaded: &Loaded, targets: &[String]) -> Vec<String> {
+    let run = targets.iter().map(String::as_str);
+    let left = crate::selection::opt_in::by_name_alone(loaded, run).into_iter();
+    let left = left.filter(|(_, target)| target.rung == Rung::Test);
+    left.map(|(name, _)| name.clone()).collect()
 }
 
 /// The entries of the list `key` of a report, none when it has no such list.
@@ -620,10 +591,7 @@ pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnosti
     let (no_work, why) = match empty {
         EmptyPlan::NoTests => (Some(NoWork::NoTests), None),
         EmptyPlan::IgnoredChanges => (Some(NoWork::EveryChangeIgnored), None),
-        EmptyPlan::NothingChanged => (
-            None,
-            Some("no path changed, so no check was selected".into()),
-        ),
+        EmptyPlan::NothingChanged => (Some(NoWork::NothingChanged), None),
         EmptyPlan::NoTargets => (
             None,
             Some(format!(
@@ -662,6 +630,7 @@ mod tests {
             targets,
             header: "h".into(),
             left_out: Vec::new(),
+            narrowed: None,
             selection,
             base: None,
             reasons: BTreeMap::new(),

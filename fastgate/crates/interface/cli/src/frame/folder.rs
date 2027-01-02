@@ -247,7 +247,10 @@ mod tests {
         ] {
             assert_eq!(cut(line), "fastgate run t", "{line}");
         }
-        assert_eq!(cut("fastgate -C a --git w"), "fastgate --git w");
+        assert_eq!(
+            cut("fastgate -C a run --worktree w"),
+            "fastgate run --worktree w"
+        );
     }
 
     #[test]

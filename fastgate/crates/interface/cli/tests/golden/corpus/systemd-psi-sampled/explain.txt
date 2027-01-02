@@ -109,6 +109,7 @@ Every error code, its exit code and its title:
   FG1036  3  a project could not be removed whole
   FG1037  1  a project rule failed or matched nothing
   FG1038  3  the inspection could not check everything
+  FG1039  2  this command is a part of `fastgate run` now
   FG1900  70  fastgate crashed
   FG1999  3  fastgate hit an internal error
   FG2001  2  no .fastgate/fastgate.yaml was found
@@ -143,7 +144,7 @@ Every error code, its exit code and its title:
   FG2054  2  a .fastignore file cannot be read
   FG2055  3  the files a target reads could not be watched
   FG2056  3  the read audit is incomplete
-  FG2058  2  a local file changes what a commit's gate runs
+  FG2058  2  a local file changes what a run of a commit checks
   FG2059  2  Git ignores a project configuration file
   FG2061  2  no test uses this resource
   FG2062  2  a resource command needs clearer file inputs
@@ -159,20 +160,18 @@ Every error code, its exit code and its title:
   FG3006  3  a git variable points at another checkout
   FG3007  3  the git index can hide changes to a tracked path
   FG3008  3  the git index has unresolved conflicts
-  FG3009  2  the `--git` or `--worktree` name means more than one thing
-  FG3010  2  the `--git` or `--worktree` name names nothing in this repository
-  FG3011  2  the `--git` path is not a worktree of this repository
+  FG3009  2  the `--worktree` name fits more than one worktree
+  FG3010  2  the `--worktree` name fits no worktree of this repository
   FG3012  3  the shallow clone stops before the merge base
-  FG3013  2  the `--git` branch or commit has no checked-out files
   FG3020  1  the branch conflicts with the branch it would land on
   FG3021  1  a checkout the merge writes to has uncommitted files
   FG3022  2  no worktree holds the branch to land
   FG3023  1  the receiving branch moved while the merge ran
   FG3024  3  git is too old for `fastgate merge`
   FG3025  2  the branch to land on is not known
-  FG3026  1  the gate of the merged tree did not pass
+  FG3026  1  the run on the merged tree did not pass
   FG3027  1  the project's version or after-merge command failed
-  FG3028  3  the gate of the merged tree could not run in full
+  FG3028  3  the run on the merged tree could not check in full
   FG3029  1  the branch moved, but a checkout's files did not follow
   FG3030  3  it is not known whether the branch moved
   FG3031  2  the repository reads its history through replacements
@@ -225,7 +224,7 @@ Every error code, its exit code and its title:
   FG6023  3  a case took longer than its `case-limit` on an over-full machine
   FG6024  3  a runner's program could not be started
   FG6025  3  a recipe failed, so the targets that need it did not run
-  FG6026  3  no path changed, so nothing was checked
+  FG6026  3  no check was selected, so nothing was checked
   FG6027  3  the run stopped before every case ended
   FG6029  2  a named target is not in the config
   FG6030  2  a name filter matches no test case
@@ -294,13 +293,13 @@ Every error code, its exit code and its title:
   FG9007  3  a unit's paths hold no file its tool checks
   FG9008  2  a unit's settings are not valid
   FG9013  3  a file the check read changed while it ran
-  FG9014  3  a check rung has no unit that a change can select
+  FG9014  3  the project has no check of a kind that the run asks for
   FG9015  3  a unit's lint reports passed its limit
-  FG9016  3  changed source was not covered by a native gate check
-  FG9017  3  a language is checked on one gate rung only
+  FG9016  3  changed source was not covered by a lint or a type check
+  FG9017  3  a language has a lint or a type check, and not both
   FG9018  3  the TypeScript checker of a tsc target
   FG9019  3  a lint run's report is full
-  FG9020  3  a gate.without-paths glob matches no tracked file
+  FG9020  3  an `except` glob of a lint or type check matches no tracked file
 next: fastgate explain FG1001
 --- stderr
 

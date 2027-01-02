@@ -17,15 +17,14 @@ pub(crate) mod doctor;
 pub(crate) mod drift;
 pub(crate) mod explain;
 pub(crate) mod export;
-pub(crate) mod gate;
 pub(crate) mod help;
 pub(crate) mod home;
 pub(crate) mod improve;
 pub(crate) mod init;
 pub(crate) mod insights;
 pub(crate) mod inspect;
+mod ladder;
 pub(crate) mod last;
-pub(crate) mod lint;
 pub(crate) mod load_args;
 pub(crate) mod merge;
 mod named_run;
@@ -44,7 +43,6 @@ pub(crate) mod setup;
 pub(crate) mod status;
 pub(crate) mod times;
 pub(crate) mod tui;
-pub(crate) mod typecheck;
 pub(crate) mod uninstall;
 pub(crate) mod update;
 pub(crate) mod vulnerabilities;
@@ -54,7 +52,6 @@ pub(crate) mod why;
 pub(crate) const ALL: &[&Spec] = &[
     &plan::SPEC,
     &run::SPEC,
-    &gate::SPEC,
     &merge::SPEC,
     &times::SPEC,
     &improve::SPEC,
@@ -69,8 +66,6 @@ pub(crate) const ALL: &[&Spec] = &[
     &check::SPEC,
     &drift::SPEC,
     &inspect::SPEC,
-    &lint::SPEC,
-    &typecheck::SPEC,
     &vulnerabilities::SPEC,
     &secrets::SPEC,
     &init::SPEC,

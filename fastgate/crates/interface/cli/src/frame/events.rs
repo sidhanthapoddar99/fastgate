@@ -10,15 +10,13 @@ mod live;
 mod log;
 mod observe;
 pub(crate) mod seen;
-mod view;
 mod wire;
 pub(crate) mod worker;
-pub(crate) use agent::{Says, result as agent_result, skipped};
+pub(crate) use agent::skipped;
 pub(super) use foreground::{Foreground, stopped};
 pub(crate) use limits::RunLimits;
-pub(crate) use log::{Place as LogPlace, report_text, save};
+pub(crate) use log::{Place as LogPlace, report_text};
 pub(crate) use observe::Plan;
-pub(crate) use view::View;
 
 use super::emit::{self, Printed};
 use crate::commands::vulnerabilities::{self, Judged};
@@ -27,11 +25,12 @@ use crate::frame::render;
 use crate::runview::{
     costs,
     failures::{self, Failure},
+    kinds,
     settle::Leaves,
     verdict::{self, Action},
 };
 use crate::warnings;
-use fastgate_analytics::insights::track::Warned;
+use fastgate_analytics::insights::{Observation, track::Warned};
 use fastgate_base::sync::lock;
 use fastgate_base::widths::Widths;
 use fastgate_diag::{Diagnostic, codes::cli as code};
@@ -116,6 +115,8 @@ struct State {
     daily: Option<crate::commands::update::daily::Daily>,
     /// The check of the project's packages beside the run.
     packages: Option<JoinHandle<Judged>>,
+    /// What the run measured beside the times of its tests.
+    seen: Observation,
     progress: observe::Progress,
 }
 
@@ -171,7 +172,7 @@ impl Stream {
         mut printed: Printed,
         deliver: impl FnOnce(&Printed) -> fastgate_diag::Result<()>,
     ) -> u8 {
-        let mut doc = run_document(self.live.mode, &mut printed);
+        let mut doc = run_document(&mut printed);
         if let Some(failure) = failures::first_reported(&doc) {
             self.live.failure(doc["run_id"].as_str(), None, failure);
         }
@@ -189,23 +190,32 @@ impl Stream {
             let _report = fastgate_base::trace::span("report");
             self.close_writer()
         };
-        let timings = self.live.lock().timings.take();
         let (costs, warned) = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
-        if self.live.mode == Mode::Live
-            && let Some(line) = packages.and_then(|judged| judged.line)
+        let (timings, daily, seen) = {
+            let mut state = self.live.lock();
+            let seen = std::mem::take(&mut state.seen);
+            (state.timings.take(), state.daily.take(), seen)
+        };
+        if self.live.mode == Mode::Live {
+            for line in kinds::beside(&doc) {
+                printed.stdout.push_str(&line);
+                printed.stdout.push('\n');
+            }
+        }
+        if let Some(daily) = daily {
+            printed.stdout.push_str(&daily.finish(printed.exit));
+        }
+        if matches!(self.live.mode, Mode::Live | Mode::Agent)
+            && let Some(line) = kinds::narrowed(&doc)
         {
             printed.stdout.push_str(&line);
             printed.stdout.push('\n');
-        }
-        let daily = self.live.lock().daily.take();
-        if let Some(daily) = daily {
-            printed.stdout.push_str(&daily.finish(printed.exit));
         }
         let leaves = Leaves {
             history: timings,
             costs,
             warned: Some(warned),
-            ..Leaves::default()
+            seen,
         };
         finish_report(printed, doc, written.log, elapsed_ms, leaves, deliver)
     }
@@ -219,6 +229,7 @@ impl Stream {
     ) -> (Option<costs::Costs>, Warned) {
         let report_span = fastgate_base::trace::span("report");
         let mut state = self.live.lock();
+        kinds::describe(doc);
         verdict::add(
             printed,
             doc,
@@ -361,9 +372,18 @@ impl Live {
         });
     }
 
-    /// Where the run's costs are kept once it settles.
-    pub(crate) fn origin(&self, origin: costs::Origin) {
-        self.lock().origin = Some(origin);
+    /// What the run measured beside the times of its tests, for whoever looks for suggestions.
+    pub(crate) fn seen(&self, seen: Observation) {
+        self.lock().seen = seen;
+    }
+
+    /// Where the run's costs are kept once it settles. A run that begins again keeps what its
+    /// grants held before.
+    pub(crate) fn origin(&self, mut origin: costs::Origin) {
+        let mut state = self.lock();
+        let before = state.origin.take().and_then(|origin| origin.widths);
+        origin.widths = before.or(origin.widths);
+        state.origin = Some(origin);
     }
 
     /// The memory and the threads the run was granted, once it was, and the most threads it may
@@ -462,12 +482,9 @@ impl Live {
     }
 }
 
-fn run_document(mode: Mode, printed: &mut Printed) -> Value {
-    let doc = if mode.json() {
-        serde_json::from_str(&printed.stdout).ok()
-    } else {
-        printed.run_document.take()
-    };
+fn run_document(printed: &mut Printed) -> Value {
+    let whole = printed.run_document.take();
+    let doc = whole.or_else(|| serde_json::from_str(&printed.stdout).ok());
     doc.unwrap_or_else(|| unreadable(printed))
 }
 

@@ -1,4 +1,4 @@
-# What each crate's folder holds beside its code. `fastgate inspect` and the gate check it.
+# What each crate's folder holds beside its code. `fastgate inspect` and a full `fastgate run` check it.
 
 readme-in-each-crate:
   why: fastgate/README.md says that each crate's folder has a README

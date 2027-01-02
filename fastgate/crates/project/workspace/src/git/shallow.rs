@@ -31,9 +31,9 @@ impl Repo {
     pub(in crate::git) fn unknown_ref(&self, reference: &str) -> Box<Diagnostic> {
         if reference == "HEAD" {
             let why = "the repository has no commit to compare with. Commit first, or run \
-                       `fastgate gate --all`, which needs none";
+                       `fastgate run`, which needs none";
             let error = Diagnostic::error(&codes::git::UNKNOWN_REF, why);
-            return error.next("fastgate gate --all").boxed();
+            return error.next("fastgate run").boxed();
         }
         let error = fail(
             &codes::git::UNKNOWN_REF,

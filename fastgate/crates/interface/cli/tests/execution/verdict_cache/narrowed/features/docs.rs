@@ -141,7 +141,7 @@ fn check_all_docs(p: &Project, key: &str, value: &str, native: &[&str]) {
     let mut cmd = p.fastgate(p.root());
     let out = cmd
         .env(key, value)
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .args(CHANGED)
         .output()
         .unwrap();

@@ -1,6 +1,6 @@
 # Review passes: the checks a second party runs on approval
 
-A review pass is a check that needs judgement: a second party reads, runs or looks at a frozen state and decides. A second party is a person, or a model other than the one that wrote the change. A pass is not a rung, because a rung is automated (`13_static-checks.md`, `14_tests-and-suites.md`). An agent checking its own change, such as a screenshot after a UI edit, is a working rule, not a pass, because it has no second party.
+A review pass is a check that needs judgement: a second party reads, runs or looks at a frozen state and decides. A second party is a person, or a model other than the one that wrote the change. A pass is not a check, because a check is automated (`13_static-checks.md`, `14_tests-and-suites.md`). An agent checking its own change, such as a screenshot after a UI edit, is a working rule, not a pass, because it has no second party.
 
 This page is the catalogue: every pass, the moment to offer it and what runs it. The project's `AGENTS.md`, in a section such as `## Review passes`, holds the choice: which passes this project runs, and on what standing rule. The catalogue is the same for every project, and the choice differs per project.
 
@@ -46,7 +46,7 @@ Check each find in the code before you repair it, and add a test that is red wit
 ## Rules
 
 - Run a pass against a frozen state: a commit, a frozen build, a tagged image. A working tree that is still changing gives findings nobody can reproduce.
-- Before a pass starts, check out the commit under review and run `fastgate gate --delta <base>` there, where `<base>` is the commit the change started from. A frozen build or a tagged image counts through the commit it was built from. A bare `fastgate gate` on that clean checkout checks only uncommitted changes, so its green says nothing about the change.
+- Before a pass starts, check out the commit under review and run `fastgate run --delta <base>` there, where `<base>` is the commit the change started from. A frozen build or a tagged image counts through the commit it was built from. `fastgate run --delta HEAD` on that clean checkout checks only uncommitted changes, so its green says nothing about the change.
 - A finding names the file and the line, the same as a failing check, because "the auth code looks off" cannot be fixed or closed.
 - Write findings where they outlive the reply: the tracker when there is one, otherwise the wrap-up. A finding that lives only in chat is lost at the next session.
 - When a pass finds a kind of bug a linter could catch, add the lint rule (`13_static-checks.md`), so the pass keeps its time for what needs judgement.

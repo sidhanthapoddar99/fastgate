@@ -445,59 +445,28 @@ impl Drop for HeldStart {
     }
 }
 
-/// A backend without a soft line starts a gate when it holds a hard budget with kill evidence,
-/// and never passes a soft line to the launcher; backends without one keep their refusal.
+/// A gate needs no scope of its own: where the host has none, it starts without the line under its
+/// hard limit, as any other command does.
 #[test]
-fn a_backend_without_a_soft_line_starts_a_gate_under_a_hard_budget() {
-    use fastgate_exec::capabilities::{Declared, Enforcement, Kind, Probed, Readings};
+fn a_gate_starts_on_a_host_without_a_scope() {
     let root = tempfile::tempdir().expect("private store");
     let store = Store::at(&root.path().join("queue")).expect("store");
     let interrupt = Interrupt::manual();
-    let darwin_ok = Declared::darwin(Ok(16 << 20));
-    let group = Declared::linux(Readings {
-        manager: Ok(false),
-        io: Ok(true),
-        cpu: Ok(true),
-        swap: Ok(true),
-        write_sampling: true,
-    });
-    let kernel = Probed::Known(Enforcement::Kernel);
-    for denied in [
-        group,
-        Declared::darwin(Err("denied".into())),
-        Declared::darwin(Ok(0)),
-        Declared::job(kernel.clone(), kernel),
-    ] {
-        assert_eq!(
-            gate_memory_high(true, false, &denied).err(),
-            Some(denied.backend.gate_refusal()),
-            "{denied:?}"
-        );
-    }
-    assert_eq!(
-        gate_memory_high(false, false, &darwin_ok).err(),
-        Some(Kind::Darwin.gate_refusal())
-    );
-    assert!(matches!(
-        gate_memory_high(true, false, &darwin_ok),
-        Ok(MemoryHigh::Unlimited)
-    ));
     let mut lease = full_width(&store, root.path()).expect("lease without slice");
     lease.launcher = Some(observed_wait::helper());
     let marker = root.path().join("gate-ran");
     let argv = ["touch".into(), marker.clone().into_os_string()];
     let finished = lease
-        .run_to_end_with(
+        .run_to_end(
             &argv,
             StartWait::For(Duration::from_secs(10)),
             (Role::Gate, &interrupt),
-            || darwin_ok.clone(),
             |cmd| {
                 cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root.path());
             },
             |_| |_: &Path| {},
         )
-        .expect("hard-budget backend runs gate")
+        .expect("the gate starts")
         .expect("not cancelled");
     assert!(matches!(finished.ended, Ended::Exited(s) if s.success()));
     assert!(marker.exists());
@@ -521,10 +490,6 @@ fn a_launch_that_may_not_start_is_refused_or_cancelled_before_its_payload() {
             |_| -> fn(&Path) { panic!("nothing may start") },
         )
     };
-    let gate = launch(&mut lease, Role::Gate);
-    let own = fastgate_exec::isolation::Backend::host().map(|host| host.kind());
-    let own = own.unwrap_or(fastgate_exec::capabilities::Kind::platform());
-    assert_eq!(gate.expect_err("no scope").cause, own.gate_refusal());
     let held = lease.file.take();
     let fault = launch(&mut lease, Role::WriteCapped(1)).expect_err("an enclosing run's lease");
     assert_eq!(fault.cause, "a write cap requires a new run lease");

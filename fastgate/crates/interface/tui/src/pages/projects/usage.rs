@@ -50,7 +50,7 @@ const SORTS: &[Sort] = &[
 
 const RUNS_SAY: (&str, &str) = (
     RUNS,
-    "Commands that fastgate ran in the last 7 days: run, gate, lint and typecheck.",
+    "The times that fastgate checked something in the last 7 days.",
 );
 const TESTS_SAY: (&str, &str) = (
     TESTS,

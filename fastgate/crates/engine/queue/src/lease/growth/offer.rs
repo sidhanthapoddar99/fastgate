@@ -63,6 +63,13 @@ impl CapacityEvents {
         if own.charged_threads() != width {
             return None;
         }
+        // A peer still filling its first grant gets its share before this
+        // run takes the same threads again. Settled idle CPUs are available.
+        let ceiling = if self.flexible && schedule::beside(leases, own).next().is_some() {
+            ceiling.min(schedule::even_part(machine, leases, own, ceiling, &[]).max(width))
+        } else {
+            ceiling
+        };
         let sampled = sampled.map(|next| own.lease.recorded_limit(held).min(next));
         if raises {
             let own = (own, own.held);

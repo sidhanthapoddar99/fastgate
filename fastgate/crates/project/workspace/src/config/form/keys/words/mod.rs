@@ -123,11 +123,12 @@ impl Language {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum When {
-    /// Every run and every gate that its files reach.
+    /// Every run of the whole project, and every run with `--delta` whose changes reach it.
     #[default]
     Always,
-    /// Only when a file that it reads changed.
+    /// Only when a file that it reads changed: the same runs take it, and it answers from its last
+    /// pass until then.
     Change,
-    /// Only when someone names it.
+    /// Only when someone names it, or with `--all`.
     Asked,
 }

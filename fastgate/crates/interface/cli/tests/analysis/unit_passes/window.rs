@@ -3,7 +3,7 @@
 
 use super::Project;
 use crate::common::busy::{Busy, piped, until_beside};
-use crate::common::document;
+use crate::common::{document, kinds::error};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
@@ -13,8 +13,8 @@ use std::time::Duration;
 fn refused(project: &Project, cause: &str) {
     let (doc, exit) = project.check("py");
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
-    let said = doc["diagnostics"][0]["cause"].as_str().unwrap_or_default();
+    assert_eq!(error(&doc)["code"], "FG9013", "{doc}");
+    let said = error(&doc)["cause"].as_str().unwrap_or_default();
     assert!(said.contains(cause), "{cause}: {doc}");
 }
 
@@ -39,9 +39,9 @@ fn a_folder_change_alone_gets_one_fresh_check_under_the_same_grant() {
     noisy.write(".git/during", touch);
     let (doc, exit) = noisy.check("py");
     assert_eq!(exit, 3, "{doc}");
-    let error = &doc["diagnostics"][0];
-    assert_eq!(error["code"], "FG9013", "{doc}");
-    let why = error["cause"].as_str().unwrap();
+    let said = error(&doc);
+    assert_eq!(said["code"], "FG9013", "{doc}");
+    let why = said["cause"].as_str().unwrap();
     assert!(why.contains(noisy.root().to_str().unwrap()), "{why}");
     assert!(why.contains("writing"), "{why}");
     assert_eq!(noisy.checks("py"), 2);
@@ -87,7 +87,7 @@ fn a_tracked_file_outside_every_unit_that_changes_while_one_runs_stops_the_verdi
     project.write(".git/during", "echo two >> ../notes.md\n");
     let (doc, exit) = project.check("ts");
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+    assert_eq!(error(&doc)["code"], "FG9013", "{doc}");
     project.write(".git/during", "true\n");
     project.settled("ts", "a file outside every unit changed during the check");
 }
@@ -175,11 +175,8 @@ ln {linked}/lib/dep.py '{}'
             continue;
         }
         assert_eq!(exit, 3, "{doc}");
-        assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
-        assert!(
-            doc["diagnostics"][0].to_string().contains("dep.py"),
-            "{doc}"
-        );
+        assert_eq!(error(&doc)["code"], "FG9013", "{doc}");
+        assert!(error(&doc).to_string().contains("dep.py"), "{doc}");
     }
 }
 
@@ -196,7 +193,7 @@ fn a_check_that_fails_ends_the_pass_that_another_one_stored_meanwhile() {
     project.write(".git/during", wait);
     let mut command = project.sample.kept_command();
     command.envs(project.env.iter().map(|(name, value)| (name, value)));
-    command.args(["typecheck", "ts", "--json"]);
+    command.args(["run", "ts", "--json"]);
     let mut late = piped(&mut command);
     until_beside(&mut late, "the check began", || {
         project.root().join(".git/ready").is_file()
@@ -240,7 +237,12 @@ fn a_check_that_loses_its_program_and_fails_ends_its_pass() {
     let fails = |units: &[&str]| {
         let loses = "test -e tsc && mv tsc ../.git/tsc && : > ../.git/fail\n";
         project.write(".git/during", loses);
-        let words = [&["typecheck"], units, &["--no-cache", "--json"]].concat();
+        let words = [
+            &["run", "--only", "types", "--delta", "HEAD"],
+            units,
+            &["--no-cache", "--json"],
+        ]
+        .concat();
         let (doc, exit) = document(&project.run(&words));
         assert_ne!(exit, 0, "{doc}");
         let (gone, there) = (".git/tsc", "web/tsc");
@@ -265,7 +267,7 @@ fn fails_meanwhile(project: &Project, during: &str, back: impl FnOnce()) {
     std::thread::sleep(Duration::from_millis(1_100));
     project.write(".git/fail", "");
     project.write(".git/during", during);
-    let (doc, exit) = document(&project.run(&["typecheck", "ts", "--no-cache", "--json"]));
+    let (doc, exit) = document(&project.run(&["run", "ts", "--no-cache", "--json"]));
     assert_ne!(exit, 0, "{doc}");
     project.write(".git/during", "true\n");
     fs::remove_file(project.root().join(".git/fail")).expect("removed");

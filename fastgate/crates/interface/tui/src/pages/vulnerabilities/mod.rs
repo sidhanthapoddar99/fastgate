@@ -35,7 +35,7 @@ const WORST: &str = "Worst";
 const FIRST: &str = "Do first";
 const OPEN: &str = "Open";
 const UNKNOWN: &str = "Unknown";
-const GATE: &str = "Gate";
+const RUN: &str = "Run";
 const CHECKED: &str = "Checked";
 const SEVERITY: &str = "Severity";
 const PACKAGE: &str = "Package";
@@ -159,7 +159,7 @@ fn of_projects(cx: &Cx<'_>, rows: &[Row]) -> Vec<Column> {
         Column::right(OPEN, 5),
         Column::right(UNKNOWN, 7),
         Column::rest(FIRST),
-        Column::left(GATE, 8),
+        Column::left(RUN, 8),
     ];
     if cx.width != Width::Compact {
         columns.push(Column::left(CHECKED, 14));

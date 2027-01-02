@@ -1,7 +1,5 @@
-use super::{Kind, Waived, lends};
+use super::Waived;
 use crate::runview::verdict::single_line;
-use fastgate_diag::findings::UnitResult;
-use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -20,19 +18,6 @@ pub(in crate::commands) fn waived_text(kind: &str, waived: &[Waived], count: usi
         what.push_str(&format!(" and {} more", count - SHOWN));
     }
     format!("  {kind} · intentionally unchecked {count} ({what})\n")
-}
-
-/// One line per unit of another rung that a lone command ran, because it does this rung's work too.
-pub(in crate::commands::native_check) fn stand_in_text(
-    kind: Kind,
-    loaded: &Loaded,
-    results: &[UnitResult],
-) -> String {
-    let names = results.iter().map(UnitResult::name);
-    names
-        .filter(|name| lends(loaded, name, kind))
-        .map(|name| format!("  `{}` does the {} too\n", single_line(name), kind.name()))
-        .collect()
 }
 
 /// One line per borrowed unit: what the rung took from it. Names and paths print on one line.

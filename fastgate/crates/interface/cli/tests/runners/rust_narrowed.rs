@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const QUIET: &str = "lint: false\nformat: false\ntypecheck: false\ncase-limit: 2m\n";
-const CHANGED: [&str; 3] = ["run", "--changed", "HEAD"];
+const CHANGED: [&str; 5] = ["run", "--only", "tests", "--changed", "HEAD"];
 
 /// A workspace in `rust/` of the packages `low`, `high`, which is built from `low`, and `apart`. Each
 /// test notes its name, and only with the variable and the wrapper of the project.
@@ -179,7 +179,18 @@ fn an_edit_of_a_package_without_a_test_only_builds_it() {
         assert_eq!(row["untested"], serde_json::json!(["apart"]), "{part:#}");
         assert!(row["reused"].is_null(), "{part:#}");
     }
-    for words in [&CHANGED[..], &["gate", "--max-memory", "4GiB"]] {
+    for words in [
+        &CHANGED[..],
+        &[
+            "run",
+            "--only",
+            "tests",
+            "--delta",
+            "HEAD",
+            "--max-memory",
+            "4GiB",
+        ],
+    ] {
         let text = project.ended(words, 0);
         let line = "untested: rust.unit: no test reaches this change; built apart\n";
         assert!(text.contains(line), "{text}");
@@ -255,7 +266,10 @@ fn what_a_build_script_reads_leaves_each_other_run_narrow() {
     write("rust/high/build.rs", names);
     write("rust/notes", "first");
     commit(project.root(), "build scripts");
-    project.ran(&["run"], &["apart", "high", "high/tests/it", "low"]);
+    project.ran(
+        &["run", "--only", "tests"],
+        &["apart", "high", "high/tests/it", "low"],
+    );
     for (path, fresh) in [
         ("high/tests/it.rs", &["high/tests/it"][..]),
         ("low/src/lib.rs", &["high", "high/tests/it", "low"]),
@@ -279,7 +293,7 @@ fn a_package_that_reads_a_source_of_another_runs_with_it() {
     project.sample.write("rust/apart/build.rs", names);
     commit(project.root(), "a build script");
     let all = ["apart", "high", "high/tests/it", "low"];
-    project.ran(&["run"], &all);
+    project.ran(&["run", "--only", "tests"], &all);
     project.edit("high/tests/it.rs", "edited");
     project.ran(&CHANGED, &all);
 }

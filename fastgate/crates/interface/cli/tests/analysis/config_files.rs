@@ -121,7 +121,7 @@ fn an_exact_gate_wants_every_config_file_in_the_commit() {
     let root = sample.dir.path();
     let out = git_command(root, &["rev-parse", "HEAD"]).output().unwrap();
     let head = String::from_utf8(out.stdout).unwrap().trim().to_owned();
-    let gate = || sample.json(&["gate", "--all", "--exact", &head]);
+    let gate = || sample.json(&["run", "--exact", &head]);
 
     write(root, ".fastgate/local/boundaries/side.yaml", "limit: 5m\n");
     let (doc, out) = gate();

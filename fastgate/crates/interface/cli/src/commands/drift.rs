@@ -3,7 +3,7 @@ use clap::{Arg, ArgMatches, Command};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "drift",
-    group: Group::Lint,
+    group: Group::Checks,
     project: crate::frame::spec::Project::Required,
     command,
     run,

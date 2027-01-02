@@ -67,16 +67,13 @@ pub(super) fn for_test(ctx: &Ctx<'_>) {
 }
 
 /// What a command prints that crashed with `panics`. The stream of a run tells of the crash at its
-/// end. A gate has no stream and leaves no report, so for an `is_gate` the line about it stands here.
-pub(super) fn told(panics: &[Diagnostic], streams: bool, is_gate: bool) -> Printed {
+/// end. A run that crashed before it had one leaves no report, so with `asks` the line about it
+/// stands here.
+pub(super) fn told(panics: &[Diagnostic], streams: bool, asks: bool) -> Printed {
     let json = panic::json();
-    let command = match (streams, is_gate) {
-        (true, _) => "run",
-        (false, true) => "gate",
-        (false, false) => "",
-    };
+    let command = if streams || asks { "run" } else { "" };
     let mut printed = emit::failed(json, command, panics, PANIC_EXIT);
-    if streams || !is_gate {
+    if streams || !asks {
         return printed;
     }
     let mut doc = emit::diagnostics_envelope(command, panics, PANIC_EXIT);

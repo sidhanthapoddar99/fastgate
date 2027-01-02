@@ -40,7 +40,7 @@ fn hold(p: &Project, at: At) -> Barrier {
 fn cancelled(at: At) {
     let one = ["run", "api.a", "--no-cache", "--json"];
     let args = match at {
-        At::FrozenGate => &["gate", "--test-target", "api.a", "--no-cache", "--json"][..],
+        At::FrozenGate => &["run", "api.a", "--no-cache", "--json"][..],
         _ => &one,
     };
     served(|p, state, env| {

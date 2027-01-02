@@ -63,7 +63,11 @@ impl Cases {
     /// The report of `fastgate run` with `words`, which ends with `exit` after the cases `fresh` ran.
     #[track_caller]
     fn ends(&self, words: &[&str], (exit, fresh): (i32, &[&str])) -> Value {
-        let out = self.command().args(["run", "--json"]).args(words).output();
+        let out = self
+            .command()
+            .args(["run", "--only", "tests", "--json"])
+            .args(words)
+            .output();
         let (report, ended) = document(&out.expect("the binary runs"));
         assert_eq!(self.ran(), fresh, "{words:?}: {report}");
         assert_eq!(ended, exit, "{words:?}: {report}");
@@ -218,7 +222,9 @@ fn a_filtered_run_that_does_not_end_stores_nothing_and_ends_what_it_ended_before
     cases.run(&WHOLE, &CASES);
     cases.mark("hold-beta", true);
     let mut command = cases.command();
-    command.args(["run", "--no-cache"]).args(BETA);
+    command
+        .args(["run", "--only", "tests", "--no-cache"])
+        .args(BETA);
     let started = cases.0.git.join("cases");
     let out = interrupt_when(&mut command, || started.exists());
     assert_eq!(out.status.code(), Some(130), "{out:?}");
@@ -229,7 +235,7 @@ fn a_filtered_run_that_does_not_end_stores_nothing_and_ends_what_it_ended_before
     let words = [&["--no-cache"], &BETA[..]].concat();
     let out = cases
         .command()
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .args(&words)
         .output();
     let (report, exit) = document(&out.expect("the binary runs"));
@@ -269,7 +275,7 @@ fn a_filter_runs_again_when_what_it_reads_is_no_longer_the_same() {
     let mut command = cases.command();
     command
         .env("RUSTFLAGS", "--cfg other")
-        .args(["run", "--json"]);
+        .args(["run", "--only", "tests", "--json"]);
     let out = command.args(BETA).output().expect("the binary runs");
     let (other, exit) = document(&out);
     assert_eq!((exit, cases.ran()), (0, vec!["beta".to_owned()]), "{other}");

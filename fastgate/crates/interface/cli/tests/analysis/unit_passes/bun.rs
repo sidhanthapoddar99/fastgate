@@ -3,7 +3,7 @@
 //! gate's failure clears the pass checked with state.
 
 use super::Project;
-use crate::common::{busy, commit, document, guard_off, stdout};
+use crate::common::{busy, commit, document, guard_off, kinds::kind, stdout};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -65,7 +65,7 @@ fn settled(project: &Project) {
         let (doc, exit) = project.check(UNIT);
         assert_eq!(exit, 0, "{doc}");
         assert_eq!(calls(project).len() - before, usize::from(ran), "{doc}");
-        assert_eq!(doc["units"][0]["reused"].is_null(), ran, "{doc}");
+        assert_eq!(doc["targets"][0]["reused"].is_null(), ran, "{doc}");
     }
 }
 
@@ -76,7 +76,7 @@ fn calls(project: &Project) -> Vec<String> {
 }
 
 fn gate(project: &Project) -> (String, Option<i32>) {
-    let out = project.run(&["gate", "--changed"]);
+    let out = project.run(&["run", "--delta", "HEAD"]);
     (stdout(&out), out.status.code())
 }
 
@@ -102,7 +102,10 @@ fn a_gate_checks_with_no_state_and_reuses_only_its_own_full_pass() {
         ["warm", "cold"],
         "the gate's own pass answers it: {text}"
     );
-    assert!(text.contains("web.typecheck reused from "), "{text}");
+    assert!(
+        text.contains(" · reused from the last pass, nothing ran"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -182,7 +185,7 @@ fn a_failure_while_another_run_holds_the_state_clears_the_gates_pass() {
     for (name, value) in &project.env {
         command.env(name, value);
     }
-    let mut child = busy::piped(command.args(["typecheck", UNIT, "--json"]));
+    let mut child = busy::piped(command.args(["run", UNIT, "--json"]));
     busy::until_beside(&mut child, "the third call of Bun", || {
         calls(&project).len() >= 3
     });
@@ -224,7 +227,8 @@ fn the_report_names_the_bun_that_the_config_names() {
     let project = project();
     let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 0, "{doc}");
-    let checker = doc["checkers"][UNIT].as_str().unwrap_or_default();
+    let types = kind(&doc, "types");
+    let checker = types["checkers"][UNIT].as_str().unwrap_or_default();
     assert!(
         checker.starts_with("bun-check 1.5.0")
             && checker.contains("web/bun")

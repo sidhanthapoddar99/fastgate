@@ -32,7 +32,7 @@ const ALL: [(&str, &str); 7] = [
 /// The check `sources.unit`: the tests of the crates, or a command in their place.
 pub(super) const RUST: &str = "test: { unit: {} }\n";
 const COMMAND: &str = "test: false\ncustom: { unit: { type: test, run: ['true'], reads: [] } }\n";
-pub(super) const LINT: [&str; 3] = ["lint", "--changed", "HEAD~1"];
+pub(super) const LINT: [&str; 5] = ["run", "--only", "lint", "--delta", "HEAD~1"];
 pub(super) const TESTS: [&str; 3] = ["run", "sources.unit", "--no-cache"];
 
 /// A workspace with a proc macro, a crate with a build script and a feature, a crate that uses both
@@ -218,12 +218,12 @@ fn c_code_that_clippy_and_the_tests_need_is_built_once() {
         commit_workspace(root);
         let env: Vec<_> = [RUN_MEMORY].into_iter().chain(variable).collect();
         let gate = if at % 2 == 0 {
-            [LINT, TESTS]
+            [&LINT[..], &TESTS]
         } else {
-            [TESTS, LINT]
+            [&TESTS[..], &LINT]
         };
         for args in gate {
-            let (rc, doc) = run_native_json_with(&sample, &args, &env);
+            let (rc, doc) = run_native_json_with(&sample, args, &env);
             assert_eq!(rc, 0, "{manifest} {variable:?}: {doc}");
         }
         let ran = files(&native, "ran", ".txt");
@@ -248,7 +248,7 @@ fn every_finding_shows_whichever_of_clippy_and_the_tests_builds_first() {
         for _ in 0..2 {
             let (rc, doc) = run(&sample, &LINT);
             assert_eq!(rc, 1, "tests first {tests_first}: {doc}");
-            let unit = &doc["units"][0];
+            let unit = &doc["targets"][0];
             assert_eq!(found(unit), ALL.into(), "tests first {tests_first}: {doc}");
             assert!(unit["stale_build_guard"].is_null(), "{doc}");
             tests();
@@ -268,7 +268,7 @@ fn a_unit_for_a_named_system_builds_beside_the_others_and_misses_nothing() {
         let root = sample.dir.path();
         let (rc, doc) = run(&sample, &LINT);
         assert_eq!(rc, i32::from(!clean), "{doc}");
-        for unit in doc["units"].as_array().unwrap() {
+        for unit in doc["targets"].as_array().unwrap() {
             let wanted = if clean { BTreeSet::new() } else { ALL.into() };
             assert_eq!(found(unit), wanted, "{doc}");
         }
@@ -279,7 +279,7 @@ fn a_unit_for_a_named_system_builds_beside_the_others_and_misses_nothing() {
         if clean {
             let (rc, doc) = run(&sample, &LINT);
             assert_eq!(rc, 0, "{doc}");
-            assert!(doc["units"][0]["reused"].is_object(), "{doc}");
+            assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
         }
     }
 }
@@ -294,7 +294,7 @@ fn a_clippy_call_that_a_person_typed_hides_no_finding() {
     );
     let (rc, doc) = run(&sample, &LINT);
     assert_eq!(rc, 1, "{doc}");
-    assert_eq!(found(&doc["units"][0]), ALL.into(), "{doc}");
+    assert_eq!(found(&doc["targets"][0]), ALL.into(), "{doc}");
     assert_eq!(outside_checked(&sample), (1, 0));
 }
 
@@ -333,7 +333,7 @@ fn a_test_profile_of_its_own_hides_no_finding_and_keeps_its_settings() {
             let (rc, doc) = run(&sample, &LINT);
             assert_eq!(rc, 1, "tests first {tests_first}: {doc}");
             let hidden = [("mathlib/src/lib.rs", "clippy::needless_return")];
-            assert_eq!(found(&doc["units"][0]), hidden.into(), "{doc}");
+            assert_eq!(found(&doc["targets"][0]), hidden.into(), "{doc}");
             tests();
         }
         // Clippy's check and the tests' library both lie in the checkout's folder, so they did share one.
@@ -362,7 +362,7 @@ fn units_of_different_packages_share_a_folder_and_each_shows_its_own_findings() 
         for _ in 0..2 {
             let (rc, doc) = run(&sample, &LINT);
             assert_eq!(rc, 1, "{doc}");
-            for (unit, expected) in doc["units"].as_array().unwrap().iter().zip(&expected) {
+            for (unit, expected) in doc["targets"].as_array().unwrap().iter().zip(&expected) {
                 assert_eq!(&found(unit), expected, "{unit}");
             }
         }
@@ -401,7 +401,7 @@ fn a_new_clippy_config_is_never_answered_by_an_older_build() {
             assert_eq!(outside_checked(&sample), (1, 0));
             let (rc, doc) = run(&sample, &LINT);
             assert_eq!(rc, 0, "{doc}");
-            assert!(doc["units"][0]["reused"].is_object(), "{doc}");
+            assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
         }
         for strict in [false, true, false] {
             if strict {
@@ -412,7 +412,7 @@ fn a_new_clippy_config_is_never_answered_by_an_older_build() {
             let (rc, doc) = run(&sample, &LINT);
             assert_eq!(rc, i32::from(strict), "{doc}");
             let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
-            assert_eq!(found(&doc["units"][0]).contains(&rule), strict, "{doc}");
+            assert_eq!(found(&doc["targets"][0]).contains(&rule), strict, "{doc}");
         }
     }
 }
@@ -452,7 +452,7 @@ fn a_finding_in_a_file_that_a_build_script_wrote_is_a_finding() {
         fs::write(&script, text).unwrap();
         let (rc, doc) = run(&sample, &LINT);
         assert_eq!(rc, 1, "{doc}");
-        let findings = doc["units"][0]["findings"].as_array().unwrap();
+        let findings = doc["targets"][0]["findings"].as_array().unwrap();
         let there = findings.iter().any(|one| {
             let file = one["file"].as_str().unwrap_or_default();
             file.ends_with("/out/made.rs") && (rule.is_none() || one["rule"].as_str() == rule)
@@ -505,7 +505,7 @@ fn a_config_that_was_away_during_a_check_counts_again_when_it_is_back() {
             let (rc, doc) = run_native_json_with(&sample, &LINT, &env);
             assert_eq!(rc, 1, "{folder} {fallback} {doc}");
             let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
-            assert!(found(&doc["units"][0]).contains(&rule), "{doc}");
+            assert!(found(&doc["targets"][0]).contains(&rule), "{doc}");
         }
     }
 }
@@ -526,7 +526,7 @@ fn a_new_config_counts_for_a_crate_that_is_linted_as_a_dependency() {
     let (rc, doc) = run(&sample, &LINT);
     assert_eq!(rc, 1, "{doc}");
     let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
-    assert!(found(&doc["units"][0]).contains(&rule), "{doc}");
+    assert!(found(&doc["targets"][0]).contains(&rule), "{doc}");
     fs::remove_file(&config).unwrap();
 
     let script = SCRIPT.replace(

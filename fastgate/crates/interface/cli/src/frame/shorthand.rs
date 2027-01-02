@@ -1,27 +1,20 @@
-//! Root shortcuts for the worktree gate and a run across every boundary.
+//! The root shortcut for a run of everything.
 //! Rewrite before parsing so a worker or session restart replays the same command.
 
 use super::path;
 use clap::Command;
 use std::ffi::OsString;
 
-pub(super) const HELP: &str = "Shorthands:\n  --git <NAME>  Same as fastgate gate --git <NAME>\n  --all         Same as fastgate run --all\n";
+pub(super) const HELP: &str = "Shorthand:\n  --all  Same as fastgate run --all\n";
 
-fn names_git(word: &str) -> bool {
-    word.strip_prefix("--git")
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
-}
-
-/// Expand only root flags. Stop at a command, `--`, help or version.
+/// Expand only the root flag. Stop at a command, `--`, help or version.
 pub(super) fn expand(root: &Command, args: &[OsString]) -> Vec<OsString> {
     let words: Vec<String> = args
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let mut args = args.to_vec();
-    if let Some(index) = path::root_flag_at(root, &words, names_git) {
-        args.insert(index, "gate".into());
-    } else if let Some(index) = path::root_flag_at(root, &words, |word| word == "--all") {
+    if let Some(index) = path::root_flag_at(root, &words, |word| word == "--all") {
         args.insert(index, "run".into());
     }
     args
@@ -41,18 +34,12 @@ mod tests {
     }
 
     #[test]
-    fn root_shorthands_choose_the_command() {
+    fn the_root_shorthand_chooses_the_command() {
         for (line, want) in [
-            ("fastgate --git slot-3", "fastgate gate --git slot-3"),
             (
-                "fastgate --json --git=../slot-3 --all",
-                "fastgate --json gate --git=../slot-3 --all",
+                "fastgate --config-dir d --all --no-cache",
+                "fastgate --config-dir d run --all --no-cache",
             ),
-            (
-                "fastgate --config-dir d --git w --delta R",
-                "fastgate --config-dir d gate --git w --delta R",
-            ),
-            ("fastgate --git", "fastgate gate --git"),
             ("fastgate --all", "fastgate run --all"),
             ("fastgate --json --all", "fastgate --json run --all"),
         ] {
@@ -67,15 +54,10 @@ mod tests {
             "fastgate --json",
             "fastgate --help --all",
             "fastgate run --all",
-            "fastgate gate --all",
             "fastgate queue exec -- echo --all",
-            "fastgate -- --git w",
-            "fastgate --help --git w",
-            "fastgate --config-dir --git w",
-            "fastgate --gitx w",
-            "fastgate --git-dir w",
-            "fastgate gate --git w",
-            "fastgate run --git w",
+            "fastgate -- --all",
+            "fastgate --config-dir --all",
+            "fastgate --allx",
         ] {
             assert_eq!(expanded(line), line, "{line}");
         }

@@ -2,7 +2,7 @@
 lint:
   # One more Clippy for each target of that file, so lint sees sources behind target-specific `cfg`s.
   # Without default features, because the bundled SQLite needs a C cross compiler. A target that the
-  # toolchain lacks could not run, and the gate is then not green.
+  # toolchain lacks could not run, and the run is then not green.
   also:
     macos: { flags: [--no-default-features], platform: aarch64-apple-darwin }
     windows: { flags: [--no-default-features], platform: x86_64-pc-windows-msvc }

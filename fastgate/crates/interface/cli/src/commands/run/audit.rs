@@ -2,7 +2,7 @@
 //! Its worker runs it under a watch of the whole checkout and leaves what it found in a private
 //! folder of the home, which this side reads back once the run ended.
 
-use super::{checkout, gate::coordinator, machine, reuse};
+use super::{checkout, machine, reuse, rung::coordinator};
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::{self, Picked, stopped::with_targets};

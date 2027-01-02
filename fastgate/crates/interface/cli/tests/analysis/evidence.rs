@@ -1,6 +1,6 @@
 //! Keep case identity and verdict evidence intact through filtering and redaction.
 
-use crate::common::{Sample, code, fixture, stderr, stdout};
+use crate::common::{Sample, code, fixture, kinds::row, stderr, stdout};
 use serde_json::Value;
 use std::{fs, path::Path, process::Output};
 
@@ -132,8 +132,8 @@ fn selected_secret_case() {
         &[("FIXTURE_TOKEN", secret)],
     );
     let doc = json(&out, 1);
-    assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
-    assert_eq!(doc["targets"][1]["status"], "passed", "{doc}");
+    assert_eq!(row(&doc, "core.unit")["status"], "failed", "{doc}");
+    assert_eq!(row(&doc, "core.peer")["status"], "passed", "{doc}");
     assert_eq!(
         doc["failures"][0]["case"], "evidence-fixture [redacted]",
         "{doc}"

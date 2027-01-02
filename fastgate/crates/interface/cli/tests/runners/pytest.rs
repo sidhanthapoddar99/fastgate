@@ -112,7 +112,15 @@ impl Suite {
 
     /// A run of the checks that the changes since `base` reach.
     fn changed(&self, base: &str) -> Ran {
-        let words = ["run", "--json", "--no-fail-fast", "--changed", base];
+        let words = [
+            "run",
+            "--only",
+            "tests",
+            "--json",
+            "--no-fail-fast",
+            "--changed",
+            base,
+        ];
         self.launch(self.0.dir.path(), &words)
     }
 

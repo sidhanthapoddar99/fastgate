@@ -14,7 +14,7 @@ pub struct ProjectInsights {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InsightProject {
     pub project: String,
-    /// The end of the newest run or gate that they know.
+    /// The end of the newest run that they know.
     pub read_at_ms: u64,
     pub suggestions: Vec<Insight>,
     /// Each suggestion followed over time, also one that stopped, and each status a person set.

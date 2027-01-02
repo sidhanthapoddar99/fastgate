@@ -15,6 +15,32 @@ pub(super) struct Changed {
 }
 
 impl Turns {
+    /// Jobs already in flight keep their tokens. As each finishes, pay down
+    /// the excess under the same lock that admits another job. Only the rest
+    /// can be read by the tool again.
+    pub fn recycle(
+        &self,
+        returned: u32,
+        supply: impl FnOnce(u32) -> std::io::Result<()>,
+    ) -> Result<(), String> {
+        let held = self.store.lock()?;
+        let mut table = read(&held)?;
+        let Some(jobs) = table.jobs() else {
+            return Ok(());
+        };
+        let due = table.over().min(returned);
+        if due > 0 {
+            table.resize(jobs - due);
+            write(&held, &table)?;
+        }
+        // Publish under the same lock. A concurrent reduction must see
+        // these tokens before it decides how much can be reclaimed.
+        if returned > due {
+            supply(returned - due).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Changes the table by one `step`, and the tokens of the running build with it.
     pub(super) fn change(
         &self,
@@ -22,6 +48,9 @@ impl Turns {
     ) -> Result<Changed, String> {
         // Every look takes the lock: a file read without it may be the one a writer has just
         // replaced, which then has no name left and cannot be shown to be the run's own.
+        // On a failed publication release the table lock before dropping
+        // a new pipe, whose return reader can need that same lock.
+        let pipe;
         let held = self.store.lock()?;
         let mut table = read(&held)?;
         table.expire(boot_ms());
@@ -31,7 +60,7 @@ impl Turns {
         {
             self.store.folder.write_once(REFUSED, why.as_bytes())?;
         }
-        let pipe = self.feeds(&table, &mut next);
+        pipe = self.feeds(&table, &mut next);
         let before = table.jobs().or(next.jobs()).unwrap_or(0);
         let more = next.jobs().map_or(0, |now| now.saturating_sub(before));
         if more > 0 {
@@ -65,7 +94,7 @@ impl Turns {
         let folder = self.store.folder.path();
         match (table.jobs(), next.jobs()) {
             // Without a pipe the build keeps the jobs it starts with.
-            (None, Some(jobs)) => match self.feed.make(folder, jobs.saturating_sub(1)) {
+            (None, Some(jobs)) => match self.feed.make(folder, jobs.saturating_sub(1), self) {
                 Ok(pipe) => return Some(pipe),
                 Err(_) => next.fixed(),
             },

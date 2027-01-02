@@ -146,11 +146,7 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     for cmd in missing_cargo_locks(&root, &found) {
         out = out.next(cmd);
     }
-    Ok(out.next(if tests {
-        "fastgate run"
-    } else {
-        "fastgate gate --all"
-    }))
+    Ok(out.next("fastgate run"))
 }
 
 /// Returns `cargo generate-lockfile` commands for Rust workspaces discovered by `init` that lack a
@@ -266,12 +262,12 @@ fn described(found: &Found) -> Outcome {
         .field("boundaries", files)
 }
 
-const NO_TESTS: &str = "no check here runs tests yet. `fastgate gate --all` checks the other \
-                        rungs and says `no test here yet`";
+const NO_TESTS: &str = "no check here runs tests yet. `fastgate run` does the other checks and \
+                        says so";
 
 /// What a person must know about the files, and cannot see in them.
 const ADVICE: &str = "\
-Read the paths and commit the files. With `--changed`, an edit selects the boundary that has the
+Read the paths and commit the files. With `--delta <ref>`, an edit selects the boundary that has the
 file and each boundary that uses it. A file that the tests read outside of their paths goes into
 `test`, `reads`. A lint, format or type check comes by itself once the project has a tool for it.";
 

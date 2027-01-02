@@ -11,7 +11,8 @@ mod stop;
 #[test]
 fn a_provider_change_reaches_declared_consumers_and_explains_the_failure() {
     let sample = workspace();
-    let (run, exit) = json(&sample, &["run", "--changed", "HEAD", "--no-fail-fast"]);
+    let since = ["run", "--only", "tests", "--changed", "HEAD"];
+    let (run, exit) = json(&sample, &[&since[..], &["--no-fail-fast"]].concat());
     assert_eq!(exit, 1, "{run}");
     assert_eq!(target(&run, "consumer.unit")["status"], "failed", "{run}");
     let id = run["run_id"].as_str().unwrap();
@@ -180,11 +181,8 @@ fn lint_and_typecheck_plans_use_the_same_cargo_dependency_reach() {
         ("boundaries/consumer.yaml", consumer),
         ("boundaries/independent.yaml", INDEPENDENT),
     ]);
-    for (rung, name) in [
-        ("lint", "consumer.lint"),
-        ("typecheck", "consumer.typecheck"),
-    ] {
-        let (plan, exit) = json(&sample, &["plan", "--changed", "HEAD", "--rung", rung]);
+    for (kind, name) in [("lint", "consumer.lint"), ("types", "consumer.typecheck")] {
+        let (plan, exit) = json(&sample, &["plan", "--delta", "HEAD", "--only", kind]);
         assert_eq!(exit, 0, "{plan}");
         assert_eq!(names(&plan), [name], "{plan}");
         let reasons = target(&plan, name)["reasons"].as_array().unwrap();

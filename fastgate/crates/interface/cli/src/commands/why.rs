@@ -5,7 +5,7 @@ use super::named_run;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::{
     runview::{self, explain},
-    selection,
+    selection::{self, asked::Asked},
 };
 use clap::{Arg, ArgMatches, Command};
 use fastgate_cache::ordinary::ChangedFolders;
@@ -28,7 +28,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Say whether a full run takes `api.unit`, and why it last ran or was reused",
             },
             Example {
-                run: "fastgate why api.unit --changed HEAD",
+                run: "fastgate why api.unit --delta HEAD",
                 does: "Name the changed path that leads to `api.unit`, when one does",
             },
             Example {
@@ -58,7 +58,8 @@ fn command() -> Command {
         )
         .arg(
             Arg::new("changed")
-                .long("changed")
+                .long("delta")
+                .visible_alias("changed")
                 .value_name("REF")
                 .help("Explain selection since this ref"),
         )
@@ -168,16 +169,17 @@ fn current_selection(
         let made = crate::commands::plan::changed(
             loaded,
             reference,
-            target.rung,
+            &[target.rung],
             opened.repo()?,
             (None, crate::selection::unseen::Sight::ReadOnly),
         )?;
-        let pick = runview::from_changed(loaded, made);
+        let asked = Asked::project(Some(reference));
+        let pick = runview::from_changed(loaded, &asked, made);
         return Ok(explain::Selection::from_pick(&pick, name));
     }
     use fastgate_workspace::select::{Reason, SelectionKind, Why};
     let selection = match target.selection {
-        SelectionKind::Default => {
+        SelectionKind::Default | SelectionKind::Affected => {
             let reason = Reason {
                 path: None,
                 why: Why::FullRun,
@@ -188,11 +190,6 @@ fn current_selection(
                 reasons: vec![crate::selection::json::reason(&reason)],
             }
         }
-        SelectionKind::Affected => explain::Selection {
-            selected: false,
-            because: "`when: change`: runs only when changes reach it".into(),
-            reasons: Vec::new(),
-        },
         SelectionKind::OptIn => explain::Selection {
             selected: false,
             because: "`when: asked`: runs only by name or with `fastgate run --all`".into(),

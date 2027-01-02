@@ -11,7 +11,7 @@ pub(super) const ABOUT: &str = "Who runs fastgate, how often, and what: agents a
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Runs",
-        "Commands that fastgate ran: run, gate, lint and typecheck.",
+        "The times that fastgate checked something. Older ones can be a gate, a lint or a typecheck.",
     ),
     (
         "Tests run",

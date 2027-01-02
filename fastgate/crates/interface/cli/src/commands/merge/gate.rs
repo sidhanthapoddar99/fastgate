@@ -1,7 +1,8 @@
-//! The merge's gate: `fastgate gate --all --exact <commit>` as a child, on the same project in the
+//! The merge's gate: `fastgate run --exact <commit>` as a child, on the same project in the
 //! branch's checkout, and the check of its receipt before its pass counts.
 
-use super::super::gate::{Step, passing_status};
+use crate::runview::{kinds, rows};
+use crate::selection::step::Step;
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_merge::GateVerdict;
 use serde_json::Value;
@@ -61,8 +62,8 @@ pub(super) struct Gated {
 }
 
 /// Runs the gate on `project` in `checkout`, which must be exactly `commit`, and reads its verdict
-/// from its exit code and its receipt together. A pass counts only when the receipt says the
-/// whole ladder ran on that commit, in that project, and nothing in it failed.
+/// from its exit code and its receipt together. A pass counts only when the receipt says that the
+/// whole project was checked on that commit and nothing in it failed.
 pub(super) fn run(
     project: &Project,
     checkout: &Path,
@@ -73,7 +74,7 @@ pub(super) fn run(
     inside(&file, checkout)?;
     let root = fastgate_workspace::config::root_of(&file).to_owned();
     let mut gate = std::process::Command::new(fastgate_base::own_program::startable()?);
-    gate.args(["gate", "--all", "--json", "--exact", commit, "--config"])
+    gate.args(["run", "--json", "--exact", commit, "--config"])
         .arg(&file)
         .args(&project.given)
         .current_dir(&root)
@@ -114,31 +115,24 @@ fn inside(file: &Path, checkout: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     Err(std::io::Error::other(format!(
-        "the project file {} leads to {}, outside the checkout {}, so the gate would not check what the commit holds",
+        "the project file {} leads to {}, outside the checkout {}, so the run would not check what the commit holds",
         file.display(),
         real_file.display(),
         checkout.display()
     )))
 }
 
-/// One line from the gate's report: each rung, its status and its time.
-pub(super) fn rungs(document: &Value) -> String {
-    let rungs = document["rungs"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let each: Vec<String> = rungs
-        .iter()
-        .map(|rung| {
-            let name = rung["name"].as_str().unwrap_or("?");
-            let status = rung["status"].as_str().unwrap_or("?");
-            match rung["elapsed_ms"].as_u64() {
-                Some(ms) => format!("{name} {status} {:.1} s", ms as f64 / 1000.0),
-                None => format!("{name} {status}"),
-            }
-        })
-        .collect();
-    each.join(", ")
+/// One line from the run's report: each kind of check, its status and its time.
+pub(super) fn each_kind(document: &Value) -> String {
+    let each = rows(document, "kinds").map(|kind| {
+        let name = kind["name"].as_str().unwrap_or("?");
+        let status = kind["status"].as_str().unwrap_or("?").replace('_', " ");
+        match kind["elapsed_ms"].as_u64() {
+            Some(ms) => format!("{name} {status} {:.1} s", ms as f64 / 1000.0),
+            None => format!("{name} {status}"),
+        }
+    });
+    each.collect::<Vec<_>>().join(", ")
 }
 
 /// The gate's line about the project's packages, when it has one.
@@ -161,57 +155,48 @@ pub(super) fn no_tool(document: &Value) -> Option<&str> {
     document["without_tool"]["line"].as_str()
 }
 
-/// Refuses a receipt unless it is a passing `gate --all` of `commit` in the project at `root`.
+/// Refuses a receipt unless it is a passing run of the whole project at `root`, at `commit`.
 fn receipt(document: Option<&Value>, root: &Path, commit: &str) -> Result<(), String> {
-    let doc = document.ok_or("the gate printed no report")?;
+    let doc = document.ok_or("the run printed no report")?;
     let field = |name: &str| doc[name].as_str().unwrap_or_default();
-    if field("command") != "gate" || field("mode") != "all" || doc["exit_code"] != 0 {
-        return Err("the gate's report is not a passing `gate --all`".into());
+    if field("command") != "run" || doc["narrowed"].is_object() || doc["exit_code"] != 0 {
+        return Err("the run's report is not a passing run of the whole project".into());
     }
     if field("exact") != commit {
         return Err(format!(
-            "the gate's report does not say the checkout was exactly {commit} from its first rung to its last"
+            "the run's report does not say the checkout was exactly {commit} from its first check to its last"
         ));
     }
     let real = |path: &Path| std::fs::canonicalize(path).ok();
     let gated = real(Path::new(field("root")));
     if gated.is_none() || gated != real(root) {
         return Err(format!(
-            "the gate checked the project at `{}`, not the one at {}",
+            "the run checked the project at `{}`, not the one at {}",
             field("root"),
             root.display()
         ));
     }
-    every_rung(doc)
+    every_kind(doc)
 }
 
-/// Refuses a report unless it lists the gate's rungs, each once and in order, and each passed or
+/// Refuses a report unless it lists every kind of check, each once and in order, and each passed or
 /// had nothing to check.
-fn every_rung(doc: &Value) -> Result<(), String> {
-    let rungs = doc["rungs"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let names: Vec<&str> = rungs
-        .iter()
-        .map(|rung| rung["name"].as_str().unwrap_or("?"))
-        .collect();
-    let all = Step::ALL.map(Step::name);
+fn every_kind(doc: &Value) -> Result<(), String> {
+    let name = |kind: &'_ Value| kind["name"].as_str().unwrap_or("?").to_owned();
+    let names: Vec<String> = rows(doc, "kinds").map(name).collect();
+    let all = Step::ALL.map(Step::word);
     if names != all {
         return Err(format!(
-            "the gate's report lists the rungs [{}], not [{}]",
+            "the run's report lists the kinds [{}], not [{}]",
             names.join(", "),
             all.join(", ")
         ));
     }
-    let bad = rungs
-        .iter()
-        .find(|rung| !rung["status"].as_str().is_some_and(passing_status));
-    match bad {
-        Some(rung) => Err(format!(
-            "the gate's report says rung `{}` is {}",
-            rung["name"].as_str().unwrap_or("?"),
-            rung["status"]
+    match rows(doc, "kinds").find(|kind| !kinds::passes(kind)) {
+        Some(kind) => Err(format!(
+            "the run's report says that `{}` came to {}",
+            name(kind),
+            kind["status"]
         )),
         None => Ok(()),
     }
@@ -222,41 +207,40 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// An edit of a passing receipt's rungs.
+    /// An edit of a passing receipt's kinds.
     type Edit = dyn Fn(&mut Vec<Value>);
 
     fn passing(root: &Path) -> Value {
-        let rungs: Vec<Value> = Step::ALL
+        let kinds: Vec<Value> = Step::ALL
             .iter()
-            .map(|step| json!({"name": step.name(), "status": "passed"}))
+            .map(|step| json!({"name": step.word(), "status": "passed"}))
             .collect();
         json!({
-            "command": "gate", "mode": "all", "exit_code": 0, "exact": "c0ffee",
-            "root": root, "rungs": rungs,
+            "command": "run", "exit_code": 0, "exact": "c0ffee", "root": root, "kinds": kinds,
         })
     }
 
     #[test]
-    fn a_receipt_counts_only_with_every_rung_once_in_order_and_each_passing() {
+    fn a_receipt_counts_only_with_every_kind_once_in_order_and_each_passing() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let check = |edit: &Edit| {
             let mut doc = passing(root);
-            edit(doc["rungs"].as_array_mut().unwrap());
+            edit(doc["kinds"].as_array_mut().unwrap());
             receipt(Some(&doc), root, "c0ffee")
         };
         assert_eq!(check(&|_| {}), Ok(()));
         assert_eq!(
-            check(&|rungs| rungs[1]["status"] = json!("no-work")),
+            check(&|kinds| kinds[1]["status"] = json!("no_work")),
             Ok(())
         );
         let refused: [&Edit; 6] = [
-            &|rungs| drop(rungs.remove(3)),
-            &|rungs| rungs.push(rungs[3].clone()),
-            &|rungs| rungs.push(json!({"name": "audit", "status": "passed"})),
-            &|rungs| rungs.swap(0, 1),
-            &|rungs| rungs[2]["status"] = json!("not-run"),
-            &|rungs| rungs.clear(),
+            &|kinds| drop(kinds.remove(3)),
+            &|kinds| kinds.push(kinds[3].clone()),
+            &|kinds| kinds.push(json!({"name": "audit", "status": "passed"})),
+            &|kinds| kinds.swap(0, 1),
+            &|kinds| kinds[2]["status"] = json!("not_run"),
+            &|kinds| kinds.clear(),
         ];
         for (index, edit) in refused.into_iter().enumerate() {
             assert!(check(edit).is_err(), "receipt {index} counted");
@@ -287,8 +271,11 @@ mod tests {
         assert!(receipt(Some(&passing(&root)), &root, "decade").is_err());
         assert!(receipt(Some(&passing(&other)), &root, "c0ffee").is_err());
         let mut failed = passing(&root);
-        failed["rungs"][0]["status"] = json!("could-not-run");
+        failed["kinds"][0]["status"] = json!("could_not_run");
         assert!(receipt(Some(&failed), &root, "c0ffee").is_err());
+        let mut narrowed = passing(&root);
+        narrowed["narrowed"] = json!({"by": ["delta"], "line": "not checked: some"});
+        assert!(receipt(Some(&narrowed), &root, "c0ffee").is_err());
         let mut unsure = passing(&root);
         unsure.as_object_mut().unwrap().remove("exact");
         assert!(receipt(Some(&unsure), &root, "c0ffee").is_err());

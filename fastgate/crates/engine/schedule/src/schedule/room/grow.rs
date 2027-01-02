@@ -138,24 +138,41 @@ pub fn live_width(
     let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
     let budget = ticket.policy.budget(machine).strictest(kept);
     let room = Room::new(&budget, machine, leases);
-    widened(&room, leases, own, ceiling, budget.threads)
+    widened(&room, machine, leases, own, ceiling, budget.threads)
 }
 
-/// `own`'s threads and what `room` has beside them, up to `ceiling`, while all the leases together
-/// hold at most `most`.
+/// The caller cannot lend itself its own idle threads. A peer can lend only
+/// after its new work has had a full interval to start. Unknown counters,
+/// restricted CPU sets and partial overlaps keep their whole charge.
+pub(super) fn taken(machine: &crate::model::Machine, leases: &[Live], own: &Live) -> u32 {
+    super::beside(leases, own)
+        .map(|live| peer_charge(machine, live))
+        .fold(own.common_threads(), u32::saturating_add)
+}
+
+pub(super) fn peer_charge(machine: &crate::model::Machine, live: &Live) -> u32 {
+    let width = live.common_threads();
+    if machine.allowed.is_none()
+        && super::covered(machine.cpu_window_ms, live)
+        && live.lease.ticket.overlap.is_none()
+        && let Some(busy) = live.cpu_threads
+    {
+        return width.min(busy.ceil() as u32);
+    }
+    width
+}
+
+/// The ordinary offer already checks host pressure, outside work and local caps.
 pub(super) fn widened(
     room: &Room,
-    leases: &[crate::schedule::Live],
-    own: &crate::schedule::Live,
+    machine: &crate::model::Machine,
+    leases: &[Live],
+    own: &Live,
     ceiling: u32,
     most: u32,
 ) -> u32 {
     let current = own.charged_threads();
-    let held = leases
-        .iter()
-        .filter(|live| crate::schedule::machine_charge(&live.lease.ticket, leases))
-        .map(Live::common_threads)
-        .fold(0, u32::saturating_add);
+    let held = taken(machine, leases, own);
     let mut extra = own.lease.ticket.clone();
     extra.ask = crate::model::Ask::resources(ceiling.saturating_sub(current), 0);
     // The build that has the folder is its own.

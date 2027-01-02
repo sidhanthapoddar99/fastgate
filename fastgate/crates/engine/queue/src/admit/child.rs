@@ -38,6 +38,14 @@ impl Queue {
         self.route_nested(worker)
     }
 
+    /// A root command using the same live jobserver as a build can publish
+    /// expansions. Older readers already check those as application grants.
+    pub fn follow_jobs(&mut self) {
+        if self.parent.is_none() {
+            self.application = super::Application::Run;
+        }
+    }
+
     /// Resolve the enclosing grant and share one cutoff between admission and startup.
     pub fn prepare_exec(&mut self, no_wait: bool, budget: Duration) -> Result<(Wait, StartWait)> {
         let inherited = self.route_nested(false)?.is_some();

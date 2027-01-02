@@ -64,7 +64,7 @@ fn command() -> Command {
              secret taken out, lists what it took out, and sends nothing. The person reads the \
              file; `send` then posts exactly that file as an issue on fastgate's GitHub through \
              gh, after their yes, or prints a filled-in new-issue link when gh is not logged in. \
-             Every run or gate that shows a fault of fastgate itself ends with a line that says so \
+             Every run that shows a fault of fastgate itself ends with a line that says so \
              and whether it was reported, with the commands for a yes and a no. `decline` \
              remembers the no. `ask-to-report: false` in `~/.fastgate/fastgate.yaml` turns these \
              lines off.",

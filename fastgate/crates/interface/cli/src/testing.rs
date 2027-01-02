@@ -2,24 +2,14 @@
 //! second golden set, which holds what Windows and macOS print, apart from the Linux corpus.
 
 use fastgate_exec::isolation::fake::Profile;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 
-/// The committed schema of `name`, with the envelope bundled as `fastgate schema` bundles it.
+/// The committed schema of `name`, as `fastgate schema` bundles it.
 pub(crate) fn validator(name: &str) -> jsonschema::Validator {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schemas/commands");
-    let read = |name: &str| -> Value {
-        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).expect("read schema"))
-            .expect("schema is JSON")
-    };
-    let mut schema = read(name);
-    let mut envelope = read("envelope.json");
-    envelope.as_object_mut().expect("object").remove("$schema");
-    envelope["$id"] = Value::from("envelope.json");
-    if schema.get("$defs").is_none() {
-        schema["$defs"] = json!({});
-    }
-    schema["$defs"]["envelope"] = envelope;
+    let text = std::fs::read_to_string(dir.join(name)).expect("read schema");
+    let schema = crate::commands::schema::bundle_for(&text).expect("schema is JSON");
     jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("not a valid schema: {e}"))
 }
 

@@ -7,7 +7,7 @@
  │ 4 ✗2  │ │ 3 by update    │ │ 2 have a fix   │ │ not checked │ │ try failed │
  │ 5     │ ╰────────────────╯ ╰────────────────╯ ╰─────────────╯ ╰────────────╯
  │ 6     │ ╭ Projects ──────── 5 projects · No leaked keys · on in 1 project ─╮
- │ 7     │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST         GATE     │
+ │ 7     │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST         RUN      │
  │ ·     │ │ ● harbor     critical      4        1  Update, ends 2   ✗ red    │
  │ 8     │ │ ● notebook   medium        1        —  Update, ends 1   warns    │
  │▌· !2  │ │ ● lumen      unknown       0        1  —                ! stops  │
@@ -17,7 +17,7 @@
  │ ·     │ ╭ Details ────────────────────────────────────────────── ✓ passes ─╮
  │ ·     │ │ fastgate                                                         │
  │ ·     │ │ Open        nothing known                                        │
- │       │ │ Gate        ✓ passes  from high on                               │
+ │       │ │ Run         ✓ passes  from high on                               │
  │ ?     │ │ Checked     312 packages in 1 lockfile, 1 minute ago             │
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -32,7 +32,7 @@
  │ Errors        ✗2 4 │ │ 3 by 2 updates     │ │ 2 have a fix       │ │ not checked     │ │ the last try failed       │
  │                    │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────╯ ╰───────────────────────────╯
  │ Resources          │ ╭ Projects ─────────────────────────────────── 5 projects · No leaked keys · on in 1 project ─╮
- │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                    GATE      CHECKED        │
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                    RUN       CHECKED        │
  │ Disk             6 │ │ ● harbor     critical      4        1  Update 2 packages, ends 2   ✗ red     5 minutes ago  │
  │ Activity         7 │ │ ● notebook   medium        1        —  Update 1 package, ends 1    warns     3 hours ago    │
  │ Remote CI        · │ │ ● lumen      unknown       0        1  —                           ! stops   20 hours ago   │
@@ -44,7 +44,7 @@
  │ AI slop guard    · │ │                                                                                             │
  │ Code quality     · │ │ Open        nothing known                                                                   │
  │                    │ │                                                                                             │
- │ Settings           │ │ Gate        ✓ passes  from high on                                                          │
+ │ Settings           │ │ Run         ✓ passes  from high on                                                          │
  │ In force         9 │ │                                                                                             │
  │ Global        !1 · │ │ Checked     312 packages in 1 lockfile, 1 minute ago                                        │
  │ Project          · │ │                                                                                             │
@@ -73,7 +73,7 @@
  │ Errors        ✗2 4 │ │ 3 end with 2 updates           │ │ 2 have a fix             │ │ could not be checked           │ │ the last try failed              │
  │                    │ ╰────────────────────────────────╯ ╰──────────────────────────╯ ╰────────────────────────────────╯ ╰──────────────────────────────────╯
  │ Resources          │ ╭ Projects ─────────────────────────────────────────────────────────────────────────── 5 projects · No leaked keys · on in 1 project ─╮
- │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                                                            GATE      CHECKED        │
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                                                            RUN       CHECKED        │
  │ Disk             6 │ │ ● harbor     critical      4        1  Update 2 packages, ends 2                                           ✗ red     5 minutes ago  │
  │ Activity         7 │ │ ● notebook   medium        1        —  Update 1 package, ends 1                                            warns     3 hours ago    │
  │ Remote CI        · │ │ ● lumen      unknown       0        1  —                                                                   ! stops   20 hours ago   │
@@ -85,7 +85,7 @@
  │ AI slop guard    · │ │                                                                                                                                     │
  │ Code quality     · │ │ Open        nothing known                                                                                                           │
  │                    │ │                                                                                                                                     │
- │ Settings           │ │ Gate        ✓ passes  from high on                                                                                                  │
+ │ Settings           │ │ Run         ✓ passes  from high on                                                                                                  │
  │ In force         9 │ │                                                                                                                                     │
  │ Global        !1 · │ │ Checked     312 packages in 1 lockfile, 1 minute ago                                                                                │
  │ Project          · │ │                                                                                                                                     │
@@ -130,7 +130,7 @@
  │ 9     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
  │ · !1  │ │ critical  tinyxml-reader              2.4.1         2.4.3        │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ──────────────────────────────────── Makes the gate red ─╮
+ │ ·     │ ╭ Details ───────────────────────────────── Makes a whole run red ─╮
  │ ·     │ │ Update 2 packages                                                │
  │       │ │ Ends 2 findings, the worst critical                              │
  │ ?     │ │ bun update tinyxml-reader pathmatch  ⧉ c                         │
@@ -148,7 +148,7 @@
  │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
  │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
  │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
- │ Disk             6 │ ╭ What to do ─── No leaked keys · on in 1 project ─╮ ╭ Details ────────── Makes the gate red ─╮
+ │ Disk             6 │ ╭ What to do ─── No leaked keys · on in 1 project ─╮ ╭ Details ─────── Makes a whole run red ─╮
  │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ Update 2 packages                      │
  │ Remote CI        · │ │▌Update 2 packages                 critical     2 │ │                                        │
  │                    │ │ Raise canvas-ink                  unknown      1 │ │ Ends 2 findings, the worst critical    │
@@ -189,7 +189,7 @@
  │                    │ │ 4                              │ │ 2                         │ │ 1                               │ │ 1 of 4 never read              │
  │ Resources          │ │ 2 end with 1 update            │ │ 2 have a fix              │ │ could not be checked            │ │ the last try failed            │
  │ Speed            5 │ ╰────────────────────────────────╯ ╰───────────────────────────╯ ╰─────────────────────────────────╯ ╰────────────────────────────────╯
- │ Disk             6 │ ╭ What to do ───────────────────────── No leaked keys · on in 1 project ─╮ ╭ Details ──────────────────────────── Makes the gate red ─╮
+ │ Disk             6 │ ╭ What to do ───────────────────────── No leaked keys · on in 1 project ─╮ ╭ Details ───────────────────────── Makes a whole run red ─╮
  │ Activity         7 │ │ WHAT TO DO                       WORST      ENDS  LOCKFILE             │ │ Update 2 packages                                        │
  │ Remote CI        · │ │▌Update 2 packages                critical      2  web/bun.lock         │ │                                                          │
  │                    │ │ Raise canvas-ink                 unknown       1  web/bun.lock         │ │ Ends 2 findings, the worst critical                      │
@@ -238,7 +238,7 @@
  │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
  │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
  │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
- │ Disk             6 │ ╭ What to do ─── No leaked keys · on in 1 project ─╮ ╭ Details ── Does not make the gate red ─╮
+ │ Disk             6 │ ╭ What to do ─── No leaked keys · on in 1 project ─╮ ╭ Details ───── Does not make a run red ─╮
  │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ Raise canvas-ink                       │
  │ Remote CI        · │ │ Update 2 packages                 critical     2 │ │                                        │
  │                    │ │▌Raise canvas-ink                  unknown      1 │ │ Ends 1 finding of unknown severity     │
@@ -279,7 +279,7 @@
  │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
  │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
  │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
- │ Disk             6 │ ╭ What to do ─── No leaked keys · on in 1 project ─╮ ╭ Details ── Does not make the gate red ─╮
+ │ Disk             6 │ ╭ What to do ─── No leaked keys · on in 1 project ─╮ ╭ Details ───── Does not make a run red ─╮
  │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ No fix yet for datewords 1.9.0         │
  │ Remote CI        · │ │ Update 2 packages                 critical     2 │ │                                        │
  │                    │ │ Raise canvas-ink                  unknown      1 │ │ 1 finding, medium                      │
@@ -401,7 +401,7 @@
  │ Errors        ✗2 4 │ │ 3 by 2 updates     │ │ 2 have a fix       │ │ not checked     │ │ read again each day       │
  │                    │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────╯ ╰───────────────────────────╯
  │ Resources          │ ╭ Projects ─────────────────────────────────── 5 projects · No leaked keys · on in 1 project ─╮
- │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                    GATE      CHECKED        │
+ │ Speed            5 │ │ PROJECT      WORST      OPEN  UNKNOWN  DO FIRST                    RUN       CHECKED        │
  │ Disk             6 │ │ ● harbor     critical      4        1  Update 2 packages, ends 2   ✗ red     5 minutes ago  │
  │ Activity         7 │ │ ● notebook   medium        1        —  Update 1 package, ends 1    warns     3 hours ago    │
  │ Remote CI        · │ │ ● lumen      unknown       0        1  —                           ! stops   20 hours ago   │
@@ -413,7 +413,7 @@
  │ AI slop guard    · │ │                                                                                             │
  │ Code quality     · │ │ Open        nothing known                                                                   │
  │                    │ │                                                                                             │
- │ Settings           │ │ Gate        ✓ passes  from high on                                                          │
+ │ Settings           │ │ Run         ✓ passes  from high on                                                          │
  │ In force         9 │ │                                                                                             │
  │ Global        !1 · │ │ Checked     312 packages in 1 lockfile, 1 minute ago                                        │
  │ Project          · │ │                                                                                             │
@@ -489,38 +489,38 @@
  │ Remote CI        · │ │ their own, not passwords. The package check compares exact versions    │ │            Shift+Tab                                     │
  │                    │ │ with public vulnerability lists on this machine.                       │ │ Enter      go into the page, also →                      │
  │ Analytics          │ │                                                                        │ │ 1 to 9     go to a page                                  │
- │ Analytics        · │ │ Leaked keys       Projects can turn on the gate's key check. It finds  │ │ ↑↓         select a row, also j and k                    │
- │ Improve          8 │ │                   keys with a shape of their own, not passwords. You   │ │ PgUp PgDn  one screen up or down                         │
- │ Vulnerable    !2 · │ │                   see the location. The key stays hidden.              │ │ Home End   the first or the last, also g and G           │
- │ AI slop guard    · │ │ Update            One update can end several findings in a lockfile if │ │ J K        scroll the details, also the wheel over them  │
- │ Code quality     · │ │                   the other packages allow it.                         │ │ Enter      open the selected project or row, if it has   │
- │                    │ │ Raise             The project may need to ask for a newer version of   │ │            more to show                                  │
- │ Settings           │ │                   the named package to get the fix.                    │ │ Esc        undo the last thing, else back to the         │
- │ In force         9 │ │ No fix yet        No version is known to end the finding, so replace   │ │            projects, then to the menu. It never quits    │
- │ Global        !1 · │ │                   the package or accept the finding until a date you   │ │ Backspace  back, as Esc                                  │
- │ Project          · │ │                   choose.                                              │ │ /          find a project or a row by its words          │
- │ Project local    · │ │ Checked           When a run, a gate or fastgate vulnerabilities read  │ │ s          sort by the next column, S the other way      │
- │ Export           · │ │                   the project's lockfiles last. The answer is by the   │ │ p          Analytics: one project of the export in view, │
- │                    │ │                   lists as they are now, so a new finding shows        │ │            or all                                        │
- │▌Help             ? │ │                   without a run.                                       │ │ t          in a project: today, 7 days, 30 days, and on  │
- │ Integrations     · │ │ unknown           Something could not be checked: a list was never     │ │            Activity and Analytics all days               │
- │                    │ │                   read or is too old, a lockfile could not be read, or │ │ n          count full runs, or all runs, also those      │
- │                    │ │                   a manifest has none. It never means that nothing is  │ │            given --filter or --case                      │
- │                    │ │                   there.                                               │ │ P          in a list of projects: show or hide the ones  │
- │                    │ │ Gate              warns: no finding makes it red. A project sets a     │ │            in temporary folders                          │
- │ Machine            │ │                   severity with fail-on, and then a finding from it on │ │ Tab        the next tab, on Improve the next way to      │
- │ Processor      72% │ │                   makes the gate red, and anything unknown stops it.   │ │            change the row, on Now and Runs the other     │
- │ ━━━━━━━━━━╸━━╸──── │ │ accepted          The project accepts the finding until a day, with a  │ │            picture of a run, and Shift+Tab the one       │
- │ 18.8/23.1/32       │ │                   reason. Then it counts again.                        │ │            before, also v and V                          │
- │                    │ │ Lists             u reads them again from the internet, beside the     │ │ z          the graph of a run: each node alone, or the   │
- │ Memory         65% │ │                   view. fastgate does so by itself after a run when    │ │            many in one line again                        │
- │ ━━━━━━━━━━━╸────── │ │                   they are old.                                        │ │ x          Improve: set the status of the way in view:   │
- │ 18.6/41.3/64.0 GiB │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │            in progress, fixed, ignored, open again       │
- │                    │ │                   CC0, cut down for fastgate.                          │ │ l          Improve: show or hide what its list leaves    │
- │ Writes    212 MB/s │ ╰────────────────────────────────────────────────────────────────────────╯ │            out                                           │
- │                    │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │ W          Improve: show the warnings alone, what is     │
- │ fastgate slot-3    │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │            ignored, or the whole list                    │
- ╰────────────────────╯ │ ━━━╸────  how much of the whole, or of the usual time                  │ │ d          Global: take the recommended option of the    │
+ │ Analytics        · │ │ Leaked keys       Projects can turn on the key check of a whole run.   │ │ ↑↓         select a row, also j and k                    │
+ │ Improve          8 │ │                   It finds keys with a shape of their own, not         │ │ PgUp PgDn  one screen up or down                         │
+ │ Vulnerable    !2 · │ │                   passwords. You see the location. The key stays       │ │ Home End   the first or the last, also g and G           │
+ │ AI slop guard    · │ │                   hidden.                                              │ │ J K        scroll the details, also the wheel over them  │
+ │ Code quality     · │ │ Update            One update can end several findings in a lockfile if │ │ Enter      open the selected project or row, if it has   │
+ │                    │ │                   the other packages allow it.                         │ │            more to show                                  │
+ │ Settings           │ │ Raise             The project may need to ask for a newer version of   │ │ Esc        undo the last thing, else back to the         │
+ │ In force         9 │ │                   the named package to get the fix.                    │ │            projects, then to the menu. It never quits    │
+ │ Global        !1 · │ │ No fix yet        No version is known to end the finding, so replace   │ │ Backspace  back, as Esc                                  │
+ │ Project          · │ │                   the package or accept the finding until a date you   │ │ /          find a project or a row by its words          │
+ │ Project local    · │ │                   choose.                                              │ │ s          sort by the next column, S the other way      │
+ │ Export           · │ │ Checked           When a run or fastgate vulnerabilities read the      │ │ p          Analytics: one project of the export in view, │
+ │                    │ │                   project's lockfiles last. The answer is by the lists │ │            or all                                        │
+ │▌Help             ? │ │                   as they are now, so a new finding shows without a    │ │ t          in a project: today, 7 days, 30 days, and on  │
+ │ Integrations     · │ │                   run.                                                 │ │            Activity and Analytics all days               │
+ │                    │ │ unknown           Something could not be checked: a list was never     │ │ n          count full runs, or all runs, also those      │
+ │                    │ │                   read or is too old, a lockfile could not be read, or │ │            given --filter or --case                      │
+ │                    │ │                   a manifest has none. It never means that nothing is  │ │ P          in a list of projects: show or hide the ones  │
+ │                    │ │                   there.                                               │ │            in temporary folders                          │
+ │ Machine            │ │ Run               warns: no finding makes it red. A project sets a     │ │ Tab        the next tab, on Improve the next way to      │
+ │ Processor      72% │ │                   severity with fail-on, and then a finding from it on │ │            change the row, on Now and Runs the other     │
+ │ ━━━━━━━━━━╸━━╸──── │ │                   makes a whole run red, and anything unknown stops    │ │            picture of a run, and Shift+Tab the one       │
+ │ 18.8/23.1/32       │ │                   it.                                                  │ │            before, also v and V                          │
+ │                    │ │ accepted          The project accepts the finding until a day, with a  │ │ z          the graph of a run: each node alone, or the   │
+ │ Memory         65% │ │                   reason. Then it counts again.                        │ │            many in one line again                        │
+ │ ━━━━━━━━━━━╸────── │ │ Lists             u reads them again from the internet, beside the     │ │ x          Improve: set the status of the way in view:   │
+ │ 18.6/41.3/64.0 GiB │ │                   view. fastgate does so by itself after a run when    │ │            in progress, fixed, ignored, open again       │
+ │                    │ │                   they are old.                                        │ │ l          Improve: show or hide what its list leaves    │
+ │ Writes    212 MB/s │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │            out                                           │
+ │                    │ │                   CC0, cut down for fastgate.                          │ │ W          Improve: show the warnings alone, what is     │
+ │ fastgate slot-3    │ ╰────────────────────────────────────────────────────────────────────────╯ │            ignored, or the whole list                    │
+ ╰────────────────────╯ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │ d          Global: take the recommended option of the    │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit
 === a leaked key ===
@@ -615,7 +615,7 @@
  │ 9     │ │ SEVERITY  PACKAGE                     VERSION       FIXED IN     │
  │ · !1  │ │ critical  tinyxml-reader              2.4.1         2.4.3        │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ──────────────────────────────────── Makes the gate red ─╮
+ │ ·     │ ╭ Details ───────────────────────────────── Makes a whole run red ─╮
  │ ·     │ │ Update 2 packages                                                │
  │       │ │ Ends 2 findings, the worst critical                              │
  │ ?     │ │ bun update tinyxml-reader pathmatch  ⧉ c                         │
@@ -756,7 +756,7 @@
  │                    │ │ 4                      │ │ 2                 │ │ 1              │ │ 1 of 4 never read       │
  │ Resources          │ │ 2 end with 1 update    │ │ 2 have a fix      │ │ not checked    │ │ the last try failed     │
  │ Speed            5 │ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────╯ ╰─────────────────────────╯
- │ Disk             6 │ ╭ What to do ──────── Key checks off · 0 projects ─╮ ╭ Details ────────── Makes the gate red ─╮
+ │ Disk             6 │ ╭ What to do ──────── Key checks off · 0 projects ─╮ ╭ Details ─────── Makes a whole run red ─╮
  │ Activity         7 │ │ WHAT TO DO                        WORST     ENDS │ │ Update 2 packages                      │
  │ Remote CI        · │ │▌Update 2 packages                 critical     2 │ │                                        │
  │                    │ │ Raise canvas-ink                  unknown      1 │ │ Ends 2 findings, the worst critical    │

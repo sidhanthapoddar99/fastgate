@@ -29,7 +29,7 @@ const WORKFLOW: &[Step] = &[
     },
     Step {
         purpose: "See which checks your change reaches, and why",
-        command: "fastgate plan --changed main",
+        command: "fastgate plan --delta main",
     },
     Step {
         purpose: "During edits, run one case by name to keep feedback quick. Replace CHECK, such as `api.unit`, and CASE with real names",
@@ -45,7 +45,7 @@ const WORKFLOW: &[Step] = &[
     },
     Step {
         purpose: "Before handing over, run lint, type checks, the tests and the project's own checks on everything the branch changed. Use your actual base ref",
-        command: "fastgate gate --delta main",
+        command: "fastgate run --delta main",
     },
     Step {
         purpose: "Read the latest results in this checkout",
@@ -151,21 +151,14 @@ fn text(guide: &Guide<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// The last step hands over through the gate on the branch's changes, because only the gate
-    /// runs the lint and typecheck rungs and the project's command units beside the tests.
+    /// The last step hands over through a run of every kind of check on the branch's changes.
     #[test]
-    fn the_hand_over_step_runs_the_gate_on_the_branch() {
+    fn the_hand_over_step_runs_every_kind_on_the_branch() {
         let hand_over = super::WORKFLOW
             .iter()
             .find(|step| step.purpose.starts_with("Before handing over"))
             .expect("a hand-over step");
-        assert_eq!(hand_over.command, "fastgate gate --delta main");
-        let runs = super::WORKFLOW.iter().map(|step| step.command);
-        let branch_runs: Vec<_> = runs.filter(|c| c.contains("--changed main")).collect();
-        assert!(
-            branch_runs.iter().all(|c| !c.starts_with("fastgate run")),
-            "a branch check without lint and typecheck: {branch_runs:?}"
-        );
+        assert_eq!(hand_over.command, "fastgate run --delta main");
     }
 
     #[test]

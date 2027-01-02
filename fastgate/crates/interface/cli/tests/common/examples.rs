@@ -28,6 +28,13 @@ language: python
 root: app
 test: {}
 ";
+/// Python code beside the tests of the boundary `api`.
+const CODE: &str = "\
+paths: [app/**]
+language: python
+root: app
+test: false
+";
 const TOOLS: &str = "\
 tools:
   lint: ruff@0.17.6
@@ -50,7 +57,8 @@ impl Sample {
         sample
     }
 
-    /// The same project with two tests, one of which the examples of `run` choose.
+    /// The same project with two tests, one of which the examples of `run` choose, and with Python
+    /// code for a linter and a type checker. One file of it has changed since the last commit.
     pub(crate) fn of_the_run_examples() -> Self {
         let sample = Self::new();
         for test in ["test_total", "test_none"] {
@@ -58,11 +66,13 @@ impl Sample {
             write(sample.dir.path(), &file, "true\n");
         }
         sample.configure_example(CASES);
-        commit(sample.dir.path(), "the config in .fastgate/");
+        write(sample.dir.path(), ".fastgate/boundaries/code.yaml", CODE);
+        sample.python_code();
+        write(sample.dir.path(), "app/pkg/a.py", "value: int = 2\n");
         sample
     }
 
-    /// The same project with Python code, and with a linter and a type checker that only pretend
+    /// The first project with Python code, and with a linter and a type checker that only pretend
     /// to check. One file has changed since the last commit.
     pub(crate) fn of_the_python_examples() -> Self {
         let sample = Self::python();
@@ -99,15 +109,20 @@ impl Sample {
 
     fn python() -> Self {
         let sample = Self::new();
-        let root = sample.dir.path();
         sample.configure_example(&format!("{PYTHON}{API}"));
+        sample.python_code();
+        sample
+    }
+
+    /// Commits Python code, and a linter and a type checker that only pretend to check it.
+    fn python_code(&self) {
+        let root = self.dir.path();
         write(root, ".fastgate/languages/python.yaml", TOOLS);
         write(root, "app/a.py", "value = 1\n");
         write(root, "app/pkg/a.py", "value: int = 1\n");
         write(root, ".gitignore", ".venv/\n/.worktrees/\n");
         packages(root);
         commit(root, "Python code");
-        sample
     }
 
     /// Gives the sample the settings of the examples and this boundary `api`.

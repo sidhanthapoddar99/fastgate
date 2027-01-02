@@ -91,7 +91,7 @@ fn command() -> Command {
     Command::new("improve")
         .about("Show the open warnings and what to change to make runs faster")
         .long_about(
-            "Show the open warnings of this project, which every run and gate shows too, and then \
+            "Show the open warnings of this project, which every run shows too, and then \
              what to change to make runs faster, the most time to win first. One target and one \
              cause are one entry: what they cost, from the findings of `fastgate analyze`, and the \
              suggestions that say what can be done about it, each with its id, its status and the \
@@ -101,9 +101,9 @@ fn command() -> Command {
              A suggestion that the newest runs do not show any more, and one with no measured gain, \
              is only counted. --all lists them too, and --json holds them always. One that a person \
              marked stays in the list while the runs show it. \
-             Each run and gate stores what it measured. fastgate looks for suggestions in that when \
+             Each run stores what it measured. fastgate looks for suggestions in that when \
              somebody asks: here, on the Improve page, or at a terminal after a run's verdict. It \
-             follows them over time, and calls one fixed once ten runs and gates in a row ended \
+             follows them over time, and calls one fixed once ten runs in a row ended \
              without it, unless a person set it ignored or fixed; \
              one a person called fixed that comes back reads not-addressed. One reads gone when \
              another version of fastgate than the one that last found it stopped finding it. Each \

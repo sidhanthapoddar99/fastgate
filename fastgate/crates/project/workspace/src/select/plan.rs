@@ -209,24 +209,23 @@ impl PathTrace {
 /// Which case of the selection produced the plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// No change set was given: every default target.
+    /// No change set was given: every target that runs by itself.
     FullRun,
     /// The changes selected these targets.
     Selected,
     /// Every changed path was ignored and no target reads one: nothing to run, and a run passes.
     AllIgnored,
-    /// No path changed: nothing to run, and a run exits 3, because nothing was checked.
+    /// No path changed: nothing to run, and a run passes.
     NothingChanged,
 }
 
 impl Outcome {
-    /// The exit code a run takes before any target runs: 0 when every path was ignored, because
-    /// the config says nothing reads them, and 3 when no path changed, because nothing was checked.
-    /// `None` when targets run, so their results decide.
+    /// The exit code a run takes before any target runs: 0 when no path changed or every one was
+    /// ignored, because then nothing is left to check. `None` when targets run, so their results
+    /// decide.
     pub const fn run_exit(self) -> Option<u8> {
         match self {
-            Self::AllIgnored => Some(0),
-            Self::NothingChanged => Some(3),
+            Self::AllIgnored | Self::NothingChanged => Some(0),
             Self::FullRun | Self::Selected => None,
         }
     }
@@ -241,8 +240,8 @@ pub struct Plan {
     /// What selects the targets that this plan does not take, each of which runs by name alone. A
     /// command that names one takes it from here.
     pub(in crate::select) by_name: Reasons,
-    /// Why this is the full run, and empty for a plan that changes made. Every default unit of a
-    /// check rung then runs, for these reasons.
+    /// Why this is the full run, and empty for a plan that changes made. Every unit of a check rung
+    /// that runs by itself then runs, for these reasons.
     pub(in crate::select) full_run: Vec<Reason>,
     /// Every changed path, in the order given, with its fate.
     pub paths: Vec<PathTrace>,
@@ -267,6 +266,24 @@ impl Plan {
     /// are among them.
     pub fn left_to_a_name(&self) -> impl Iterator<Item = &str> {
         self.by_name.keys().map(String::as_str)
+    }
+
+    /// This plan with what `other` takes, a plan of the same changes for another kind of check.
+    pub fn and(mut self, other: Self) -> Self {
+        if other.outcome == Outcome::Selected {
+            self.outcome = other.outcome;
+        }
+        self.run.extend(other.run);
+        self.by_name.extend(other.by_name);
+        for (path, more) in self.paths.iter_mut().zip(other.paths) {
+            path.readers.extend(more.readers);
+        }
+        for (name, paths) in other.reached {
+            self.reached.entry(name).or_default().extend(paths);
+        }
+        self.led.extend(other.led);
+        self.cargo_checks.extend(other.cargo_checks);
+        self
     }
 
     /// Takes the picked targets out again.

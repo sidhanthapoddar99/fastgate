@@ -104,7 +104,7 @@ impl Machine {
     fn ran(&self) -> BTreeSet<String> {
         let (exit, doc) = self.run(&LINT, &[]);
         assert_eq!(exit, 0, "{doc}");
-        let units = doc["units"].as_array().unwrap();
+        let units = doc["targets"].as_array().unwrap();
         assert_eq!(units.len(), 2, "{doc}");
         let ran = units.iter().filter(|unit| unit["reused"].is_null());
         ran.map(|unit| unit["name"].as_str().unwrap().to_owned())
@@ -181,7 +181,10 @@ fn a_command_asks_once_which_toolchain_it_is() {
     fs::write(source, "pub fn value() -> i32 {\n    4\n}\n").unwrap();
     for what in ["cold", "reused"] {
         fs::write(&asked, "").unwrap();
-        let (exit, doc) = machine.run(&["gate"], &[("PATH", search.to_str().unwrap())]);
+        let (exit, doc) = machine.run(
+            &["run", "--delta", "HEAD"],
+            &[("PATH", search.to_str().unwrap())],
+        );
         assert_eq!(exit, 0, "{what}: {doc}");
         let asked = fs::read_to_string(&asked).unwrap();
         let homes = asked.lines().filter(|line| *line == "--print sysroot");

@@ -1,4 +1,4 @@
-//! `fastgate gate` and `fastgate merge` on macOS, running under the darwin backend's policed
+//! A whole `fastgate run` and `fastgate merge` on macOS, running under the darwin backend's policed
 //! hard memory budget with no soft memory limit.
 
 use fastgate_base::test_git::git;
@@ -68,7 +68,7 @@ impl Repo {
 }
 
 fn statuses(doc: &Value) -> Vec<&str> {
-    doc["rungs"]
+    doc["kinds"]
         .as_array()
         .expect("rungs")
         .iter()
@@ -92,23 +92,23 @@ fn a_green_gate_runs_all_rungs_and_reuses_passes_on_the_next_gate() {
         (".fastignore", "/marks\n"),
     ];
     let repo = Repo::new(SIMPLE_BOUNDARY, &files);
-    let (code, doc) = repo.json(&["gate", "--all"], &[]);
+    let (code, doc) = repo.json(&["run"], &[]);
     assert_eq!(code, Some(0), "{doc:#}");
     assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
     let marks = fs::read_to_string(repo.path("project/marks")).expect("marks");
     assert_eq!(marks.lines().collect::<Vec<_>>(), ["lint", "test"]);
 
-    let (code, reused) = repo.json(&["gate", "--all"], &[]);
+    let (code, reused) = repo.json(&["run"], &[]);
     assert_eq!(code, Some(0), "{reused:#}");
     assert_eq!(statuses(&reused), ["passed"; 4], "{reused:#}");
     let after = fs::read_to_string(repo.path("project/marks")).expect("marks");
     assert_eq!(after, marks, "second gate reused passes without rerunning");
 
-    let (code, changed) = repo.json(&["gate", "--changed"], &[]);
+    let (code, changed) = repo.json(&["run", "--delta", "HEAD"], &[]);
     assert_eq!(code, Some(0), "{changed:#}");
     assert_eq!(
         statuses(&changed),
-        ["no-work", "no-work", "no-work", "passed"]
+        ["no_work", "no_work", "no_work", "passed"]
     );
 }
 
@@ -120,9 +120,9 @@ fn a_red_gate_stops_at_the_failing_rung() {
         (".fastignore", "/marks\n"),
     ];
     let repo = Repo::new(SIMPLE_BOUNDARY, &files);
-    let (code, doc) = repo.json(&["gate", "--all"], &[]);
+    let (code, doc) = repo.json(&["run"], &[]);
     assert_eq!(code, Some(1), "{doc:#}");
-    assert_eq!(statuses(&doc), ["passed", "passed", "failed", "not-run"]);
+    assert_eq!(statuses(&doc), ["passed", "passed", "failed", "not_run"]);
 }
 
 /// Allocates `asked` MiB of incompressible pages. When that exceeds the lease's memory budget,
@@ -187,7 +187,7 @@ fn a_gate_stopped_at_its_memory_budget_retries_once_with_more_memory() {
         ("FG_TEST_MACHINE", "cpu=2 memory=4096MiB"),
         ("FG_TEST_COLD_MEMORY_MIB", "256"),
     ];
-    let (code, doc) = repo.json(&["gate", "--all"], &env);
+    let (code, doc) = repo.json(&["run"], &env);
     assert_eq!(code, Some(0), "{doc:#}");
     assert_eq!(diag_count(&doc, "FG8038"), 1, "{doc:#}");
     let linted = fs::read_to_string(repo.path("project/linted")).expect("linted");
@@ -204,7 +204,7 @@ fn a_gate_stopped_at_its_memory_budget_twice_exits_3_with_fg8011() {
         ("FG_TEST_MACHINE", "cpu=2 memory=4096MiB"),
         ("FG_TEST_COLD_MEMORY_MIB", "256"),
     ];
-    let (code, doc) = repo.json(&["gate", "--all", "--max-memory", "768MiB"], &env);
+    let (code, doc) = repo.json(&["run", "--max-memory", "768MiB"], &env);
     assert_eq!(code, Some(3), "{doc:#}");
     assert_eq!(doc["ok"], false, "{doc:#}");
     assert_eq!(diag_count(&doc, "FG8038"), 1, "{doc:#}");

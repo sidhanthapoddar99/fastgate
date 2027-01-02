@@ -80,7 +80,7 @@ fn an_edit_below_a_folder_that_a_list_names_brings_its_check_back() {
     }
     // A folder that is gone was a folder all the same.
     std::fs::remove_dir_all(project.root().join("b")).expect("removed");
-    let (report, exit) = project.ask(&["gate"]);
+    let (report, exit) = project.ask(&["run", "--delta", "HEAD"]);
     assert_eq!(exit, 1, "{report:#}");
     assert!(report.to_string().contains("dotted.t"), "{report:#}");
 }

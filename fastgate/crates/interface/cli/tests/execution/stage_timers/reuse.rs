@@ -22,8 +22,12 @@ custom:
     s.write(".gitignore", "/made/\n");
     commit(s.dir.path(), "a mixed run with distinct grants");
     let fixture = Fixture { sample: s };
-    let run =
-        || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    let run = || {
+        fixture.run_json_args(
+            &["run", "--only", "tests", "--cache", "--json"],
+            &[crate::common::FIXED_QUEUE],
+        )
+    };
     run();
     let warm = run();
     for name in ["api.single", "api.one", "api.two"] {
@@ -113,8 +117,12 @@ custom:
     s.write(".fastignore", "/a/\n/b/\n");
     commit(s.dir.path(), "one recipe shared between four checks");
     let fixture = Fixture { sample: s };
-    let run =
-        || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    let run = || {
+        fixture.run_json_args(
+            &["run", "--only", "tests", "--cache", "--json"],
+            &[crate::common::FIXED_QUEUE],
+        )
+    };
     run();
     let doc = run();
     assert!(doc["steps"].as_array().unwrap().is_empty(), "{doc}");
@@ -202,8 +210,12 @@ custom:
     s.write("b/input", "b");
     commit(s.dir.path(), "checks whose reads share one ignored folder");
     let fixture = Fixture { sample: s };
-    let run =
-        || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    let run = || {
+        fixture.run_json_args(
+            &["run", "--only", "tests", "--cache", "--json"],
+            &[crate::common::FIXED_QUEUE],
+        )
+    };
     run();
     let doc = run();
     for name in ["api.plain", "api.left", "api.middle", "api.right"] {
@@ -304,7 +316,10 @@ fn cold_parts_have_no_recipient_for_either_worker_handoff() {
     sample.write(".gitignore", "target\n");
     commit(root, "one group of three projects");
     let fixture = Fixture { sample };
-    let cold = fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    let cold = fixture.run_json_args(
+        &["run", "--only", "tests", "--cache", "--json"],
+        &[crate::common::FIXED_QUEUE],
+    );
     let parts = target(&cold, "all.unit")["parts"].as_array();
     assert_eq!(parts.unwrap().len(), 3, "{cold}");
     assert!(has_stage(&cold, "coordinator_reuse"));

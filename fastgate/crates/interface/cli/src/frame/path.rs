@@ -62,6 +62,24 @@ pub(super) fn root_flag_at(
     None
 }
 
+/// The index in `args` of the word that names the command: the first that is no root flag and no
+/// value of one.
+pub(super) fn command_at(root: &Command, args: &[String]) -> Option<usize> {
+    let mut words = args.iter().enumerate().skip(1);
+    while let Some((index, word)) = words.next() {
+        if word == "--" || acts_at_once(root, word) {
+            return None;
+        }
+        if !word.starts_with('-') {
+            return Some(index);
+        }
+        if takes_separate_value(root, word) {
+            words.next();
+        }
+    }
+    None
+}
+
 /// Whether clap acts on help or version at `word` and stops: `-h`, `--help`, `-V`, `--version`, or
 /// a cluster of short flags such as `-hV` or `-qh` that reaches `h` or `V` before a letter that
 /// takes the rest of the cluster as its value.
@@ -89,7 +107,7 @@ fn acts_at_once(cmd: &Command, word: &str) -> bool {
 
 /// Whether `word`, a flag of `cmd`, takes its value as the next word: `--name value` or `-n value`,
 /// not `--name=value` or `-nvalue`.
-fn takes_separate_value(cmd: &Command, word: &str) -> bool {
+pub(super) fn takes_separate_value(cmd: &Command, word: &str) -> bool {
     let arg = if let Some(long) = word.strip_prefix("--") {
         if long.contains('=') {
             return false;

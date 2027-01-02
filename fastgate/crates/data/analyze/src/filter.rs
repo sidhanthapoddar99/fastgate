@@ -14,7 +14,7 @@ pub struct Filter {
     pub worktree: Option<String>,
     /// A target that the run ran, or whose earlier pass it reused.
     pub target: Option<String>,
-    /// What was asked for, such as `run` or `gate`.
+    /// What was asked for: `run`, or `gate` of an older fastgate.
     pub command: Option<String>,
     /// How the run ended, as the store's own word.
     pub result: Option<String>,

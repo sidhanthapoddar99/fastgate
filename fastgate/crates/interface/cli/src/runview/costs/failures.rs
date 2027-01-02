@@ -1,42 +1,39 @@
 //! Why a command failed, in the words of its report, which are already free of secrets.
 
-use super::{Rung, rows, rungs};
+use super::{kinds, rows};
 use crate::runview::failures::Failure;
 use fastgate_analytics::commands::{Cause, Failed};
 use fastgate_analytics::outcome::{FAILED, NOT_RUN};
 use serde::Deserialize;
 use serde_json::Value;
 
-/// Each failing case, then each target and step that failed without one, such as a build that did
-/// not compile. A command that could not work at all gives one entry of its own.
-pub(super) fn all(
-    name: &str,
-    doc: &Value,
-    tests: &Value,
-    rungs: &[Rung<'_>],
-    exit: u8,
-) -> Vec<Failed> {
-    let mut out: Vec<Failed> = rows(tests, "failures").filter_map(case).collect();
-    for target in rows(tests, "targets") {
+/// Each failing case, then each test that failed without one, such as a build that did not compile,
+/// and each other kind that failed. A command that could not work at all gives one entry of its own.
+pub(super) fn all(doc: &Value, exit: u8) -> Vec<Failed> {
+    let of_tests =
+        |failure: &&Value| kinds::tests(doc).any(|target| target["name"] == failure["target"]);
+    let failures = rows(doc, "failures").filter(of_tests);
+    let mut out: Vec<Failed> = failures.filter_map(case).collect();
+    for target in kinds::tests(doc) {
         if let Some(name) = target["name"].as_str()
             && out.iter().all(|f| f.cause.target != name)
         {
-            out.extend(of_target(name, target, tests));
+            out.extend(of_target(name, target, doc));
         }
     }
-    for rung in rungs::checks(rungs) {
-        if matches!(rung.status, FAILED | NOT_RUN) {
+    for kind in kinds::beside(doc) {
+        if matches!(kind.status, FAILED | NOT_RUN) {
             out.extend(
-                finding(rung)
-                    .or_else(|| errors(rung.details).find_map(|e| said(rung.name, rung.status, e)))
-                    .or_else(|| silent(rung.name, rung.status)),
+                finding(kind)
+                    .or_else(|| kind.errors().find_map(|e| said(kind.name, kind.status, e)))
+                    .or_else(|| silent(kind.name, kind.status)),
             );
         }
     }
     if out.is_empty() && !matches!(exit, 0 | 130) {
         let status = if exit == 1 { FAILED } else { NOT_RUN };
-        let mut errors = errors(doc).chain(errors(tests));
-        out.extend(errors.find_map(|error| said(name, status, error)));
+        let mut errors = rows(doc, "diagnostics").filter(|said| said["severity"] == "error");
+        out.extend(errors.find_map(|error| said("run", status, error)));
     }
     out
 }
@@ -62,22 +59,22 @@ fn case(failure: &Value) -> Option<Failed> {
     })
 }
 
-/// The first finding of a step's first failing unit.
-fn finding(rung: &Rung<'_>) -> Option<Failed> {
-    let unit = rows(rung.details, "units").find(|unit| unit["status"] == FAILED)?;
+/// The first finding of a kind's first failing check.
+fn finding(kind: kinds::Kind<'_>) -> Option<Failed> {
+    let unit = kind.targets().find(|unit| unit["status"] == FAILED)?;
     let finding = rows(unit, "findings").next()?;
     let message = finding["message"].as_str()?;
     let line = match finding["rule"].as_str() {
         Some(rule) => format!("{message} ({rule})"),
         None => message.to_owned(),
     };
-    Some(failed(rung.name, rung.status, place(finding), vec![line]))
+    Some(failed(kind.name, kind.status, place(finding), vec![line]))
 }
 
 /// Why one target failed, in its own words only. Another target's error says nothing about this one,
 /// and a target that another one stopped, or that never started, has no fault of its own: its row
 /// carries the state it was left in.
-fn of_target(name: &str, target: &Value, report: &Value) -> Option<Failed> {
+fn of_target(name: &str, target: &Value, doc: &Value) -> Option<Failed> {
     const NO_FAULT: [&str; 5] = [
         "not_started",
         "expired_before_exec",
@@ -91,7 +88,7 @@ fn of_target(name: &str, target: &Value, report: &Value) -> Option<Failed> {
         return None;
     }
     let quoted = format!("`{name}`");
-    let alone = rows(report, "targets").count() == 1;
+    let alone = kinds::tests(doc).count() == 1;
     let own = |error: &&Value| match error["target"].as_str() {
         Some(owner) => owner == name,
         // Only a run of several targets names them, and nothing but its target fails a run of one.
@@ -101,7 +98,7 @@ fn of_target(name: &str, target: &Value, report: &Value) -> Option<Failed> {
         }
     };
     let log = target["log"].as_str().filter(|log| !log.is_empty());
-    errors(report)
+    kinds::errors_of_tests(doc)
         .filter(own)
         .find_map(|error| said(name, status, error))
         .or_else(|| silent(name, status))
@@ -109,10 +106,6 @@ fn of_target(name: &str, target: &Value, report: &Value) -> Option<Failed> {
             log: log.map(str::to_owned),
             ..f
         })
-}
-
-fn errors(report: &Value) -> impl Iterator<Item = &Value> {
-    rows(report, "diagnostics").filter(|d| d["severity"] == "error")
 }
 
 /// A failure in the words of `error`: those of the tool that failed, which are the same however

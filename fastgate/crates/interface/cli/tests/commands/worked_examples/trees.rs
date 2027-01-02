@@ -182,7 +182,7 @@ const TREES: &[(&str, &[File])] = &[
         ],
     ),
     (
-        "Your own commands in the gate",
+        "Your own commands",
         &[
             (
                 "package.json",

@@ -31,7 +31,7 @@ fn a_test_runs_again_when_a_file_that_its_recipe_does_not_name_changed() {
             project.write("seed/types", &script(folder, "one", ""));
             let what = format!("{folder} with {writes:?}");
             let run = || {
-                let (got, report) = asked(&project, &["run"], &[CHECK]);
+                let (got, report) = asked(&project, &["run", "--only", "tests"], &[CHECK]);
                 (got, format!("{what}: {report:#}"))
             };
             let (got, report) = run();

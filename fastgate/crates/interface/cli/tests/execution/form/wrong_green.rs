@@ -2,6 +2,7 @@
 //! it. Each table is one small project whose checks are green before every edit.
 
 use super::Project;
+use crate::common::kinds::kind;
 use serde_json::Value;
 
 /// What was edited, the file, its new text, and the checks that are red then.
@@ -11,9 +12,7 @@ pub(super) const ALL: &str = "checks: { fail-fast: false }\n";
 
 /// The checks of a report that failed.
 fn failed(report: &Value) -> Vec<String> {
-    let rungs = report["rungs"].as_array().into_iter().flatten();
-    let tests = rungs.map(|rung| &rung["details"]).chain([report]);
-    let targets = tests.flat_map(|at| at["targets"].as_array().into_iter().flatten());
+    let targets = report["targets"].as_array().into_iter().flatten();
     let red = targets.filter(|target| target["status"] == "failed");
     red.map(|target| target["name"].as_str().expect("a name").to_owned())
         .collect()
@@ -31,7 +30,7 @@ fn said(report: &Value) -> String {
 /// Makes each edit alone and says which of them the gate or a run answered with something else than
 /// the red checks.
 pub(super) fn each_edit_is_seen(project: &Project, edits: &[Edit<'_>]) {
-    let (report, exit) = project.ask(&["gate", "--all"]);
+    let (report, exit) = project.ask(&["run"]);
     assert_eq!(exit, 0, "the start: {report:#}");
     let mut wrong = Vec::new();
     for (what, file, text, red) in edits {
@@ -39,12 +38,12 @@ pub(super) fn each_edit_is_seen(project: &Project, edits: &[Edit<'_>]) {
         // A file that is not there yet is a new one, and goes again.
         let before = std::fs::read_to_string(&path).ok();
         project.write(file, text);
-        for command in ["gate", "run"] {
-            let (report, exit) = project.ask(&[command]);
+        for command in [&["run", "--delta", "HEAD"][..], &["run"]] {
+            let (report, exit) = project.ask(command);
             if (failed(&report), exit) != (red.iter().map(|at| (*at).to_owned()).collect(), 1) {
                 let (got, why) = (failed(&report), said(&report));
                 wrong.push(format!(
-                    "{what}: `{command}` has the exit {exit}, red {got:?} {why}"
+                    "{what}: {command:?} has the exit {exit}, red {got:?} {why}"
                 ));
             }
         }
@@ -153,10 +152,10 @@ fn an_edit_of_code_below_a_docs_folder_brings_its_check_back() {
         "web/docs/more.txt",
     ] {
         project.write(document, "new");
-        let (report, exit) = project.ask(&["gate"]);
-        let test = &report["rungs"][2];
-        assert_eq!((exit, &test["name"]), (0, &"test".into()), "{report:#}");
-        assert_eq!(test["status"], "no-work", "{document}: {report:#}");
+        let (report, exit) = project.ask(&["run", "--delta", "HEAD"]);
+        let test = &kind(&report, "tests");
+        assert_eq!((exit, &test["name"]), (0, &"tests".into()), "{report:#}");
+        assert_eq!(test["status"], "no_work", "{document}: {report:#}");
         let (report, exit) = project.ask(&["run"]);
         let pages = &report["targets"][0];
         assert_eq!(exit, 0, "{document}: {report:#}");

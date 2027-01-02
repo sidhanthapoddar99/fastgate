@@ -43,7 +43,11 @@ impl Counts {
     }
 
     pub(super) fn proved(&self, doc: &Value) -> bool {
-        self.passed > 0
+        // A kind can pass with checks that no row stands for, those of fastgate itself.
+        let passed = self.passed > 0
+            || self.selected == 0 && rows(doc, "kinds").any(|kind| kind["status"] == "passed");
+        passed
+            && rows(doc, "kinds").all(crate::runview::kinds::passes)
             && self.failed == 0
             && self.not_run == 0
             && doc["cases"]["not_run"] == 0

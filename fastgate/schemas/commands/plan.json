@@ -13,22 +13,18 @@
           "type": "string",
           "description": "The project root, the root of every path in the plan."
         },
-        "rung": {
-          "enum": [
-            "test",
-            "lint",
-            "format",
-            "typecheck",
-            "check"
-          ],
-          "description": "The part of the gate that was planned: the tests, or the checks of one part that the changes select."
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "run.json#/$defs/kind_name" },
+          "description": "The kinds of check that were planned: all four, or those that --only names."
         },
         "base": {
           "type": [
             "string",
             "null"
           ],
-          "description": "The merge base the changes were counted from, with --changed."
+          "description": "The merge base the changes were counted from, with --delta."
         },
         "skipped_untracked": {
           "type": [
@@ -36,7 +32,7 @@
             "null"
           ],
           "minimum": 0,
-          "description": "With --changed, the untracked paths left out because selection.ignore-untracked matches them; null otherwise."
+          "description": "With --delta, the untracked paths left out because selection.ignore-untracked matches them; null otherwise."
         },
         "outcome": {
           "enum": [
@@ -56,10 +52,9 @@
           ],
           "enum": [
             0,
-            3,
             null
           ],
-          "description": "The exit code a run takes before any check runs: 0 when every changed path is ignored or the project has no check of this kind, 3 when nothing changed. Null when checks run and their results decide."
+          "description": "0 when a run ends before any check runs, because nothing changed, every changed path is ignored or the project has no check of these kinds. Null when checks run and their results decide."
         },
         "targets": {
           "type": "array",
@@ -70,7 +65,7 @@
         },
         "opt_in": {
           "type": "array",
-          "description": "The targets of this rung that the plan leaves out because they run only by name. Absent with --explain.",
+          "description": "The checks of these kinds that the plan leaves out because they run only by name or with `fastgate run --all`. Absent with --explain.",
           "items": {
             "type": "object",
             "required": ["name", "description"],
@@ -102,7 +97,7 @@
       "then": {
         "required": [
           "root",
-          "rung",
+          "kinds",
           "base",
           "skipped_untracked",
           "outcome",
@@ -247,7 +242,7 @@
       "type": "object",
       "required": [
         "name",
-        "rung",
+        "kind",
         "selection",
         "last_time",
         "paths",
@@ -257,15 +252,7 @@
         "name": {
           "type": "string"
         },
-        "rung": {
-          "enum": [
-            "lint",
-            "format",
-            "typecheck",
-            "test",
-            "check"
-          ]
-        },
+        "kind": { "$ref": "run.json#/$defs/kind_name" },
         "selection": {
           "enum": [
             "default",

@@ -22,7 +22,7 @@ for offset in range(0, len(held), 4096):
 children = []
 for index in range(4):
     with (Path(sys.argv[2]) / f"child-{index}.json").open("w") as out:
-        children.append(subprocess.Popen([sys.argv[1], "typecheck", "web.typecheck", "--json"], stdout=out))
+        children.append(subprocess.Popen([sys.argv[1], "run", "web.typecheck", "--delta", "HEAD", "--json"], stdout=out))
 statuses = [child.wait() for child in children]
 if any(statuses) or not held[0]:
     raise SystemExit(1)
@@ -49,7 +49,7 @@ if any(statuses) or not held[0]:
     for result in children {
         let child: Value = serde_json::from_str(&result).expect("each caller reported");
         assert_eq!(units(&child), vec![WEB], "{child}");
-        let bytes = child["memory_bytes"]
+        let bytes = child["admission"]["memory_bytes"]
             .as_u64()
             .expect("a verified child allocation");
         assert!(bytes > 0 && bytes <= 1 << 30, "{child}");

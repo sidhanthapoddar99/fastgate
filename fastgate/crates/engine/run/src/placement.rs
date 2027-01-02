@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn only_a_cargo_build_without_a_ram_folder_says_why_it_has_none() {
         let full = "the grant is full";
-        let both = format!("a gate waits for no build lane{NO_RAM}{full}");
+        let both = format!("a run of several kinds waits for no build lane{NO_RAM}{full}");
         for (placement, why) in [
             (Placement::Disk(full.into()), Some(full)),
             (Placement::Disk(both), Some(full)),

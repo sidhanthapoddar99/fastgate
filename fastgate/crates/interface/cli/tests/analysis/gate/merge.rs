@@ -2,6 +2,7 @@
 //! branch moves only after that gate passed.
 
 use super::{fixture_for_linked_worktree, guard_off};
+use crate::common::kinds::{KINDS, kinds};
 use crate::common::{LIGHT_JOBS, Sample, code, commit, conforms, git, git_command};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -109,7 +110,11 @@ fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
             d["severity"] == "warning" && cause(d).is_some_and(|m| m.contains("boundary `app`"))
         })
     };
-    assert!(warned(&doc["gate"]["diagnostics"]), "the gate: {doc:#}");
+    assert!(warned(&doc["run"]["diagnostics"]), "the gate: {doc:#}");
+    let kinds = kinds(&doc["run"]);
+    let names: Vec<_> = kinds.iter().map(|kind| &kind["name"]).collect();
+    assert_eq!(names, KINDS, "the whole merged tree: {doc:#}");
+    assert!(doc["run"]["narrowed"].is_null(), "{doc:#}");
     assert!(warned(&doc["diagnostics"]), "the merge: {doc:#}");
     let merged = &doc["merge"];
     let landed = merged["landed"].as_str().expect("landed").to_owned();
@@ -146,7 +151,7 @@ fn a_red_gate_lands_nothing_and_names_the_checkout_to_fix() {
     let root = diverged.sample.dir.path();
     let base = tip(root, "main");
     let doc = diverged.merge(1);
-    assert_eq!(doc["stopped_at"], "gate", "{doc:#}");
+    assert_eq!(doc["stopped_at"], "run", "{doc:#}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG3026", "{doc:#}");
     let cause = doc["diagnostics"][0]["cause"].as_str().unwrap();
     assert!(cause.contains("slot-1"), "{cause}");
@@ -157,7 +162,7 @@ fn a_red_gate_lands_nothing_and_names_the_checkout_to_fix() {
         "the slot keeps the merge to fix"
     );
     assert_eq!(
-        doc["gate"]["exit_code"], 1,
+        doc["run"]["exit_code"], 1,
         "the gate's own document is kept: {doc:#}"
     );
     assert_eq!(tip(root, "main"), base, "main did not move");

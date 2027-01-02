@@ -46,7 +46,7 @@ const EXIT_CODES: &[(u8, &str)] = &[
 
 pub(crate) const SPEC: Spec = Spec {
     name: "vulnerabilities",
-    group: Group::Lint,
+    group: Group::Checks,
     project: spec::Project::When(|args| args.subcommand().is_none()),
     command,
     run,

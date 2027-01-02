@@ -14,8 +14,8 @@
 #   Worktrees      worktree create|list|remove|trim (named worktrees on a pool of warm slots in .worktrees/)
 #   Releases       release status (what the release workflows on GitHub would publish)
 #
-# The installed fastgate checks and lands work: `fastgate run` tests, `fastgate gate` runs the ladder
-# (lint, typecheck, test, check) and `fastgate merge <branch>` lands a branch on main.
+# The installed fastgate checks and lands work: `fastgate run` checks lint, types, tests and the
+# project's own checks, and `fastgate merge <branch>` lands a branch on main.
 #
 set -euo pipefail
 # The physical path (pwd -P): a checkout reached through a symlink still has one path, and builds,
@@ -29,7 +29,7 @@ run() { local s="$CTL_ROOT/scripts/$1.sh"; shift; [[ -f $s ]] || die "missing $s
 
 ctl_help() {
   printf '%s%s%s — control plane. One entrypoint for development and checks.\n\n' "$C_B$C_CYN" "ctl" "$C_RESET"
-  printf '%sChecks%s (the installed fastgate: fastgate run · fastgate gate · fastgate merge <branch>)\n' "$C_B" "$C_RESET"
+  printf '%sChecks%s (the installed fastgate: fastgate run · fastgate merge <branch>)\n' "$C_B" "$C_RESET"
   row "check"                           "the repo contract — layout, environment, brief and source budgets"
   printf '\n%sConfiguration%s\n' "$C_B" "$C_RESET"
   row "setup"                           "create .env, generate declared credentials, create storage dirs, install toolchains + deps"

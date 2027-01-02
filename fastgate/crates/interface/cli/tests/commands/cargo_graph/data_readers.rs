@@ -60,7 +60,7 @@ impl Project {
     /// The only test of `independent` fails, so the exit code shows whether it ran.
     fn builds(&self, packages: &[&str]) {
         let _ = fs::write(&self.calls, "");
-        let (run, exit) = self.json(&["run", "--changed", "HEAD"]);
+        let (run, exit) = self.json(&["run", "--only", "tests", "--changed", "HEAD"]);
         let fails = packages.contains(&"independent");
         assert_eq!(exit, i32::from(fails), "{run}");
         assert_builds(&self.calls, packages, None);

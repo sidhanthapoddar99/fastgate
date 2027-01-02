@@ -74,11 +74,6 @@ impl Waits {
         waits
     }
 
-    /// When the command began.
-    pub(crate) fn started(&self) -> Instant {
-        self.started
-    }
-
     /// From now on the waits go to `live`, the view of a command that has one only once it asks the
     /// queue.
     pub(crate) fn show_in(&self, live: &super::events::Live) {
@@ -251,14 +246,14 @@ impl Waits {
         if evidence.is_null() {
             return;
         }
-        if json {
+        if let Some(document) = &mut printed.run_document {
+            document["admission_waits"] = evidence;
+        } else if json {
             let mut document: serde_json::Value =
                 serde_json::from_str(&printed.stdout).expect("a JSON command receipt");
             document["admission_waits"] = evidence;
             printed.stdout =
                 serde_json::to_string_pretty(&document).expect("a JSON value serializes") + "\n";
-        } else if let Some(document) = &mut printed.run_document {
-            document["admission_waits"] = evidence;
         }
     }
 }

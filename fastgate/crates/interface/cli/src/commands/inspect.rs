@@ -17,7 +17,7 @@ use std::fmt::Write;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "inspect",
-    group: Group::Lint,
+    group: Group::Checks,
     project: Project::Required,
     command,
     run,
@@ -42,7 +42,7 @@ pub(crate) const SPEC: Spec = Spec {
             run: "fastgate inspect --rules ../outside",
             does: "Exit 2: the path must be inside the project",
         }],
-        related: &["gate", "config schema", "explain"],
+        related: &["run", "config schema", "explain"],
         exit_codes: &[
             (0, "no findings or hints only"),
             (

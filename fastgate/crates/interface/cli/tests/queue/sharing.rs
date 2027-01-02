@@ -357,3 +357,89 @@ fn a_smaller_memory_budget_counts_the_live_grant_until_it_ends() {
     drop(peer);
     assert_eq!(next.ends(), Some(0));
 }
+
+/// A running build starts with one job and must see returned CPU through its
+/// inherited jobserver. Its original environment cannot change after exec.
+#[test]
+fn a_cargo_command_can_take_threads_after_it_has_started() {
+    grows_through(&[]);
+}
+
+#[test]
+fn a_wrapped_cargo_command_can_take_threads_after_it_has_started() {
+    grows_through(&["env", "BUILD_LABEL=test", "nice", "-n", "1"]);
+}
+
+fn grows_through(prefix: &[&str]) {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::common::guard_off() {
+        return;
+    }
+    let s = sample();
+    let bin = s.dir.path().join("cargo");
+    std::fs::write(
+        &bin,
+        r#"#!/bin/bash
+set -eu
+touch ready-cargo
+if [[ ${CARGO_MAKEFLAGS:-} =~ jobserver-auth=([0-9]+),([0-9]+) ]]; then
+    read -r -t 12 -N 1 -u "${BASH_REMATCH[1]}" token
+    echo ok > got-token
+else
+    exit 2
+fi
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let hold = super::held::hold_script();
+    let peer = Bg::held(
+        &s,
+        &[
+            "queue",
+            "exec",
+            "--run",
+            "peer",
+            "--threads",
+            "15",
+            "--memory",
+            "128MiB",
+            "--",
+            "/bin/bash",
+            "-c",
+            &hold,
+        ],
+        &[FIXED],
+    );
+    let mut cmd = s.command();
+    for key in ["CARGO_BUILD_JOBS", "CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"] {
+        cmd.env_remove(key);
+    }
+    let mut run = piped(
+        cmd.env(FIXED.0, FIXED.1)
+            .args([
+                "queue",
+                "exec",
+                "--edit",
+                "--threads",
+                "1-16",
+                "--memory",
+                "256MiB",
+                "--",
+            ])
+            .args(prefix)
+            .arg(&bin)
+            .arg("build"),
+    );
+    until_beside(&mut run, "Cargo is running", || {
+        s.dir.path().join("ready-cargo").exists()
+    });
+    drop(peer);
+    let output = run.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        crate::common::stderr(&output)
+    );
+    assert!(s.dir.path().join("got-token").exists());
+}

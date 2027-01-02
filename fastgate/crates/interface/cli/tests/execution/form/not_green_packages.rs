@@ -71,18 +71,18 @@ fn a_red_package_runs_beside_what_a_change_reaches_until_it_is_green() {
     project.edit("b", "red");
     project.commit("over a red package");
     // No change leads to anything, and the gate asks for the red package alone.
-    project.runs(&["gate"], 1, &["b"]);
+    project.runs(&["run", "--delta", "HEAD"], 1, &["b"]);
     project.edit("a", "edited");
-    project.runs(&["run", "--changed", "HEAD"], 0, &["a"]);
+    project.runs(&["run", "--only", "tests", "--changed", "HEAD"], 0, &["a"]);
     project.edit("a", "edited again");
-    project.runs(&["gate"], 1, &["a", "b"]);
+    project.runs(&["run", "--delta", "HEAD"], 1, &["a", "b"]);
     project.fails("b", false);
     project.edit("b", "repaired");
-    project.runs(&["gate"], 0, &["a", "b"]);
+    project.runs(&["run", "--delta", "HEAD"], 0, &["a", "b"]);
     project.commit("repaired");
-    project.runs(&["gate"], 0, &[]);
+    project.runs(&["run", "--delta", "HEAD"], 0, &[]);
     project.edit("a", "again");
-    project.runs(&["gate"], 0, &["a"]);
+    project.runs(&["run", "--delta", "HEAD"], 0, &["a"]);
 }
 
 /// The build names no case, so all that the run was over stays asked.
@@ -91,13 +91,13 @@ fn a_change_that_does_not_build_asks_for_its_own_packages() {
     let project = project();
     project.runs(&["run"], 0, &NAMES);
     project.edit("c", "a comment ends here\nthis is no code");
-    project.runs(&["gate"], 1, &[]);
+    project.runs(&["run", "--delta", "HEAD"], 1, &[]);
     project.commit("a package that does not build");
     project.edit("a", "edited");
-    project.runs(&["gate"], 1, &[]);
+    project.runs(&["run", "--delta", "HEAD"], 1, &[]);
     project.edit("c", "repaired");
-    project.runs(&["gate"], 0, &["a", "c"]);
+    project.runs(&["run", "--delta", "HEAD"], 0, &["a", "c"]);
     project.commit("repaired");
     project.edit("b", "edited");
-    project.runs(&["gate"], 0, &["b"]);
+    project.runs(&["run", "--delta", "HEAD"], 0, &["b"]);
 }

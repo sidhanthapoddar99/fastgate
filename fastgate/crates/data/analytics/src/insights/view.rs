@@ -11,7 +11,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// One project's suggestions as its newest run or gate leaves them.
+/// One project's suggestions as its newest run leaves them.
 #[derive(Clone, Debug)]
 pub struct Current {
     pub project: String,
@@ -107,7 +107,7 @@ impl View {
     }
 }
 
-/// The folder where `project`'s newest run or gate ran.
+/// The folder where `project`'s newest run ran.
 pub fn checkout(reader: &Reader, project: &str) -> Option<PathBuf> {
     let newest = Newest::find(reader, project, 0).ok()??;
     Some(newest.worktree)

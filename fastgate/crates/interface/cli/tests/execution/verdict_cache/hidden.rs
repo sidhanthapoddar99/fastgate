@@ -31,7 +31,7 @@ fn runs(sample: &Sample, target: &str) -> bool {
 fn follows(sample: &Sample, target: &str, path: &str) {
     runs(sample, target);
     assert!(!runs(sample, target), "{target} without an edit");
-    let own = |sample: &Sample| picked(sample, &["test"], &|_| true).contains(target);
+    let own = |sample: &Sample| picked(sample, &["tests"], &|_| true).contains(target);
     assert!(!own(sample), "{target} without an edit");
     let at = sample.dir.path().join(path);
     let kept = fs::read(&at).unwrap();

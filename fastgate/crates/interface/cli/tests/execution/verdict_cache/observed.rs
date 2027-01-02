@@ -457,7 +457,7 @@ fn protected_ignored_learned_input_selects_without_disclosing_its_path() {
     project.write(&path, "two");
     let plan = run(&["plan", "--changed", "HEAD", "--json"]);
     assert!(plan.to_string().contains("ignored-moved"));
-    run(&["run", "--changed", "HEAD", "--json"]);
+    run(&["run", "--only", "tests", "--changed", "HEAD", "--json"]);
     assert_eq!(project.ran(), 2);
 }
 
@@ -574,11 +574,11 @@ fn a_run_settles_a_file_that_moved_with_its_content_so_the_next_plan_does_not_pi
         picks(&project),
         "a plan, which only reads, settled the file"
     );
-    let args = ["run", "--changed", "HEAD", "--json"];
+    let args = ["run", "--only", "tests", "--changed", "HEAD", "--json"];
     let out = project.sample.kept_command().args(args).output().unwrap();
     let (settled, _) = crate::common::document(&out);
     // Nothing else changed, so the run selects nothing and says so.
-    assert_eq!(said(&settled, "FG6026").len(), 1, "{settled}");
+    assert_eq!(settled["no_work"], "nothing_changed", "{settled}");
     assert_eq!(project.ran(), 1, "{settled}");
     assert!(
         !picks(&project),

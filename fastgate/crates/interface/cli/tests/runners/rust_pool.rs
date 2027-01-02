@@ -95,7 +95,7 @@ pub(super) fn recipe_until(files: &[&str]) -> String {
 }
 
 fn run(sample: &Sample, checks: &[&str]) -> (Value, i32) {
-    let args: Vec<&str> = ["run"]
+    let args: Vec<&str> = ["run", "--only", "tests"]
         .into_iter()
         .chain(checks.iter().copied())
         .chain(["--json", "--no-fail-fast"])

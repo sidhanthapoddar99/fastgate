@@ -4,7 +4,7 @@ paths: [scripts/**]
 custom:
   layout:
     description: The repository's layout and settings
-    type: test                      # the gate needs one test; `check` once an app has tests
+    type: test                      # a full run needs one test; `check` once an app has tests
     run: [scripts/check.sh]
     reads: ["**"]                   # every change starts it
     reuse: false                    # it also looks at files that Git ignores

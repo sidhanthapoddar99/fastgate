@@ -46,7 +46,7 @@ fn load_with(
 /// the session's variables, in one locale, and with the Rust that the project pins.
 pub(in crate::commands) fn enter(root: &Path, config: &Config) -> Result<(), Failure> {
     let pinned =
-        crate::commands::gate::pinned_rust(|| fastgate_lang_rust::pinned::settle(root, config));
+        crate::frame::handed::pinned_rust(|| fastgate_lang_rust::pinned::settle(root, config));
     let mut rust = pinned.map_or_else(Default::default, |pinned| pinned.variables.clone());
     rust.retain(|name, value| std::env::var_os(name) != wanted(value));
     let keep = config.all_pass_env();
@@ -87,20 +87,19 @@ fn restart(
     let term = std::env::var("TERM").ok();
     let colorterm = std::env::var("COLORTERM").ok();
     let display_args =
-        crate::commands::gate::display_handoff_args(term.as_deref(), colorterm.as_deref());
+        crate::frame::handed::display_handoff_args(term.as_deref(), colorterm.as_deref());
     let trace_seed =
         fastgate_base::trace::handoff_re_exec().and_then(|seed| serde_json::to_string(&seed).ok());
     let trace_seed = trace_seed.iter();
     let why = fastgate_base::launch::replace_current(|command| {
-        // Pass the resolved worktree and display hint before the arguments the gate will replay.
+        // The display hint stands before the arguments that the restarted process replays.
         command
-            .args(crate::commands::gate::handoff_args())
             .args(display_args)
-            .args(crate::commands::gate::starter_handoff_args())
-            .args(crate::commands::gate::rust_handoff_args())
+            .args(crate::frame::handed::starter_handoff_args())
+            .args(crate::frame::handed::rust_handoff_args())
             .args(trace_seed.flat_map(|seed| [fastgate_base::trace::ARG_MARKER, seed.as_str()]))
             .args(crate::frame::strip_trace_args(
-                crate::commands::gate::replay_args(),
+                crate::frame::handed::replay_args(),
             ));
         for name in &change.gone {
             command.env_remove(name);

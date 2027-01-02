@@ -79,7 +79,7 @@ fn suggestions_are_worked_out_when_somebody_asks_and_never_for_a_runs_document()
 
     // Every reader names the runs that showed it, and the version of fastgate they ran.
     // Reusing the first pass would produce no new output to measure.
-    let (gate, out) = sample.json(&["gate", "--test-all", "--no-cache"]);
+    let (gate, out) = sample.json(&["run", "--only", "tests", "--no-cache"]);
     assert_eq!(code(&out), 0, "{gate}");
     assert!(gate.get("insights").is_none(), "{gate}");
     let (improve, _) = sample.json(&["improve"]);

@@ -14,6 +14,7 @@ pub(crate) mod go_seed;
 mod history;
 pub(crate) mod interrupt;
 pub(crate) mod io_host;
+pub(crate) mod kinds;
 pub(crate) mod looks;
 pub(crate) mod manager;
 pub(crate) mod python_env;
@@ -93,7 +94,7 @@ pub(crate) const SHORT_RETIREMENT: (&str, &str) = ("FG_TEST_SHORT_RETIREMENT", "
 
 #[cfg(target_os = "linux")]
 pub(crate) use crate::limits::RUN_MEMORY;
-pub(crate) use crate::limits::{ADMISSION_TIMEOUT, LIGHT_JOBS, NATIVE_MEMORY, fixture_admission};
+pub(crate) use crate::limits::{ADMISSION_TIMEOUT, LIGHT_JOBS, fixture_admission};
 /// Takes the portable worker link: the report in a temporary file and each worker's events in an
 /// append-only file, as on every platform but Linux.
 pub(crate) const PORTABLE_LINK: (&str, &str) = ("FG_TEST_LINK", "portable");
@@ -318,10 +319,15 @@ impl Sample {
 
     /// Observe the fixture's private lease before starting a producer deadline.
     pub(crate) fn await_admission(&self, child: &mut Child) -> Instant {
-        let suffix = format!("-{}.json", child.id());
+        // A run of several kinds takes its ID before it asks, in another form.
+        let id = child.id();
+        let names = [format!("-{id}.json"), format!("-{id:x}-0.json")];
         busy::until_beside(child, "admission", || {
-            self.queue_entries("leases")
-                .any(|entry| entry.file_name().to_string_lossy().ends_with(&suffix))
+            self.queue_entries("leases").any(|entry| {
+                let file = entry.file_name();
+                let file = file.to_string_lossy();
+                names.iter().any(|name| file.ends_with(name))
+            })
         });
         Instant::now()
     }

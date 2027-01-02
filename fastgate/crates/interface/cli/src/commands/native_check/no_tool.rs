@@ -1,6 +1,5 @@
 //! The code that no tool looks at although nobody wrote so: its boundary has no lint, format or
-//! type check, because the tool or its project file is missing. The gate and a
-//! lone check do.
+//! type check, because the tool or its project file is missing. A run says so, and goes on.
 
 use super::{Kind, coverage};
 use fastgate_workspace::boundary::{Tracking, is_code};
@@ -55,7 +54,7 @@ type Missing = BTreeMap<String, Option<&'static str>>;
 pub(in crate::commands) struct NoTool([Missing; 3]);
 
 impl NoTool {
-    /// A standalone request needs the cause even for a check left out of the gate.
+    /// A run of one kind alone needs the cause even for a check that `gate.without` leaves out.
     pub(super) fn unavailable(loaded: &Loaded, kind: Kind) -> Self {
         let mut missing = Self::everywhere(loaded).only(kind);
         if kind == Kind::Typecheck {
@@ -110,7 +109,7 @@ impl NoTool {
     }
 
     /// The same for one kind of check alone.
-    pub(super) fn only(mut self, kind: Kind) -> Self {
+    pub(in crate::commands) fn only(mut self, kind: Kind) -> Self {
         for slot in SLOTS {
             if slot.kind() != kind {
                 self.0[slot as usize].clear();
@@ -130,10 +129,6 @@ impl NoTool {
     }
 
     /// One line for all of them, or nothing.
-    pub(in crate::commands) fn text(&self) -> String {
-        self.line().map_or_else(String::new, |line| line + "\n")
-    }
-
     pub(super) fn line(&self) -> Option<String> {
         let of = |slot: Slot| {
             let boundaries = &self.0[slot as usize];
@@ -218,7 +213,7 @@ fn absent(loaded: &Loaded, rung: Rung) -> impl Iterator<Item = &Absent> {
     loaded.absent().iter().filter(move |item| item.rung == rung)
 }
 
-/// Whether the gate starts a command of the project that does this check for the boundary.
+/// Whether a run starts a command of the project that does this check for the boundary.
 fn has_command(loaded: &Loaded, rung: Rung, boundary: &str) -> bool {
     loaded.config.model.targets.iter().any(|(name, target)| {
         let own = || loaded.project.target.get(name)?.value.boundary.as_ref();
@@ -262,20 +257,21 @@ mod tests {
 
     #[test]
     fn one_line_names_each_kind_with_its_boundaries_and_counts_the_rest() {
-        assert_eq!(of(0, 0, 0).text(), "");
-        assert_eq!(of(1, 0, 0).text(), "no tool in the project: lint of b1\n");
+        assert_eq!(of(0, 0, 0).line(), None);
+        let told = |of: NoTool| of.line().expect("something to say");
+        assert_eq!(told(of(1, 0, 0)), "no tool in the project: lint of b1");
         assert_eq!(
-            of(7, 1, 2).text(),
+            told(of(7, 1, 2)),
             "no tool in the project: lint of b1, b2, b3, b4, b5 and 2 more; format of b1; \
-             typecheck of b1, b2\n"
+             typecheck of b1, b2"
         );
         let types = of(1, 1, 1).only(Kind::Typecheck);
-        assert_eq!(types.text(), "no tool in the project: typecheck of b1\n");
         assert!(types.names("typecheck") && !types.names("lint") && !types.names("format"));
+        assert_eq!(told(types), "no tool in the project: typecheck of b1");
         let lint = of(1, 1, 1).only(Kind::Lint);
         assert_eq!(
-            lint.text(),
-            "no tool in the project: lint of b1; format of b1\n"
+            told(lint),
+            "no tool in the project: lint of b1; format of b1"
         );
     }
 }

@@ -30,11 +30,7 @@ const THREAD_SETTING: &str = "FG_TEST_THREAD_MEMORY_MIB";
 impl crate::Queue {
     /// Private fixtures can give their small workload a cold estimate of their own: on a fixed
     /// machine, `setting` names an environment variable that holds the estimate in MiB, at least
-    /// 256. Anywhere else, and for any other value, the estimate is `default`.
-    pub fn fixture_memory(&self, setting: &str, default: u64) -> u64 {
-        self.fixture_setting(setting).unwrap_or(default)
-    }
-
+    /// 256. Anywhere else, and for any other value, there is none.
     fn fixture_setting(&self, setting: &str) -> Option<u64> {
         if !matches!(self.probe, crate::Probe::Fixed(_)) {
             return None;

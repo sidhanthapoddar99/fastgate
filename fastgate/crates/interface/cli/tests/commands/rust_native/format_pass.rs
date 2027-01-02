@@ -3,17 +3,18 @@
 
 use super::{fs, git, project, report};
 use crate::common::Sample;
+use crate::common::kinds::kind;
 use serde_json::Value;
 
 #[test]
 fn rustfmt_names_the_file_it_left_out_even_on_reuse() {
     let sample = project();
     sample.write("src/made/bad.rs", "// formatter-skip formatter-fault\n");
-    let args = ["gate", "--all"];
+    let args = ["run"];
     for reused in [false, true] {
         let doc = report(&sample, &args, 0);
-        let lint = &doc["rungs"][0]["details"];
-        let unit = super::unit(&lint["units"], "app.format");
+        let lint = &kind(&doc, "lint");
+        let unit = super::unit(&lint["targets"], "app.format");
         assert_eq!(!unit["reused"].is_null(), reused, "{doc:#}");
         assert_eq!(unit["files"], 3, "{unit:#}");
         assert_eq!(unit["checked"], 2, "{unit:#}");
@@ -32,8 +33,9 @@ fn rustfmt_names_the_file_it_left_out_even_on_reuse() {
 /// The format unit's row in a full gate, which ends with `exit`.
 #[track_caller]
 fn format(sample: &Sample, exit: i32) -> Value {
-    let doc = report(sample, &["gate", "--all"], exit);
-    let units = doc["rungs"][0]["details"]["units"].as_array();
+    let doc = report(sample, &["run"], exit);
+    let lint = kind(&doc, "lint");
+    let units = lint["targets"].as_array();
     let mut units = units.unwrap_or_else(|| panic!("{doc:#}")).iter();
     units
         .find(|unit| unit["name"] == "app.format")
@@ -94,8 +96,8 @@ fn a_finding_in_the_changed_files_takes_the_pass_of_the_whole_unit() {
     sample.write("src/child.rs", "pub fn child() {}\n// changed\n");
     settled(&sample, "the first gate");
     fs::write(sample.dir.path().join(".git/format-fails"), "").unwrap();
-    let doc = report(&sample, &["lint", "app.format"], 1);
-    assert_eq!(doc["units"][0]["status"], "failed", "{doc:#}");
+    let doc = report(&sample, &["run", "app.format", "--delta", "HEAD"], 1);
+    assert_eq!(doc["targets"][0]["status"], "failed", "{doc:#}");
     let unit = format(&sample, 1);
     assert_eq!(unit["status"], "failed", "{unit:#}");
 }
@@ -103,12 +105,12 @@ fn a_finding_in_the_changed_files_takes_the_pass_of_the_whole_unit() {
 #[test]
 fn a_silent_rustfmt_has_no_coverage_and_keeps_its_pass() {
     let sample = project();
-    let args = ["gate", "--all"];
+    let args = ["run"];
     let silent = ("FG_FIXTURE_RUSTFMT_SILENT", "1");
     for reused in [false, true] {
         let doc = super::report_with_env(&sample, &args, 0, &[silent]);
-        let lint = &doc["rungs"][0]["details"];
-        let unit = super::unit(&lint["units"], "app.format");
+        let lint = &kind(&doc, "lint");
+        let unit = super::unit(&lint["targets"], "app.format");
         assert_eq!(!unit["reused"].is_null(), reused, "{doc:#}");
         assert_eq!(unit["files"], 2);
         assert_eq!(unit["checked"], 0);
@@ -180,9 +182,9 @@ fn a_file_clippy_read_and_a_format_exception_are_absent_from_waivers() {
     super::set_app(&sample, &super::app(&[super::TYPES, except, super::UNIT]));
     sample.write("src/child.rs", "// formatter-skip\n");
     sample.write("src/made/bad.rs", "// formatter-fault\n");
-    let doc = report(&sample, &["gate", "--all"], 0);
-    let lint = &doc["rungs"][0]["details"];
-    let unit = super::unit(&lint["units"], "app.format");
+    let doc = report(&sample, &["run"], 0);
+    let lint = &kind(&doc, "lint");
+    let unit = super::unit(&lint["targets"], "app.format");
     assert_eq!(unit["files"], 2);
     assert_eq!(unit["checked"], 1);
     assert!(lint["waived"].is_null(), "{lint:#}");
@@ -194,14 +196,14 @@ fn lint_counts_only_the_changed_files_rustfmt_read() {
     sample.write("src/with space.rs", "// formatter-skip\n");
     sample.write("src/another.rs", "// checked\n");
     sample.write("src/child.rs", "// changed\n");
-    let args = ["lint", "app.format"];
+    let args = ["run", "app.format", "--delta", "HEAD"];
     let doc = report(&sample, &args, 0);
-    assert_eq!(doc["units"][0]["files"], 3);
-    assert_eq!(doc["summary"]["files"], 2);
-    assert_eq!(doc["waived_count"], 1);
-    assert_eq!(doc["waived"][0]["path"], "src/with space.rs");
+    let lint = kind(&doc, "lint");
+    assert_eq!(lint["targets"][0]["files"], 3);
+    assert_eq!(lint["targets"][0]["checked"], 2);
+    assert_eq!(lint["waived_count"], 1);
+    assert_eq!(lint["waived"][0]["path"], "src/with space.rs");
     let out = sample.run_env(&args, &[crate::common::LIGHT_JOBS]);
     let text = crate::common::stdout(&out);
-    assert!(text.contains(", 2 files,"), "{text}");
     assert!(text.contains("src/with space.rs via rustfmt"), "{text}");
 }

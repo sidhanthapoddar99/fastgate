@@ -1,7 +1,7 @@
 //! Two Clippy units that build in different folders run at the same time.
 
 use super::{LIB, MAIN, NATIVE, NO_FORMAT, fs, git, project, report_with_env};
-use crate::common::{NATIVE_MEMORY, Sample};
+use crate::common::{LIGHT_JOBS, Sample};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The lints of [`two_workspaces`].
@@ -50,11 +50,16 @@ fn places(sample: &Sample, memory: &str, lints: [&str; 2]) -> BTreeMap<String, S
     let meet = sample.home.path().join("meet");
     fs::create_dir(&meet).unwrap();
     let env = [
-        (NATIVE_MEMORY, memory),
+        (LIGHT_JOBS.0, memory),
         ("FG_FIXTURE_MEET", meet.to_str().unwrap()),
     ];
-    let doc = report_with_env(sample, &["lint", "--changed", "HEAD~1"], 0, &env);
-    let units = doc["units"].as_array().unwrap();
+    let doc = report_with_env(
+        sample,
+        &["run", "--only", "lint", "--delta", "HEAD~1"],
+        0,
+        &env,
+    );
+    let units = doc["targets"].as_array().unwrap();
     let names: Vec<_> = units.iter().map(|unit| &unit["name"]).collect();
     assert_eq!(names, lints, "the report's order");
     let left = fs::read_dir(&meet).unwrap().map(Result::unwrap);

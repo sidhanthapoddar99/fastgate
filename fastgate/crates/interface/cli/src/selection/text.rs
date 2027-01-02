@@ -1,8 +1,8 @@
 //! A plan as text for a person: each check with its last time and why it was chosen.
 
-use super::{Times, older};
+use super::{Times, older, step::Step};
 use fastgate_workspace::select::{
-    Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
+    Fate, Model, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
 use std::fmt::Write;
 
@@ -62,7 +62,7 @@ pub(crate) fn reason(r: &Reason) -> String {
         Why::CargoGraphUnavailable => {
             "Cargo metadata was unavailable, so the Rust check is included".into()
         }
-        Why::FullRun => "no change set: the full run takes it".into(),
+        Why::FullRun => "a run of the whole project takes it".into(),
         Why::Follows { name } => format!("{path}: follows `{name}`, which the changes select"),
     }
 }
@@ -137,7 +137,7 @@ fn counted(n: usize, one: &str) -> String {
 fn verdict(plan: &Plan) -> String {
     let checks = counted(plan.run.len(), "check");
     match plan.outcome {
-        Outcome::FullRun => format!("{checks}, the full run"),
+        Outcome::FullRun => format!("{checks}, the whole project"),
         Outcome::Selected => {
             format!(
                 "{checks} from {}",
@@ -147,19 +147,20 @@ fn verdict(plan: &Plan) -> String {
         Outcome::AllIgnored => {
             "no check: every changed path is ignored, so a run passes with exit 0".into()
         }
-        Outcome::NothingChanged => {
-            "no check: nothing changed, so a run exits 3, because nothing would be checked".into()
-        }
+        Outcome::NothingChanged => "no check: nothing changed, so a run passes with exit 0".into(),
     }
 }
 
-/// The whole plan. `header` says what it was selected from.
-pub(crate) fn plan(times: &Times, plan: &Plan, header: &str) -> String {
+/// The whole plan, kind by kind in the order of a run. `header` says what it was selected from.
+pub(crate) fn plan(model: &Model, times: &Times, plan: &Plan, header: &str) -> String {
     let mut out = format!("plan {header}: {}\n", verdict(plan));
-    if !plan.run.is_empty() {
-        out.push('\n');
-    }
+    let mut kind = None;
     for p in &plan.run {
+        let of = model.targets.get(&p.name).map(|t| Step::of(t.rung));
+        if kind != of {
+            kind = of;
+            let _ = writeln!(out, "\n{}", of.map_or("checks", Step::word));
+        }
         target(&mut out, times, p);
     }
     out

@@ -59,7 +59,7 @@
                   "vulnerability",
                   "malware"
                 ],
-                "description": "notice: the package is unmaintained or unsound, or its authors say something else about it; it never makes a gate red. malware: the package was published to do harm."
+                "description": "notice: the package is unmaintained or unsound, or its authors say something else about it; it never makes a run red. malware: the package was published to do harm."
               },
               "url": {
                 "type": "string"

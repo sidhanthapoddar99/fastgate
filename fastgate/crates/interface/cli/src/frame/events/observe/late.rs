@@ -38,7 +38,7 @@ pub(super) fn look(p: &mut Progress, mode: Mode, started: Instant, now: Instant)
             &text,
         )));
         if mode == Mode::Agent {
-            lines.push(Line::Out(format!("fastgate {}: {text}", p.command)));
+            lines.push(Line::Out(format!("fastgate run: {text}")));
             p.printed = Some(now);
         }
         p.late_said.push(text);
@@ -69,7 +69,7 @@ mod tests {
         model.start("web", origin);
         Progress {
             model: Some(model),
-            command: "run",
+            kinds: None,
             shares: true,
             ..Progress::default()
         }

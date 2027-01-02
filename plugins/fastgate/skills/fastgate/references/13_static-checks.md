@@ -1,14 +1,14 @@
 # Static checks: the checks that read code and never run it
 
-This page owns which static checks a project runs, the rules a project's own check must keep, the linters and their thresholds, layer rules, and git hooks. `03_commands.md` § `fastgate gate` owns the rungs and their verdicts. `20_boundaries.md` § Lint, format and type check and § Your own commands: `custom` hold their options.
+This page owns which static checks a project runs, the rules a project's own check must keep, the linters and their thresholds, layer rules, and git hooks. `03_commands.md` § What a run checks owns the kinds and their verdicts. `20_boundaries.md` § Lint, format and type check and § Your own commands: `custom` hold their options.
 
 ## The floor and the rest
 
-Every project runs the gate's four rungs from its first commit: lint, typecheck, test and check. Each costs seconds and catches the cheapest kind of bug when it is typed. Every other check joins when its trigger below fires, on the user's word, because a young project pays for each one on every change. Recommend one with its reason. Do not add it unasked. A check leaves the same way, on the user's word, when it costs more than it catches. A check, hook or suite the project never added is no finding in a review, because its absence is the user's choice.
+Every project runs the four kinds of check from its first commit: lint, types, tests and its own checks. Each costs seconds and catches the cheapest kind of bug when it is typed. Every other check joins when its trigger below fires, on the user's word, because a young project pays for each one on every change. Recommend one with its reason. Do not add it unasked. A check leaves the same way, on the user's word, when it costs more than it catches. A check, hook or suite the project never added is no finding in a review, because its absence is the user's choice.
 
 | Check | Industry name | Where it runs | When it joins |
 |---|---|---|---|
-| Formatting | Code formatting | comes by itself, on the lint rung | the first commit |
+| Formatting | Code formatting | comes by itself, with the lint | the first commit |
 | Style and correctness | Linting, static analysis | comes by itself when the project has the tool | the first commit |
 | Complexity threshold | Cyclomatic and cognitive complexity | a rule in the linter's config (§ Linters) | the first commit |
 | Layer and import boundaries | Architecture tests, fitness functions | a rule in a linter's config (§ Layer rules are lint config) | the second app |
@@ -23,17 +23,17 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 
 The `templates/apps-stack/` example includes checks for dead code, security, leaked keys and copied code (`repo.knip`, `api.deptry`, `api.bandit`, `repo.history`, `repo.clones`). The `templates/bun-web/` example includes a build check (`web.build`). Copy the ones that the project needs and pin each tool when its check joins. For Go, add `govulncheck ./...`. § Dead code names the tool of each language.
 
-A check with `when: asked` runs only when named, as in `fastgate run repo.knip repo.clones`, so the gate stays fast. Run these when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the gate.
+A check with `when: asked` runs only when named, as in `fastgate run repo.knip repo.clones`, so a full run stays fast. Run these when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of it.
 
-Give a scanner whose answer depends on a database outside the repository, such as `govulncheck`, `reuse: false`: an advisory changes without a commit, so a stored pass could hide a new one. A gate with nothing else to run still answers from the scanner's green run in a gate of the last 24 hours, so run the scanner by name before a release (`04_reuse.md` § A gate with nothing else to run). A dead-code census and a clone count depend only on the files, so give them `reads` and they keep their pass.
+Give a scanner whose answer depends on a database outside the repository, such as `govulncheck`, `reuse: false`: an advisory changes without a commit, so a stored pass could hide a new one. A full run with nothing else to do still answers from the scanner's green run of the last 24 hours, so run the scanner by name before a release (`04_reuse.md` § A full run with nothing else to do). A dead-code census and a clone count depend only on the files, so give them `reads` and they keep their pass.
 
 ## Dead code
 
 Take the language's own tool. It knows which name means what, and a search by names doesn't: unused code often has a common name such as `is_empty`, and every other `is_empty` looks like a use.
 
-| Language | Finds dead code | How it joins the gate |
+| Language | Finds dead code | How it joins the run |
 |---|---|---|
-| Rust | the compiler's `dead_code`, through Clippy | It comes by itself on the lint rung. It says nothing about a `pub` item of a library crate, even when no other crate uses it. So write `pub(crate)` wherever no other crate needs the item. `cargo udeps --workspace --all-targets` finds unused packages, as a `custom` with a pinned nightly toolchain |
+| Rust | the compiler's `dead_code`, through Clippy | It comes by itself with the lint. It says nothing about a `pub` item of a library crate, even when no other crate uses it. So write `pub(crate)` wherever no other crate needs the item. `cargo udeps --workspace --all-targets` finds unused packages, as a `custom` with a pinned nightly toolchain |
 | TypeScript | Knip: files, exports and packages | `repo.knip` in `templates/apps-stack/` |
 | Python | Ruff's `F401` and `F841`: imports and variables. Vulture: functions, classes and methods. deptry: packages | Ruff comes by itself. Vulture is a `custom` as below, and deptry is `api.deptry` in `templates/apps-stack/` |
 | Go | staticcheck's `U1000`, which is `unused` in golangci-lint: names that start with a small letter. `deadcode`: every function that no `main` reaches | `unused` comes with the golangci-lint check (§ Linters). `deadcode` is a `custom` as below |
@@ -100,9 +100,9 @@ custom:
 
 ## Leaked keys
 
-Use `fastgate secrets` to check a change before it leaves the computer. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` also lists less certain findings, including some passwords. A match that looks like a placeholder, a certificate or part of a checksum counts against the gate only with `sure: low` and `level: fail`. Every answer still names its place.
+Use `fastgate secrets` to check a change before it leaves the computer. By default, the check finds keys with a shape of their own, not passwords. `fastgate secrets --all` also lists less certain findings, including some passwords. A match that looks like a placeholder, a certificate or part of a checksum counts against the run only with `sure: low` and `level: fail`. Every answer still names its place.
 
-Nothing leaves the machine during the check. With Betterleaks 2 installed on every machine that runs the gate, set `secrets: { level: fail }` in the shared `.fastgate/fastgate.yaml` to require it. See `02_config.md` § Leaked keys for a trial with hints.
+Nothing leaves the machine during the check. With Betterleaks 2 installed on every machine that runs fastgate, set `secrets: { level: fail }` in the shared `.fastgate/fastgate.yaml` to require it. See `02_config.md` § Leaked keys for a trial with hints.
 
 The check reads added lines, untracked files Git would add and the branch's own commits. It sees changes made by a merge commit itself only where they remain in the working tree. The history check skips merge diffs. Commit messages include merges, empty commits and commits that changed only files outside the project folder.
 
@@ -112,11 +112,11 @@ For a separate look through the whole history, the `repo.history` check in `temp
 
 ## A project's own check
 
-A `custom` is any command that the project already has, run on a rung of the gate (`20_boundaries.md` § Your own commands: `custom`). fastgate judges it by its exit status, so the command must keep these four rules:
+A `custom` is any command that the project already has, run as one of the four kinds (`20_boundaries.md` § Your own commands: `custom`). fastgate judges it by its exit status, so the command must keep these four rules:
 
 1. **Exit 0 only when the rule was proved.** A check that finds nothing to check, such as a census over no app, exits non-zero and names what is missing. Green never means "nothing ran".
 2. **Name the file and the line** when it fails, because a finding without a place cannot be fixed.
-3. **One implementation.** The gate, CI and any hook run the same command, so a change to the check changes all of them.
+3. **One implementation.** `fastgate run`, CI and any hook run the same command, so a change to the check changes all of them.
 4. **A lint rule when it can be.** A rule a linter can express is linter config, not a script and not a test. Write a script only for what no linter can do, such as reading the settings contract or validating Compose files.
 
 A check that reads what Git does not track, such as an ignored `.env`, asks a daemon, or checks that a folder can be written, needs `reuse: false`, because no file in the tree records what it depends on (`04_reuse.md` § What fastgate does not see).
@@ -148,7 +148,7 @@ Change a threshold only with the user, and record the number and its reason in t
 
 ## Layer rules are lint config
 
-A rule about the code's shape that a tool can prove, such as "a service never imports a router" or "only `config.py` reads the environment", is a linter rule. Add it when the second app arrives, or when the rule is broken a second time, because architecture is what drifts across many green gates.
+A rule about the code's shape that a tool can prove, such as "a service never imports a router" or "only `config.py` reads the environment", is a linter rule. Add it when the second app arrives, or when the rule is broken a second time, because architecture is what drifts across many green runs.
 
 | Language | Tool | Expresses |
 |---|---|---|
@@ -161,7 +161,7 @@ Write no test harness of your own for these, because a registry of rules with fi
 
 ## Git hooks
 
-Add hooks on the user's word, usually at the second contributor or with CI. A hook calls fastgate, never a tool directly, so the hook and the gate cannot disagree:
+Add hooks on the user's word, usually at the second contributor or with CI. A hook calls fastgate, never a tool directly, so the hook and a full run cannot disagree:
 
 ```yaml
 # lefthook.yml at the root. Pin lefthook in the project's tool file and install the hooks with the
@@ -169,12 +169,12 @@ Add hooks on the user's word, usually at the second contributor or with CI. A ho
 pre-commit:
   commands:
     lint:
-      run: fastgate lint      # the built-in tools and the project's own lint commands
+      run: fastgate run --only lint --delta HEAD   # the built-in tools and the project's own lint commands
 pre-push:
   commands:
-    gate:
-      run: fastgate gate --delta origin/main   # the whole gate over the branch; exit 0 when nothing changed
+    check:
+      run: fastgate run --delta origin/main   # every kind over the branch; exit 0 when nothing changed
 ```
 
-- Use `fastgate gate --delta <base>` on pre-push, not `fastgate run --changed <base>`, because `run --changed` exits 3 (FG6026) when the branch has nothing beyond `<base>`, such as on a second push.
+- Use `fastgate run --delta <base>` on pre-push. It exits 0 when the branch has nothing beyond `<base>`, such as on a second push.
 - Keep `fastgate merge` out of hooks, because it refuses to run under `GIT_INDEX_FILE`, which git sets for a hook (`03_commands.md` § `fastgate merge`).

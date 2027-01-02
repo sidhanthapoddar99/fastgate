@@ -59,7 +59,10 @@ fn left_out<'a>(doc: &'a Value, name: &str) -> &'a str {
 #[test]
 fn a_boundary_and_all_run_each_part_once() {
     let sample = overlap(&[]);
-    for args in [&["run", "--all"][..], &["run", "app", "lib"]] {
+    for args in [
+        &["run", "--all", "--only", "tests"][..],
+        &["run", "app", "lib"],
+    ] {
         let doc = built(&sample, args);
         holds_only(&doc, &["app.unit", "lib.small"]);
         for name in ["app.unit-one", "app.unit-two"] {

@@ -1,6 +1,6 @@
-//! Working out a project's suggestions when somebody asks for them. The ends of the runs and gates
+//! Working out a project's suggestions when somebody asks for them. The ends of the runs
 //! leave their numbers and no more, so nobody waits for advice that he did not ask for. A look is
-//! due only when a run or gate has ended since the last one.
+//! due only when a run has ended since the last one.
 
 use super::cache::{Held, Saved, known};
 use super::detect::{self, Input};
@@ -29,7 +29,7 @@ const MOST_SINCE: u32 = 500;
 /// No command takes longer than this, so one that started before it has ended too.
 const LONGEST_MS: i64 = 24 * 60 * 60 * 1_000;
 
-/// The run or gate that ended last in a project, of those since the last look that measured a
+/// The run that ended last in a project, of those since the last look that measured a
 /// check.
 pub(super) struct Newest {
     pub(super) command: String,
@@ -41,7 +41,7 @@ pub(super) struct Newest {
 }
 
 impl Newest {
-    /// `None` when no run or gate ended after `since_ms`, so that look still holds.
+    /// `None` when no run ended after `since_ms`, so that look still holds.
     pub(super) fn find(
         reader: &Reader,
         project: &str,

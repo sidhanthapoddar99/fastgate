@@ -1,7 +1,7 @@
 //! What a tool reads outside the checkout: it counts, or the check keeps no pass.
 
 use super::{Project, by_sh, languages};
-use crate::common::git;
+use crate::common::{git, kinds::error};
 use std::fs;
 use std::path::Path;
 
@@ -10,7 +10,9 @@ use std::path::Path;
 pub(super) fn never_kept(project: &Project, unit: &str, part: &str) {
     for _ in 0..2 {
         let doc = project.fresh(unit, part);
-        let why = doc["units"][0]["cache"]["why"].as_str().unwrap_or_default();
+        let why = doc["targets"][0]["cache"]["why"]
+            .as_str()
+            .unwrap_or_default();
         assert!(why.contains(part), "{part}: {why}");
     }
 }
@@ -186,14 +188,7 @@ fn a_check_that_fails_while_the_shared_ignore_rules_go_ends_its_pass() {
     project.write(".git/during", &format!("rm {}\n", exclude.display()));
     project.write(".git/fail", "");
     let mut command = project.sample.kept_command();
-    command.args([
-        "typecheck",
-        "ty",
-        "--changed",
-        "HEAD~1",
-        "--no-cache",
-        "--json",
-    ]);
+    command.args(["run", "ty", "--delta", "HEAD~1", "--no-cache", "--json"]);
     let output = command.current_dir(&place).output().unwrap();
     assert!(!output.status.success(), "{output:?}");
     assert!(!exclude.exists(), "the check removed the rules: {output:?}");
@@ -293,7 +288,7 @@ fn mypy_reads_the_environment_of_the_checkout_and_a_change_there_is_no_pass() {
     project.write("app/a.py", "a = 3\n");
     let (doc, exit) = project.check("py");
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+    assert_eq!(error(&doc)["code"], "FG9013", "{doc}");
     project.write(".git/during", "true\n");
     project.settled("py", "nothing moves any more");
 }
@@ -312,7 +307,7 @@ fn an_answer_whose_files_another_tool_moved_is_taken_back() {
     );
     project.write(".git/during", &script);
     project.write("web/a.ts", "export const a = 2\n");
-    let out = project.run(&["typecheck", "--json"]);
+    let out = project.run(&["run", "--only", "types", "--delta", "HEAD", "--json"]);
     let (doc, exit) = crate::common::document(&out);
     assert_eq!(exit, 3, "{doc}");
     let said = doc["diagnostics"].as_array().expect("diagnostics").iter();
@@ -355,7 +350,7 @@ fn an_ignored_folder_that_another_command_makes_stops_no_check() {
     project.write("app/a.py", "a = 4\n");
     let (doc, exit) = project.check("py");
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+    assert_eq!(error(&doc)["code"], "FG9013", "{doc}");
 }
 
 /// A tool that already looked, or that does not say what it read, is green all the same.
@@ -378,7 +373,7 @@ fn an_ignored_folder_with_something_for_the_tool_still_stops_a_check() {
         project.write(".git/during", &during);
         let (doc, exit) = project.check(unit);
         assert_eq!(exit, 3, "{unit} {came}: {doc}");
-        let code = &doc["diagnostics"][0]["code"];
+        let code = &error(&doc)["code"];
         assert!(code == "FG9013" || code == "FG9005", "{unit} {came}: {doc}");
     }
 }

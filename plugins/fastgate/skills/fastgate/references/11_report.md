@@ -18,10 +18,10 @@ Don't report a failing test, a tool's own error, or a code that `fastgate explai
 
 ## When a run tells of fastgate's own fault
 
-fastgate knows some of its own faults by the run's numbers. Every `run` and every `gate` that shows one ends with a line about it:
+fastgate knows some of its own faults by the run's numbers. Every run that shows one ends with a line about it:
 
 ```text
-fastgate's own fault, not reported yet (seen 4 times since 1 January): a gate waited 1m15s for memory while no other run was live. You decide when to ask the user for a yes or no. yes: fastgate report draft --fault waits-alone --run 3f2a91c04b7e, then fastgate report send <file> --yes · no: fastgate report decline waits-alone
+fastgate's own fault, not reported yet (seen 4 times since 1 January): a run waited 1m15s for memory while no other run was live. You decide when to ask the user for a yes or no. yes: fastgate report draft --fault waits-alone --run 3f2a91c04b7e, then fastgate report send <file> --yes · no: fastgate report decline waits-alone
 ```
 
 The line comes each time and is a suggestion to you. Finish the user's task first. Then you decide whether to ask now, and how often to ask again while the fault comes back. Its first words say where the fault stands:
@@ -39,7 +39,7 @@ The line comes each time and is a suggestion to you. Finish the user's task firs
 |---|---|---|
 | `internal-error` | fastgate crashed (FG1900) or hit an internal error (FG1999) | the code. A crash can leave no report, then the command has no `--run` |
 | `stopped-with-room` | fastgate's own memory limit stopped the tests (FG8038), and the second try got clearly more memory at once | both starts in `widths` |
-| `waits-alone` | a run or gate waited a minute or more for memory or threads while no other run was live and the computer had room | the queue's looks in `admission_waits` |
+| `waits-alone` | a run waited a minute or more for memory or threads while no other run was live and the computer had room | the queue's looks in `admission_waits` |
 | `few-threads` | for a minute or more, and for most of the time its tests ran, a run had a quarter or less of the threads it may have. Checks or tests waited for one, and half of the cores and memory for one more test were free | `widths.few_threads`, which a run notes at its looks for more threads. Only tests count, not lint or types |
 | `slow-itself` | fastgate's own work, with no test, build, tool or wait beside it, took more than 30 s and more than a quarter of the run | every stage of the run, and a look at the computer that found it all but idle |
 | `slower-with-update` | the tests of a check take at least half as long again as with the version before, and they and the whole run at least 10 s longer | five runs with the version before and three with this one, green, alone on the computer, in the same words and on the same files. Mostly `--no-cache` runs are that alike |
@@ -78,7 +78,7 @@ The issue is public, so write `--title` and `--what` for a stranger who knows fa
 | a password, token, key, address with an IP or a host, a variable's value | nothing. Say only which kind of value it was |
 | code, a test's output, a commit message, a link to a private page | what happened, in your own words |
 
-Keep what helps to repeat the fault, because it is not private: fastgate's version, the system, the number of threads, the memory, the times, FG codes, fastgate's own words, and the kind of tool, such as Cargo or pytest. Describe the general case: "a gate with two databases waits although nothing else runs", and not what this project was doing.
+Keep what helps to repeat the fault, because it is not private: fastgate's version, the system, the number of threads, the memory, the times, FG codes, fastgate's own words, and the kind of tool, such as Cargo or pytest. Describe the general case: "a run with two databases waits although nothing else runs", and not what this project was doing.
 
 Before you ask the user, read the whole draft once against this table. Find something? Edit the file and read it again. Not sure about a word? Take it out.
 

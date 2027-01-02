@@ -64,10 +64,25 @@ fn target(name: &str, status: &str) -> Value {
     })
 }
 
+/// The target `name` as the row of a test in a run of several kinds.
+fn of_tests(name: &str) -> Value {
+    let mut row = target(name, "passed");
+    row["kind"] = json!("tests");
+    row
+}
+
+/// A run of lint and tests that came to this.
+fn several(lint: &str, tests: &str) -> Value {
+    json!({"run_id": "r9", "lease": "r9", "kinds": [
+        {"name": "lint", "status": lint, "elapsed_ms": 30, "write_bytes": 7},
+        {"name": "tests", "status": tests, "elapsed_ms": 100},
+    ]})
+}
+
 fn run(doc: &Value, stages: &Stages, exit: u8) -> Option<Command> {
     let dir = tempfile::tempdir().expect("temp");
     let whole = Duration::from_millis(200);
-    of("run", origin(dir.path()), doc, &[], (stages, whole, exit)).map(|costs| costs.command)
+    of(origin(dir.path()), doc, (stages, whole, exit)).map(|costs| costs.command)
 }
 
 #[test]
@@ -169,9 +184,14 @@ fn what_a_report_does_not_know_stays_unknown_with_its_reason() {
     let mut waiting = target("web", "not_run");
     waiting["wall_ms"] = json!(0.0);
     let doc = json!({"run_id": "r", "targets": [blind, waiting]});
-    let stages = stages(200, &[]).without(Some("cut"));
+    let cut = TracePacket {
+        omitted: true,
+        ..TracePacket::default()
+    };
+    let stages = Stages::new(cut, 210.0, Duration::from_millis(200));
     let command = run(&doc, &stages, 3).expect("kept");
-    assert_eq!(command.parts, Err("cut".into()));
+    let lost = "a worker's stages did not fit its report";
+    assert_eq!(command.parts, Err(lost.into()));
     let [api, web] = command.targets.as_slice() else {
         panic!("{:?}", command.targets);
     };
@@ -324,41 +344,35 @@ fn a_failed_build_is_kept_in_the_tools_words() {
 }
 
 #[test]
-fn a_gate_is_one_command_with_its_steps_beside_its_targets() {
+fn a_run_of_several_kinds_is_one_command_with_each_kind_beside_its_tests() {
     let dir = tempfile::tempdir().expect("temp");
-    let lint = json!({"units": [
-        {"name": "rust", "status": "passed", "findings": []},
-        {"name": "web", "status": "failed", "findings": [
+    let mut doc = several("failed", "passed");
+    doc["targets"] = json!([
+        {"name": "rust", "kind": "lint", "status": "passed", "findings": []},
+        {"name": "web", "kind": "lint", "status": "failed", "findings": [
             {"file": "a.ts", "line": 4, "column": null, "rule": "no-unused", "message": "unused x"},
         ]},
-    ]});
-    let tests = json!({"run_id": "r9", "targets": [target("api", "passed")]});
-    let rung = |name, status, details| Rung {
-        name,
-        status,
-        elapsed: Duration::from_millis(30),
-        details,
-        writes: Ok((7, "getrusage".into())),
-    };
-    let rungs = [
-        rung("lint", "failed", &lint),
-        rung("test", "passed", &tests),
-    ];
-    let costs = of(
-        "gate",
-        origin(dir.path()),
-        &json!({"lease": "l1"}),
-        &rungs,
-        (&stages(200, &[]), Duration::from_millis(200), 1),
-    )
-    .expect("kept");
+        of_tests("api"),
+    ]);
+    doc["failures"] = json!([{
+        "target": "web", "case": "no-unused", "status": "failed", "why": null, "duration_ms": null,
+        "location": "a.ts:4", "cause": ["unused x"], "cause_cut": false, "same_cause": [],
+        "same_cause_count": 0, "rerun": "fastgate run web", "log": "",
+    }]);
+    let ended = (&stages(200, &[]), Duration::from_millis(200), 1);
+    let costs = of(origin(dir.path()), &doc, ended).expect("kept");
     let command = costs.command;
     assert_eq!(
-        command.id, "r9",
-        "the same name its tests have in the history"
+        (command.id.as_str(), command.command.as_str()),
+        ("r9", "run")
     );
-    let kinds: Vec<_> = command.targets.iter().map(|t| t.kind.as_str()).collect();
-    assert_eq!(kinds, ["test", "lint"]);
+    let targets: Vec<_> = command
+        .targets
+        .iter()
+        .map(|t| (t.kind.as_str(), &*t.target))
+        .collect();
+    assert_eq!(targets, [("test", "api"), ("lint", "lint")]);
+    assert_eq!(command.targets[1].writes, Ok((7, "getrusage".into())));
     let [finding] = command.failures.as_slice() else {
         panic!("{:?}", command.failures);
     };
@@ -427,7 +441,7 @@ fn a_stopped_run_keeps_what_was_asked_its_cases_and_the_files_that_changed() {
     let doc = json!({"run_id": "r-1", "targets": [row]});
     let stages = stages(200, &[(LANE_WAIT, None, 10.0, 60.0)]);
     let whole = Duration::from_millis(200);
-    let mut costs = of("run", origin, &doc, &[], (&stages, whole, 130)).expect("costs");
+    let mut costs = of(origin, &doc, (&stages, whole, 130)).expect("costs");
     costs.tracked = Some(Default::default());
     let leaves = Leaves {
         history: Some(history.after(130)),
@@ -517,7 +531,7 @@ fn the_code_of_a_run_that_ended_early_is_its_first_errors_not_a_warnings() {
         {"severity": "error", "code": "FG2222"},
     ]});
     let whole = Duration::from_millis(200);
-    let costs = of("run", origin, &doc, &[], (&stages(200, &[]), whole, 3));
+    let costs = of(origin, &doc, (&stages(200, &[]), whole, 3));
     assert_eq!(
         costs.and_then(|costs| costs.code).as_deref(),
         Some("FG2222")
@@ -549,7 +563,7 @@ fn why_ran(target: &Value, filter: Option<&str>) -> Option<WhyRan> {
     };
     let doc = json!({"targets": [target]});
     let whole = Duration::from_millis(200);
-    let costs = of("run", origin, &doc, &[], (&stages(200, &[]), whole, 0));
+    let costs = of(origin, &doc, (&stages(200, &[]), whole, 0));
     costs.expect("costs").command.targets[0].why_ran.clone()
 }
 
@@ -645,36 +659,22 @@ fn a_target_of_parts_keeps_the_reason_its_parts_share() {
 }
 
 #[test]
-fn a_gate_names_the_units_of_its_steps_and_the_commands_it_ran_for_them() {
+fn a_run_of_several_kinds_names_the_checks_beside_its_tests() {
     let dir = tempfile::tempdir().expect("temp");
     let changed = json!({"state": "fresh", "why": "there is no matching verified pass: its files changed", "changed": ["files"]});
-    let lint = json!({
-        "units": [
-            {"name": "py", "status": "passed", "millis": 40, "cache": changed},
-            {"name": "web", "status": "passed", "millis": 7, "reused": {"origin": "r1"},
-             "cache": {"state": "reused"}},
-            {"name": "sh", "status": "not-run", "millis": 0, "cache": changed},
-        ],
-        "commands": {"targets": [
-            {"name": "terms", "status": "failed", "wall_ms": 12.5},
-            {"name": "spell", "status": "passed", "wall_ms": 0.0, "reused": {"origin": "r1"}},
-        ]},
-    });
-    let tests = json!({"run_id": "r9", "targets": [target("api", "passed")]});
-    let rung = |name, details| Rung {
-        name,
-        status: "passed",
-        elapsed: Duration::from_millis(60),
-        details,
-        writes: Ok((7, "getrusage".into())),
-    };
-    let costs = of(
-        "gate",
-        origin(dir.path()),
-        &json!({"lease": "l1"}),
-        &[rung("lint", &lint), rung("test", &tests)],
-        (&stages(200, &[]), Duration::from_millis(200), 0),
-    );
+    let mut doc = several("passed", "passed");
+    doc["targets"] = json!([
+        {"name": "py", "kind": "lint", "status": "passed", "wall_ms": 40, "cache": changed},
+        {"name": "web", "kind": "lint", "status": "passed", "wall_ms": 7,
+         "reused": {"origin": "r1"}, "cache": {"state": "reused"}},
+        {"name": "sh", "kind": "lint", "status": "not_run", "wall_ms": 0, "cache": changed},
+        {"name": "terms", "kind": "lint", "status": "failed", "wall_ms": 12.5},
+        {"name": "spell", "kind": "lint", "status": "passed", "wall_ms": 0.0,
+         "reused": {"origin": "r1"}},
+        of_tests("api"),
+    ]);
+    let ended = (&stages(200, &[]), Duration::from_millis(200), 0);
+    let costs = of(origin(dir.path()), &doc, ended);
     let units = costs.expect("kept").command.units;
     let told: Vec<_> = (units.iter())
         .map(|u| {
@@ -697,36 +697,18 @@ fn a_gate_names_the_units_of_its_steps_and_the_commands_it_ran_for_them() {
 
 /// The last queue observation is timed from startup. Only the measured wait belongs
 /// in the result, including when setup took longer than a short wait.
-fn after_queue(command: &str, ms: u64, kind: &str) -> Value {
+fn after_queue(ms: u64, kind: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
-    let run = json!({"run_id": "r1", "targets": [target("api", "passed")]});
-    let rungs = [Rung {
-        name: "test",
-        status: "passed",
-        elapsed: Duration::from_millis(100),
-        details: &run,
-        writes: Ok((0, "getrusage".into())),
-    }];
-    let mut doc = if command == "gate" {
-        json!({"lease": "l"})
-    } else {
-        run.clone()
-    };
+    let mut doc = json!({"run_id": "r1", "targets": [target("api", "passed")]});
     doc["admission_waits"] = json!({"l": {"last": {
         "elapsed_ms": ms + 20_000, "reason": {"kind": kind}
     }}});
     let whole = ms + 20_100;
     let stage = ("queue_admission", None, 20_010.0, 20_010.0 + ms as f64);
     let spans = stages(whole, &[stage]);
-    let costs = of(
-        command,
-        origin(dir.path()),
-        &doc,
-        if command == "gate" { &rungs } else { &[] },
-        (&spans, Duration::from_millis(whole), 0),
-    )
-    .unwrap();
-    let mut report = json!({"command": command});
+    let ended = (&spans, Duration::from_millis(whole), 0);
+    let costs = of(origin(dir.path()), &doc, ended).unwrap();
+    let mut report = json!({"command": "run"});
     costs.describe(&mut report);
     report
 }
@@ -753,7 +735,7 @@ fn a_report_says_how_many_threads_the_run_used_and_was_allowed_on_average() {
             ..origin(dir.path())
         };
         let mut report = json!({});
-        let costs = of("run", origin, &doc, &[], (&spans, whole, 0));
+        let costs = of(origin, &doc, (&spans, whole, 0));
         costs.expect("kept").describe(&mut report);
         report
     };
@@ -826,7 +808,7 @@ fn the_faults_of_fastgate_come_from_the_waits_the_widths_and_the_stages_of_the_c
         ],
     );
     let whole = Duration::from_secs(200);
-    let costs = of("run", origin, &doc, &[], (&spans, whole, 0)).expect("kept");
+    let costs = of(origin, &doc, (&spans, whole, 0)).expect("kept");
     let titles: Vec<_> = costs.faults.iter().map(|found| &found.title).collect();
     let expected = [
         "A run waited 1m15s for memory while no other run was live",
@@ -858,7 +840,7 @@ fn a_command_whose_tests_got_slower_with_the_update_shows_it_by_the_kept_runs() 
         };
         let spans = stages(100_000, &[("test_run", Some("api"), 20_010.0, 80_010.0)]);
         let whole = Duration::from_secs(100);
-        of("run", origin, &doc, &[], (&spans, whole, 0)).expect("kept")
+        of(origin, &doc, (&spans, whole, 0)).expect("kept")
     };
     let now = end();
     assert!(now.faults.is_empty(), "no run is kept yet");
@@ -892,8 +874,8 @@ fn a_command_whose_tests_got_slower_with_the_update_shows_it_by_the_kept_runs() 
 }
 
 #[test]
-fn long_admission_waits_reach_the_gate_summary_agent_and_run_log() {
-    use crate::frame::events::{agent_result, report_text};
+fn long_admission_waits_reach_the_agent_and_the_log() {
+    use crate::frame::events::{agent_end, report_text};
     for (kind, why) in [
         ("floor", "for memory"),
         ("narrow", "for threads"),
@@ -902,25 +884,14 @@ fn long_admission_waits_reach_the_gate_summary_agent_and_run_log() {
         ("unknown", "in line"),
     ] {
         let expected = format!("waited 1m35s {why}");
-        let mut gate = after_queue("gate", 95_816, kind);
-        assert_eq!(run_end_line(&gate).as_ref(), Some(&expected));
-        gate["end_set_by"] = json!({"text":"work set the end"});
-        assert_eq!(
-            run_end_line(&gate).unwrap(),
-            format!("work set the end\n{expected}")
-        );
-        let run = after_queue("run", 95_816, kind);
-        for text in [
-            agent_result(&run, 30, Default::default()),
-            report_text(&run),
-        ] {
+        let run = after_queue(95_816, kind);
+        let mut printed = crate::frame::emit::Printed::new(0, String::new(), String::new());
+        agent_end(&mut printed, &run, 30, None);
+        for text in [printed.stdout, report_text(&run)] {
             assert_eq!(text.lines().filter(|l| *l == expected).count(), 1, "{text}");
         }
     }
-    for name in ["run", "gate"] {
-        let short = after_queue(name, 4_999, "memory");
-        assert!(run_end_line(&short).is_none());
-        assert!(short.get("queue_wait").is_none());
-        assert!(!report_text(&short).contains("waited"));
-    }
+    let short = after_queue(4_999, "memory");
+    assert!(short.get("queue_wait").is_none());
+    assert!(!report_text(&short).contains("waited"));
 }

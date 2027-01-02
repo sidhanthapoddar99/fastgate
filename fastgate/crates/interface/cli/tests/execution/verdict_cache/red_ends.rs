@@ -60,7 +60,7 @@ fn run_at(project: &Project, folder: &Path, args: &[&str], (marks, exit): (&[&st
             .kept_command()
             .envs(project.capacity)
             .current_dir(folder)
-            .args(["run", "--json"])
+            .args(["run", "--only", "tests", "--json"])
             .args(args)
             .output()
             .expect("the binary runs")

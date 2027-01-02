@@ -309,17 +309,17 @@
         {
           "type": "string",
           "const": "always",
-          "description": "Every run and every gate that its files reach."
+          "description": "Every run of the whole project, and every run with `--delta` whose changes reach it."
         },
         {
           "type": "string",
           "const": "change",
-          "description": "Only when a file that it reads changed."
+          "description": "Only when a file that it reads changed: the same runs take it, and it answers from its last\npass until then."
         },
         {
           "type": "string",
           "const": "asked",
-          "description": "Only when someone names it."
+          "description": "Only when someone names it, or with `--all`."
         }
       ],
       "description": "Which runs include a check."
@@ -1052,7 +1052,7 @@
       "properties": {
         "type": {
           "$ref": "#/$defs/Kind",
-          "description": "What kind of check it is, which is where it stands in the gate: `lint`, `format`,\n`typecheck`, `test` or `check`."
+          "description": "What kind of check it is, which is where it stands in a run: `lint`, `format`,\n`typecheck`, `test` or `check`."
         },
         "run": {
           "type": "array",
@@ -1257,7 +1257,7 @@
         "test",
         "check"
       ],
-      "description": "The kind of a check, which is its place in the gate."
+      "description": "The kind of a check, which is its place in a run."
     },
     "Report": {
       "oneOf": [

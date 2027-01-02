@@ -199,7 +199,7 @@ fn what_nobody_can_act_on_is_left_out_and_counted_with_its_reason() {
     assert_eq!(aside, [None, not_found, no_gain, no_gain, no_gain]);
     assert_eq!((&all[0].ways[..], &all[0].others[..]), (&[0][..], &[1][..]));
     assert_eq!(all[0].wins, Some(Ok(5_000)), "not that of the one left out");
-    let says = "1 that the last gate did not find any more and 3 with no measured gain";
+    let says = "1 that the last run did not find any more and 3 with no measured gain";
     assert_eq!(left_out(&all), Some((4, says.to_owned())));
     assert_eq!(left_out(&all[..1]), None);
 }

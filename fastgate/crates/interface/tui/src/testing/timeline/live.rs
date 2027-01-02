@@ -138,6 +138,7 @@ fn started(
         threads_max: Some(w.threads_max),
         start: None,
         start_reason: None,
+        thread_sharing: Default::default(),
         thread_use: None,
         memory_use: None,
         past: Vec::new(),

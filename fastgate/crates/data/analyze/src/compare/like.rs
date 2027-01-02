@@ -48,9 +48,9 @@ impl RunKey {
 pub struct TargetKey {
     pub project: String,
     pub target: String,
-    /// `test`, or the gate's step.
+    /// `test`, or the name of another step.
     pub kind: String,
-    /// What was asked for, such as `run` or `gate`.
+    /// What was asked for: `run`, or `gate` of an older fastgate.
     pub command: String,
 }
 

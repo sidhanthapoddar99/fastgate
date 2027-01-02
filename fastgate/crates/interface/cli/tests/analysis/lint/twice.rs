@@ -18,7 +18,7 @@ exit 0 ;; esac"#,
 }
 
 fn names(doc: &Value) -> Vec<&str> {
-    let units = doc["units"].as_array().unwrap().iter();
+    let units = doc["targets"].as_array().unwrap().iter();
     units.map(|unit| unit["name"].as_str().unwrap()).collect()
 }
 
@@ -43,9 +43,9 @@ fn a_further_run_that_asks_for_the_same_is_no_second_run() {
         )
         .unwrap();
         let before = calls();
-        let (doc, out) = sample.json(&["lint"]);
+        let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
         assert_eq!(code(&out), exit, "{doc}");
-        conforms(&sample, &["lint"], &doc);
+        conforms(&sample, &["run"], &doc);
         fs::write(root.join("app/a.py"), "original\n").unwrap();
         fs::write(root.join("app/b.py"), "bad\n").unwrap();
         (doc, calls() - before)
@@ -54,14 +54,15 @@ fn a_further_run_that_asks_for_the_same_is_no_second_run() {
     assert!(alone > 0, "{doc}");
 
     let again = "lint: { also: { again: {} } }\n";
+    let other = "lint: { also: { again: { flags: [--line-length, '90'] } } }\n";
+    let (doc, both) = lint(other, 0);
+    assert!(both > alone, "{doc}");
+    assert_eq!(names(&doc), ["python.lint", "python.lint-again"], "{doc}");
+
+    // The red one comes last, because a later run looks at its file again.
     for exit in [0, 1] {
         let (doc, both) = lint(again, exit);
         assert_eq!(both, alone, "{doc}");
         assert_eq!(names(&doc), ["python.lint"], "{doc}");
     }
-
-    let other = "lint: { also: { again: { flags: [--line-length, '90'] } } }\n";
-    let (doc, both) = lint(other, 0);
-    assert!(both > alone, "{doc}");
-    assert_eq!(names(&doc), ["python.lint", "python.lint-again"], "{doc}");
 }

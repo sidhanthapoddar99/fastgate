@@ -62,7 +62,7 @@ pub const MISSING_COMMAND: Code = Code {
     title: "a command is missing",
     explain: "`fastgate` alone, or a command that groups subcommands, does nothing by itself. The \
 message's notes list the commands or subcommands that fit, and the hint names the help that \
-describes them. A gate that runs fastgate with an empty command line fails here, with exit 2, \
+describes them. A hook that runs fastgate with an empty command line fails here, with exit 2, \
 rather than passing.\n\nExample: `fastgate home` needs one of its subcommands, such as \
 `fastgate home status`.",
     next: Some("fastgate --help"),
@@ -397,6 +397,22 @@ Restore access to the data, fix its format or supply the required path, then run
     next: Some("fastgate inspect"),
 };
 
+pub const MOVED_COMMAND: Code = Code {
+    id: "FG1039",
+    exit: ExitClass::Usage,
+    title: "this command is a part of `fastgate run` now",
+    explain: "`fastgate run` checks the whole project: lint, types, tests and the project's own \
+checks. So `fastgate gate`, `fastgate lint` and `fastgate typecheck` are gone. They check nothing and \
+end with exit 2, so that no script stays green without a check. The error gives the same call in its \
+new form, with your own options, so type that one and change the script.\n\n\
+`fastgate gate` is `fastgate run --delta HEAD`, which takes the uncommitted changes. `fastgate gate \
+--delta main` is `fastgate run --delta main`, and `fastgate gate --all` is `fastgate run`. \
+`--test-all` is `--only tests`, `--test-target <name>` is the name alone, and `--git <name>` is \
+`--worktree <name>`. `fastgate lint` is `fastgate run --only lint --delta HEAD`, `fastgate lint \
+api.lint` is `fastgate run api.lint`, and `fastgate typecheck` takes `--only types` in the same way.",
+    next: Some("fastgate run --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -433,6 +449,7 @@ pub const ALL: &[&Code] = &[
     &PROJECT_LEFT,
     &INSPECT_FAILED,
     &INSPECT_INCOMPLETE,
+    &MOVED_COMMAND,
     &PANIC,
     &INTERNAL,
 ];

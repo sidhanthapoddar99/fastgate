@@ -98,7 +98,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 fn unreported(newer: &started::Started) -> String {
-    let command = newer.command.as_deref().unwrap_or("run or gate");
+    let command = newer.command.as_deref().unwrap_or("run");
     let age = super::status::age(i64::try_from(newer.started_ms).unwrap_or(i64::MAX));
     let code = newer.code.as_ref().map(|code| format!(" ({code})"));
     let end = match newer.exit_code {

@@ -29,7 +29,7 @@ pub struct Project {
     /// writes one again only for an exception.
     #[serde(default)]
     pub checks: Checks,
-    /// What `fastgate gate` leaves out on purpose.
+    /// The kinds of check that `fastgate run` leaves out on purpose.
     #[serde(default)]
     pub gate: Gate,
     /// Where `fastgate merge` lands a branch, and the project's commands around it.
@@ -42,7 +42,7 @@ pub struct Project {
     /// By default, the check finds keys with a shape of their own, not passwords.
     #[serde(default)]
     pub secrets: SecretsSection,
-    /// Warnings that make the gate red. Normal: none.
+    /// Warnings that make a run red. Normal: none.
     #[serde(default)]
     pub strict: Vec<Sourced<Strict>>,
 }
@@ -106,18 +106,18 @@ pub struct Variables {
     pub remove: Texts,
 }
 
-/// What `fastgate gate` leaves out on purpose.
+/// The kinds of check that `fastgate run` leaves out on purpose.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Gate {
     /// The kinds of check that this project has none of, on purpose: `lint`, `typecheck`. Without
-    /// it, the gate goes on too, and names the code that no tool looked at. Normal: none.
+    /// it, a run goes on too, and names the code that no tool looked at. Normal: none.
     #[serde(default)]
     pub without: Vec<Sourced<GateRung>>,
 }
 
-/// A warning that `strict` turns into a fault of the gate.
+/// A warning that `strict` turns into a fault of the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
