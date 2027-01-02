@@ -3,8 +3,8 @@
 
 use crate::Unkeyable;
 use crate::declared::listing::{Listing, everywhere};
-use crate::declared::{Owned, Request, Scopes, config_named, explicit};
-use crate::files::Files;
+use crate::declared::{Derived, Opens, Owned, Request, Scopes, config_named, explicit};
+use crate::files::{Files, Kind};
 use fastgate_workspace::config::FastIgnore;
 use fastgate_workspace::select::{Pattern, Suite};
 use std::collections::BTreeSet;
@@ -58,6 +58,35 @@ impl Kept {
             let every = files.filter(|(_, (name, _))| counts(Path::new(name)));
             every.map(|(at, _)| at).collect()
         })
+    }
+
+    /// A complete set of listed operands needs no ignored inventory. Configs and
+    /// tools have their own stamps. Keep the wider key for additional input rules
+    /// or a generated operand outside this listing.
+    pub(super) fn operands_only(&self, request: &Request<'_>, derived: &Derived<'_>) -> bool {
+        let Some(tool) = request.around.opens.filter(|tool| tool.only_operands) else {
+            return false;
+        };
+        derived.folders.is_empty()
+            && request.around.made.is_empty()
+            && request.around.scripts.is_empty()
+            && reads(request).is_empty()
+            && rewrites(request).is_empty()
+            && tool.within.as_ref().is_some_and(|files| {
+                files.iter().all(|path| {
+                    self.files
+                        .file(path)
+                        .is_some_and(|f| f.kind != Kind::Absent)
+                })
+            })
+    }
+
+    pub(super) fn tool_digest(&self, opens: &Opens, only_operands: bool) -> [u8; 32] {
+        if only_operands {
+            self.files.digest(&|path| opens.holds(path))
+        } else {
+            self.files.digest_opening(&|_| true, Some(opens))
+        }
     }
 
     pub(super) fn digest(&self) -> [u8; 32] {

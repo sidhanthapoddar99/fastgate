@@ -1,6 +1,5 @@
-//! Which files a check tool opens. A key holds the content of those and only the name of every
-//! other one: the tool looks for names wherever an import may lead, and an edit to a file of
-//! another kind cannot change what it finds.
+//! A tool counts the content of each file it opens. A tool that can discover
+//! other files, for instance through imports, also counts every other name.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

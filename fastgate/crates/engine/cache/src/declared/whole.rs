@@ -144,27 +144,6 @@ pub struct Whole {
     until: Instant,
 }
 
-/// A complete set of listed operands needs no ignored inventory. Configs and
-/// tools have their own stamps. Keep the wider key for additional input rules
-/// or a generated operand outside this listing.
-fn operands_only(request: &Request<'_>, derived: &Derived<'_>, kept: &Kept) -> bool {
-    let Some(tool) = request.around.opens.filter(|tool| tool.only_operands) else {
-        return false;
-    };
-    derived.folders.is_empty()
-        && request.around.made.is_empty()
-        && request.around.scripts.is_empty()
-        && reads(request).is_empty()
-        && rewrites(request).is_empty()
-        && tool.within.as_ref().is_some_and(|files| {
-            files.iter().all(|path| {
-                kept.files
-                    .file(path)
-                    .is_some_and(|f| f.kind != Kind::Absent)
-            })
-        })
-}
-
 impl Whole {
     pub(super) fn of(
         request: &Request<'_>,
@@ -179,7 +158,7 @@ impl Whole {
             kept.refuse(&|_| true)?;
         }
         let links = linked(listing);
-        let only = operands_only(request, derived, &kept);
+        let only = kept.operands_only(request, derived);
         let ignored = if only {
             Arc::default()
         } else {
@@ -193,11 +172,7 @@ impl Whole {
             ignored(listing, own, wanted, until)?
         };
         let opens = request.around.opens.cloned().map(|opens| {
-            let digest = if only {
-                kept.files.digest(&|path| opens.holds(path))
-            } else {
-                kept.files.digest_opening(&|_| true, Some(&opens))
-            };
+            let digest = kept.tool_digest(&opens, only);
             (opens, digest)
         });
         Ok(Self {
