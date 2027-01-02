@@ -29,7 +29,7 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    |---|---|
    | commit `x` before relying on its boundaries | move the declaration from a private override to the shared boundary |
    | `x` appeared or changed during the command | write `x` to a temporary folder. When no test reads it, name it in `.gitignore` and `.fastignore` |
-   | the ignored `x` was read and changed during the command (FG6038) | when these tests alone write it, name it in `writes` of the group. When it is a cache, name it in `.fastignore`. When a recipe makes it, name it in the recipe's `writes` |
+   | the ignored `x` was read and changed during the command (FG6038) | when these tests alone write it, name it in `writes` of the group. When it is a cache, name it in `.fastignore`. When a recipe makes it, name it in the recipe’s `writes`. If the check reads that output, make it wait for the recipe, for example with `recipes: [generate]`. Keep the file out of the check’s own `writes` |
    | files were written during the command and hold what they held before | `writes` in the group, when these tests alone write them. Else keep the other program away |
    | the check always runs, because `docker` has a state that no file shows | name its images in `container-images`. When the check only calls a fake `docker`, write `container-images: []` (§ Containers) |
    | it always runs, because `ssh` or `kubectl` has a state that no file shows | leave it |
