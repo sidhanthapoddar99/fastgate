@@ -1,12 +1,13 @@
 # Changelog
 
-## 0.12.0
-
-- **A run says when it uses an older fastgate than the installed one,** in one line at its end and as `newer_fastgate` in `--json`: `this run uses fastgate 0.10.9, but 0.10.13 is installed`, with the file of the newer one. An agent's shell that is older than an update, or a project that brings its own version, used an old fastgate and nobody saw it. Nothing else changes, also not the exit code. `fastgate queue` and the live view name the version of each run that is older than their own.
-
 ## Unreleased
 
+- **A run says when it uses an older fastgate than the installed one,** in one line at its end and as `newer_fastgate` in `--json`: `this run uses fastgate 0.10.9, but 0.10.13 is installed`, with the file of the newer one. An agent's shell that is older than an update, or a project that brings its own version, used an old fastgate and nobody saw it. Nothing else changes, also not the exit code. `fastgate queue` and the live view name the version of each run that is older than their own.
 - `fastgate why` names the other checks whose packages shared the Rust build that made a pass. `fastgate improve` points out tests that may rely on features those packages enabled, with a Cargo command to try alone and a suggested manifest change.
+- **With `ram.budget` set, a checkout's own build folder keeps the project's compiled Rust libraries in RAM too,** on Linux. Several edits then share one write to the disk. In three edits of a large workspace fastgate's builds wrote 20 % less for 1.5 % more time. `ram-test-programs: true` in `.fastgate/languages/rust.yaml` adds the test programs, for projects whose tests don't look for files beside their own program.
+- Saving RAM builds to the disk writes less: several edits of the same code count as one build when fastgate decides what is worth saving.
+
+## 0.12.0
 
 - **One command checks everything: `fastgate run`.** It checks lint and format, types, tests, and then the project's own checks, in this order and under one share of the machine. A check whose inputs did not change answers from its last pass, so the whole project is cheap to ask for. Until now a bare `fastgate run` took tests alone.
 - **`fastgate gate`, `fastgate lint` and `fastgate typecheck` are gone.** They check nothing, exit 2 (FG1039) and name the same call in its new form, so a CI file that still has one turns red and says what to write:
