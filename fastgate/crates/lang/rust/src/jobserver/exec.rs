@@ -1,5 +1,5 @@
-//! Direct Cargo and Make calls under the queue. The launcher may close descriptors,
-//! so fastgate opens the pipe only as the final step before becoming the tool.
+//! Cargo and Make under the queue. The launcher may close descriptors, so fastgate
+//! opens the pipes immediately before starting the original command.
 
 use super::{FLAGS, JOBS, open, sets_jobs, with_pipe};
 use std::ffi::{OsStr, OsString};
@@ -22,8 +22,64 @@ fn tool(program: &OsStr) -> Option<Tool> {
     }
 }
 
+/// Follow only an explicit handoff. Never search later arguments for what
+/// looks like a build tool. A shell, a task name or an unknown option stops us.
+fn build(mut words: &[OsString]) -> Option<&[OsString]> {
+    while let Some((program, args)) = words.split_first() {
+        if program.as_encoded_bytes().starts_with(b"-") {
+            return None;
+        }
+        let first = args.first().and_then(|a| a.to_str());
+        words = match Path::new(program).file_name()?.to_str()? {
+            "mise" if matches!(first, Some("exec" | "x")) && args.get(1)? == "--" => &args[2..],
+            "env" => environment(args)?,
+            "nice" if first == Some("-n") => {
+                args.get(1)?.to_str()?.parse::<i32>().ok()?;
+                after_options(&args[2..])
+            }
+            "nice" | "time" | "nohup" => after_options(args),
+            _ => return Some(words),
+        };
+    }
+    None
+}
+
+fn after_options(args: &[OsString]) -> &[OsString] {
+    if args.first().is_some_and(|s| s == "--") {
+        &args[1..]
+    } else {
+        args
+    }
+}
+
+/// Plain assignments and a change of directory preserve both descriptors and
+/// flags. Leave an environment reset, a split command or a job override alone.
+fn environment(mut args: &[OsString]) -> Option<&[OsString]> {
+    if args.first()? == "-C" {
+        args = args.get(2..)?;
+    }
+    args = after_options(args);
+    while let Some((word, rest)) = args.split_first() {
+        let Some((key, _)) = word.to_str()?.split_once('=') else {
+            break;
+        };
+        if key.is_empty()
+            || key.starts_with('-')
+            || FLAGS.contains(&key)
+            || matches!(key, JOBS | "GNUMAKEFLAGS")
+        {
+            return None;
+        }
+        args = rest;
+    }
+    Some(args)
+}
+
 /// The tool may already have a job limit or be part of somebody else's jobserver.
 fn eligible(argv: &[OsString], set: impl Fn(&str) -> Option<OsString>) -> bool {
+    let Some(argv) = build(argv) else {
+        return false;
+    };
     let Some(tool) = argv.first().and_then(|name| tool(name)) else {
         return false;
     };
@@ -49,7 +105,7 @@ fn eligible(argv: &[OsString], set: impl Fn(&str) -> Option<OsString>) -> bool {
         .all(|name| set(name).is_none_or(|s| s.to_str().is_some_and(|s| !sets_jobs(s))))
 }
 
-/// Whether this direct invocation can follow changes to the run's width.
+/// Whether this invocation can follow changes to the run's width.
 pub fn follows(argv: &[OsString]) -> bool {
     super::AVAILABLE && eligible(argv, |name| std::env::var_os(name))
 }
@@ -79,14 +135,15 @@ fn flags(
 
 pub(super) fn prepare(words: &mut impl Iterator<Item = OsString>) -> Option<Command> {
     let pipe = words.next()?;
-    let program = words.next()?;
+    let argv: Vec<_> = words.collect();
+    let (program, args) = argv.split_first()?;
     let (key, value) = flags(
-        tool(&program)?,
+        tool(build(&argv)?.first()?)?,
         |name| std::env::var_os(name),
         || open(pipe.as_ref()),
     )?;
     let mut cmd = Command::new(program);
-    cmd.env(key, value).args(words);
+    cmd.env(key, value).args(args);
     Some(cmd)
 }
 
@@ -104,7 +161,40 @@ mod tests {
     }
 
     #[test]
-    fn only_direct_calls_without_a_width_or_jobserver_can_follow() {
+    fn transparent_wrappers_keep_the_jobserver_only_for_an_unlimited_build() {
+        for words in [
+            "mise exec -- cargo test",
+            "/usr/bin/env X=1 nice -n 5 make",
+            "nice -- mise x -- cargo check",
+            "env -C build X=1 /bin/gmake",
+            "time nohup make",
+        ] {
+            let argv: Vec<_> = words.split_whitespace().collect();
+            assert!(accepts(&argv, &[]), "{words}");
+            assert!(!accepts(&argv, &[("MAKEFLAGS", "-j2")]), "{words}");
+        }
+        for words in [
+            "env X=1 sh -c make",
+            "mise exec -- python cargo",
+            "mise run cargo",
+            "env -i cargo",
+            "env -S make",
+            "env MAKEFLAGS=-j1 make",
+            "env CARGO_BUILD_JOBS=1 cargo",
+            "env -C cargo python",
+            "nice -n 5 make -j2",
+            "mise exec -- cargo test --jobs=1",
+            "sudo cargo",
+        ] {
+            assert!(
+                !accepts(&words.split_whitespace().collect::<Vec<_>>(), &[]),
+                "{words}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_builds_without_a_width_or_jobserver_can_follow() {
         for program in ["/tools/cargo", "make", "gmake"] {
             assert!(accepts(&[program], &[("MAKEFLAGS", "-k")]));
             for word in [

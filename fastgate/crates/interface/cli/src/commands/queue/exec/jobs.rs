@@ -1,4 +1,4 @@
-//! Direct commands that can use a different number of jobs after launch.
+//! Commands that can use a different number of jobs after launch.
 //! One build holds this invocation's turn, so it keeps its whole memory cap.
 
 use crate::commands::run::WidthWatch;
