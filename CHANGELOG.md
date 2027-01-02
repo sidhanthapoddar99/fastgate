@@ -6,6 +6,7 @@
 - `fastgate why` names the other checks whose packages shared the Rust build that made a pass. `fastgate improve` points out tests that may rely on features those packages enabled, with a Cargo command to try alone and a suggested manifest change.
 - **With `ram.budget` set, a checkout's own build folder keeps the project's compiled Rust libraries in RAM too,** on Linux. Several edits then share one write to the disk. In three edits of a large workspace fastgate's builds wrote 20 % less for 1.5 % more time. `ram-test-programs: true` in `.fastgate/languages/rust.yaml` adds the test programs, for projects whose tests don't look for files beside their own program.
 - Saving RAM builds to the disk writes less: several edits of the same code count as one build when fastgate decides what is worth saving.
+- **The last check of a run gives its idle threads back.** A single check that is left at the end, such as one of the project's own commands, kept the run's whole share until it ended. Now other runs get the threads it doesn't use.
 
 ## 0.12.0
 
