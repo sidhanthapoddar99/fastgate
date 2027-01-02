@@ -224,3 +224,24 @@ fn removing_every_folder_stops_before_any_check_runs() {
     );
     assert_eq!(f.count(), 0);
 }
+
+#[test]
+fn replacing_a_program_at_the_same_path_names_it_after_a_hit() {
+    let (mut f, beside) = demo();
+    let bin = folder(&beside, "bin");
+    write_bash(&bin);
+    search(&mut f, &[&bin, Path::new(SYSTEM)]);
+    f.prime();
+    write_script(
+        &bin.join("bash"),
+        "#!/bin/sh\n# changed\nexec /usr/bin/bash \"$@\"\n",
+    );
+    let note = ran_again(&f);
+    let tool = &note["changed_tool"];
+    assert_eq!(tool["name"], "bash", "{note}");
+    assert_eq!(tool["before"], tool["after"]);
+    assert!(tool["before"].as_str().unwrap().ends_with("bash"));
+    assert!(!tool.to_string().contains(beside.path().to_str().unwrap()));
+    let out = f.invoke(&["why", CHECK], "one");
+    assert!(stdout(&out).contains("bash"), "{}", stdout(&out));
+}
