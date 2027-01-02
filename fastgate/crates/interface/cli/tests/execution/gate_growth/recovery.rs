@@ -197,3 +197,29 @@ fn one_lint_check_gives_back_five_threads_and_tests_reclaim_them_when_the_peer_i
     finish(&sample, run);
     assert_eq!(charged, [6]);
 }
+
+#[test]
+fn a_second_fixed_check_can_give_back_the_threads_it_just_reclaimed() {
+    if guard_off() {
+        return;
+    }
+    let (sample, mut run, first) = with_peer(&["a"], Tests::Fixed, 6);
+    let root = sample.dir.path();
+    assert_eq!(charges(&sample), [1, 5]);
+    end_peer(&sample, first);
+    sample.write("finish-lint", "");
+    until_beside(&mut run, "the next fixed check starts", || {
+        root.join("a-started").exists()
+    });
+    assert_eq!(charges(&sample), [6]);
+    let mut second = hold_threads(&sample, "5", "waiter-next");
+    until_beside_all(
+        &mut [&mut *run, &mut *second],
+        "the second peer starts while the fixed check is still running",
+        || root.join("waiter-next-up").exists(),
+    );
+    assert_eq!(charges(&sample), [1, 5]);
+    sample.write("waiter-next-done", "");
+    assert!(second.wait_with_output().unwrap().status.success());
+    finish(&sample, run);
+}

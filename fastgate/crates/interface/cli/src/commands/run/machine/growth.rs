@@ -79,9 +79,9 @@ impl Reserved {
             None
         };
         let Some((allowance, wanted)) = self.may_grow(work, plan) else {
-            if coordinator && let Some(slots) = self.fixed_stage(work, plan) {
+            if coordinator && let Some(stage) = self.fixed_stage(work, plan) {
                 let limits = growth_limits(&self.lease, plan, self.limits);
-                return self.fixed(slots, limits, targets);
+                return self.fixed(stage, limits, targets);
             }
             return looks.during(|| {}, || targets(self.width));
         };
@@ -102,7 +102,7 @@ impl Reserved {
 
     /// The command keeps the width it was launched with. The enclosing run can still lend
     /// the threads this stage leaves idle, without changing its child's settings.
-    fn fixed_stage(&self, work: &Work<'_>, plan: Option<&WorkerPlan>) -> Option<u32> {
+    fn fixed_stage(&self, work: &Work<'_>, plan: Option<&WorkerPlan>) -> Option<(u32, u32)> {
         let [target] = work.picked.targets.as_slice() else {
             return None;
         };
@@ -110,21 +110,28 @@ impl Reserved {
         if !super::is_gate(&self.lease)
             || !owns_grant(&self.lease, plan, work.run_id)
             || is_rust(kind)
-            || self.lease.threads_left() <= 1
         {
             return None;
         }
-        Some(fastgate_run::width::leaf_width(kind).min(self.width).max(1))
+        // An explicitly serial check starts on one thread without resizing
+        // the lease. Otherwise the launch width includes any threads reclaimed
+        // after the worker read the lease.
+        let width = if kind.one_thread() {
+            self.lease.threads_left()
+        } else {
+            self.width
+        };
+        let slots = fastgate_run::width::leaf_width(kind).min(self.width).max(1);
+        (width > 1).then_some((width, slots))
     }
 
     fn fixed<T>(
         &self,
-        slots: u32,
+        (width, slots): (u32, u32),
         limits: fastgate_schedule::Limits,
         work: impl FnOnce(u32) -> T,
     ) -> T {
         let (lease, peak, start) = (&self.lease, &self.peak_width, self.width);
-        let width = lease.threads_left();
         let start_watch = move |send: &mpsc::Sender<Told>, receive: &mpsc::Receiver<Told>| {
             let mut cores = (start > 1).then(|| lease.cores()).flatten();
             if let Some(cores) = &mut cores {
