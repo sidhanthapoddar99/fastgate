@@ -99,6 +99,8 @@ pub struct Running {
     pub memory_now: Option<u64>,
     /// The CPU it kept busy over the last sampling window, in threads, when its cgroup measures it.
     pub cpu_threads: Option<f64>,
+    #[serde(skip_serializing_if = "fastgate_base::allowance::ThreadSharing::is_empty")]
+    pub thread_sharing: fastgate_base::allowance::ThreadSharing,
     /// How many threads it may use and does use, and why not more.
     pub thread_use: ThreadUse,
     pub memory_use: MemoryUse,
@@ -173,6 +175,7 @@ impl Running {
             memory: live.lease.grant.memory,
             memory_now: live.memory_now,
             cpu_threads: live.cpu_threads,
+            thread_sharing: Default::default(),
             thread_use: look.threads(live, told, ended),
             memory_use: look.memory(live),
             spent: told.spent(live),
@@ -464,6 +467,10 @@ fn running(
     });
     let told = (Told::of(record, t.seq), services_left);
     Running {
+        thread_sharing: record
+            .filter(|r| r.registered == Some(t.seq))
+            .map(|r| r.sharing.clone())
+            .unwrap_or_default(),
         waiting_to_start: waiting.as_ref().is_ok_and(|waiting| *waiting),
         machine_charge: parent.is_none(),
         parent_project: parent.map(|p| p.lease.ticket.who.project.clone()),

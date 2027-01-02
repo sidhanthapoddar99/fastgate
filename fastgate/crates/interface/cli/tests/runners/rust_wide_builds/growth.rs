@@ -201,19 +201,23 @@ fn a_build_that_can_change_its_jobs_asks_where_its_wrap_leads() {
         );
         assert_eq!(asked(&sample), 1, "{more:?}");
     }
-    let sample = project(inherits, 12);
-    let mut run = sample.kept_command();
-    let run = run
-        .envs([FIXED_QUEUE, leads])
-        .env("FG_TEST_COLD_MEMORY_MIB", "24576")
-        .args(["run", "rust.big", "--json", "--no-cache"]);
-    let (doc, exit) = crate::common::document(&run.output().expect("the run ends"));
-    assert_eq!(exit, 0, "{doc}");
-    let told = &target(&doc, "rust.big")["compiler_jobs"];
-    let all = (&12.into(), &12.into());
-    assert_eq!((&told["start"], &told["most"]), all, "{doc}");
-    let why = "a full build asks too, because it gives jobs back when its owner keeps more free";
-    assert_eq!(asked(&sample), 1, "{why}");
+    // The home may release four reserved cores later. A command's own
+    // reserve of four leaves it at twelve regardless of a home edit.
+    for (extra, probes) in [(&[][..], 1), (&["--set", "reserve.cpu=4"], 0)] {
+        let sample = project(inherits, 12);
+        let mut run = sample.kept_command();
+        let run = run
+            .envs([FIXED_QUEUE, leads])
+            .env("FG_TEST_COLD_MEMORY_MIB", "24576")
+            .args(["run", "rust.big", "--json", "--no-cache"])
+            .args(extra);
+        let (doc, exit) = crate::common::document(&run.output().expect("the run ends"));
+        assert_eq!(exit, 0, "{doc}");
+        let told = &target(&doc, "rust.big")["compiler_jobs"];
+        let all = (&12.into(), &12.into());
+        assert_eq!((&told["start"], &told["most"]), all, "{doc}");
+        assert_eq!(asked(&sample), probes, "{extra:?}");
+    }
 }
 
 /// A job count that the words of `wrap` set is the build's own, so it does not grow. One that is the
@@ -272,8 +276,20 @@ fn cargo_gets_the_pipe_and_else_what_its_wrap_gives_it() {
     let cat = folder.join("cat");
     std::os::unix::fs::symlink("/bin/cat", &cat).expect("a link");
     let pipe = dir.path().join("the pipe");
-    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    let back = pipe.with_extension("back");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .arg(&back)
+        .status();
     assert!(made.expect("mkfifo").success());
+    let hold = |path: &Path| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap()
+    };
+    let _owner = (hold(&pipe), hold(&back));
     let none = dir.path().join("none");
     let program = env!("CARGO_BIN_EXE_fastgate");
     let [cat, pipe, none] = [&cat, &pipe, &none].map(|path| path.to_str().expect("text"));
@@ -324,13 +340,16 @@ fn cargo_gets_the_pipe_and_else_what_its_wrap_gives_it() {
                 flags.starts_with(&format!("CARGO_MAKEFLAGS={own} --job")),
                 "{told}"
             );
-            let fd = auth.split(',').next().expect("a number");
-            let open = behind(
-                before,
-                &opened,
-                &["/bin/readlink", &format!("/proc/self/fd/{fd}")],
-            );
-            assert_eq!(open.trim_end(), pipe, "{before}");
+            let (read, write) = auth.split_once(',').expect("read and return");
+            assert_ne!(read, write);
+            for (fd, name) in [(read, pipe), (write, back.to_str().unwrap())] {
+                let open = behind(
+                    before,
+                    &opened,
+                    &["/bin/readlink", &format!("/proc/self/fd/{fd}")],
+                );
+                assert_eq!(open.trim_end(), name, "{before}");
+            }
         }
         wanted.sort_unstable();
         assert_eq!(found, wanted, "{before} {at}");

@@ -140,6 +140,7 @@ running (1):
   full  <project-name>-<hex>  .<project-name>  exec (edit)  for <dur>, started by <starter>
     threads: 16 maximum, 16 allowed now, busy unknown, <share>% used
     memory: 32.0 MiB maximum, 32.0 MiB allowed now, <bytes> in use
+    This command keeps its starting width
 
 waiting (1):
   1. next  <project-name>-<hex>  .<project-name>  exec (edit)  waited <dur> for threads, started by <starter>: it needs 2 threads and 0 are free
@@ -210,6 +211,11 @@ exit: Some(0)
         "memory": 33554432,
         "memory_now": <live>,
         "cpu_threads": null,
+        "thread_sharing": {
+          "follows_jobs": false,
+          "returned": 0,
+          "for_runs": []
+        },
         "thread_use": {
           "maximum": 16,
           "allowed_now": 16,
@@ -355,6 +361,11 @@ exit: Some(0)
         "memory": 33554432,
         "memory_now": <live>,
         "cpu_threads": null,
+        "thread_sharing": {
+          "follows_jobs": false,
+          "returned": 0,
+          "for_runs": []
+        },
         "thread_use": {
           "maximum": 16,
           "allowed_now": 16,

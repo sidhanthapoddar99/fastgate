@@ -62,7 +62,7 @@ impl Look<'_> {
             let asked = ticket.ask.threads_max;
             return (asked <= now && asked < budget).then_some(HeldBack::OwnTests);
         }
-        if self.taken() >= budget {
+        if super::grow::taken(self.machine, self.leases, self.own) >= budget {
             return others;
         }
         if self.own.lease.fixed_width() {
@@ -70,13 +70,6 @@ impl Look<'_> {
         }
         let memory = self.needs_memory().then_some(HeldBack::Memory);
         memory.or_else(|| self.by_start())
-    }
-
-    /// The threads that all runs together hold.
-    fn taken(&self) -> u32 {
-        beside(self.leases, self.own)
-            .map(Live::common_threads)
-            .fold(self.own.common_threads(), u32::saturating_add)
     }
 
     /// Whether the run would have more threads if there were more memory.

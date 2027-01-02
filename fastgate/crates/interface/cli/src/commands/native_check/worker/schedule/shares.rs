@@ -13,7 +13,7 @@
 use fastgate_lint::tools::{LARGE_CRATE_BYTES, Takes};
 use fastgate_queue::{
     Lease,
-    lease::{CapacityEvents, LOOKS_AGAIN, Use},
+    lease::{CapacityEvents, Use},
 };
 use fastgate_schedule::Limits;
 use fastgate_schedule::run_table::{Allowance, Answer, Ask, Long, Table};
@@ -100,11 +100,11 @@ pub(super) fn run(
             if rows.running.is_empty() {
                 break;
             }
-            let watches = watch
+            let watching = watch
                 .as_ref()
-                .is_some_and(|(_, events)| !rows.waiting.is_empty() || events.lends());
-            let event = if watches {
-                match ended.recv_timeout(LOOKS_AGAIN) {
+                .filter(|(_, events)| !rows.waiting.is_empty() || events.watches_width());
+            let event = if let Some((_, events)) = watching {
+                match ended.recv_timeout(events.recheck_after()) {
                     Ok(event) => event,
                     Err(RecvTimeoutError::Timeout) => Event::Capacity,
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -119,7 +119,7 @@ pub(super) fn run(
                 Event::Ended(unit, panicked) => {
                     rows.ended(unit, panicked);
                     if let Some((lease, events)) = &watch
-                        && (events.lends() || !rows.waiting.is_empty())
+                        && (events.watches_width() || !rows.waiting.is_empty())
                     {
                         rows.grow(lease, events);
                     }
@@ -293,7 +293,7 @@ impl<'a> Rows<'a> {
     /// Asks the queue for newly free threads and memory while units still wait, or returns
     /// borrowed reserve threads when other runs arrive.
     fn grow(&mut self, lease: &Lease, events: &CapacityEvents) {
-        if self.waiting.is_empty() && !events.lends() {
+        if self.waiting.is_empty() && !events.watches_width() {
             return;
         }
         let wanted = if self.waiting.is_empty() {

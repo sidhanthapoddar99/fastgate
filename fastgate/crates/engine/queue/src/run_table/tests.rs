@@ -21,7 +21,7 @@ const ANY: Next = Next::Case {
 struct Fixed;
 
 impl Feed for Fixed {
-    fn make(&self, _folder: &Path, _tokens: u32) -> io::Result<Pipe> {
+    fn make(&self, _folder: &Path, _tokens: u32, _turns: &Turns) -> io::Result<Pipe> {
         Err(io::ErrorKind::Unsupported.into())
     }
 

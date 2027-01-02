@@ -18,7 +18,7 @@ mod line;
 mod rule;
 mod store;
 
-pub use feed::{Feed, Pipe};
+pub use feed::{Feed, Pipe, PipeOwner};
 pub use grant::Grant;
 pub use line::{Line, Sizes};
 /// The part of the rule that needs no table: this thread, which is about to wait for `what`, holds

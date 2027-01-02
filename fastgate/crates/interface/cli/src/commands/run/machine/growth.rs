@@ -11,7 +11,9 @@ use super::{Place, Reserved, Work, growth_limits, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
-use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN};
+use fastgate_queue::lease::CapacityEvents;
+#[cfg(test)]
+use fastgate_queue::lease::LOOKS_AGAIN;
 use fastgate_queue::run_table::Turns;
 use fastgate_schedule::run_table::Allowance;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -62,47 +64,19 @@ impl Reserved {
         let Some((allowance, wanted)) = self.may_grow(work, plan) else {
             return looks.during(|| {}, || targets(self.width));
         };
-        let (send, receive) = mpsc::channel();
-        let room = send.clone();
-        let wake = send.clone();
         let limits = growth_limits(&self.lease, plan, self.limits);
-        let events = self.lease.capacity_events(&limits, true, move || {
-            let _ = wake.send(Told::Capacity);
-        });
-        // The table opens with the threads the run has now. Without it the target makes its own and
-        // says why that fails.
-        let Some((events, turns)) = events.zip(turn::open(place, allowance, self.width).ok())
-        else {
+        let watch = WidthWatch::open(&self.lease, &limits, true);
+        let Some((watch, turns)) = watch.zip(turn::open(place, allowance, self.width).ok()) else {
             return looks.during(|| {}, || targets(self.width));
         };
-        // What was free before the watch began wakes nobody, so the first look needs no event.
-        let _ = send.send(Told::Capacity);
-        let most = wanted.min(events.ceiling()).max(self.width);
-        let grows = Grows {
-            lease: &self.lease,
-            events,
-            turns,
-            allowance,
-            width: self.width,
-            peak: &self.peak_width,
-            most,
-        };
-        let ended = &AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            let ends = Ends { told: send, ended };
-            // Without a thread for it the run only keeps the width it has.
-            let _ = std::thread::Builder::new()
-                .name("fastgate growth".into())
-                .spawn_scoped(scope, move || grows.until_ended(&receive, ended));
-            let out = looks.during(
-                || {
-                    let _ = room.send(Told::Capacity);
-                },
-                || targets(most),
-            );
-            drop(ends);
-            out
-        })
+        let wake = watch.wake();
+        watch.during(
+            &self.lease,
+            (turns, allowance),
+            (self.width, wanted),
+            &self.peak_width,
+            |most| looks.during(wake, || targets(most)),
+        )
     }
 
     /// The memory the run's cases share and the threads its target could use, when the run holds a
@@ -118,6 +92,79 @@ impl Reserved {
         }
         let wanted = fastgate_run::width::leaf_width(kind);
         (wanted > self.width || self.width > 1).then_some((self.allowance?, wanted))
+    }
+}
+
+/// A subscription is installed before the work starts. A wake may arrive
+/// between a change to the queue and the first dispatch of that work.
+pub(in crate::commands) struct WidthWatch {
+    events: CapacityEvents,
+    send: mpsc::Sender<Told>,
+    receive: mpsc::Receiver<Told>,
+}
+
+impl WidthWatch {
+    pub(in crate::commands) fn open(
+        lease: &Lease,
+        limits: &fastgate_schedule::Limits,
+        more_memory: bool,
+    ) -> Option<Self> {
+        let (send, receive) = mpsc::channel();
+        let wake = send.clone();
+        let events = lease.capacity_events(limits, more_memory, move || {
+            let _ = wake.send(Told::Capacity);
+        })?;
+        Some(Self {
+            events,
+            send,
+            receive,
+        })
+    }
+
+    pub(in crate::commands) fn wake(
+        &self,
+    ) -> impl Fn() + Send + Sync + std::panic::UnwindSafe + use<> {
+        let send = self.send.clone();
+        move || {
+            let _ = send.send(Told::Capacity);
+        }
+    }
+
+    pub(in crate::commands) fn during<T>(
+        self,
+        lease: &Lease,
+        (turns, allowance): (Turns, Allowance),
+        (width, wanted): (u32, u32),
+        peak: &AtomicU32,
+        work: impl FnOnce(u32) -> T,
+    ) -> T {
+        let Self {
+            events,
+            send,
+            receive,
+        } = self;
+        // Capacity freed before the watch began wakes nobody.
+        let _ = send.send(Told::Capacity);
+        let most = wanted.min(events.ceiling()).max(width);
+        let grows = Grows {
+            lease,
+            events,
+            turns,
+            allowance,
+            width,
+            peak,
+            most,
+        };
+        let ended = &AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let ends = Ends { told: send, ended };
+            let _ = std::thread::Builder::new()
+                .name("fastgate growth".into())
+                .spawn_scoped(scope, move || grows.until_ended(&receive, ended));
+            let out = work(most);
+            drop(ends);
+            out
+        })
     }
 }
 
@@ -140,11 +187,12 @@ impl Grows<'_> {
     /// has all it could use. A run that borrows goes on, because others may come.
     fn until_ended(mut self, told: &mpsc::Receiver<Told>, ended: &AtomicBool) {
         let runs = || !ended.load(Ordering::Acquire);
-        while next(told, ended, LOOKS_AGAIN, || self.over()) {
+        while next(told, ended, self.events.recheck_after(), || self.over()) {
             // Do not expand a tail with unused slots. Keep listening for later work.
             let wanted = match self.turns.quiet_width() {
                 Ok(None) => self.most,
-                Ok(Some(_)) | Err(_) => self.width,
+                Ok(Some(held)) => held.max(1),
+                Err(_) => self.width,
             };
             let adjusted = self.events.adjust_table(
                 self.lease,

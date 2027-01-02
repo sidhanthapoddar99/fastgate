@@ -495,7 +495,7 @@ fn a_backend_without_a_soft_line_starts_a_gate_under_a_hard_budget() {
             |cmd| {
                 cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root.path());
             },
-            |_| |_: &Path| {},
+            (|_| |_: &Path| {}, |_, wait| wait()),
         )
         .expect("hard-budget backend runs gate")
         .expect("not cancelled");

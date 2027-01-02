@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Runs hand threads to each other while they work, on Linux.** A run that starts beside a large but idle one takes the idle threads right away, and a run that has many gives some back as its tests and compiler jobs end, so a new one doesn't wait for its end. `fastgate queue` and the page Now say how many went back and who can use them.
+- **Cargo and GNU Make under `fastgate queue exec` get more or fewer jobs while they build,** when you give a range such as `--threads 1-32`. Until now a build that started on one thread stayed there. A command with its own number of jobs keeps it. Cargo gives a job back only when it has nothing ready to start.
 - **fastgate says at the end of a run when the problem was its own,** and whether that was reported already: a crash, a stop for memory while the computer had room, a wait beside nobody, few threads, its own slow steps, or a slower run after an update. `ask-to-report: false` turns the line off. Nothing goes out without a yes.
 - `fastgate queue why` and the page Now name who holds the memory, how much a waiting run can use again and what keeps a smaller start back. The same numbers are in `--json`.
 - **On Linux, a gate without a database uses all its threads for Rust tests** when the measured memory allows it. Until now it counted 1.5 GiB for each test. The next gate with the same checks starts as wide as the last one got.

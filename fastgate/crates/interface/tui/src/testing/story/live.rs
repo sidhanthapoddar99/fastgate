@@ -180,6 +180,7 @@ fn running(
         threads_max: Some(24),
         start: None,
         start_reason: Some(format!("Started on {threads} of the 24 requested.")),
+        thread_sharing: Default::default(),
         thread_use: None,
         memory_use: None,
         past: Vec::new(),

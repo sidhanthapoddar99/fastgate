@@ -184,6 +184,7 @@
             }
           ]
         },
+        "thread_sharing": { "$ref": "envelope.json#/$defs/thread_sharing" },
         "thread_use": { "$ref": "envelope.json#/$defs/thread_use" },
         "memory_use": { "$ref": "envelope.json#/$defs/memory_use" },
         "running_ms": {

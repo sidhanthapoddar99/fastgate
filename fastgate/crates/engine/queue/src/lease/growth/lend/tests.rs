@@ -161,10 +161,10 @@ fn a_run_that_waits_for_something_else_gets_only_the_reserve_back() {
 }
 
 #[test]
-fn a_run_that_never_borrowed_gives_nothing_of_its_grant() {
+fn a_run_that_never_borrowed_shares_without_releasing_busy_threads() {
     let lone = Lone::new();
     let _waits = lone.waits(&ticket("second", (1, 64), 2));
-    assert_eq!(lone.adjust(12, 12), 12);
+    assert_eq!(lone.adjust(12, 12), 6);
     assert_eq!(lone.charged(), 12);
 }
 
@@ -524,4 +524,59 @@ fn changed_reserve_limits_new_work_before_live_threads_return() {
     assert_eq!(lone.adjust(6, 6), 16);
     assert_eq!(lone.charged(), 16);
     assert_eq!(lone.lease.runner_memory(), memory);
+}
+
+#[test]
+fn ordinary_capacity_returns_to_a_peer_and_recovers_after_exit() {
+    let mut lone = Lone::new();
+    lone.events.queue.limits.lends = false;
+    let second = ticket("second", (1, 64), 2);
+    let waits = lone.waits(&second);
+    assert_eq!(lone.adjust(12, 12), 6);
+    assert_eq!(lone.charged(), 12, "do not give away a running compiler");
+    assert_eq!(lone.adjust(6, 8), 6);
+    assert_eq!(lone.charged(), 8);
+    let record = lone
+        .store
+        .registered_launch(&lone.lease.registration())
+        .unwrap();
+    assert_eq!(record.sharing.returned, 4);
+    assert_eq!(record.sharing.for_runs, ["second"]);
+    assert_eq!(lone.adjust(6, 6), 6);
+    assert_eq!(lone.charged(), 6);
+    drop(waits);
+    let peer = lone.runs(second, 6);
+    assert_eq!(lone.adjust(6, 6), 6);
+    peer.release().unwrap();
+    assert_eq!(lone.adjust(6, 6), 12);
+    assert_eq!(lone.charged(), 12);
+}
+
+#[test]
+fn ordinary_capacity_stays_put_for_an_unrelated_wait() {
+    let mut lone = Lone::new();
+    lone.events.queue.limits.lends = false;
+    let mut too_large = ticket("large", (1, 64), 2);
+    too_large.ask.memory = 80 * GIB;
+    let _waits = lone.waits(&too_large);
+    assert_eq!(lone.adjust(12, 12), 12);
+    assert_eq!(lone.charged(), 12);
+}
+
+#[test]
+fn an_ordinary_run_regrows_beside_a_waiter_for_a_busy_slot() {
+    let mut lone = Lone::new();
+    lone.events.queue.limits.lends = false;
+    let waits = lone.waits(&ticket("second", (1, 64), 2));
+    assert_eq!(lone.adjust(12, 6), 6);
+    drop(waits);
+    let mut holder = ticket("holds", (1, 2), 3);
+    let mut waiter = ticket("waits", (1, 64), 4);
+    for t in [&mut holder, &mut waiter] {
+        t.who.project = "other".into();
+        t.ask.slots.insert("db".into(), one_slot());
+    }
+    let _holds = lone.runs(holder, 2);
+    let _waits = lone.waits(&waiter);
+    assert_eq!(lone.adjust(6, 6), 7, "two held, three left for the slot");
 }
