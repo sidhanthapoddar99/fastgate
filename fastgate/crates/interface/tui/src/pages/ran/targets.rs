@@ -104,12 +104,12 @@ fn times(tip: Tip, target: &TargetCost) -> Tip {
     }
 }
 
-/// Where the build went and the recorded reason, as ` on disk: no RAM budget is set`.
+/// Where the build went and the recorded reason, as ` on disk: no RAM cache limit is set`.
 fn placed(target: &TargetCost) -> String {
     let place = match target.placement.as_deref() {
         None => return String::new(),
-        Some("ram") => "in memory",
-        Some("mixed") => "partly in memory",
+        Some("ram") => "in RAM cache",
+        Some("mixed") => "partly in RAM cache",
         Some(_) => "on disk",
     };
     match target.placement_reason.as_deref() {

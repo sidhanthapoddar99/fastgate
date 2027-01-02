@@ -303,13 +303,13 @@ fn the_mouse_over_a_row_says_all_that_the_table_leaves_out() {
             phases.lock_wait_ms = Some(5_000);
         }
         api.placement = Some("disk".into());
-        api.placement_reason = Some("no RAM budget is set".into());
+        api.placement_reason = Some("no RAM cache limit is set".into());
     };
     let (mut stage, screen) = at_size(change, HIGH);
     says(&screen, &["Note", "waited 5s for another build"]);
     let api = moved(&mut stage, HIGH, at(&screen, "api"));
     for told in [
-        "1m 52s on disk: no RAM budget",
+        "1m 52s on disk: no RAM cache limit",
         "5s of the build waited for another build",
         "9.4 busy on average",
         "3.8s in which none of its processes ran",

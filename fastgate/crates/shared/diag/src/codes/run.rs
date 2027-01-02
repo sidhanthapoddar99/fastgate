@@ -452,7 +452,7 @@ call is a fake. A command of its own needs `reads`. When the check must run ever
 pub const RAM_BUDGET_UNUSED: Code = Code {
     id: "FG6928",
     exit: ExitClass::Warning,
-    title: "Rust builds never used the RAM budget of this computer",
+    title: "Rust builds never used this computer's RAM cache",
     explain: "`ram.budget` in `~/.fastgate/fastgate.yaml` is above zero. In seven days at least \
 five runs of one project built Rust tests and wrote 1 GB or more, and none kept compiler files in \
 RAM. The advice has the reason that most of these runs recorded. RAM serves a build folder inside \
@@ -467,7 +467,7 @@ that stage. Write `budget: 0GiB` to do without RAM.",
 pub const RAM_BUDGET_UNSET: Code = Code {
     id: "FG6929",
     exit: ExitClass::Warning,
-    title: "Rust builds write much and no RAM budget is set",
+    title: "Rust builds write heavily and no RAM cache limit is set",
     explain: "In seven days at least five runs with Rust builds that RAM could serve wrote 10 GB \
 or more, and `ram.budget` is not set in `~/.fastgate/fastgate.yaml`. Only the owner of the computer \
 sets it. The advice offers a quarter of the memory and at least 8 GiB, and it is silent below 32 GB \

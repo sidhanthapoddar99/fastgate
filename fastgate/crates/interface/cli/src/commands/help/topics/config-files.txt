@@ -123,9 +123,10 @@ rust        The tests of the boundary's packages, each test in a process of its 
             `platform` is the system that lint and type check look at. Clippy is lint and type
             check in one. languages/rust.yaml holds `profile`, how the tests are compiled,
             `build-type`, `target-dir` and `share-builds`, with which worktrees take turns on
-            build folders. `ram.budget` in ~/.fastgate/fastgate.yaml lets fastgate build in memory.
-            `ram.empty-after` releases idle builds after 4h by default. Use a duration or `never`.
-            `fastgate cache clear-ram` releases idle builds immediately.
+            build folders. `ram.budget` in ~/.fastgate/fastgate.yaml sets the RAM cache limit.
+            `ram.empty-after` releases idle RAM cache entries after 4h by default.
+            Choose another duration or use `never` to disable the timer.
+            `fastgate cache clear-ram` releases idle RAM cache entries immediately.
 python      pytest from the project's own environment (.venv, venv, Poetry) or the active one,
             never installed by fastgate. The test files run in groups side by side when that is
             faster; `split: false` keeps one process. A project that sets up pytest-xdist or a

@@ -123,7 +123,7 @@ fn each_day(cx: &Cx<'_>, c: &Commands, project: Option<&str>) -> Vec<Named> {
     (0..held).map(named).collect()
 }
 
-/// `Builds in 7 days: 63 in RAM, 49 not: ram.budget is full (30), no RAM budget is set (19)`.
+/// `Rust builds in 7 days: 63 in RAM, 49 not: ram.budget is full (30), no RAM cache limit is set (19)`.
 /// `None` without a Cargo build.
 fn builds(c: &Commands, project: Option<&str>) -> Option<String> {
     let mut by: BTreeMap<Option<&str>, u64> = BTreeMap::new();
@@ -154,7 +154,7 @@ fn builds(c: &Commands, project: Option<&str>) -> Option<String> {
         false => format!(": {}", why.join(", ")),
     };
     Some(format!(
-        "Builds in 7 days: {in_ram} in RAM, {all_not} not{why}"
+        "Rust builds in 7 days: {in_ram} in RAM, {all_not} not{why}"
     ))
 }
 

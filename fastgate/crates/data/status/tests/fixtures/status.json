@@ -570,11 +570,11 @@
        "lock_wait_ms": 0
       },
       "placement": "disk",
-      "placement_reason": "no RAM budget is set",
+      "placement_reason": "no RAM cache limit is set",
       "peak_bytes": 11811160064,
       "average_bytes": 7086696038,
       "ram_bytes": 0,
-      "ram_skipped": "no RAM budget is set",
+      "ram_skipped": "no RAM cache limit is set",
       "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
      },
      {
@@ -1010,7 +1010,7 @@
    {
     "age": 0,
     "project": "harbor-3c1d2e4f5a6b",
-    "ram_skipped": "no RAM budget is set",
+    "ram_skipped": "no RAM cache limit is set",
     "builds": 1
    }
   ],

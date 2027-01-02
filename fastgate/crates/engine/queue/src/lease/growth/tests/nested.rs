@@ -164,7 +164,7 @@ fn nested(root: &Path) {
     let held = scoped(&store).enclosing_for_run(true).unwrap().unwrap();
     assert_eq!(held.slice_applied(&dir).memory, Limit::Kernel(12 * GIB));
     // Only a host with swap keeps the builds out of RAM.
-    if let Err(why) = held.ram_builds(GIB, GIB) {
+    if let Err(why) = held.ram_cache(GIB, GIB) {
         assert!(why.starts_with("the host has swap"), "{why}");
     }
     // The run grows once more while a command inside it waits for the queue to start.

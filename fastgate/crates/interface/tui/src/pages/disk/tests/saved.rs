@@ -73,7 +73,7 @@ fn an_open_project_says_each_day_and_why_its_builds_kept_out_of_ram() {
             assert!(day.contains(&text), "{text}: {day}");
         }
     }
-    let builds = "Builds in 7 days: 63 in RAM, 14 not: ram.budget is full (14)";
+    let builds = "Rust builds in 7 days: 63 in RAM, 14 not: ram.budget is full (14)";
     assert!(said.contains(builds), "{said}");
     // Of every project together, the most frequent reason stands first.
     let all = at(&doc, "6", WIDE);

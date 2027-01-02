@@ -53,13 +53,13 @@ pub(super) fn cost(project: &str, run: &str, ran: &Ran) -> TargetCost {
             lock_wait_ms: Some(0),
         }),
         placement: (*built > 0).then(|| "disk".into()),
-        placement_reason: (*built > 0).then(|| "no RAM budget is set".into()),
+        placement_reason: (*built > 0).then(|| "no RAM cache limit is set".into()),
         peak_bytes: Some((peak * GIB as f64) as u64),
         average_bytes: Some((peak * 0.6 * GIB as f64) as u64),
         log: Some(log_of(project, run, target)),
         why_ran: None,
         ram_bytes: Some(0),
-        ram_skipped: (*built > 0).then(|| "no RAM budget is set".into()),
+        ram_skipped: (*built > 0).then(|| "no RAM cache limit is set".into()),
         held: Held::default(),
     }
 }

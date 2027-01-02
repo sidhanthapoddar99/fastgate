@@ -324,7 +324,7 @@ fn builds_that_use_no_ram_stand_with_what_they_wrote_why_and_the_command() {
         next: ["fastgate", "explain", "FG6928"]
             .map(str::to_owned)
             .to_vec(),
-        title: "Rust builds used no RAM".into(),
+        title: "Rust builds skipped the RAM cache".into(),
         action: "Take `target-dir` out".into(),
     }];
     let (title, shown) = comparison(answer, "FG6928");

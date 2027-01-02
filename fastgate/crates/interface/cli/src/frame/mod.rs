@@ -129,7 +129,7 @@ pub(crate) fn main() -> std::process::ExitCode {
         return match crate::commands::cache::ram::expire(true) {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(why) => {
-                eprintln!("fastgate: could not release idle RAM builds: {why}");
+                eprintln!("fastgate: could not release idle RAM cache entries: {why}");
                 std::process::ExitCode::from(3)
             }
         };

@@ -162,7 +162,7 @@ pub(crate) fn limits(
     .lending(reserve.idle_cores.value == IdleCores::Lend))
 }
 
-/// The RAM build budget the global config's `[ram]` sets on a machine with `memory_total` bytes.
+/// The RAM cache limit the global config's `[ram]` sets on a machine with `memory_total` bytes.
 pub(crate) fn ram_budget(
     ram: &fastgate_workspace::config::global::RamSection,
     memory_total: impl FnOnce() -> fastgate_diag::Result<u64>,

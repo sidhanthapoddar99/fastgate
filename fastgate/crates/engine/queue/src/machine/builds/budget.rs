@@ -44,7 +44,7 @@ pub struct Inventory {
     pub recent_peak_bytes: Option<u64>,
 }
 
-/// Summary of RAM build cache activity for one run, including per-crate incremental note outcomes.
+/// Summary of RAM cache activity for one run, including per-crate incremental note outcomes.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PlacementSummary {
     pub notes: Vec<String>,

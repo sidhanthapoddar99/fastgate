@@ -145,7 +145,7 @@ pub fn output_env(
 }
 
 /// Where the run's Cargo outputs go: the lane the run has, when Cargo's own settings leave the
-/// choice to fastgate, or the checkout's own target folder with the RAM build cache, else disk with
+/// choice to fastgate, or the checkout's own target folder with the RAM cache, else disk with
 /// the reason. `entry` makes a folder below a RAM cache the way the home makes its own entries.
 pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Placement {
     if !native(run) {

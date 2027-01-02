@@ -467,7 +467,7 @@ pub trait Language: Sync {
 /// Where a target's build outputs go. One crate decides it for every target, because the build
 /// cache a run is admitted to is one per run.
 pub trait Builds: Sync {
-    /// The placement of the target's outputs. `cache` is the RAM build cache or the lane the run
+    /// The placement of the target's outputs. `cache` is the RAM cache or the lane the run
     /// has, or why it has neither; `entry` makes one folder below a RAM cache.
     fn placement(
         &self,

@@ -63,7 +63,7 @@ fn improve_names_what_keeps_passes_and_ram_away_as_text_and_json() {
     assert_eq!((&row["code"], &row["runs"]), (&json!("FG6928"), &json!(5)));
     let [title, _, action] = three_lines(&text, "FG6928");
     assert!(title.starts_with("warning FG6928  "), "{title}");
-    assert!(title.ends_with("  Rust builds: 14.0 GiB"), "{title}");
+    assert!(title.ends_with("  RAM cache for Rust builds: 14.0 GiB"), "{title}");
     assert!(action.contains("`target-dir`"), "{action}");
 
     // The owner turns RAM off, and that is an answer.

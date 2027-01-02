@@ -24,7 +24,7 @@ impl OfOneProject<'_> {
         let misses = MissAdvice::briefs(self.misses).into_iter();
         let misses = misses.map(|(row, brief)| entry(row.key(), row.cause_name(), brief));
         let ram = self.ram.iter();
-        let ram = ram.map(|row| entry(row.key(), "Rust builds", row.brief()));
+        let ram = ram.map(|row| entry(row.key(), "RAM cache for Rust builds", row.brief()));
         writes.chain(rebuilds).chain(misses).chain(ram).collect()
     }
 }

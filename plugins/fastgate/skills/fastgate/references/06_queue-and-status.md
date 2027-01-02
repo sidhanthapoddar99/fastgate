@@ -153,19 +153,19 @@ reserve:
 
 ## Check the machine: `fastgate doctor`
 
-`fastgate doctor` shows what fastgate can measure here: disk writes, the memory that Rust builds may keep, and the space of each checkout. Run it when a run stops for memory or disk, and tell the user its advice.
+`fastgate doctor` shows what fastgate can measure here: disk writes, RAM cache usage, and the space of each checkout. Run it when a run stops for memory or disk, and tell the user its advice.
 
 - `fastgate doctor --ram-retained-mib <n> --ram-peak-mib <n> --ram-checkouts <n>` helps to choose `ram.budget`, which only the user sets.
-- Under a Linux memory limit, the queue counts clean inactive file pages as available. Dirty pages, pages being written and active files stay charged. For example, a 4 GiB request can fit with 1 GiB free and 4 GiB of clean inactive files. If the slice still lacks room, the queue skips RAM builds last written outside it. When ownership is unclear, it stops at the first folder that releases no room in that slice. A grant needs a fresh reading.
+- Under a Linux memory limit, the queue counts clean inactive file pages as available. Dirty pages, pages being written and active files stay charged. For example, a 4 GiB request can fit with 1 GiB free and 4 GiB of clean inactive files. If the slice still lacks room, the queue skips RAM cache entries last written outside it. When ownership is unclear, it stops at the first folder that releases no room in that slice. A grant needs a fresh reading.
 - `fastgate doctor --fix io-accounting` lets systemd count what each run writes. It asks for a yes and the password, so only the user runs it.
 
-## Rust test builds in RAM on Linux
+## RAM cache on Linux
 
 Recommend this when someone often edits and tests Rust code and wants fewer SSD writes. It uses spare memory between runs. Saving files and compressing or unpacking test programs take CPU time, so an edit can be slower. Leave it off if builds already use nearly all the available memory.
 
-**The user decides the size, and fastgate accepts any.** It recommends at most a quarter of the memory, and no RAM builds below 32 GB of memory. Above that it only warns, because tests cannot use the memory that builds keep. `fastgate setup` and Settings in `fastgate tui` offer every size on every Linux computer. Never tell a user that their computer is too small for this: give the recommendation and its reason, and leave the choice to them.
+**The user decides the size, and fastgate accepts any.** It recommends at most a quarter of the memory. Below 32 GB it recommends leaving the RAM cache off. Above that it only warns, because tests cannot use the memory that builds keep. `fastgate setup` and Settings in `fastgate tui` offer every size on every Linux computer. Never tell a user that their computer is too small for this: give the recommendation and its reason, and leave the choice to them.
 
-**8 GiB is the smallest useful budget.** Smaller settings are accepted, but a busy cache may keep writing files back to disk. On a machine with 32 GiB and one active worktree, start with the example below if `fastgate doctor` shows enough room. Only the user sets this budget. It is off by default. `fastgate improve` proposes one (FG6929) where the records show that it would help, and says when a project goes past the one that is set (FG6928).
+**For Rust builds, start with an 8 GiB RAM cache limit.** Smaller settings are accepted, but a busy cache may keep writing files back to disk. On a machine with 32 GiB and one active worktree, start with the example below if `fastgate doctor` shows enough room. Only the user sets this limit. It is off by default. `fastgate improve` proposes one (FG6929) where the records show that it would help, and says when a project never uses the cache for Rust builds (FG6928).
 
 ```yaml
 # ~/.fastgate/fastgate.yaml
@@ -174,11 +174,11 @@ ram:
   empty-after: 4h
 ```
 
-The budget is a ceiling. The queue counts retained files and room for active writes. Linux often gives `/dev/shm` half of RAM. If a 90 GiB budget exceeds the disk’s capacity, Setup and Doctor show the command the user can run to enlarge it until reboot, `sudo mount -o remount,size=90G /dev/shm`. It may ask for a password. Never run it for the user.
+The RAM cache limit applies across checkouts. The queue counts retained files and room for active writes. Linux often gives `/dev/shm` half of RAM. If a 90 GiB budget exceeds the disk’s capacity, Setup and Doctor show the command the user can run to enlarge it until reboot, `sudo mount -o remount,size=90G /dev/shm`. It may ask for a password. Never run it for the user.
 
-Set `ram.budget` to `0GiB` to turn it off. On the next command, fastgate releases idle builds last claimed by this home. Other homes keep their builds and the shared shutdown saver stays on while any build needs saving. All worktrees share the budget. Each keeps its own compiler files.
+Set `ram.budget` to `0GiB` to turn it off. On the next command, fastgate releases idle cache entries last claimed by this home. Other homes keep their builds and the shared shutdown saver stays on while any build needs saving. All worktrees share the budget. Each keeps its own compiler files.
 
-### Which builds can use it
+### Which Rust builds can use it
 
 Every build folder inside the checkout, also one that the project names itself:
 
@@ -213,11 +213,11 @@ The checks of a run and a plain `cargo` call can share the folder, as they share
 - Later builds can keep incremental compiler files in RAM, both for a checkout’s own build folder and for a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. In a checkout's own build folder, fastgate can keep a local crate's Rust archive in RAM, and its test program with `ram-test-programs: true`. This needs a private user runtime directory and a known Cargo unit layout. Programs also need an executable RAM disk. Metadata, external dependencies and standalone binaries stay on disk.
 - Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. When other checks are named, Cargo can build a crate once more with other features below it. Such a new build asks by the size of the crate's largest other build of the same kind in that build folder. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
 
-### When idle builds leave
+### When idle RAM cache entries expire
 
-Each checkout has its own clock. Run `fastgate config explain ram.empty-after` to see the setting and where it comes from. `ram.empty-after` defaults to `4h`. Set it to a positive duration such as `45m`, or `never` to disable timed cleanup. The systemd user manager runs a one-time timer. Without a user manager the next fastgate command clears overdue builds. A run waiting for memory can reclaim idle checkouts immediately even with `never`.
+Each checkout has its own clock. Run `fastgate config explain ram.empty-after` to see the setting and where it comes from. `ram.empty-after` defaults to `4h`. Set it to a positive duration such as `45m`, or `never` to disable timed cleanup. The systemd user manager runs a one-time timer. Without a user manager the next fastgate command clears expired entries. A run waiting for memory can reclaim idle checkouts immediately even with `never`.
 
-Check `fastgate doctor --json` under `ram_builds.checkouts`. An active checkout has no `idle_ms`. A null `empty_in_ms` means no countdown. The live view's **Machine** panel shows the total held in GiB when any builds are in RAM. **Clear cache** asks once. The command `fastgate cache clear-ram` acts immediately. Both skip active checkouts and compiler readers, and apply the same save rule as shutdown. The amount freed can be smaller than the total shown.
+Check `fastgate doctor --json` under `ram_builds.checkouts`. An active checkout has no `idle_ms`. A null `empty_in_ms` means no countdown. The live view's **Machine** panel shows the total held in GiB when any builds are in RAM. **Clear RAM cache** (shortened to **Clear RAM** or **Clear**) asks once. The command `fastgate cache clear-ram` acts immediately. Both skip active checkouts and compiler readers, and apply the same save rule as shutdown. The amount freed can be smaller than the total shown.
 
 ### When space runs short
 
@@ -233,9 +233,9 @@ While RAM holds unsaved work, `fastgate doctor` names the temporary systemd user
 
 ### Check a run
 
-In `fastgate run --json`, a target with `build_placement` set to `ram` can still have individual compilers writing to disk: `ram_builds.units` counts every crate build that asked for RAM notes and `ram_builds.units_in_ram` counts how many stayed there. When only some stayed in RAM, `build_placement` stays `ram` and `build_placement_reason` gives the counts and the most frequent fallback reasons; when none stayed in RAM and `output_admitted_bytes` is 0, `build_placement` falls back to `disk` (or `lane`) with the same reason. Read `build_placement_reason` for the lane or the reason the build stayed on disk. § Which builds can use it says what to do about each reason. Check `ram_builds.notes` for individual fallbacks and reservation overruns. The run’s `ram_builds.save_bytes` counts bytes the background saver copied to disk. It skips compiler files when the disk copy is as new or newer.
+In `fastgate run --json`, a target with `build_placement` set to `ram` can still have individual compilers writing to disk: `ram_builds.units` counts every crate build that asked for RAM notes and `ram_builds.units_in_ram` counts how many stayed there. When only some stayed in RAM, `build_placement` stays `ram` and `build_placement_reason` gives the counts and the most frequent fallback reasons; when none stayed in RAM and `output_admitted_bytes` is 0, `build_placement` falls back to `disk` (or `lane`) with the same reason. Read `build_placement_reason` for the lane or the reason the build stayed on disk. § Which Rust builds can use it says what to do about each reason. Check `ram_builds.notes` for individual fallbacks and reservation overruns. The run’s `ram_builds.save_bytes` counts bytes the background saver copied to disk. It skips compiler files when the disk copy is as new or newer.
 
-A target's `ram_write_bytes` is what its own compilers wrote to RAM, which `write_bytes` does not hold. It is null when nobody measured it, and absent for a build on disk. To see what the RAM build cache keeps off the SSD over days, read `commands.written` of `fastgate status --machine --disk --json`, or open the page Disk of the live view.
+A target's `ram_write_bytes` is what its own compilers wrote to RAM, which `write_bytes` does not hold. It is null when nobody measured it, and absent for a build on disk. To see what the RAM cache keeps off the SSD over days, read `commands.written` of `fastgate status --machine --disk --json`, or open the page Disk of the live view.
 
 Use `ram_builds.output_admitted_bytes` to see the size of libraries and programs newly kept in RAM. Reusing an output adds nothing. `ram_builds.output_spilled_bytes` counts bytes written when outputs move back to disk. A program may be compressed, and an output moved to disk today may have entered RAM on an earlier run. Background copies also appear in `save_bytes`, so do not add the counters together.
 

@@ -275,7 +275,7 @@ fn where_it_built_is_said_only_for_a_target_that_built() {
         let doc = friday(|run| {
             for t in &mut run.targets {
                 t.placement = Some("disk".into());
-                t.placement_reason = Some("no RAM budget is set".into());
+                t.placement_reason = Some("no RAM cache limit is set".into());
                 if let Part::Read(phases) = &mut t.phases {
                     (phases.build_ms, phases.test_ms) = (build_ms, Some(9_000));
                 }
@@ -288,7 +288,7 @@ fn where_it_built_is_said_only_for_a_target_that_built() {
     };
     let plain = built(None);
     assert!(!plain.contains("on disk"), "{plain}");
-    says(&built(Some(1_000)), &["1s on disk: no RAM budget"]);
+    says(&built(Some(1_000)), &["1s on disk: no RAM cache limit"]);
 }
 
 #[test]

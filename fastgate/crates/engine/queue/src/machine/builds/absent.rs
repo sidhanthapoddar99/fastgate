@@ -9,8 +9,8 @@ pub use budget::{Budget, Holding, Inventory, PlacementSummary};
 use crate::store::Store;
 use std::io;
 
-/// Why this platform offers no RAM build cache, for every report that would describe one.
-pub const NOT_OFFERED: Option<&str> = Some("RAM build placement is unavailable on this platform");
+/// Why this platform offers no RAM cache, for every report that would describe one.
+pub const NOT_OFFERED: Option<&str> = Some("RAM cache placement is unavailable on this platform");
 
 pub fn recorded_sizes(_: &Store, _: Option<&std::path::Path>) -> io::Result<(u64, Option<u64>)> {
     Ok((0, None))
@@ -20,7 +20,7 @@ pub fn retained_bytes(_: &Store) -> io::Result<u64> {
     Ok(0)
 }
 
-/// No RAM build cache is offered here, so there is nothing to take stock of.
+/// No RAM cache is offered here, so there is nothing to take stock of.
 pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     let _ = store;
     Err(io::Error::new(
@@ -29,7 +29,7 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     ))
 }
 
-/// No RAM build cache is offered here, so it is given no room.
+/// No RAM cache is offered here, so it is given no room.
 pub fn memory_room(
     store: Option<&Store>,
     limits: fastgate_schedule::Limits,
@@ -67,7 +67,7 @@ pub mod alarm {
     }
 }
 
-/// No RAM build cache exists on this platform, so admission can free none.
+/// No RAM cache exists on this platform, so admission can free none.
 pub(crate) fn idle_bytes(_store: &Store) -> u64 {
     0
 }
@@ -82,7 +82,7 @@ pub(crate) fn idle_for_admission(
     false
 }
 
-/// A RAM build cache, which no lease here can open.
+/// A RAM cache, which no lease here can open.
 pub enum Cache {}
 
 impl Cache {
@@ -114,8 +114,8 @@ impl Cache {
 }
 
 impl crate::Lease {
-    /// No RAM build cache is offered here, so none opens.
-    pub fn ram_builds(&self, budget: u64, grant: u64) -> Result<Cache, String> {
+    /// No RAM cache is offered here, so none opens.
+    pub fn ram_cache(&self, budget: u64, grant: u64) -> Result<Cache, String> {
         let _ = (budget, grant);
         Err(NOT_OFFERED.unwrap_or_default().to_owned())
     }

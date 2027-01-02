@@ -42,7 +42,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "RAM",
-        "What compilers wrote to the RAM build cache. Copies that fastgate saves from there to \
+        "What compilers wrote to the RAM cache. Copies that fastgate saves from there to \
          the SSD later are in no check's bytes.",
     ),
     (

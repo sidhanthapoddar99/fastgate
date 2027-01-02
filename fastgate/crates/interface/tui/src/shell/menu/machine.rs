@@ -74,8 +74,10 @@ fn clear_button(cx: &Cx<'_>, width: u16) -> Option<Shown> {
         format!("{gib:.0}")
     };
     let value = format!("{value}GiB");
-    let label = if 12 + value.len() <= usize::from(width) {
-        "Clear cache"
+    let label = if "Clear RAM cache ".len() + value.len() <= usize::from(width) {
+        "Clear RAM cache"
+    } else if "Clear RAM ".len() + value.len() <= usize::from(width) {
+        "Clear RAM"
     } else {
         "Clear"
     };
@@ -89,7 +91,7 @@ fn clear_button(cx: &Cx<'_>, width: u16) -> Option<Shown> {
         line,
         clear: true,
         says: Some(format!(
-            "Rust builds hold {} in RAM. Click to clear idle builds.",
+            "The RAM cache holds {}. Click to clear idle entries.",
             fastgate_base::format::bytes(bytes)
         )),
     })

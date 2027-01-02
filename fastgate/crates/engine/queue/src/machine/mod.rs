@@ -5,7 +5,7 @@
 //! what that platform does not expose is an error or absent, never a guess.
 
 pub(crate) mod affinity;
-// RAM build placement needs tmpfs, the Linux open calls that keep a walk inside one mount, and a
+// RAM cache placement needs tmpfs, the Linux open calls that keep a walk inside one mount, and a
 // cgroup to charge a cache to; elsewhere the absent half, which never makes such a cache.
 #[cfg_attr(not(target_os = "linux"), path = "builds/absent.rs")]
 pub mod builds;

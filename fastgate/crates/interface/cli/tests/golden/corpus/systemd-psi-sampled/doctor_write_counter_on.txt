@@ -3,7 +3,7 @@ exit: Some(0)
 --- stdout
 Write accounting: io.stat
 Reserve  CPU from default, memory from default
-RAM build cache: disk
+RAM cache: disk
   0 B occupied
 provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation
 Disk space for known output locations

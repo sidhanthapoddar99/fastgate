@@ -20,8 +20,8 @@ reserve:                            # what stays free for other programs
   priority: normal                  # low, normal
 
 ram:
-  budget: 8GiB                      # builds in memory may take this much; normal: none, all on disk
-  empty-after: 4h                   # release idle Rust builds after this long, or never
+  budget: 8GiB                      # shared RAM cache limit, off by default
+  empty-after: 4h                   # release idle RAM cache entries after this long, or never
 
 retention:                          # how long the store keeps things
   max-pass-bytes: 536870912         # stored passes, for each project

@@ -42,7 +42,7 @@ fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
         let amount = fastgate_base::format::bytes(expected);
         assert!(
             text.contains(&format!(
-                "{amount} machine-wide budget from ~/.fastgate/fastgate.yaml"
+                "{amount} machine-wide RAM cache limit from ~/.fastgate/fastgate.yaml"
             )),
             "{text}"
         );

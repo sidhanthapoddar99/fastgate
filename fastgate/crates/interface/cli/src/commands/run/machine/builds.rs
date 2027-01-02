@@ -243,7 +243,7 @@ fn claim(
     )?;
     let spare = funding::available(lease, capacity, limits, budget)?;
     let cache = lease
-        .ram_builds(budget, spare)
+        .ram_cache(budget, spare)
         .map(|cache| cache.with_expiry(home, after))?;
     seeds.start(cache, loaded.config.rust.ram_test_programs)
 }
@@ -327,9 +327,9 @@ pub(in crate::commands::run) fn settle(
     Some(
         Diagnostic::warning(
             &CANNOT_START,
-            format!("the RAM build cache measurement could not be kept: {error}"),
+            format!("the RAM cache usage could not be recorded: {error}"),
         )
-        .about("the RAM build cache"),
+        .about("the RAM cache"),
     )
 }
 

@@ -1,4 +1,4 @@
-//! Owned native build targets under the queue's machine-wide RAM budget.
+//! Owned native build targets under the queue's machine-wide RAM cache limit.
 
 mod budget;
 mod disk;
@@ -15,7 +15,7 @@ pub use budget::{Budget, Holding, Inventory, PlacementSummary};
 pub use packages::Stage;
 pub use reclaim::{alarm, clear_home, clear_idle};
 
-/// Why this platform offers no RAM build cache; `None` where it may offer one.
+/// Why this platform offers no RAM cache; `None` where it may offer one.
 pub const NOT_OFFERED: Option<&str> = None;
 pub(crate) use reclaim::{idle_bytes, idle_for_admission};
 
@@ -225,7 +225,7 @@ enum State {
 impl Lease {
     /// Open an isolated cache while this lease still owns all the producer cgroups. `grant` is
     /// what the lease can spare for the files.
-    pub fn ram_builds(&self, budget: u64, grant: u64) -> Result<Cache, String> {
+    pub fn ram_cache(&self, budget: u64, grant: u64) -> Result<Cache, String> {
         let deadline = cache_cutoff();
         bounded_io::within_cutoff(Some(deadline), || {
             self.claim_ram_builds(budget, grant, deadline)
@@ -528,7 +528,7 @@ fn scan_caches(
         match (mine, state) {
             (Some(_), State::Active(_)) => {
                 return Err(io::Error::other(
-                    "this checkout's RAM target is still pinned",
+                    "this checkout's RAM cache entry is still pinned",
                 ));
             }
             (Some((_, checkout, identity)), State::Idle(size)) => {
@@ -692,7 +692,7 @@ fn diagnostic(d: fastgate_diag::Diagnostic) -> io::Error {
 
 fn sum(left: u64, right: u64) -> io::Result<u64> {
     left.checked_add(right)
-        .ok_or_else(|| io::Error::other("RAM build usage overflowed"))
+        .ok_or_else(|| io::Error::other("RAM cache usage overflowed"))
 }
 
 fn fits(root: &Path, used: u64, pending: u64, growth: u64, budget: u64) -> io::Result<bool> {

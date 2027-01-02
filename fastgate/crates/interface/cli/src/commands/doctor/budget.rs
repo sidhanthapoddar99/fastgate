@@ -131,7 +131,7 @@ impl Report {
         let (total, room) = usable_memory(seen.memory_total, room)?;
         if proposal_limit(total) == 0 {
             return Err(format!(
-                "fastgate recommends no RAM builds below 32 GB of usable memory. {YOURS}"
+                "fastgate recommends leaving the RAM cache off below 32 GB of usable memory. {YOURS}"
             ));
         }
         let reused = if source == "recent guarded runs" {
@@ -149,7 +149,7 @@ impl Report {
             room,
         )
         .ok_or_else(|| format!(
-            "the cache and one active build exceed the {} recommendation or available tmpfs and RAM. {YOURS}",
+            "the cache and one active writer exceed the {} recommendation or available tmpfs and RAM. {YOURS}",
             bytes(proposal_limit(total))
         ))?;
         self.proposed_checkouts = count;
@@ -175,11 +175,11 @@ impl Report {
     }
 
     pub(super) fn text(&self) -> String {
-        let mut text = format!("RAM build cache: {}\n", self.mode);
+        let mut text = format!("RAM cache: {}\n", self.mode);
         if let Some((amount, source)) = self.effective_bytes.zip(self.budget_source) {
             let _ = writeln!(
                 text,
-                "  {} machine-wide budget from {source}",
+                "  {} machine-wide RAM cache limit from {source}",
                 bytes(amount)
             );
         }
@@ -209,7 +209,7 @@ impl Report {
         }
         if let Some(config) = &self.config {
             text.push_str(&format!(
-                "Proposed for {} checkout(s), allowing one active build:\n{config}\n",
+                "Proposed for {} checkout(s), allowing one active writer:\n{config}\n",
                 self.proposed_checkouts
             ));
         }

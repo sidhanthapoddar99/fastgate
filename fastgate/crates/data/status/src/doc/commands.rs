@@ -151,7 +151,7 @@ pub struct TargetCost {
     /// The memory it held on average while it ran, when it was measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub average_bytes: Option<u64>,
-    /// What its compilers wrote to the RAM build cache, which `writes` does not hold. `None`: not
+    /// What its compilers wrote to the RAM cache, which `writes` does not hold. `None`: not
     /// measured.
     pub ram_bytes: Option<u64>,
     /// Why its Cargo build kept its files out of RAM. `None` for a build in RAM, and for a target
@@ -376,7 +376,7 @@ pub struct TargetDay {
     pub saved_unknown: u64,
     pub write_bytes: u64,
     pub write_unknown: u64,
-    /// What its compilers wrote to the RAM build cache, which `write_bytes` does not hold.
+    /// What its compilers wrote to the RAM cache, which `write_bytes` does not hold.
     pub ram_bytes: u64,
     pub ram_unknown: u64,
     /// What its reused passes would have written, an estimate, and how many of them it lacks.

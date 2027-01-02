@@ -8,8 +8,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-const NO_RAM: &str =
-    "builds in memory need `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero";
+const NO_RAM: &str = "the RAM cache needs `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero";
 
 impl Lab {
     /// A project whose config does not name the setting.

@@ -210,7 +210,7 @@ pub struct TargetCost {
     pub cases: Option<Cases>,
     /// The bytes it wrote and the counter that says so. What went to memory is not in them.
     pub writes: Measured<(u64, String)>,
-    /// What its compilers wrote to the RAM build cache. `None`: not measured.
+    /// What its compilers wrote to the RAM cache. `None`: not measured.
     pub ram_bytes: Option<u64>,
     /// Why its Cargo build kept its files out of RAM. `None` for a build in RAM and for a target that
     /// Cargo does not build.
