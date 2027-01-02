@@ -1,5 +1,6 @@
 //! Private working directories for recipe blocks. Only a completed step leaves reusable files.
 use super::{Cache, Entry, Lease, disk, packages, tree};
+use crate::machine::temp::recipe::Watch;
 use fastgate_base::time::now_ms;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -15,6 +16,8 @@ pub(super) struct Slot {
     block: String,
     directory: PathBuf,
     ready: bool,
+    pub(super) initial: u64,
+    pub(super) grant: u64,
 }
 
 impl Slot {
@@ -68,25 +71,70 @@ impl Request {
                 block: block.into(),
                 directory: directory.into(),
                 ready: false,
+                initial: 0,
+                grant: 0,
             },
             capacity,
         }
     }
 }
 
+/// Leave the same quarter of headroom for the workload and the measured folder.
+fn padded(bytes: u64) -> u64 {
+    bytes.saturating_add(bytes.div_ceil(4))
+}
+
+fn reservation(bytes: u64, peak: u64, memory: u64) -> Result<(u64, u64), String> {
+    if bytes == 0 || peak == 0 {
+        return Err("the recipe has no complete disk measurement".into());
+    }
+    let grant = memory.saturating_sub(padded(peak));
+    if grant == 0 {
+        return Err("the run needs its memory for the measured recipe peak".into());
+    }
+    Ok((padded(bytes), grant))
+}
+
 impl Lease {
+    /// Measure the first successful disk build without following any directory links.
+    pub fn recipe_measurement(&self, directory: &Path) -> io::Result<(u64, u64)> {
+        use rustix::fs::{self, Mode};
+        let slice = self
+            .enclosing_slice()
+            .map_err(|d| io::Error::other(d.cause))?
+            .ok_or_else(|| io::Error::other("the recipe has no verified memory slice"))?;
+        let root = fs::open(
+            &self.record().ticket.who.worktree,
+            tree::DIRECTORY,
+            Mode::empty(),
+        )?;
+        let output = tree::open_at(&root, directory, tree::DIRECTORY)?;
+        let bytes = super::recipe_bytes(&output)?;
+        Ok((bytes, crate::machine::cgroup::peak(&slice)?))
+    }
+
     /// Reserve the additional bytes needed to reach the measured capacity, within this grant.
     pub fn recipe_folder(
         &self,
         block: &str,
         directory: &Path,
-        capacity: u64,
+        bytes: u64,
+        peak: u64,
         budget: u64,
-        grant: u64,
     ) -> Result<RecipeFolder, String> {
+        let (capacity, grant) = reservation(bytes, peak, self.runner_memory())?;
         let request = Request::new(block, directory, capacity);
-        self.claim_folder(budget, grant, Some(request))
-            .map(RecipeFolder::new)
+        let cache = self.claim_folder(budget, grant, Some(request))?;
+        let mut folder = RecipeFolder::new(cache);
+        let watch = Watch::start(
+            &self.registration(),
+            folder.directory(),
+            folder.capacity(),
+            folder.cache.growth,
+        );
+        folder.watch =
+            Some(watch.map_err(|e| format!("cannot monitor the recipe RAM cache: {e}"))?);
+        Ok(folder)
     }
 }
 
@@ -94,6 +142,7 @@ impl Lease {
 pub struct RecipeFolder {
     cache: Cache,
     started_ms: u64,
+    watch: Option<Watch>,
 }
 
 impl RecipeFolder {
@@ -101,6 +150,7 @@ impl RecipeFolder {
         Self {
             cache,
             started_ms: now_ms(),
+            watch: None,
         }
     }
 
@@ -141,6 +191,9 @@ impl RecipeFolder {
         entry.idle = Some(bytes);
         entry.used_at = now_ms();
         disk::save(bucket, &entry)?;
+        if let Some(watch) = self.watch {
+            watch.end(over && passed)?;
+        }
         Ok(super::FolderUse {
             bytes,
             written: walked.fresh,

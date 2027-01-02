@@ -9,6 +9,16 @@ pub struct TempUsage {
     pub shmem_peak_bytes: Option<u64>,
     pub tmpdir_limit_bytes: u64,
     pub scratch_limit_bytes: u64,
+    #[serde(skip)]
+    pub(crate) recipe: Recipe,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) enum Recipe {
+    #[default]
+    None,
+    Used,
+    Over,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -36,6 +46,7 @@ impl TempUsage {
             shmem_peak_bytes: None,
             tmpdir_limit_bytes,
             scratch_limit_bytes,
+            recipe: Recipe::None,
         }
     }
 
@@ -59,7 +70,7 @@ impl TempUsage {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn from_line(rest: &str) -> Option<Self> {
         let values: Vec<_> = rest.split_whitespace().collect();
-        let [tmp, scratch, shmem, tmp_limit, scratch_limit] = values.as_slice() else {
+        let [tmp, scratch, shmem, tmp_limit, scratch_limit, recipe] = values.as_slice() else {
             return None;
         };
         Some(Self {
@@ -71,6 +82,12 @@ impl TempUsage {
             },
             tmpdir_limit_bytes: tmp_limit.parse().ok()?,
             scratch_limit_bytes: scratch_limit.parse().ok()?,
+            recipe: match *recipe {
+                "none" => Recipe::None,
+                "used" => Recipe::Used,
+                "over" => Recipe::Over,
+                _ => return None,
+            },
         })
     }
 
@@ -79,8 +96,13 @@ impl TempUsage {
         let shmem = self
             .shmem_peak_bytes
             .map_or_else(|| "-".to_owned(), |n| n.to_string());
+        let recipe = match self.recipe {
+            Recipe::None => "none",
+            Recipe::Used => "used",
+            Recipe::Over => "over",
+        };
         format!(
-            "tmpfs {} {} {shmem} {} {}",
+            "tmpfs {} {} {shmem} {} {} {recipe}",
             self.tmpdir_peak_bytes,
             self.scratch_peak_bytes,
             self.tmpdir_limit_bytes,

@@ -7,6 +7,7 @@
 #[path = "usage.rs"]
 mod usage;
 
+pub(crate) use usage::Recipe;
 pub use usage::TempUsage;
 
 use fastgate_schedule::model::{Registration, TempLimits};
@@ -83,6 +84,10 @@ impl TempRun {
     }
 
     pub(crate) fn sample(&mut self) -> io::Result<Option<String>> {
+        match self.0 {}
+    }
+
+    pub(crate) fn final_recipes(&mut self) {
         match self.0 {}
     }
 

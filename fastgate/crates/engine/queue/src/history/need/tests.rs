@@ -265,3 +265,22 @@ fn what_threads_used_before_a_stop_never_counts_again() {
         Some(with_headroom(GIB) / 4)
     );
 }
+
+#[test]
+fn a_recipe_retry_needs_a_real_stop_or_a_proved_overrun() {
+    use crate::launch::TempUsage;
+    let mut end = exited(1, 1, 1);
+    end.temp = TempUsage::from_line("0 0 - 10 10 used");
+    assert!(end.temp.is_some());
+    assert!(!end.retry_recipe_on_disk(), "a tool failure must stand");
+    end.ended = Ended::Retired("memory".into());
+    end.hard_memory_limit = true;
+    assert!(end.retry_recipe_on_disk());
+    end.temp = TempUsage::from_line("0 0 - 10 10 none");
+    assert!(!end.retry_recipe_on_disk());
+    end.hard_memory_limit = false;
+    end.temp = TempUsage::from_line("0 0 - 10 10 over");
+    assert!(end.retry_recipe_on_disk());
+    end.ended = Ended::Cancelled(None);
+    assert!(!end.retry_recipe_on_disk());
+}

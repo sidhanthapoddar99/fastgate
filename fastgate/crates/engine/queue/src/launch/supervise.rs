@@ -346,7 +346,10 @@ impl Supervisor<'_> {
         {
             self.trouble(&why);
         }
-        if let Some(temp) = self.resources.temp.take() {
+        if let Some(mut temp) = self.resources.temp.take() {
+            if !status.success() || ending.is_some() {
+                temp.final_recipes();
+            }
             match temp.finish() {
                 Ok(Some(usage)) => self.note(&usage.line()),
                 Ok(None) => {}

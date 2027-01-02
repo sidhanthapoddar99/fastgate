@@ -4,6 +4,7 @@
 mod claim;
 mod folder;
 mod read;
+pub(crate) mod recipe;
 mod tree;
 mod usage;
 
@@ -11,6 +12,7 @@ use claim::Claim;
 use folder::queue_root_at;
 pub(crate) use folder::{QueueFolder, existing_root};
 pub use read::staging_logs;
+pub(crate) use usage::Recipe;
 use usage::Root;
 pub use usage::TempUsage;
 
@@ -115,12 +117,24 @@ impl TempRun {
 
     pub(crate) fn sample(&mut self) -> io::Result<Option<String>> {
         let tmpdir = self.sample_tmpdir();
-        let scratch = registered_usage(&self.directory, self.usage.scratch_limit_bytes)?;
-        self.usage.shmem_peak_bytes = self.usage.shmem_peak_bytes.max(self.claim.owner.shmem());
+        let shmem = self.claim.owner.shmem();
+        let scratch = registered_usage(
+            &self.directory,
+            self.usage.scratch_limit_bytes,
+            shmem,
+            &mut self.usage.recipe,
+        )?;
+        self.usage.shmem_peak_bytes = self.usage.shmem_peak_bytes.max(shmem);
         self.incomplete |= tmpdir.incomplete || scratch.incomplete;
         let tmp_over = self.usage.record(Root::Tmpdir, tmpdir.bytes);
         let scratch_over = self.usage.record(Root::RunnerScratch, scratch.bytes);
-        Ok(tmp_over.or(scratch_over))
+        let over = (self.usage.recipe == Recipe::Over)
+            .then(|| "recipe RAM cache reservation exceeded".into());
+        Ok(tmp_over.or(scratch_over).or(over))
+    }
+
+    pub(crate) fn final_recipes(&mut self) {
+        recipe::final_state(&self.directory, &mut self.usage.recipe);
     }
 
     fn sample_tmpdir(&self) -> tree::Sample {
@@ -238,7 +252,12 @@ pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::
     file.write_all(path.as_os_str().as_encoded_bytes())
 }
 
-fn registered_usage(parent: &OwnedFd, limit: u64) -> io::Result<tree::Sample> {
+fn registered_usage(
+    parent: &OwnedFd,
+    limit: u64,
+    shmem: Option<u64>,
+    recipe: &mut Recipe,
+) -> io::Result<tree::Sample> {
     let mut sample = tree::Sample::default();
     if std::env::var_os(TMPFS_DIR_ENV).is_some() {
         match tree::subdir(parent, OsStr::new(LOGS)) {
@@ -269,6 +288,9 @@ fn registered_usage(parent: &OwnedFd, limit: u64) -> io::Result<tree::Sample> {
             continue;
         }
         let name = OsStr::from_bytes(record.file_name().to_bytes());
+        if recipe::sample(&scratch, name, shmem, recipe)? {
+            continue;
+        }
         match measure_registered(&mut sample, &scratch, name, limit) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {

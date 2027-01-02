@@ -166,3 +166,48 @@ fn an_impossible_request_never_evicts_another_block() {
     assert!(lab.step("test.new", "two", BUDGET + 1).is_err());
     assert!(file.exists());
 }
+
+#[test]
+fn only_spare_memory_above_the_measured_demand_can_fund_an_edit() {
+    assert!(reservation(0, PAGE, BUDGET).is_err());
+    assert!(reservation(PAGE, 0, BUDGET).is_err());
+    assert!(reservation(PAGE, 4 * PAGE, 5 * PAGE).is_err());
+    assert_eq!(
+        reservation(4 * PAGE, 4 * PAGE, 6 * PAGE).unwrap(),
+        (5 * PAGE, PAGE)
+    );
+}
+
+#[test]
+fn two_writers_share_spare_memory_and_a_warm_folder_costs_only_its_growth() {
+    use fastgate_schedule::model::Registration;
+    let lab = Lab::new();
+    let owner = Registration {
+        run: fastgate_base::RunId::new("folder").unwrap(),
+        seq: 1,
+        ledger_root: None,
+    };
+    let start = |block: &str, spare: u64| {
+        let (checkout, identity) = resolve_checkout(&lab.root.path().join("work"))?;
+        let recipe = Some(Request::new(block, Path::new("out"), 8 * PAGE));
+        let request = Claim {
+            budget: BUDGET,
+            grant: spare,
+            recipe,
+        };
+        claim_catalogue(
+            &lab.store,
+            request,
+            checkout,
+            identity,
+            Some((owner.clone(), "slice".into())),
+        )
+    };
+    let warm = lab.claim();
+    fill(&warm, 6 * PAGE);
+    warm.finish(true).unwrap();
+    let a = start("test.compile", 9 * PAGE).unwrap();
+    assert_eq!(a.growth(), 2 * PAGE);
+    assert!(start("test.other", 12 * PAGE).is_err());
+    drop(a);
+}

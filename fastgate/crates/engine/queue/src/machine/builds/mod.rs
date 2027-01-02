@@ -96,6 +96,11 @@ const EDIT: u64 = 256 << 20;
 /// How long the end of a run may take to measure its folder and to make the budget hold again.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Count hard-linked outputs once for the temporary space sampler too.
+pub(crate) fn recipe_bytes(dir: &rustix::fd::OwnedFd) -> io::Result<u64> {
+    tree::allocated(dir, &mut tree::Walked::default())
+}
+
 pub fn shutdown_unit() -> Option<&'static str> {
     use fastgate_exec::isolation::systemd::cache_save;
     (!Store::uses_private_fixture() && cache_save::armed() == Ok(true)).then_some(cache_save::NAME)
@@ -217,7 +222,7 @@ impl Cache {
             .parent()
             .ok_or_else(|| io::Error::other("missing cache catalogue"))?;
         let _lock = disk::wait_catalogue(catalogue)?;
-        let scan = scan_caches(&self.store, catalogue, &self.boot, None)?;
+        let scan = scan_caches(&self.store, catalogue, &self.boot, None, None)?;
         make_room(scan.used, scan.evict, |used| Ok(used <= self.budget)).map(|_| ())
     }
 }
@@ -411,7 +416,7 @@ fn claim_catalogue(
     let key = Entry::key(&checkout, recipe.as_ref().map(|r| &r.slot))?;
     let bucket = root.join(&key);
     let mine = (key.as_str(), checkout.as_path(), checkout_identity);
-    let mut scan = scan_caches(store, &root, boot, Some(mine))?;
+    let mut scan = scan_caches(store, &root, boot, Some(mine), owner.as_ref().map(|o| &o.0))?;
     let discarded = recipe::discard_incomplete(&bucket, &mut scan.ours)?;
     scan.used = scan.used.saturating_sub(discarded);
     if let Some((entry, size)) = &mut scan.ours
@@ -429,6 +434,11 @@ fn claim_catalogue(
         budget,
         grant,
     )?;
+    if recipe.is_some() && sum(growth, scan.peers)? > grant.min(scan.spare) {
+        return Err(io::Error::other(
+            "other RAM cache writers already need this run's spare memory",
+        ));
+    }
     let enough = |used| fits(&root, used, scan.pending, growth, budget);
     if !make_room(scan.used, scan.evict, enough)? {
         return Err(io::Error::other(
@@ -440,7 +450,11 @@ fn claim_catalogue(
         Some((entry, retained)) => (entry, retained, disk::pin(&bucket)?),
         None => disk::create(&bucket, checkout, checkout_identity, boot, slot.clone())?,
     };
-    entry.recipe = slot;
+    entry.recipe = slot.map(|mut slot| {
+        slot.initial = retained;
+        slot.grant = grant;
+        slot
+    });
     (entry.owner, entry.slice) = owner.unzip();
     entry.home = store.home().map(PathBuf::from);
     entry.retained = retained;
@@ -555,6 +569,8 @@ fn make_room(
 struct CacheScan {
     used: u64,
     pending: u64,
+    peers: u64,
+    spare: u64,
     evict: Vec<(u64, PathBuf, Entry, u64)>,
     ours: Option<(Entry, u64)>,
 }
@@ -566,8 +582,11 @@ fn scan_caches(
     root: &Path,
     boot: &str,
     mine: Option<(&str, &Path, Identity)>,
+    owner: Option<&Registration>,
 ) -> io::Result<CacheScan> {
     let mut used = 0_u64;
+    let mut peers = 0_u64;
+    let mut spare = u64::MAX;
     let mut pending = 0_u64;
     let mut evict = Vec::new();
     let mut ours = None;
@@ -627,12 +646,20 @@ fn scan_caches(
             (None, State::Active(size)) => {
                 used = sum(used, size)?;
                 pending = sum(pending, entry.growth)?;
+                if owner.is_some() && owner == entry.owner.as_ref() {
+                    peers = sum(peers, entry.charged())?;
+                    if let Some(slot) = &entry.recipe {
+                        spare = spare.min(slot.grant);
+                    }
+                }
             }
         }
     }
     Ok(CacheScan {
         used,
         pending,
+        peers,
+        spare,
         evict,
         ours,
     })

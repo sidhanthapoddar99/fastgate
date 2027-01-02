@@ -162,6 +162,10 @@ impl RecipeFolder {
 }
 
 impl crate::Lease {
+    pub fn recipe_measurement(&self, _: &std::path::Path) -> io::Result<(u64, u64)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     pub fn recipe_folder(
         &self,
         _: &str,
