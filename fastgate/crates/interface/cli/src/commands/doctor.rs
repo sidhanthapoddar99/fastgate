@@ -23,7 +23,7 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate doctor",
-                does: "Show write accounting, build RAM and disk space by checkout",
+                does: "Show write accounting, RAM cache use and disk space by checkout",
             },
             Example {
                 run: "fastgate doctor --fix io-accounting",
@@ -59,7 +59,7 @@ fn command() -> Command {
                 .long("ram-retained-mib")
                 .value_parser(clap::value_parser!(u64).range(1..))
                 .requires("ram-peak-mib")
-                .help("Measured retained target per checkout in MiB"),
+                .help("Measured cached files per checkout in MiB"),
         )
         .arg(
             Arg::new("ram-peak-mib")
@@ -154,7 +154,7 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         .text(text)
         .field("io", &report)
         .field("reserve", &budget.reserve)
-        .field("ram_builds", &budget)
+        .field("ram_cache", &budget)
         .field("disk", &disk)
         .field("isolation", &isolation)
         .field("warnings", &open)

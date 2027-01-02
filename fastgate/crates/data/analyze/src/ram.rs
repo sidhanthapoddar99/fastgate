@@ -1,4 +1,4 @@
-//! Rust builds that could keep compiler files in RAM and did not: the computer has a RAM budget
+//! Rust builds that could keep compiler files in RAM and did not: the computer has a RAM cache limit
 //! that a project never uses, or it has none though its builds write much. The runs say where
 //! their builds went and why. What the computer's config says now comes from the caller.
 
@@ -117,7 +117,7 @@ fn unused(project: &str, builds: &[Build<'_>], days: &[Day]) -> Option<RamAdvice
     let what = seen.told(days);
     let setting = setting(why).map_or_else(String::new, |setting| format!(" {setting}"));
     Some(RamAdvice {
-        title: format!("Rust builds used no RAM in {what}, though `ram.budget` is set"),
+        title: format!("Rust builds skipped the RAM cache in {what}, though `ram.budget` is set"),
         action: format!("The runs say: {why}.{setting}"),
         message: format!(
             "`ram.budget` is set on this computer, and the Rust builds of this project used none of it in {what}. They wrote {}. The runs say: {why}.{setting}",
@@ -146,9 +146,9 @@ fn unset(projects: &[(String, Vec<Build<'_>>)], days: &[Day], suits_gib: u64) ->
         bytes(saves)
     );
     Some(RamAdvice {
-        title: format!("Rust builds wrote so much in {what}, and no `ram.budget` is set"),
+        title: format!("Rust builds wrote heavily in {what} with no RAM cache limit"),
         message: format!(
-            "Rust builds wrote {} in {what}, and this computer has no `ram.budget` that keeps their compiler files in RAM. {action}",
+            "Rust builds wrote {} in {what}, and the RAM cache has no limit set in `ram.budget`. {action}",
             bytes(all.written)
         ),
         action,

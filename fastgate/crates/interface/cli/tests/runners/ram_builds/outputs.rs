@@ -31,7 +31,7 @@ fn tools_can_copy_both_outputs_and_plain_cargo_rebuilds_after_memory_loss() {
     let (doc, exit) = finish(command(&sample, None, &["run", "rust.alpha"]));
     assert_eq!(exit, 0, "{doc:#}");
     assert!(
-        doc["ram_builds"]["output_admitted_bytes"].as_u64() > Some(0),
+        doc["ram_cache"]["rust"]["output_admitted_bytes"].as_u64() > Some(0),
         "{doc:#}"
     );
     let library = linked(root, "dep", true);

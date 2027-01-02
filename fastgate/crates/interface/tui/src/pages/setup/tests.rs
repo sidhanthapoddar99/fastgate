@@ -106,7 +106,7 @@ fn every_screen_is_as_committed() {
         &[
             at("Global", story(), GLOBAL, "", 80, 24),
             (
-                "Above the recommended build budget, 80 by 24".into(),
+                "Above the recommended RAM cache limit, 80 by 24".into(),
                 at_row(
                     story(),
                     "choice:ram.budget",

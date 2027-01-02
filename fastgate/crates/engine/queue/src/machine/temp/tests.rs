@@ -289,3 +289,57 @@ fn an_incomplete_scratch_sample_still_enforces_the_cap() {
     assert_eq!(temp.usage.scratch_peak_bytes, MIB);
     assert_eq!(temp.finish().expect("retire"), None);
 }
+
+#[test]
+fn recipe_reservations_count_hard_links_once_and_never_charge_scratch() {
+    let lab = fixture();
+    let root = lab.path();
+    let mut temp = TempRun::start(
+        root,
+        registration(),
+        Owner::Slice(root.join("gone")),
+        TempLimits::for_memory(8 * MIB),
+    )
+    .unwrap();
+    let folder = root.join("output");
+    private_dir(&folder).unwrap();
+    let watch = recipe::Watch::install(&temp.directory, &folder, MIB, MIB).unwrap();
+    std::fs::write(folder.join("one"), vec![1; MIB as usize]).unwrap();
+    std::fs::hard_link(folder.join("one"), folder.join("again")).unwrap();
+    assert_eq!(temp.sample().unwrap(), None);
+    assert_eq!(temp.usage.scratch_peak_bytes, 0);
+    std::fs::write(folder.join("more"), b"overflow").unwrap();
+    let reason = temp.sample().unwrap().unwrap();
+    assert!(reason.contains("recipe RAM cache"), "{reason}");
+    watch.end(true).unwrap();
+    let usage = temp.finish().unwrap().unwrap();
+    assert_eq!(usage.recipe, Recipe::Over);
+    assert_eq!(TempUsage::from_line(&usage.line()[6..]), Some(usage));
+    assert!(folder.join("one").exists());
+}
+
+#[test]
+fn a_recipe_that_ended_before_the_first_sample_still_reports_its_limit() {
+    for over in [false, true] {
+        let lab = fixture();
+        let root = lab.path();
+        let mut temp = TempRun::start(
+            root,
+            registration(),
+            Owner::Slice(root.join("gone")),
+            TempLimits::for_memory(8 * MIB),
+        )
+        .unwrap();
+        let folder = root.join("output");
+        private_dir(&folder).unwrap();
+        recipe::Watch::install(&temp.directory, &folder, MIB, MIB)
+            .unwrap()
+            .end(over)
+            .unwrap();
+        temp.final_recipes();
+        assert_eq!(
+            temp.usage.recipe,
+            if over { Recipe::Over } else { Recipe::Used }
+        );
+    }
+}

@@ -130,7 +130,7 @@ pub(super) fn write_data(folder: &Path) {
 /// The document inside the envelope every `--json` output shares.
 pub(crate) fn envelope(doc: &Status) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "command": "status",
         "ok": true,
         "exit_code": 0,

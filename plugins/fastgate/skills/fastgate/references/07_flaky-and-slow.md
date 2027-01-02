@@ -80,6 +80,6 @@ Use `fastgate analyze` to see what got slower. For a check such as `api.unit`, r
 | FG6921 | a `limit` or `case-limit` in the config is ten times what the tests need | write the value that it names |
 | FG6922 | a group was never red in 100 runs or more | no reason to delete it. Read what it guards, tell the user, and propose `when: asked` only when that seldom changes |
 
-FG6923 to FG6930 name tests that write a lot, miss their pass or can never keep one, Rust packages that are built again and again, and Rust builds that use no RAM (`19_analyze.md` § What the tests themselves cost). A check that is red and green at the same commit is listed too: compare setup and inputs of both runs before you call the test unsteady.
+FG6923 to FG6930 name tests that write a lot, miss their pass or can never keep one, Rust packages that are built again and again, and Rust builds that skip the RAM cache (`19_analyze.md` § What the tests themselves cost). A check that is red and green at the same commit is listed too: compare setup and inputs of both runs before you call the test unsteady.
 
 `fastgate improve set <ID> <status>` says where you stand (`03_commands.md` § Reading results afterwards).

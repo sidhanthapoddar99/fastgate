@@ -58,26 +58,26 @@ fn clear_cache_asks_once_and_only_when_the_machine_holds_builds() {
     assert!(
         !Stage::new(doc.clone())
             .screen(120, 40)
-            .contains("Clear cache")
+            .contains("Clear RAM")
     );
     let fastgate_status::Part::Read(machine) = &mut doc.machine else {
         panic!("missing machine")
     };
-    machine.ram_build_bytes = Some(2 << 30);
+    let usage = machine.ram_cache.get_or_insert_default();
+    usage.effective_bytes = Some(8 << 30);
+    usage.total.occupied_bytes = 2 << 30;
+    usage.rust.occupied_bytes = 2 << 30;
     let mut s = Stage::new(doc);
-    let button = entry(&mut s, "Clear cache");
+    let button = entry(&mut s, "Clear RAM");
     assert!(
         s.screen(120, 40)
             .lines()
-            .any(|line| line.contains("Clear cache") && line.contains("2.0GiB"))
+            .any(|line| line.contains("Clear RAM") && line.contains("2.0GiB"))
     );
     s.mouse(CLICK, button);
     s.mouse(MouseEventKind::Up(MouseButton::Left), button);
     s.mouse(MouseEventKind::Moved, button);
-    assert!(
-        s.screen(120, 40)
-            .contains("Clear idle Rust builds from RAM?")
-    );
+    assert!(s.screen(120, 40).contains("Clear idle RAM cache entries?"));
     s.press("n");
     let clears = |s: &Stage| {
         s.did

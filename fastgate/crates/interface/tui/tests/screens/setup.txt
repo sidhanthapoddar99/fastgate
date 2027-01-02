@@ -23,14 +23,14 @@
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter change  c copy  d recommended               ? explain  q quit
-=== Above the recommended build budget, 80 by 24 ===
+=== Above the recommended RAM cache limit, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ●3  │
- │ 2     │ ╭ Setup · Rust builds in memory ───────────────────────────────────╮
- │ 3     │ │   room to write. Only incremental Rust files go here.            │▐
+ │ 2     │ ╭ Setup · RAM cache limit ─────────────────────────────────────────╮
+ │ 3     │ │   only as builds keep files or reserve room to write.            │▐
  │ 4 ✗2  │ │                                                                  │▐
- │ 5     │ │     ○ off     recommended  Builds stay on your drive.            │▐
+ │ 5     │ │     ○ off     recommended  Build files stay on your drive.       │▐
  │ 6     │ │     ○ 8 GiB                A quarter of the free space on the    │▐
  │ 7     │ │                            memory disk.                          │
  │ ·     │ │   › ● manual               ‹ 17 GiB › Above the 16 GiB           │
@@ -42,7 +42,7 @@
  │ ·     │ │   free on the memory disk, 8 GiB suggested                       │
  │ ·     │ │     ▆▆▆▆▆▆▆▆▆▆▆▆▆▆│▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆│   │
  │ ·     │ │     Recommended up to 16 GiB    Maximum 64 GiB                   │
- │       │ │     ▆ Up to 17 GiB for Rust builds                               │
+ │       │ │     ▆ Up to 17 GiB for the RAM cache                             │
  │ ?     │ │                                                                  │
  │ ·     │ │ ↑↓ pick   ←→ change   PgUp/PgDn faster   Enter save   Esc close  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -76,8 +76,8 @@
  │ Project local    · │ │ Memory tests may use                           Balanced          ✓ recommended  unset       │
  │ Export           · │ │ The cores kept free, while one run is alone    keep              ✓ recommended              │
  │                    │ │ Priority of builds and tests                   normal            ✓ recommended              │
- │ Help             ? │ │ Rust builds in memory                          off               ✓ recommended              │
- │ Integrations     · │ │ Release idle Rust builds from memory           4 hours           ✓ recommended              │
+ │ Help             ? │ │ RAM cache limit                                off               ✓ recommended              │
+ │ Integrations     · │ │ Release idle RAM cache entries                 4 hours           ✓ recommended              │
  │                    │ │ resources.container-memory                     ·                 ✓ recommended  unset       │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Machine            │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
@@ -117,8 +117,8 @@
  │ Project local    · │ │ Memory tests may use                                     Balanced          ✓ recommended  unset                                     │▐
  │ Export           · │ │ The cores kept free, while one run is alone              keep              ✓ recommended                                            │
  │                    │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
- │ Help             ? │ │ Rust builds in memory                                    off               ✓ recommended                                            │
- │ Integrations     · │ │ Release idle Rust builds from memory                     4 hours           ✓ recommended                                            │
+ │ Help             ? │ │ RAM cache limit                                          off               ✓ recommended                                            │
+ │ Integrations     · │ │ Release idle RAM cache entries                           4 hours           ✓ recommended                                            │
  │                    │ │ resources.container-memory                               ·                 ✓ recommended  unset                                     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮

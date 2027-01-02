@@ -255,8 +255,24 @@ pub(super) fn reap(bucket: &Path, entry: &mut Entry) -> io::Result<bool> {
     Ok(changed)
 }
 
+impl Entry {
+    /// Only the increase above the opening size can charge this writer's cgroup.
+    pub(super) fn charged(&self) -> u64 {
+        let initial = self
+            .packages
+            .as_ref()
+            .map(|pool| pool.initial)
+            .or_else(|| self.recipe.as_ref().map(|slot| slot.initial))
+            .unwrap_or(self.retained);
+        self.retained
+            .saturating_sub(initial)
+            .saturating_add(self.growth)
+    }
+}
+
 #[derive(Default)]
 struct Usage {
+    recipes: Vec<(super::Registration, u64, u64)>,
     retiring: u64,
     idle: Vec<(PathBuf, Entry)>,
     outputs: u64,
@@ -293,6 +309,11 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
                 }
             }
         }
+        if let (Some(recipe), Some(owner)) = (&entry.recipe, &entry.owner) {
+            usage
+                .recipes
+                .push((owner.clone(), entry.charged(), recipe.grant));
+        }
         let retained = entry.idle.unwrap_or(entry.retained);
         usage.used = sum(usage.used, sum(retained, entry.growth)?)?;
         usage.pending = sum(usage.pending, entry.growth)?;
@@ -307,9 +328,16 @@ fn usage(bucket: &Path, boot: &str) -> io::Result<(Usage, Entry)> {
 }
 
 fn room(entry: &Entry, pool: &Pool, usage: &Usage, growth: u64) -> io::Result<bool> {
-    let local = entry.retained.saturating_sub(pool.initial);
+    let mut grant = pool.grant;
+    let mut charged = sum(entry.charged(), growth)?;
+    for (owner, bytes, spare) in &usage.recipes {
+        if Some(owner) == entry.owner.as_ref() {
+            grant = grant.min(*spare);
+            charged = sum(charged, *bytes)?;
+        }
+    }
     let request = sum(entry.growth, growth)?;
-    if sum(local, request)? > pool.grant {
+    if charged > grant {
         return Err(io::Error::other("the build grant has no spare memory"));
     }
     let slice = entry

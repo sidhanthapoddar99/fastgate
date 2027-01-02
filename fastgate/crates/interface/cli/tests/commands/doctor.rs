@@ -11,11 +11,12 @@ fn doctor_shows_an_accounting_source_without_writing() {
         Some("io.stat" | "getrusage")
     ));
     assert_eq!(doc["io"]["applied"], false);
-    assert_eq!(doc["ram_builds"]["mode"], "disk");
-    assert!(doc["ram_builds"]["budget_source"].is_null());
-    assert_eq!(doc["ram_builds"]["effective_bytes"], 0);
-    assert!(doc["ram_builds"]["configured_bytes"].is_null());
-    assert_eq!(doc["ram_builds"]["checkouts"], serde_json::json!([]));
+    assert!(doc.get("ram_builds").is_none());
+    assert_eq!(doc["ram_cache"]["mode"], "disk");
+    assert!(doc["ram_cache"]["budget_source"].is_null());
+    assert_eq!(doc["ram_cache"]["effective_bytes"], 0);
+    assert!(doc["ram_cache"]["configured_bytes"].is_null());
+    assert_eq!(doc["ram_cache"]["checkouts"], serde_json::json!([]));
     assert!(!s.home.path().join("fastgate").exists());
 }
 
@@ -31,7 +32,7 @@ fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
         .expect("the home's settings");
         let (doc, out) = s.json(&["doctor"]);
         assert_eq!(code(&out), 0, "{doc}");
-        let ram = &doc["ram_builds"];
+        let ram = &doc["ram_cache"];
         assert_eq!(ram["mode"], mode);
         assert_eq!(ram["configured_bytes"], expected);
         assert_eq!(ram["effective_bytes"], expected);
@@ -42,7 +43,7 @@ fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
         let amount = fastgate_base::format::bytes(expected);
         assert!(
             text.contains(&format!(
-                "{amount} machine-wide budget from ~/.fastgate/fastgate.yaml"
+                "{amount} machine-wide RAM cache limit from ~/.fastgate/fastgate.yaml"
             )),
             "{text}"
         );

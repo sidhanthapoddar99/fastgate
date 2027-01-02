@@ -34,7 +34,7 @@
     },
     "ram": {
       "$ref": "#/$defs/RamSection",
-      "description": "Builds in memory.",
+      "description": "RAM cache.",
       "default": {}
     },
     "retention": {
@@ -194,18 +194,18 @@
       "properties": {
         "budget": {
           "type": "string",
-          "description": "Machine-wide RAM build budget. A positive value opts into builds on an existing tmpfs.\nIf unset or zero, builds stay on disk.",
+          "description": "Machine-wide RAM cache limit. A positive value enables the cache on an existing tmpfs.\nIf unset or zero, builds stay on disk.",
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         },
         "empty-after": {
           "type": "string",
-          "description": "Release a checkout's RAM after this long without a Rust build. Use `never` to turn\noff timed cleanup. Normal: `4h`.",
+          "description": "Release a checkout's files after this long without using the RAM cache. Use `never` to turn\noff timed cleanup. Normal: `4h`.",
           "minLength": 1,
           "pattern": "^never$|^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
           "default": "4h"
         }
       },
-      "description": "`ram`: capacity for verified RAM-backed native build targets."
+      "description": "`ram`: space for cached build files on this computer."
     },
     "RetentionSection": {
       "type": "object",

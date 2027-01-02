@@ -68,7 +68,7 @@ pub(crate) fn reclaim(policy: &DiskPolicy, store: &Store, reader: &ProbeReader) 
         .blocked(policy)
         .is_some_and(|reason| unusable(&reason).is_none())
     {
-        // The RAM build cache is on tmpfs and cannot reclaim space on this disk.
+        // The RAM cache is on tmpfs and cannot reclaim space on this disk.
         store.prune_for_space();
     }
 }

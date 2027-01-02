@@ -9,6 +9,7 @@
       "type": "object",
       "properties": {
         "reserve": {"$ref":"envelope.json#/$defs/reserve_settings"},
+        "ram_cache": {"$ref": "envelope.json#/$defs/ram_cache"},
         "queue": {
           "type": "object",
           "required": [

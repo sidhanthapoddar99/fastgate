@@ -1,4 +1,4 @@
-//! Rust builds on the memory disk: off, the suggested room, or whole GiB set by hand, drawn
+//! RAM cache limit: off, the suggested room, or whole GiB set by hand, drawn
 //! against the machine's memory and what is in use now.
 
 use super::{no_sketch, offer, text};
@@ -18,7 +18,12 @@ pub(in crate::commands::setup) fn ram(machine: &Machine) -> Def {
             meter(used, machine),
         )
     };
-    let off = offer("off", None, "Builds stay on your drive.", meter(0, machine));
+    let off = offer(
+        "off",
+        None,
+        "Build files stay on your drive.",
+        meter(0, machine),
+    );
     let suggested = machine.ram_gib.map(|gib| {
         let says = "A quarter of the free space on the memory disk.";
         option(gib, says)
@@ -62,9 +67,9 @@ pub(in crate::commands::setup) fn ram(machine: &Machine) -> Def {
         });
     Def {
         spot: Spot::Home("ram.budget"),
-        title: "Rust builds in memory",
-        short: "Memory",
-        helps: "This ceiling leaves memory free until builds use it or need room to write. Only incremental Rust files go here.".into(),
+        title: "RAM cache limit",
+        short: "RAM cache",
+        helps: "All checkouts share this limit. The RAM cache uses space only as builds keep files or reserve room to write.".into(),
         shows: shows(machine),
         options: [off].into_iter().chain(suggested).chain(manual).chain(full).collect(),
         recommended: 0,
@@ -109,7 +114,7 @@ fn warning(gib: u64, machine: &Machine) -> Option<String> {
     };
     let room = machine.room_gib.filter(|room| gib > *room);
     let full = room.map(|room| {
-        format!("The memory disk has {room} GiB free now, and builds cannot fill more.")
+        format!("The memory disk has {room} GiB free now, and the RAM cache cannot use more.")
     });
     let said: Vec<String> = advice.into_iter().chain(full).collect();
     (!said.is_empty()).then(|| said.join(" "))
@@ -142,7 +147,7 @@ fn meter(used: u64, machine: &Machine) -> Option<Sketch> {
         marks: machine.ram_most_gib.map(|m| (m, "GiB".into())),
         taken: 0,
         whole: all,
-        filled_is: format!("Up to {used} GiB for Rust builds"),
+        filled_is: format!("Up to {used} GiB for the RAM cache"),
         taken_is: String::new(),
         rest_is: String::new(),
     }))
@@ -152,21 +157,20 @@ pub(in crate::commands::setup) fn empty_after() -> Def {
     let option = |label: &str, value: &str, says: &str| offer(label, text(value), says, None);
     Def {
         spot: Spot::Home("ram.empty-after"),
-        title: "Release idle Rust builds from memory",
-        short: "Idle builds",
-        helps: "Choose how long a checkout keeps its files in RAM after its last Rust build. \
-                Before freeing memory, fastgate saves packages that took at least a minute \
-                to compile. A run waiting for memory can free idle builds sooner."
+        title: "Release idle RAM cache entries",
+        short: "Idle cache",
+        helps: "Choose how long a checkout keeps its RAM cache. Memory pressure can release it sooner. \
+                Before release, fastgate saves Rust libraries and costly compiler work."
             .to_owned(),
-        shows: "After the last Rust build in a checkout".to_owned(),
+        shows: "After the checkout last used the RAM cache".to_owned(),
         options: vec![
             option("1 hour", "1h", "Free memory after a short break."),
-            option("4 hours", "4h", "Keep builds through a long break."),
-            option("12 hours", "12h", "Keep builds for the rest of the day."),
+            option("4 hours", "4h", "Keep cached files through a long break."),
+            option("12 hours", "12h", "Keep cached files for the rest of the day."),
             option(
                 "never",
                 "never",
-                "Turn off timed cleanup. Memory pressure still frees idle builds.",
+                "Turn off timed cleanup. Memory pressure still releases idle entries.",
             ),
         ],
         recommended: 1,

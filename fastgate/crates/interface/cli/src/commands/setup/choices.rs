@@ -65,11 +65,11 @@ pub(super) struct Machine {
     pub(super) ci: bool,
     /// Whether old Rust builds can be cleaned here: Linux and macOS.
     pub(super) cleans_builds: bool,
-    /// Whether Rust builds can keep files in memory here: Linux.
+    /// Whether the RAM cache is available here: Linux.
     pub(super) ram_builds: bool,
-    /// The whole GiB of memory disk to suggest for Rust builds, when there is room for it.
+    /// The whole GiB of memory disk to suggest for the RAM cache, when there is room for it.
     pub(super) ram_gib: Option<u64>,
-    /// The most GiB recommended for Rust builds in memory, and 0 on a small computer. It only
+    /// The most GiB recommended for the RAM cache, and 0 on a small computer. It only
     /// warns: every size can be picked. `None` when the memory could not be read.
     pub(super) ram_most_gib: Option<u64>,
     /// The threads tests may run on, when they could be counted.
@@ -109,7 +109,7 @@ pub(super) fn defs(machine: &Machine) -> Vec<Def> {
     defs
 }
 
-/// The GiB of memory disk to suggest for Rust builds: a quarter of its free room, and
+/// The GiB of memory disk to suggest for the RAM cache: a quarter of its free room, and
 /// nothing when that is less than 2 GiB. A person can pick any size all the same.
 pub(super) fn ram_gib(tmpfs_free_bytes: u64) -> Option<u64> {
     let gib = tmpfs_free_bytes / 4 / (1 << 30);

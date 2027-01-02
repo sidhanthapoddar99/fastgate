@@ -46,6 +46,7 @@ pub struct Read {
     pub command_days: Vec<CommandDayRow>,
     pub days: Vec<DayRow>,
     pub builds: Vec<BuildDay>,
+    pub recipe_cache: Vec<RecipeDay>,
     pub disks: Vec<DiskDay>,
     /// Each disk's newest reading.
     pub disk_last: Vec<Last>,
@@ -203,6 +204,14 @@ pub struct BuildDay {
     pub builds: u64,
 }
 
+/// Measured recipe steps, kept apart from the counts of Cargo builds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeDay {
+    pub age: u32,
+    pub project: String,
+    pub totals: super::RecipeTotals,
+}
+
 /// What one disk took on one day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskDay {
@@ -279,6 +288,7 @@ fn read_rows(
         command_days: days::commands(conn, &mut ages, summed)?,
         days: targets::days(conn, &mut ages, (written, &added))?,
         builds: targets::builds(conn, &mut ages, (written, &added))?,
+        recipe_cache: targets::recipe_cache(conn, &mut ages, written)?,
         disks: days::disks(conn, &today.day)?,
         disk_last: days::last(conn)?,
         today,

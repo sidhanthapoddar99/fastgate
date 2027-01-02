@@ -73,7 +73,7 @@ fn command() -> Command {
             "Pick the live view's theme and a few machine-wide settings: the cores tests may use, \
              whether a run that is alone may use the rest too, the priority of builds and tests, \
              tips after a run, the room for stored passes, and, where the system has them, \
-             cleaning old Rust builds and Rust builds in memory. Each choice has its own page: \
+             cleaning old Rust builds and setting the RAM cache limit. Each choice has its own page: \
              every option says what it means for you, with a sketch of what it does on this \
              machine, and the recommended option, fastgate's default, is picked already. The \
              up and down arrows pick, Enter goes on, the left arrow goes back, r picks the \
@@ -215,7 +215,7 @@ fn ask_person(
 }
 
 /// What this system offers. Neither question can fail the command: a system that cannot say
-/// whether it has memory disk room is suggested no size for Rust builds in memory.
+/// whether it has memory disk room is suggested no size for the RAM cache.
 fn machine() -> Machine {
     let memory = fastgate_queue::machine::probe().ok();
     let disk = match fastgate_queue::builds::NOT_OFFERED {

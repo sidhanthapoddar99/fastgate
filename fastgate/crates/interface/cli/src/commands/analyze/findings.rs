@@ -142,7 +142,7 @@ impl Told {
     }
 }
 
-/// The RAM budget that the runs of this source had to do with.
+/// The RAM cache limit that the runs of this source had to do with.
 fn budget_of(kind: Kind) -> Option<fastgate_analyze::RamBudget> {
     match kind {
         Kind::Store => crate::commands::doctor::ram_budget_now(),

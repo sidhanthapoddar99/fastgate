@@ -40,6 +40,7 @@ pub(super) fn make(
         return Ok(Made::default());
     };
     let kitchen = Kitchen {
+        retryable: false,
         loaded,
         home: scope.home,
         project: scope.project,

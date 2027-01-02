@@ -17,7 +17,7 @@ $ fastgate explain FG1002 --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "explain",
   "ok": true,
   "exit_code": 0,
@@ -52,7 +52,7 @@ $ fastgate explain FG8003 --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "explain",
   "ok": true,
   "exit_code": 0,
@@ -250,8 +250,8 @@ Every error code, its exit code and its title:
   FG6925  0  a check ran again after the same kind of input changed
   FG6926  0  a recipe repeatedly changed files the tests never opened
   FG6927  0  one thing keeps every pass of a check from counting
-  FG6928  0  Rust builds never used the RAM budget of this computer
-  FG6929  0  Rust builds write much and no RAM budget is set
+  FG6928  0  Rust builds never used this computer's RAM cache
+  FG6929  0  Rust builds write heavily and no RAM cache limit is set
   FG6930  0  Cargo built a Rust package again only because it watches Git
   FG8001  3  the machine's free memory or CPU could not be read
   FG8002  3  the queue's files could not be read or written
@@ -315,7 +315,7 @@ $ fastgate explain FG0000 --json
 exit: Some(2)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "explain",
   "ok": false,
   "exit_code": 2,

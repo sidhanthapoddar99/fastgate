@@ -7,6 +7,15 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+/// A disposable working folder for one recipe block.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RamFolder {
+    /// The name in this block's env that points to a private build directory inside the checkout.
+    pub variable: Text,
+}
+
 /// `.fastgate/recipes/<name>.yaml`. With several blocks, the options at the top hold for each of
 /// them. A recipe with one block leaves out `blocks` and writes the block's options at the top.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -53,6 +62,9 @@ pub struct Recipe {
     /// Files that the commands make. Only without `blocks`. Normal: none.
     #[serde(default)]
     pub writes: Texts,
+    /// Allow the RAM cache to supply a disposable folder for this step. Only on a single block.
+    /// Keep files for other checks outside this directory. Normal: none.
+    pub ram_folder: Option<RamFolder>,
     /// Packages whose files count, for Rust and Go. Only without `blocks`. Normal: none.
     #[serde(default)]
     pub packages: Texts,
@@ -85,6 +97,9 @@ pub struct Block {
     /// time. Normal: none.
     #[serde(default)]
     pub writes: Texts,
+    /// Allow the RAM cache to supply a disposable folder for this step. Only on a single block.
+    /// Keep files for other checks outside this directory. Normal: none.
+    pub ram_folder: Option<RamFolder>,
     /// Packages whose files count, with everything that they use, for Rust and Go. Normal: none.
     #[serde(default)]
     pub packages: Texts,
@@ -141,6 +156,7 @@ impl Recipe {
             run: self.run.clone(),
             reads: self.reads.clone(),
             writes: self.writes.clone(),
+            ram_folder: self.ram_folder.clone(),
             packages: self.packages.clone(),
             depends_on: Vec::new(),
             language: self.language.clone(),
@@ -177,6 +193,7 @@ impl Recipe {
             ("run", self.run.is_some()),
             ("reads", self.reads.is_some()),
             ("writes", !self.writes.is_empty()),
+            ("ram-folder", self.ram_folder.is_some()),
             ("packages", !self.packages.is_empty()),
             ("export", !self.export.is_empty()),
             ("request", !self.request.is_empty()),

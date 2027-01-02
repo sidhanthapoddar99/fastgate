@@ -518,7 +518,7 @@ fn the_status_fixture_the_views_draw_passes_the_status_schema() {
     ))
     .expect("the fixture is JSON");
     let doc = serde_json::json!({
-        "schema_version": 1, "command": "status --machine", "ok": true, "exit_code": 0,
+        "schema_version": 2, "command": "status --machine", "ok": true, "exit_code": 0,
         "diagnostics": [], "next": [], "status": fixture,
     });
     check(

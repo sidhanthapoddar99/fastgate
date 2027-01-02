@@ -30,6 +30,8 @@ pub(in crate::commands) struct Raise {
     pub had: u64,
     pub least: u64,
     pub split: bool,
+    /// This repeat gives the working files back to the SSD within the same request.
+    pub recipe_on_disk: bool,
     /// The threads that the stopped one had, and the most that this one gets. `None` when it can
     /// have more memory instead.
     pub fewer: Option<(u32, u32)>,
@@ -82,6 +84,7 @@ impl Stopped<'_> {
                 had,
                 least,
                 split: true,
+                recipe_on_disk: false,
                 fewer: None,
             });
         }
@@ -92,6 +95,7 @@ impl Stopped<'_> {
                 had,
                 least: had,
                 split: false,
+                recipe_on_disk: false,
                 fewer: Some(fewer),
             });
         }
@@ -100,6 +104,7 @@ impl Stopped<'_> {
             had,
             least: had.saturating_mul(2).min(room),
             split: false,
+            recipe_on_disk: false,
             fewer: None,
         })
     }
@@ -112,7 +117,10 @@ impl Stopped<'_> {
         limit: Duration,
         extras: impl FnOnce() -> Extras,
     ) -> Option<String> {
-        if !finished.stopped_at_cap() || self.queue.child_memory_budget().is_some() {
+        if !finished.stopped_at_cap()
+            || finished.retry_recipe_on_disk()
+            || self.queue.child_memory_budget().is_some()
+        {
             return None;
         }
         let (most, more) = self.more()?;
@@ -187,9 +195,27 @@ impl Stopped<'_> {
 }
 
 impl Raise {
+    pub(in crate::commands::run) fn recipe(had: u64) -> Self {
+        Self {
+            had,
+            least: had,
+            split: false,
+            recipe_on_disk: true,
+            fewer: None,
+        }
+    }
+
     /// The line that says so in the report of what runs in its place. `who` was stopped, such as
     /// `the gate`.
     pub(in crate::commands) fn said(&self, who: &str) -> Diagnostic {
+        if self.recipe_on_disk {
+            return Diagnostic::warning(
+                &code::ASKED_ONCE_MORE,
+                format!(
+                    "{who} reached a memory limit while using the RAM cache. It ran once more with recipe folders on disk."
+                ),
+            );
+        }
         let once_more = match self.fewer {
             Some((had, most)) => format!(
                 "about the most its limits allow, so it ran once more on at most {most} of its {had} \
@@ -213,6 +239,9 @@ impl Raise {
         queue: &Queue,
         request: &mut Request,
     ) -> Result<(), Failure> {
+        if self.recipe_on_disk {
+            return Ok(());
+        }
         if let Some((_, most)) = self.fewer {
             request.ask.at_most(most);
         }

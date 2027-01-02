@@ -73,15 +73,21 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = crate::selection::load(m)?;
     let failed = m.get_flag("failed");
     let history = retained::History::of(&loaded)?;
-    let latest = history.last(failed)?;
     let (root, directory) = (&history.root, &history.directory);
-    let text = latest.as_ref().map_or_else(
-        || {
+    let (latest, text) = match history.last(failed)? {
+        retained::Lookup::Current(saved) => {
+            let text = saved.text();
+            (Some(saved), text)
+        }
+        retained::Lookup::Older => (None, format!("{}\n", retained::OLDER)),
+        retained::Lookup::Missing => {
             let kind = if failed { " failed" } else { "" };
-            format!("No retained{kind} run in {}.\n", root.display())
-        },
-        |saved| saved.text(),
-    );
+            (
+                None,
+                format!("No retained{kind} run in {}.\n", root.display()),
+            )
+        }
+    };
     let newer = started::newest(directory, root);
     let (text, exit) = match &newer {
         Some(newer) => (unreported(newer) + &text, Exit::CouldNotRun),

@@ -2,6 +2,7 @@
 
 mod block;
 mod faults;
+mod folder;
 mod forgotten;
 mod made;
 mod makes;
@@ -97,6 +98,7 @@ pub(super) fn recipes_of(
     faults::waits(file, faults);
     faults::circle(file, faults);
     faults::written_twice(file, &blocks, faults);
+    folder::validate(file, &blocks, paths, faults);
     faults::service_overlap(file, &blocks, faults);
     let recipes = Recipes {
         blocks,
@@ -183,6 +185,7 @@ fn block_of(
         after: at.depends_on.iter().map(own).collect(),
         args: texts(&at.args),
         env: texts(&at.env),
+        ram_folder: at.ram_folder.as_ref().map(own),
         limit: timeout_of(at.limit.as_ref(), faults),
         request: at
             .request

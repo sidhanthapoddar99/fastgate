@@ -2,6 +2,8 @@
 //! and a test counts the content of the files, never that a block ran.
 
 mod packages;
+#[cfg(target_os = "linux")]
+mod ram_folder;
 mod rerun_cause;
 mod selected;
 mod unnamed;

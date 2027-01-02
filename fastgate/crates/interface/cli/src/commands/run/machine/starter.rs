@@ -517,12 +517,13 @@ impl Starter<'_> {
         // Only this question reads the notes, so they go after every end that can have left some.
         let place = (self.home, self.work.project);
         let failed = crate::commands::open_ends::failed::take(place, stopped.lease.run().as_str());
-        if !finished.stopped_at_cap() {
+        if !forecast::Raise::allowed(clean, !failed.is_empty(), interrupt.requested()) {
             return None;
         }
-        forecast::Raise::allowed(clean, !failed.is_empty(), interrupt.requested())
-            .then(|| stopped.again())
-            .flatten()
+        if finished.retry_recipe_on_disk() {
+            return Some(forecast::Raise::recipe(stopped.lease.most_memory()));
+        }
+        finished.stopped_at_cap().then(|| stopped.again()).flatten()
     }
 
     /// Recheck passes under the same checkout lock after releasing the old lease and lane.
@@ -617,6 +618,7 @@ mod tests {
             had: 1,
             least: 2,
             split: false,
+            recipe_on_disk: false,
             fewer: None,
         };
         // Whether it repeats on its own limit, on that of another run, and on a smaller share.
@@ -632,4 +634,18 @@ mod tests {
             assert_eq!(found, expected, "audit: {audit}");
         }
     }
+}
+
+#[test]
+fn a_recipe_retry_runs_on_disk_and_has_no_second_retry() {
+    let retry = forecast::Raise::recipe(1024);
+    assert!(
+        retry
+            .said("the run")
+            .cause
+            .contains("recipe folders on disk")
+    );
+    let again = Again::of(&Turn::Repeat(retry), false);
+    assert!(!again.after_memory_stop(true, false));
+    assert!(!again.after_memory_stop(false, false));
 }

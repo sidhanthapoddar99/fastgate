@@ -225,7 +225,7 @@ impl App {
             Msg::RamCleared(result) => {
                 self.notice = Some(match result {
                     Ok(n) => Notice::Said(format!(
-                        "Freed {} of RAM from idle Rust builds.",
+                        "Freed {} from the RAM cache.",
                         fastgate_base::format::bytes(n)
                     )),
                     Err(why) => Notice::Failed(format!("Could not clear idle builds: {why}")),

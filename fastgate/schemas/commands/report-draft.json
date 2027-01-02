@@ -8,6 +8,7 @@
     {
       "type": "object",
       "properties": {
+        "older_report": {"const": true, "description": "No draft was written. Run the check again with the current fastgate."},
         "path": {
           "type": "string",
           "description": "The report's file in the home's reports folder, which the person reads before it is sent."

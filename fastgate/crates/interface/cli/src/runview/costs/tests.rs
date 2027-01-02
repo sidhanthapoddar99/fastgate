@@ -913,3 +913,17 @@ fn only_a_single_folder_change_identifies_the_cause_of_a_path_miss() {
     target["cache"]["changed_search_path"] = json!({"moved": [path]});
     assert_eq!(name(&target), "PATH");
 }
+
+#[test]
+fn recipe_cache_days_count_only_steps_with_placement_and_leave_missing_bytes_unknown() {
+    let doc = json!({"ram_cache": {
+        "rust":{"output_admitted_bytes": 123},
+        "recipes":[{"name":"cold","placement":"disk"},{"name":"warm","placement":"ram","write_bytes":4096},{"name":"unknown","placement":"ram"}]
+    }});
+    let got = super::recipe_totals(&doc);
+    assert_eq!(
+        (got.in_ram, got.on_disk, got.ram_bytes, got.unknown),
+        (2, 1, 4096, 1)
+    );
+    assert_eq!(super::recipe_totals(&json!({})), Default::default());
+}

@@ -160,13 +160,15 @@ If fastgate warns about an old settings file beside `fastgate.yaml`, keep that f
 | `check-updates`, `show-insights` | look once a day for a newer fastgate; show hints after a run. Both `true` |
 | `ask-to-report` | say at the end of each run that shows a fault of fastgate itself whether it was reported, with the commands to report it. Normally `true`. `11_report.md` |
 | `reserve` | what stays free for other programs: `cpu`, `memory`, `memory-floor`, `disk-floor` (normal `5%` of the disk, and never more than 40 GiB; a value that stands there counts as written), `starve-after` (normal `10m`: who waited this long can't be overtaken), `idle-cores` (`keep`, or `lend` to a run that is alone), `priority` (`normal`, `low`). `06_queue-and-status.md` |
-| `ram` | `budget` limits Rust builds in memory (off by default). `empty-after` sets the idle time per checkout. Use a positive duration or `never`. Example `ram: { budget: 8GiB, empty-after: 4h }` uses the default delay. |
+| `ram` | `budget` sets the RAM cache limit for all checkouts (off by default). `empty-after` sets the idle time per checkout. Use a positive duration or `never`. Example `ram: { budget: 8GiB, empty-after: 4h }` uses the default delay. |
 | `retention` | `max-pass-bytes` (512 MiB for each project), `max-trace-bytes`, `history-days` (`90`), `cache-days` (`30`), `checkout-builds` (`40GiB` per folder, `0` or `never` disables the limit), `old-builds-after-days` (`2`; `0` never), `old-builds-keep` (`8`), `listed-runs` (`1000`). `04_reuse.md` § Cleaning up |
 | `log` | `enabled`, and `dir` below the home's `logs/` |
 | `vulnerabilities` | `enabled`, `refresh-days`, `npm-malware`, § Known vulnerabilities |
 | `resources` | `container-memory` sets the base hard limit and reserves that full amount. When unset, a measurable local service starts on Linux with a quarter of the machine's memory (3 GiB to 6 GiB) as its hard limit while the queue reserves 3 GiB until ten runs teach it a smaller reservation; every other service starts at 3 GiB for both |
 
 `~/.fastgate/languages/rust.yaml` takes `target-dir` and `share-builds`, and no other language has a file there.
+
+A step may declare `ram-folder: { variable: BUILD_ROOT }` when its `env` sets `BUILD_ROOT` to a disposable build directory. See `21_recipes.md` for the full example. It shares the machine’s RAM cache limit.
 
 ## What counts for a pass, and `.fastignore`
 

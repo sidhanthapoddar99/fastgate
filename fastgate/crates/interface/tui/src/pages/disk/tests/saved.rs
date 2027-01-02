@@ -73,7 +73,7 @@ fn an_open_project_says_each_day_and_why_its_builds_kept_out_of_ram() {
             assert!(day.contains(&text), "{text}: {day}");
         }
     }
-    let builds = "Builds in 7 days: 63 in RAM, 14 not: ram.budget is full (14)";
+    let builds = "Rust builds in 7 days: 63 in RAM, 14 not: ram.budget is full (14)";
     assert!(said.contains(builds), "{said}");
     // Of every project together, the most frequent reason stands first.
     let all = at(&doc, "6", WIDE);
@@ -131,4 +131,35 @@ fn a_small_window_keeps_what_was_written_and_cached() {
 fn without_a_run_there_is_no_box() {
     let screen = at(&blank(), "6", (120, 40));
     assert!(!screen.contains("Written and saved"), "{screen}");
+}
+
+#[test]
+fn recipe_steps_are_separate_from_rust_and_unknown_writes_remain_unknown() {
+    let mut doc = sample();
+    let commands = commands(&mut doc);
+    let project = commands.targets[0].project.clone();
+    commands.recipe_cache.push(fastgate_status::RecipeDay {
+        project: project.clone(),
+        age: 0,
+        in_ram: 2,
+        on_disk: 1,
+        ram_bytes: 0,
+        unknown: 2,
+    });
+    commands.recipe_cache.push(fastgate_status::RecipeDay {
+        project,
+        age: 7,
+        in_ram: 10,
+        on_disk: 0,
+        ram_bytes: 512,
+        unknown: 0,
+    });
+    let screen = at(&doc, "6", WIDE);
+    let words = saved(&screen);
+    assert!(
+        words.contains("Recipe steps in 7 days: 2 in RAM, 1 on disk"),
+        "{words}"
+    );
+    assert!(words.contains("RAM writes unknown"), "{words}");
+    assert!(words.contains("Rust builds in 7 days"), "{words}");
 }

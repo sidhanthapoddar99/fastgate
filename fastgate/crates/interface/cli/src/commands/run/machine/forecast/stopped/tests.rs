@@ -358,6 +358,7 @@ fn a_split_retry_waits_for_a_higher_current_request_and_never_splits_again() {
         had: 5 * GIB,
         least: 11 * GIB,
         split: true,
+        recipe_on_disk: false,
         fewer: None,
     };
     retry.apply(&runs.queue, &mut next).unwrap();

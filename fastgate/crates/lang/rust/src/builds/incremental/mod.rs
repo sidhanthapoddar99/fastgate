@@ -341,7 +341,7 @@ pub fn save_on_exit() -> Option<std::process::ExitCode> {
                 ExitCode::SUCCESS
             }
             Err(why) => {
-                eprintln!("fastgate: RAM shutdown save failed: {why}");
+                eprintln!("fastgate: RAM cache shutdown save failed: {why}");
                 ExitCode::from(3)
             }
         },

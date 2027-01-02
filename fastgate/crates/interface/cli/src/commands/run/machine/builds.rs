@@ -243,7 +243,7 @@ fn claim(
     )?;
     let spare = funding::available(lease, capacity, limits, budget)?;
     let cache = lease
-        .ram_builds(budget, spare)
+        .ram_cache(budget, spare)
         .map(|cache| cache.with_expiry(home, after))?;
     seeds.start(cache, loaded.config.rust.ram_test_programs)
 }
@@ -280,6 +280,14 @@ fn ram_budget(
         fastgate_queue::machine::probe().map(|m| m.memory_total)
     })?;
     Ok((budget, ram.empty_after().map_err(|d| d.cause)?))
+}
+
+pub(in crate::commands) fn recipe_budget(
+    home: &Path,
+    loaded: &Loaded,
+) -> Result<(u64, Option<std::time::Duration>), String> {
+    let (budget, after) = ram_budget(home, loaded)?;
+    Ok((configured(budget)?, after))
 }
 
 fn configured(budget: Budget) -> Result<u64, String> {
@@ -327,9 +335,9 @@ pub(in crate::commands::run) fn settle(
     Some(
         Diagnostic::warning(
             &CANNOT_START,
-            format!("the RAM build cache measurement could not be kept: {error}"),
+            format!("the RAM cache usage could not be recorded: {error}"),
         )
-        .about("the RAM build cache"),
+        .about("the RAM cache"),
     )
 }
 
@@ -340,36 +348,67 @@ pub(in crate::commands::run) fn account(
     cache: Option<&Cache>,
     folder: Option<&BuildFolder>,
 ) -> Outcome {
-    let Some(cache) = cache else {
-        return outcome;
+    let mut outcome = outcome;
+    let recipes = if let Some(output) = outcome.supervised_output()
+        && let Some(doc) = &mut output.run_document
+    {
+        recipe_usage(doc.get_mut("steps"))
+    } else {
+        recipe_usage(outcome.field_mut("steps"))
     };
-    let bytes = cache.saved_bytes();
-    let summary = cache.placement_summary();
-    apply_account(outcome, bytes, summary, folder)
+    if cache.is_none() && recipes.is_empty() {
+        return outcome;
+    }
+    let bytes = cache.map_or(0, Cache::saved_bytes);
+    let summary = cache.map(Cache::placement_summary).unwrap_or_default();
+    account_all(outcome, bytes, summary, folder, recipes)
 }
 
+fn recipe_usage(steps: Option<&mut serde_json::Value>) -> Vec<serde_json::Value> {
+    steps
+        .and_then(serde_json::Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|step| step.as_object_mut()?.remove("ram_cache"))
+        .collect()
+}
+
+#[cfg(test)]
 fn apply_account(
+    outcome: Outcome,
+    bytes: u64,
+    summary: PlacementSummary,
+    folder: Option<&BuildFolder>,
+) -> Outcome {
+    account_all(outcome, bytes, summary, folder, Vec::new())
+}
+
+fn account_all(
     mut outcome: Outcome,
     save_bytes: u64,
     summary: PlacementSummary,
     folder: Option<&BuildFolder>,
+    recipes: Vec<serde_json::Value>,
 ) -> Outcome {
     let value = serde_json::json!({
-        "save_bytes": save_bytes,
-        "notes": summary.notes,
-        "output_admitted_bytes": summary.admitted,
-        "output_spilled_bytes": summary.spilled,
-        "units": summary.units,
-        "units_in_ram": summary.units_in_ram,
+        "rust": {
+            "save_bytes": save_bytes,
+            "notes": summary.notes,
+            "output_admitted_bytes": summary.admitted,
+            "output_spilled_bytes": summary.spilled,
+            "units": summary.units,
+            "units_in_ram": summary.units_in_ram,
+        },
+        "recipes": recipes,
     });
     if let Some(output) = outcome.supervised_output()
         && let Some(doc) = &mut output.run_document
     {
-        doc["ram_builds"] = value;
+        doc["ram_cache"] = value;
         account_targets(doc.get_mut("targets"), &summary, folder);
     } else {
         account_targets(outcome.field_mut("targets"), &summary, folder);
-        outcome = outcome.field("ram_builds", value);
+        outcome = outcome.field("ram_cache", value);
     }
     outcome
 }

@@ -178,7 +178,7 @@ pub fn expire(
     let interval = after.map_or(NEVER, millis);
     let mut next = NEVER;
     let result = if let Some(cutoff) = now.checked_sub(interval) {
-        super::clear_before(store, cutoff, stage, &mut next, None)
+        super::clear_before(store, cutoff, stage, &mut next, None).map(|freed| freed.total())
     } else {
         Ok(0)
     };

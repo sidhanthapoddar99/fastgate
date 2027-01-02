@@ -30,7 +30,7 @@ pub struct Home {
     pub ask_to_report: Option<Sourced<bool>>,
     /// What stays free for other programs, and how the runs share the rest.
     pub reserve: Reserve,
-    /// Builds in memory.
+    /// RAM cache.
     pub ram: RamSection,
     /// How long fastgate keeps what it stored.
     pub retention: RetentionSection,

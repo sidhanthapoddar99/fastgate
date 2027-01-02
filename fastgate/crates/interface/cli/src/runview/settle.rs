@@ -104,8 +104,10 @@ fn write(
     let records = costs.records(|project, worktree, before| {
         commands::started_before(store, (project, worktree), before).ok()
     });
+    let recipe_cache = costs.recipe_cache;
     let command = costs.settled(exit);
     let ended = Ended {
+        recipe_cache,
         command: Some(&command),
         records: Some(&records),
         disks: &disks,

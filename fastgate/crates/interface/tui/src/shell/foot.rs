@@ -428,7 +428,7 @@ fn said(app: &App, notice: &Notice, width: u16) -> Vec<Line<'static>> {
     let (text, note) = match notice {
         Notice::ClearRam => {
             return vec![Line::from(
-                t.span(Role::Accent, "Clear idle Rust builds from RAM? [y/N]"),
+                t.span(Role::Accent, "Clear idle RAM cache entries? [y/N]"),
             )];
         }
         Notice::Said(text) => return vec![Line::from(t.span(Role::Accent, text.clone()))],

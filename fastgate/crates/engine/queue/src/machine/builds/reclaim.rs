@@ -1,6 +1,6 @@
 //! Reclaim unpinned RAM while admission still owns the decision to grant a waiting run.
 
-use super::{Entry, Stage, State, Store, disk, packages, state};
+use super::{Entry, Freed, Stage, State, Store, disk, packages, state};
 use crate::machine::cgroup;
 use fastgate_base::{bounded_io, io_pool::IoPool, kernel_files};
 use std::io;
@@ -96,15 +96,19 @@ fn reclaim(
 /// Release idle checkouts used at or before the cutoff. The whole checkout
 /// stays in place if a compiler is still using any of its packages.
 pub fn clear_idle(store: &Store, cutoff: u64, stage: Stage) -> io::Result<u64> {
+    clear_usage(store, cutoff, stage).map(|freed| freed.total())
+}
+
+pub fn clear_usage(store: &Store, cutoff: u64, stage: Stage) -> io::Result<Freed> {
     clear(store, cutoff, stage, None)
 }
 
 /// A home setting its own budget to zero cannot turn off another home's cache.
 pub fn clear_home(store: &Store, home: &Path, stage: Stage) -> io::Result<u64> {
-    clear(store, u64::MAX, stage, Some(home))
+    clear(store, u64::MAX, stage, Some(home)).map(|freed| freed.total())
 }
 
-fn clear(store: &Store, cutoff: u64, stage: Stage, home: Option<&Path>) -> io::Result<u64> {
+fn clear(store: &Store, cutoff: u64, stage: Stage, home: Option<&Path>) -> io::Result<Freed> {
     let mut next = u64::MAX;
     let freed = clear_before(store, cutoff, stage, &mut next, home)?;
     alarm::after_clear(store, home)?;
@@ -117,15 +121,22 @@ fn clear_before(
     stage: Stage,
     next: &mut u64,
     home: Option<&Path>,
-) -> io::Result<u64> {
-    let mut freed = 0u64;
+) -> io::Result<Freed> {
+    let mut freed = Freed::default();
     let mut failure = None;
     let idle = candidates(store, cutoff, next, |entry| {
         home.is_none() || entry.home.as_deref() == home
     })?;
     for cache in idle {
         match cache.remove(Some(stage), None) {
-            Ok(()) => freed = freed.saturating_add(cache.bytes),
+            Ok(()) => {
+                let part = if cache.entry.recipe.is_some() {
+                    &mut freed.recipes
+                } else {
+                    &mut freed.rust
+                };
+                *part = part.saturating_add(cache.bytes);
+            }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 *next = (*next).min(cache.entry.used_at)
             }
@@ -231,7 +242,7 @@ fn candidate(
         *next = (*next).min(entry.used_at);
         return None;
     };
-    if bytes == 0 && entry.packages.is_none() {
+    if bytes == 0 && entry.packages.is_none() && entry.recipe.is_none() {
         return None;
     }
     Some(Idle {

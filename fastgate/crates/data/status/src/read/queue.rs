@@ -35,7 +35,7 @@ pub(crate) struct QueueReader {
 pub(crate) struct Look {
     pub queue: Part<QueueView>,
     pub share: Part<Share>,
-    pub ram_build_bytes: Option<u64>,
+    pub ram_cache: Option<fastgate_queue::builds::Usage>,
     pub busy_threads: Result<f64, String>,
 }
 
@@ -67,7 +67,7 @@ impl QueueReader {
                         why: "no queue yet: no run has used it on this machine".into(),
                     },
                     share: Part::Read(share(&[], 0, clock(at_ms, 0))),
-                    ram_build_bytes: None,
+                    ram_cache: None,
                     busy_threads: window.machine().map_err(|d| d.cause.clone()),
                 };
             }
@@ -76,11 +76,10 @@ impl QueueReader {
         match snapshot {
             Ok(snap) => {
                 let mut look = seen(&snap, usual, at_ms);
-                look.ram_build_bytes = self
+                look.ram_cache = self
                     .queue
                     .as_ref()
-                    .and_then(|q| fastgate_queue::builds::retained_bytes(&q.store).ok())
-                    .filter(|bytes| *bytes != 0);
+                    .and_then(|q| fastgate_queue::builds::usage(&q.store).ok());
                 look
             }
             Err(why) => {
@@ -89,7 +88,7 @@ impl QueueReader {
                 Look {
                     queue: Part::Unknown { why: why.clone() },
                     share: Part::Unknown { why },
-                    ram_build_bytes: None,
+                    ram_cache: None,
                     busy_threads: window.machine().map_err(|d| d.cause.clone()),
                 }
             }
@@ -132,7 +131,7 @@ pub(crate) fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, a
     let clock = clock(at_ms, snap.running.len() + snap.waiting.len() + apart.len());
     Look {
         share: Part::Read(share(&rows, count(unreadable), clock)),
-        ram_build_bytes: None,
+        ram_cache: None,
         busy_threads: Ok(snap.machine.busy_threads),
         queue: Part::Read(view(snap, rows, clock)),
     }

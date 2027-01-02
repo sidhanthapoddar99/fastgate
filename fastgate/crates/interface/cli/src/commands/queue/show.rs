@@ -15,18 +15,49 @@ use std::fmt::Write;
 mod uses;
 
 /// The queue as it stands; the machine alone when there is no queue yet.
-fn snapshot(explain: bool) -> Result<(Snapshot, Vec<Diagnostic>, serde_json::Value), Failure> {
-    let (queue, limits, warnings, reserve) = observe()?;
-    let snap = match queue {
+struct View {
+    snap: Snapshot,
+    warnings: Vec<Diagnostic>,
+    reserve: serde_json::Value,
+    cache: Option<fastgate_queue::builds::Usage>,
+}
+
+fn snapshot(explain: bool) -> Result<View, Failure> {
+    let (queue, limits, warnings, reserve, ram) = observe()?;
+    let snap = match &queue {
         Some(q) if explain => q.explain()?,
         Some(q) => q.snapshot()?,
         None => Snapshot::idle(&limits)?,
     };
-    Ok((snap, warnings, reserve))
+    let cache = if explain || fastgate_queue::builds::NOT_OFFERED.is_some() {
+        None
+    } else {
+        let mut usage = queue.as_ref().map_or_else(
+            || Some(Default::default()),
+            |q| fastgate_queue::builds::usage(&q.store).ok(),
+        );
+        if let Some(value) = &mut usage {
+            value.effective_bytes = super::ram_budget(&ram, || Ok(snap.machine.memory_total))
+                .ok()
+                .map(|b| b.bytes());
+        }
+        usage
+    };
+    Ok(View {
+        snap,
+        warnings,
+        reserve,
+        cache,
+    })
 }
 
 pub(crate) fn list() -> Result<Outcome, Failure> {
-    let (snap, mut diagnostics, reserve) = snapshot(false)?;
+    let View {
+        snap,
+        warnings: mut diagnostics,
+        reserve,
+        cache,
+    } = snapshot(false)?;
     diagnostics.extend(snap.damaged.iter().map(|x| damaged(&x.run, &x.why)));
     let mut shown = text(&snap);
     let _ = writeln!(
@@ -34,10 +65,16 @@ pub(crate) fn list() -> Result<Outcome, Failure> {
         "Reserve  {}",
         reserve["source"].as_str().unwrap_or_default()
     );
+    if let Some(usage) = cache {
+        let _ = writeln!(shown, "{}", usage.describe());
+    }
     let mut out = Outcome::new()
         .text(shown)
         .field("reserve", reserve)
         .diagnostics(diagnostics);
+    if let Some(usage) = cache {
+        out = out.field("ram_cache", usage);
+    }
     if !snap.waiting.is_empty() {
         out = out.next("fastgate queue why");
     }
@@ -248,7 +285,9 @@ struct Why<'a> {
 }
 
 pub(crate) fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (snap, mut warnings, _) = snapshot(true)?;
+    let View {
+        snap, mut warnings, ..
+    } = snapshot(true)?;
     let wanted = match m.get_one::<String>("run") {
         Some(r) => Some(RunId::new(r)?),
         None => None,

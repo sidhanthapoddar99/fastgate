@@ -56,7 +56,7 @@ language: typescript
 | `recipes`, `resources`, `reads` | for all its groups of tests. A group's own are added. `reads` holds for `custom` too; a recipe or a service stands in the `custom` that needs it. `recipes` or `resources` at the top without any group of tests is an error at load |
 | `env` | variables for all its tests and `custom`. A group's own win, name by name |
 | `when`, `limit`, `case-limit`, `parallel`, `reuse`, `wrap` | the normal value for its tests and `custom`. `wrap: []` drops `checks.wrap` here. A `custom` without `report` and `each` has no single tests, so `case-limit` is not for it |
-| `target-dir` | Rust: Cargo's build folder for its tests. Name one inside the checkout, because `ram.budget` serves no other |
+| `target-dir` | Rust: Cargo's build folder for its tests. Keep it inside the checkout to use the RAM cache |
 | `variables` | `{ keep: [NAME], remove: [NAME] }`: names of your shell that its tests and `custom` keep or take away, beside those of `checks` (this boundary wins over `checks` for its own checks) |
 | `lint`, `format`, `typecheck`, `test`, `custom` | the checks, below |
 
@@ -314,7 +314,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 |---|---|
 | `all-targets`, `no-deps` | clippy looks at tests and examples; it leaves out other people's packages. Both `true` |
 | `build-type` | Cargo's profile: `dev` (normal), `release` or your own |
-| `target-dir` | Cargo's build folder. Write it only when something needs the build at a fixed path: it switches the shared folders off. `ram.budget` still serves it inside the checkout |
+| `target-dir` | Cargo's build folder. Write it only when something needs the build at a fixed path: it switches the shared folders off. The RAM cache still works inside the checkout |
 | `share-builds` | `auto`: worktrees take turns on build folders in fastgate's home, so a new one does not compile the outside packages again. `true`, `false` |
 | `profile` | how tests are compiled: `opt-level`, `debug` (normal `0`), `incremental`, `codegen-units`, `split-debuginfo`, and the same under `dependencies` and `package.<name>`. `debug: project` takes the value of `Cargo.toml` |
 

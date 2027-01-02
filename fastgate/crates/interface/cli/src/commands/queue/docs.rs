@@ -73,7 +73,7 @@ pub(super) const QUEUE: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate queue",
-            does: "Show what runs and what waits on this machine, in every project",
+            does: "Show running and waiting commands and RAM cache use across projects",
         },
         Example {
             run: "fastgate queue --json",

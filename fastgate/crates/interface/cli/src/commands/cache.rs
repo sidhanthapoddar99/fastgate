@@ -69,7 +69,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate cache clear-ram",
-                    does: "Save costly compiler work and release idle Rust builds from RAM",
+                    does: "Save eligible files and release idle RAM cache entries",
                 },
                 Example {
                     run: "fastgate cache clear-ram --json",
@@ -125,8 +125,8 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("clear-ram")
-                .about("Release idle Rust builds from RAM across all checkouts")
-                .after_help("Acts immediately. Busy checkouts stay in RAM. Run fastgate doctor to see what each checkout holds."),
+                .about("Clear idle RAM cache entries across all checkouts")
+                .after_help("Acts immediately. Busy entries stay in RAM. Run fastgate doctor to see what each checkout holds."),
         )
         .subcommand(
             Command::new("prune")
@@ -157,10 +157,14 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
             ram::clear(&located.path).map_err(|why| fault(command, io::Error::other(why)))?;
         return Ok(Outcome::new()
             .text(format!(
-                "Freed {} of RAM from idle Rust builds.",
-                fastgate_base::format::bytes(freed)
+                "Freed {} from the RAM cache (Rust {}, recipes {}).",
+                fastgate_base::format::bytes(freed.total()),
+                fastgate_base::format::bytes(freed.rust),
+                fastgate_base::format::bytes(freed.recipes),
             ))
-            .field("freed_bytes", freed));
+            .field("freed_bytes", freed.total())
+            .field("rust", freed.rust)
+            .field("recipes", freed.recipes));
     }
     let home = Home::existing(&located)?;
     let chosen = args

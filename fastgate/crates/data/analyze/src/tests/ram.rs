@@ -1,4 +1,4 @@
-//! When the RAM budget is named: one that a project never uses, and one that nobody set.
+//! When the RAM cache limit is named: one that a project never uses, and one that nobody set.
 
 use super::findings::days;
 use super::{Command, run};

@@ -31,7 +31,7 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
     let root = path(store);
     let parent = root
         .parent()
-        .ok_or_else(|| io::Error::other("RAM build root has no parent"))?;
+        .ok_or_else(|| io::Error::other("RAM cache root has no parent"))?;
     if !is_tmpfs_stat(&rx::statfs(parent)?) {
         return Err(io::Error::other(format!(
             "{} is not on tmpfs",
@@ -54,7 +54,7 @@ pub(super) fn private_dir(path: &Path) -> io::Result<(std::os::fd::OwnedFd, rx::
     #[cfg(test)]
     let stats = tests::with_test_inodes(stats);
     if !is_tmpfs_stat(&stats) {
-        return Err(io::Error::other("the RAM build root is not on tmpfs"));
+        return Err(io::Error::other("the RAM cache root is not on tmpfs"));
     }
     Ok((fd, stats))
 }
@@ -168,7 +168,7 @@ fn marker(bucket: &tree::Bucket, name: &str, mode: OFlags) -> io::Result<File> {
     tree::ensure_owner(&stat, path)?;
     if tree::kind(&stat) != rx::FileType::RegularFile {
         return Err(io::Error::other(
-            "a RAM build ownership file is not regular",
+            "a RAM cache ownership file is not regular",
         ));
     }
     Ok(File::from(file))
@@ -183,7 +183,7 @@ pub(super) fn entry_at(bucket: &tree::Bucket, path: &Path, boot: &str) -> io::Re
     let key = path
         .file_name()
         .and_then(OsStr::to_str)
-        .ok_or_else(|| io::Error::other("RAM build bucket has no usable name"))?;
+        .ok_or_else(|| io::Error::other("RAM cache entry has no usable name"))?;
     let record = record_at(bucket, key, boot)?;
     tree::Target::open(bucket, record.payload)?;
     Ok(record)
@@ -194,10 +194,15 @@ pub(super) fn record_at(bucket: &tree::Bucket, key: &str, boot: &str) -> io::Res
     // Every compiler checks all owners under the catalogue lock. Without a
     // buffer the JSON decoder issues one read per byte of each owner's file.
     let record: Entry = serde_json::from_reader(BufReader::new(file.take(4 * 1024 * 1024)))?;
-    let expected = fastgate_store::ProjectId::from_git_common_dir(&record.checkout).folder_name();
+    let expected = Entry::key(&record.checkout, record.recipe.as_ref())?;
+    if record.recipe.is_some() && record.packages.is_some() {
+        return Err(io::Error::other(
+            "a recipe folder cannot own Rust compiler entries",
+        ));
+    }
     if record.boot != boot || !record.checkout.is_absolute() || expected != key {
         return Err(io::Error::other(
-            "RAM build ownership could not be verified",
+            "RAM cache ownership could not be verified",
         ));
     }
     Ok(record)
@@ -216,6 +221,7 @@ pub(super) fn create(
     checkout: PathBuf,
     checkout_identity: Identity,
     boot: &str,
+    recipe: Option<super::recipe::Slot>,
 ) -> io::Result<(Entry, u64, CachePin)> {
     let stage = journal::create_stage(bucket)?;
     OpenOptions::new()
@@ -240,6 +246,7 @@ pub(super) fn create(
         measured: None,
         idle: None,
         packages: None,
+        recipe,
     };
     save(&stage, &entry)?;
     let mut pinned = tree::Bucket::open(&stage)?;
@@ -265,7 +272,7 @@ pub(super) struct Removal {
     bucket: tree::Bucket,
     pin: CachePin,
     target: tree::Target,
-    cargo: tree::CargoLocks,
+    cargo: Option<tree::CargoLocks>,
 }
 
 pub(super) fn prepare(path: &Path, chosen: &Entry, pin: CachePin) -> io::Result<Removal> {
@@ -273,10 +280,10 @@ pub(super) fn prepare(path: &Path, chosen: &Entry, pin: CachePin) -> io::Result<
     verify_pin(&bucket, &pin)?;
     let read = entry_at(&bucket, path, &chosen.boot)?;
     if read.payload != chosen.payload || read.owner != chosen.owner {
-        return Err(io::Error::other("RAM build claim changed before eviction"));
+        return Err(io::Error::other("RAM cache claim changed before eviction"));
     }
     let target = tree::Target::open(&bucket, read.payload)?;
-    let cargo = target.lock_cargo()?;
+    let cargo = target.lock_cargo(read.recipe.is_none())?;
     // A settled package cache was measured under its checkout pin. The
     // Cargo lock walk still checks the mount boundary before the rename.
     if read.packages.is_none() || read.idle.is_none() {
@@ -296,7 +303,9 @@ impl Removal {
         let name = journal::retirement_name(&self.path)?;
         self.bucket.rename(OsStr::new(&name))?;
         // A profile could have appeared while Cargo could still enter by the original name.
-        if let Err(error) = self.target.refresh_cargo_locks(&mut self.cargo) {
+        if let Some(cargo) = &mut self.cargo
+            && let Err(error) = self.target.refresh_cargo_locks(cargo)
+        {
             self.restore()?;
             return Err(error);
         }
@@ -326,7 +335,7 @@ impl Removal {
 pub(super) fn empty(path: &Path, entry: &Entry) -> io::Result<()> {
     let bucket = tree::Bucket::open(path)?;
     let target = tree::Target::open(&bucket, entry.payload)?;
-    let _cargo = target.lock_cargo()?;
+    let _cargo = target.lock_cargo(entry.recipe.is_none())?;
     target.empty()
 }
 
@@ -388,7 +397,7 @@ pub(super) fn allocated(dir: &Path, expected: Identity) -> io::Result<u64> {
     let path = dir
         .parent()
         .filter(|_| dir.file_name() == Some(OsStr::new(PAYLOAD)))
-        .ok_or_else(|| io::Error::other("the RAM target has no bucket"))?;
+        .ok_or_else(|| io::Error::other("the RAM cache entry has no bucket"))?;
     let bucket = tree::Bucket::open(path)?;
     tree::Target::open(&bucket, expected)?.allocated()
 }

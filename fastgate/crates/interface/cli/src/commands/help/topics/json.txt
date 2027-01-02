@@ -6,7 +6,7 @@ is text, whether piped or not; fastgate never switches format on its own.
 
 Every document starts with the same envelope:
 
-  schema_version   the document shape's version, now 1
+  schema_version   the document shape's version, now 2
   command          the command path, such as "config show"
   ok               true only when exit_code is 0
   exit_code        the process exit code

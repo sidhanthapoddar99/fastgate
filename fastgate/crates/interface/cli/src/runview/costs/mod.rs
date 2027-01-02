@@ -129,11 +129,31 @@ fn project_of(home: &Home, repo: &fastgate_workspace::git::Repo) -> Option<Proje
     known.or_else(|| Some(ProjectId::from_git_common_dir(&repo.common_dir().ok()?)))
 }
 
+/// Only steps that actually requested the RAM cache have a placement.
+fn recipe_totals(doc: &Value) -> commands::RecipeTotals {
+    let mut totals = commands::RecipeTotals::default();
+    for step in rows(&doc["ram_cache"], "recipes") {
+        match step["placement"].as_str() {
+            Some("disk") => totals.on_disk += 1,
+            Some("ram") => {
+                totals.in_ram += 1;
+                match step["write_bytes"].as_u64() {
+                    Some(bytes) => totals.ram_bytes = totals.ram_bytes.saturating_add(bytes),
+                    None => totals.unknown += 1,
+                }
+            }
+            _ => {}
+        }
+    }
+    totals
+}
+
 /// One command's costs and where they belong.
 #[derive(Debug)]
 pub(crate) struct Costs {
     pub origin: Origin,
     pub command: Command,
+    pub recipe_cache: commands::RecipeTotals,
     /// What it leaves beside its costs, but for the files that changed.
     records: Records,
     /// The tracked files that differ from the commit, when git said so in time.
@@ -338,6 +358,7 @@ fn of(
             .any(|s| s.name == fastgate_base::trace::CONTAINER_SERVICE);
     }
     let mut costs = Costs {
+        recipe_cache: recipe_totals(doc),
         code: rows(doc, "diagnostics")
             .find(|row| row["severity"] == "error")
             .and_then(|row| row["code"].as_str())

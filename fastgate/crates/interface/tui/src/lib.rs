@@ -83,7 +83,7 @@ pub struct StatusChoice<'a> {
 pub trait Actions: Send + Sync + 'static {
     /// Save costly compiler work and release idle builds from RAM.
     fn clear_ram(&self) -> Result<u64, String> {
-        Err("RAM builds are unavailable in this view".into())
+        Err("The RAM cache is unavailable in this view".into())
     }
     /// At most the last `max` bytes of a log, from wherever they begin.
     fn log(&self, path: &Path, max: usize) -> Result<LogText, String>;

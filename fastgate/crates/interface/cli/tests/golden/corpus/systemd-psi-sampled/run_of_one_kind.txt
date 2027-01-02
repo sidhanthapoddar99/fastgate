@@ -10,7 +10,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --only lint --delta HEAD --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,
@@ -155,7 +155,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --only types --delta HEAD --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,
@@ -304,7 +304,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --only lint --delta HEAD --json
 exit: Some(1)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": false,
   "exit_code": 1,
@@ -557,7 +557,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --only types --delta HEAD~1 --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,

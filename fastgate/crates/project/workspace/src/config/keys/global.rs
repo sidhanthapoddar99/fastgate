@@ -1,5 +1,5 @@
 //! The sections of `~/.fastgate/fastgate.yaml` that hold for the whole computer: what stays free on
-//! it, builds in memory, and how long fastgate keeps what it stored.
+//! it, the RAM cache, and how long fastgate keeps what it stored.
 
 use crate::config::de::Sourced;
 #[cfg(feature = "schema")]
@@ -105,17 +105,17 @@ impl Default for RetentionSection {
     }
 }
 
-/// `ram`: capacity for verified RAM-backed native build targets.
+/// `ram`: space for cached build files on this computer.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RamSection {
-    /// Machine-wide RAM build budget. A positive value opts into builds on an existing tmpfs.
+    /// Machine-wide RAM cache limit. A positive value enables the cache on an existing tmpfs.
     /// If unset or zero, builds stay on disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
     pub budget: Option<Sourced<String>>,
-    /// Release a checkout's RAM after this long without a Rust build. Use `never` to turn
+    /// Release a checkout's files after this long without using the RAM cache. Use `never` to turn
     /// off timed cleanup. Normal: `4h`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = format!("^never$|{}", fastgate_base::duration::PATTERN)), length(min = 1)))]

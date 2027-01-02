@@ -87,6 +87,7 @@ impl Project {
         let dir = Claimed::claim(&self.dir.path().join(format!("logs-{logs}"))).unwrap();
         let session = Session::new().unwrap();
         let making = Making {
+            folders: None,
             session: &session,
             check: &|_, _, allow| allow(),
             cleanup_check: &|_, _, allow| allow(),

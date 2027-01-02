@@ -47,7 +47,7 @@ pub use vulnerabilities::{
 };
 pub use window::{RunList, RunWindow, RunsAnchor, RunsAsk, RunsBy, RunsFrom, RunsWanted};
 pub(crate) use written::added_up;
-pub use written::{BuildDay, WrittenIn};
+pub use written::{BuildDay, RecipeDay, WrittenIn};
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

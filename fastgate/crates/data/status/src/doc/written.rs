@@ -22,6 +22,17 @@ pub struct WrittenIn {
     pub told: Told,
 }
 
+/// Daily usage of explicitly requested recipe folders, independent of Cargo metrics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecipeDay {
+    pub age: u32,
+    pub project: String,
+    pub in_ram: u64,
+    pub on_disk: u64,
+    pub ram_bytes: u64,
+    pub unknown: u64,
+}
+
 /// The Cargo builds of one project on one day that had one reason to keep out of RAM.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildDay {

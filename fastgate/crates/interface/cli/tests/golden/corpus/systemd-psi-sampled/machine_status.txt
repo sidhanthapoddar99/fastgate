@@ -2,7 +2,7 @@ $ fastgate status --machine --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "status",
   "ok": true,
   "exit_code": 0,
@@ -22,6 +22,19 @@ exit: Some(0)
       "threads": <live>,
       "busy_threads": <live>,
       "load1": <live>,
+      "ram_cache": {
+        "effective_bytes": 0,
+        "occupied_bytes": 0,
+        "reserved_growth_bytes": 0,
+        "rust": {
+          "occupied_bytes": 0,
+          "reserved_growth_bytes": 0
+        },
+        "recipes": {
+          "occupied_bytes": 0,
+          "reserved_growth_bytes": 0
+        }
+      },
       "memory_total": <live>,
       "memory_available": <live>,
       "swap_total": <live>,

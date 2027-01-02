@@ -20,9 +20,64 @@ impl Budget {
     }
 }
 
+/// Files already held and room reserved for future writes are disjoint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UsagePart {
+    pub occupied_bytes: u64,
+    pub reserved_growth_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Usage {
+    pub effective_bytes: Option<u64>,
+    #[serde(flatten)]
+    pub total: UsagePart,
+    pub rust: UsagePart,
+    pub recipes: UsagePart,
+}
+
+impl Usage {
+    /// The same breakdown in queue, status and the Machine menu.
+    pub fn describe(&self) -> String {
+        use fastgate_base::format::bytes;
+        let limit = self.effective_bytes.map_or_else(|| "unknown".into(), bytes);
+        format!(
+            "RAM cache {} of {limit} · {} reserved · Rust {} · recipes {}",
+            bytes(self.total.occupied_bytes),
+            bytes(self.total.reserved_growth_bytes),
+            bytes(self.rust.occupied_bytes),
+            bytes(self.recipes.occupied_bytes)
+        )
+    }
+}
+
+/// Space retained and allocated during a recipe step.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FolderUse {
+    pub bytes: u64,
+    pub written: u64,
+    pub over: bool,
+}
+
+/// Bytes released by a single sweep, by type of cache entry.
+#[derive(Debug, Default)]
+pub struct Freed {
+    pub rust: u64,
+    pub recipes: u64,
+}
+
+impl Freed {
+    pub fn total(&self) -> u64 {
+        self.rust.saturating_add(self.recipes)
+    }
+}
+
 /// A verified checkout's retained bytes and any extra room held for an active writer.
 #[derive(Debug, serde::Serialize)]
 pub struct Holding {
+    /// The qualified recipe block. Absent for Rust.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<String>,
     pub checkout: std::path::PathBuf,
     pub retained_bytes: u64,
     pub reserved_growth_bytes: u64,
@@ -35,7 +90,7 @@ pub struct Holding {
 /// Read-only inventory for doctor and its budget proposal.
 #[derive(Debug, Default)]
 pub struct Inventory {
-    pub occupied_bytes: u64,
+    pub usage: Usage,
     pub checkouts: Vec<Holding>,
     pub tmpfs_total_bytes: u64,
     pub mount: &'static str,
@@ -44,7 +99,7 @@ pub struct Inventory {
     pub recent_peak_bytes: Option<u64>,
 }
 
-/// Summary of RAM build cache activity for one run, including per-crate incremental note outcomes.
+/// Summary of RAM cache activity for one run, including per-crate incremental note outcomes.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PlacementSummary {
     pub notes: Vec<String>,

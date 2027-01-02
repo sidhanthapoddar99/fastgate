@@ -141,13 +141,16 @@
             }
           }
         },
-        "ram_builds": {
+        "ram_cache": {
           "type": "object",
           "required": [
             "configured_bytes",
             "effective_bytes",
             "budget_source",
             "occupied_bytes",
+            "reserved_growth_bytes",
+            "rust",
+            "recipes",
             "checkouts",
             "retained_per_checkout_bytes",
             "active_grant_bytes",
@@ -182,6 +185,9 @@
               ]
             },
             "shutdown_unit": { "type": ["string", "null"] },
+            "rust": {"oneOf": [{"$ref": "envelope.json#/$defs/ram_cache_part"}, {"type": "null"}]},
+            "recipes": {"oneOf": [{"$ref": "envelope.json#/$defs/ram_cache_part"}, {"type": "null"}]},
+            "reserved_growth_bytes": {"type": ["integer", "null"], "minimum": 0},
             "occupied_bytes": {
               "type": [
                 "integer",
@@ -202,6 +208,7 @@
                 ],
                 "additionalProperties": false,
                 "properties": {
+                  "block": {"type":"string", "description": "The recipe block, absent for Rust."},
                   "checkout": {
                     "type": "string"
                   },
@@ -362,7 +369,7 @@
       "then": {
         "required": [
           "io",
-          "ram_builds",
+          "ram_cache",
           "disk"
         ]
       }

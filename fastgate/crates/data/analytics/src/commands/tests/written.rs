@@ -101,3 +101,69 @@ fn what_an_older_build_adds_to_a_day_is_unknown_and_not_zero() {
     assert_eq!((day.saved_bytes, day.saved_bytes_unknown), (0, 1));
     assert_eq!(builds, ["in RAM: 1"]);
 }
+
+#[test]
+fn an_older_fastgate_can_read_and_write_after_recipe_days_are_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let old = &MIGRATIONS[..crate::store::RECIPE_CACHE_SCHEMA as usize - 1];
+    let minimum = Store::open_at(&path, old).unwrap().schema().unwrap().oldest;
+    let record = |id: &str, at, totals| {
+        let mut store = open(dir.path());
+        let cmd = ran(id, at, 5, None);
+        record_ended(
+            &mut store,
+            Ended {
+                command: Some(&cmd),
+                recipe_cache: totals,
+                ..Ended::default()
+            },
+        )
+        .unwrap();
+    };
+    record(
+        "first",
+        NOON,
+        RecipeTotals {
+            in_ram: 1,
+            on_disk: 1,
+            ram_bytes: 1024,
+            unknown: 0,
+        },
+    );
+    {
+        let mut pinned =
+            Store::open_at(&path, old).expect("pinned fastgate opens the upgraded store");
+        let schema = pinned.schema().unwrap();
+        assert_eq!(schema.oldest, minimum);
+        assert_eq!(schema.written, crate::store::RECIPE_CACHE_SCHEMA);
+        keep(&mut pinned, &ran("older", NOON + 1, 23, Some(56)));
+    }
+    let reader = Reader::open(&path, old).unwrap();
+    let from_old = read(&reader, NOW, (Listing::all(10), 5)).unwrap().unwrap();
+    assert_eq!(from_old.kept, 2);
+    assert_eq!(from_old.days[0].ram_bytes, 56);
+    drop(reader);
+    record(
+        "next",
+        NOON + 2,
+        RecipeTotals {
+            in_ram: 1,
+            unknown: 1,
+            ..RecipeTotals::default()
+        },
+    );
+    let reader = Reader::open(&path, MIGRATIONS).unwrap();
+    let now = read(&reader, NOW, (Listing::all(10), 5)).unwrap().unwrap();
+    assert_eq!(now.recipe_cache.len(), 1);
+    assert_eq!(
+        now.recipe_cache[0].totals,
+        RecipeTotals {
+            in_ram: 2,
+            on_disk: 1,
+            ram_bytes: 1024,
+            unknown: 1
+        }
+    );
+    assert_eq!(now.builds.len(), 1, "only the separate Cargo build");
+}

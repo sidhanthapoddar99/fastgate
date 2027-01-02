@@ -9,18 +9,40 @@
     {
       "type": "object",
       "properties": {
-        "ram_builds": {
+        "ram_cache": {
           "type": "object",
-          "description": "Incremental cache activity when the run claimed a RAM folder.",
+          "description": "RAM cache activity for this run.",
+          "required": ["rust", "recipes"],
           "properties": {
-            "output_admitted_bytes": { "type": "integer", "minimum": 0 },
-            "output_spilled_bytes": { "type": "integer", "minimum": 0 },
-            "save_bytes": { "type": "integer", "minimum": 0 },
-            "units": { "type": "integer", "minimum": 0 },
-            "units_in_ram": { "type": "integer", "minimum": 0 },
-            "notes": { "type": "array", "items": { "type": "string" } }
-          },
-          "required": ["save_bytes", "notes"]
+            "rust": {
+              "type": "object",
+              "required": ["save_bytes", "notes", "units", "units_in_ram", "output_admitted_bytes", "output_spilled_bytes"],
+              "properties": {
+                "output_admitted_bytes": { "type": "integer", "minimum": 0 },
+                "output_spilled_bytes": { "type": "integer", "minimum": 0 },
+                "save_bytes": { "type": "integer", "minimum": 0 },
+                "units": { "type": "integer", "minimum": 0 },
+                "units_in_ram": { "type": "integer", "minimum": 0 },
+                "notes": { "type": "array", "items": { "type": "string" } }
+              }
+            },
+            "recipes": {
+              "type": "array",
+              "description": "One entry per recipe step that requested a folder.",
+              "items": {
+                "type": "object",
+                "required": ["name", "placement", "reason"],
+                "properties": {
+                  "name": {"type": "string"},
+                  "placement": {"enum": ["ram", "disk"]},
+                  "reason": {"type": ["string", "null"]},
+                  "capacity_bytes": {"type": "integer", "minimum": 0},
+                  "occupied_bytes": {"type": "integer", "minimum": 0},
+                  "write_bytes": {"type": "integer", "minimum": 0, "description": "Allocated bytes of new or changed files still present at the end of the step, counting hard links once."}
+                }
+              }
+            }
+          }
         },
         "wide_selection": { "type": "string" },
         "warnings": {"$ref": "envelope.json#/$defs/open_warnings"},
@@ -201,6 +223,7 @@
               "name",
               "passed",
               "wall_ms",
+              "cpu_ms",
               "log"
             ],
             "additionalProperties": false,
@@ -220,6 +243,11 @@
               "wall_ms": {
                 "type": "number",
                 "minimum": 0
+              },
+              "cpu_ms": {
+                "type": ["number", "null"],
+                "minimum": 0,
+                "description": "CPU milliseconds used by the step's commands, including cleanup. Null without a complete measurement."
               },
               "log": {
                 "type": "string"
@@ -906,7 +934,7 @@
         "ram_write_bytes": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "What the target's compilers wrote to the RAM build cache, or null when it was not measured. It is not part of write_bytes. Absent for a target whose build had no folder in RAM."
+          "description": "What the target's compilers wrote to the RAM cache, or null when it was not measured. It is not part of write_bytes. Absent for a target whose build had no folder in RAM."
         },
         "ram_skipped": {
           "type": "string",

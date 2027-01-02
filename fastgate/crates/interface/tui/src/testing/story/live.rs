@@ -21,7 +21,7 @@ pub(super) fn machine() -> Machine {
         threads: 32,
         busy_threads: Some(23.1),
         load1: 24.6,
-        ram_build_bytes: None,
+        ram_cache: None,
         memory_total: 64 * GIB,
         memory_available: gib(22.7),
         swap_total: Some(0),

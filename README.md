@@ -191,9 +191,13 @@ Two more questions about ruff: how long a pull request takes from an empty build
 
 In a pull request, fastgate runs what the change can reach, with `--changed` against the commit before it, while the other commands run everything. Each starts with no build and no earlier pass. Each of the five takes 212 to 220 s. Four of them change test data, and the config says which packages read it (`data-readers`), so the other packages keep their passes. fastgate was faster than `cargo test` on 19 of the 20 commits. On commit 14 it took 57 s against 51 s. `cargo test` ended red on 2 of the 5 pull requests and 9 of the 20 commits, from one or two `ty_server` tests that pass when they run in a process of their own, as they do under nextest and fastgate.
 
-### Disk writes of Rust builds
+### RAM cache
 
-Every Rust edit writes compiler files and test programs to your SSD, often gigabytes at a time. On Linux, fastgate can keep them in RAM instead. With an 8 GiB cache, forty edits in four worktrees wrote 59 to 98% less and took no longer.
+On Linux, fastgate can keep build files in RAM between edits. All checkouts share one RAM cache limit. The queue counts files already in the cache and space reserved for new writes.
+
+#### Disk writes of Rust builds
+
+With an 8 GiB cache, forty Rust edits in four worktrees wrote 59 to 98% less to the SSD and took no longer.
 
 <p align="center">
   <picture>
@@ -208,7 +212,9 @@ Every Rust edit writes compiler files and test programs to your SSD, often gigab
 | [ruff](https://github.com/astral-sh/ruff) | 61.0 GB | **25.2 GB** | 869 s | 848 s |
 | 3 private crates | 13.9 GB | **0.25 GB** | 106 s | 106 s |
 
-The cache is off by default. You turn it on in `~/.fastgate/fastgate.yaml`:
+#### Set the RAM cache limit
+
+The cache is off by default. To enable it, add these settings to `~/.fastgate/fastgate.yaml`.
 
 ```yaml
 ram:
@@ -220,9 +226,23 @@ The first Rust test build runs on disk to measure its memory use. `fastgate run`
 
 When a checkout uses its own build folder, a Rust library can be a link to the file in RAM. To include test programs, set `ram-test-programs: true` in `.fastgate/languages/rust.yaml`. Leave it off if tests find files relative to their executable or run where the RAM directory is invisible. Cargo keeps its usual paths. The cache saves the last build to disk when it frees the space, so several edits can share one disk write. After a restart Cargo rebuilds any missing files.
 
-By default a checkout gives its RAM back four hours after its last build. Set `empty-after: never` to keep it warm longer. A run waiting for memory can still reclaim idle builds. On Linux the systemd user manager wakes fastgate to clear them. Without it the next fastgate command does the work.
+A recipe block can share this limit. If its tool takes a scratch directory from an environment variable, name that variable in the block. For example, a script that reads `BUILD_ROOT` could use the following recipe.
 
-`fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear cache** under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy builds alone. As at shutdown, fastgate saves changed compiler files when the latest builds of a package's unsaved units took at least a minute of compiler time in total. Repeated edits to one unit count only its most recent build.
+```yaml
+env:
+  BUILD_ROOT: "{project}/target/generator"
+ram-folder:
+  variable: BUILD_ROOT
+run: [sh, scripts/generate.sh]
+reads: [data/**, scripts/generate.sh]
+writes: [generated/tables/**]
+```
+
+The first build measures the folder on disk. Later runs can reuse a private RAM folder, which may disappear at any time between runs. Keep published files outside it. The script must be able to start with an empty folder. The RAM cache supplies no compiler wrapper and copies no recipe files back to disk. A run stopped for memory can retry once on disk.
+
+By default a checkout gives its RAM back four hours after it last used the RAM cache. Set `empty-after: never` to keep it warm longer. A run waiting for memory can still reclaim idle entries. On Linux the systemd user manager wakes fastgate to clear them. Without it the next fastgate command does the work.
+
+`fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear RAM cache** (shortened to **Clear RAM** or **Clear**) under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy entries alone. As at shutdown, fastgate saves changed compiler files when the latest builds of a package's unsaved units took at least a minute of compiler time in total. Repeated edits to one unit count only its most recent build.
 
 - **How much you save depends on what fits.** The three private crates fit into the cache completely. With only 3 GiB, the cache was full and they wrote 4.0 GB, 71% less. When one checkout of fastgate alone needed about twice what the cache holds, 15 small edits wrote 7.0 GB instead of 14.7 GB.
 - **The first edit after you return to an older worktree can take longer** when its files had to leave the cache. In our test it took 20 s instead of 9 s, and the edit after it was as fast as usual.

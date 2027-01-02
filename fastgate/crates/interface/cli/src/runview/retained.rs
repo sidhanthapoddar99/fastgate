@@ -85,6 +85,16 @@ pub(crate) struct History {
     configured: Option<PathBuf>,
 }
 
+/// An old envelope can identify a checkout and run, but its contents cannot be rendered.
+pub(crate) enum Lookup {
+    Current(Saved),
+    Older,
+    Missing,
+}
+
+pub(crate) const OLDER: &str =
+    "An older fastgate made this run. Use `fastgate run` again to keep a current report.";
+
 impl History {
     pub(crate) fn of(loaded: &Loaded) -> Result<Self, Failure> {
         let root = super::canonical_worktree(&loaded.root)?;
@@ -98,12 +108,12 @@ impl History {
     }
 
     /// The newest run, or the newest failed one.
-    pub(crate) fn last(&self, failed: bool) -> Result<Option<Saved>, Failure> {
+    pub(crate) fn last(&self, failed: bool) -> Result<Lookup, Failure> {
         self.read(last(self.directories(), &self.root, failed))
     }
 
     /// The run that one of `ids`, its internal and its short one, names.
-    pub(crate) fn by_id(&self, ids: &[String]) -> Result<Option<Saved>, Failure> {
+    pub(crate) fn by_id(&self, ids: &[String]) -> Result<Lookup, Failure> {
         self.read(by_id(self.directories(), &self.root, ids))
     }
 
@@ -111,7 +121,7 @@ impl History {
         std::iter::once(self.directory.as_path()).chain(self.configured.as_deref())
     }
 
-    fn read(&self, found: io::Result<Option<Saved>>) -> Result<Option<Saved>, Failure> {
+    fn read(&self, found: io::Result<Lookup>) -> Result<Lookup, Failure> {
         found.map_err(|error| {
             Diagnostic::error(
                 &codes::home::HOME_IO,
@@ -124,50 +134,57 @@ impl History {
     }
 }
 
-pub(crate) fn last(
+fn last(
     directories: impl IntoIterator<Item = impl AsRef<Path>>,
     worktree: &Path,
     failed: bool,
-) -> io::Result<Option<Saved>> {
+) -> io::Result<Lookup> {
     newest(directories, worktree, |report| {
-        !failed || report["exit_code"] == 1
+        !failed || (!older(report) && report["exit_code"] == 1)
     })
 }
 
-/// The retained run whose report is at `report`. `None` when it is gone.
-pub(crate) fn saved(report: &Path) -> io::Result<Option<Saved>> {
-    let Some(mut saved) = read(report)? else {
-        return Ok(None);
-    };
-    saved.log_available = log_available(&saved.log_path)?;
-    Ok(Some(saved))
+pub(crate) fn saved(report: &Path) -> io::Result<Lookup> {
+    read(report)?.map_or(Ok(Lookup::Missing), finish)
 }
 
-/// The retained run of `worktree` that one of `ids` names.
-pub(crate) fn by_id(
+fn older(report: &Value) -> bool {
+    report["schema_version"] == 1
+}
+
+fn finish(mut saved: Saved) -> io::Result<Lookup> {
+    if older(&saved.report) {
+        return Ok(Lookup::Older);
+    }
+    saved.log_available = log_available(&saved.log_path)?;
+    Ok(Lookup::Current(saved))
+}
+
+/// The retained run of this worktree named by an internal or short ID.
+fn by_id(
     directories: impl IntoIterator<Item = impl AsRef<Path>>,
     worktree: &Path,
     ids: &[String],
-) -> io::Result<Option<Saved>> {
+) -> io::Result<Lookup> {
     newest(directories, worktree, |report| {
         let named = [&report["run_id"], &report["short_id"]];
         ids.iter().any(|id| named.iter().any(|name| *name == id))
     })
 }
 
-/// The newest retained run of `worktree` whose report `keep` accepts.
+/// Route by checkout and ID before deciding whether this report is still readable.
 fn newest(
     directories: impl IntoIterator<Item = impl AsRef<Path>>,
     worktree: &Path,
     keep: impl Fn(&Value) -> bool,
-) -> io::Result<Option<Saved>> {
+) -> io::Result<Lookup> {
     let mut ready = Vec::new();
     for directory in directories {
         ready.extend(candidates(directory.as_ref())?);
     }
     ready.sort_unstable_by(|a, b| b.cmp(a));
     for (_, entry) in ready {
-        let Some(mut saved) = read(&entry)? else {
+        let Some(saved) = read(&entry)? else {
             continue;
         };
         if saved.report["root"]
@@ -181,11 +198,10 @@ fn newest(
             })
             && keep(&saved.report)
         {
-            saved.log_available = log_available(&saved.log_path)?;
-            return Ok(Some(saved));
+            return finish(saved);
         }
     }
-    Ok(None)
+    Ok(Lookup::Missing)
 }
 
 fn candidates(directory: &Path) -> io::Result<Vec<(SystemTime, PathBuf)>> {
@@ -225,9 +241,10 @@ fn read(entry: &Path) -> io::Result<Option<Saved>> {
     let Some(report) = read_json(&report_path)? else {
         return Ok(None);
     };
-    if report["schema_version"] != super::super::frame::emit::SCHEMA_VERSION
-        || !(report["command"] == "run" || report["command"] == "gate")
-        || !report["exit_code"].is_u64()
+    if !older(&report)
+        && (report["schema_version"] != super::super::frame::emit::SCHEMA_VERSION
+            || !(report["command"] == "run" || report["command"] == "gate")
+            || !report["exit_code"].is_u64())
     {
         return Err(io::Error::other(format!(
             "unsupported run report at {}",
@@ -318,7 +335,9 @@ mod tests {
         write("1-1", &report, 60);
         for torn in [&report[..0], &report[..report.len() / 2], &[0; 40]] {
             write("2-1", torn, 0);
-            let found = last([temp.path()], temp.path(), false).unwrap().unwrap();
+            let Lookup::Current(found) = last([temp.path()], temp.path(), false).unwrap() else {
+                panic!("lost the intact report")
+            };
             assert_eq!(found.report["run_id"], "1-1");
         }
     }

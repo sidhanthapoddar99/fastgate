@@ -280,7 +280,10 @@ fn overlapping(s: &Shown<'_>) -> overlap::Found {
 /// One step in either a coordinator or a worker report.
 pub(crate) fn step(st: &fastgate_run::session::StepReport) -> Value {
     let mut doc = json!({"name": st.name, "passed": st.passed, "started_ms": st.started_ms,
-            "wall_ms": ms(st.wall), "log": st.log});
+            "wall_ms": ms(st.wall), "cpu_ms": st.cpu.map(ms), "log": st.log});
+    if let Some(cache) = &st.ram_cache {
+        doc["ram_cache"] = json!(cache);
+    }
     if let Some(room) = &st.start_wait {
         doc["start_wait"] = json!(room);
     }
@@ -474,6 +477,31 @@ fn ms(d: std::time::Duration) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn step_cpu_time_keeps_zero_distinct_from_unknown() {
+        use std::time::Duration;
+        let mut row = fastgate_run::session::StepReport {
+            cpu: None,
+            ram_cache: None,
+            name: "generate".into(),
+            passed: true,
+            started_ms: Some(1),
+            wall: Duration::from_millis(4),
+            log: "generate.log".into(),
+            why: None,
+            unkept: None,
+            start_wait: None,
+        };
+        assert_eq!(
+            super::step(&row).get("cpu_ms"),
+            Some(&serde_json::Value::Null)
+        );
+        row.cpu = Some(Duration::ZERO);
+        assert_eq!(super::step(&row)["cpu_ms"], 0.0);
+        row.cpu = Some(Duration::from_micros(8500));
+        assert_eq!(super::step(&row)["cpu_ms"], 8.5);
+    }
+
     #[test]
     fn the_peak_scopes_are_the_ones_the_schema_names() {
         use fastgate_exec::capabilities::PeakKind;

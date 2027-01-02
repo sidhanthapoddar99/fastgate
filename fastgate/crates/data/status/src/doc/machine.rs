@@ -11,9 +11,9 @@ pub struct Machine {
     pub busy_threads: Option<f64>,
     /// The one-minute load average.
     pub load1: f64,
-    /// Last recorded RAM build sizes across checkouts, when any are retained.
+    /// Last recorded RAM cache sizes across checkouts, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ram_build_bytes: Option<u64>,
+    pub ram_cache: Option<fastgate_queue::builds::Usage>,
     pub memory_total: u64,
     /// `MemAvailable`.
     pub memory_available: u64,

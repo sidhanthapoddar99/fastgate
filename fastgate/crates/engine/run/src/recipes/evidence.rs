@@ -82,6 +82,8 @@ struct Settings<'a> {
     wrap: &'a [String],
     args: &'a BTreeMap<String, String>,
     env: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ram_folder: Option<&'a str>,
     platform: &'a Option<String>,
     language: Option<CodeLanguage>,
     packages: &'a [String],
@@ -194,6 +196,7 @@ impl Blocks<'_> {
             wrap: &block.wrap,
             args: &block.args,
             env: &block.env,
+            ram_folder: block.ram_folder.as_deref(),
             platform: &block.platform,
             language: block.language,
             packages: &block.packages,

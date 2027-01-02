@@ -552,3 +552,29 @@ fn all_of_this_computer_sets_both_reserves_to_zero() {
         assert_eq!(config.global.reserve.memory.unwrap().value, "0%");
     }
 }
+
+#[test]
+fn the_ram_cache_keeps_existing_limits_and_idle_settings() {
+    for budget in ["0GiB", "4GiB", "25%"] {
+        let dir = tempfile::tempdir().expect("temp");
+        let located = located(dir.path());
+        std::fs::create_dir_all(&located.path).unwrap();
+        let path = located.path.join("fastgate.yaml");
+        let original = format!("# mine\nram: {{ budget: {budget}, empty-after: never }}\n");
+        std::fs::write(&path, &original).unwrap();
+        let (defs, now, form, set) = read(&located, &EVERYTHING);
+        assert_eq!(
+            form.choices[at(&form, "ram.budget")].title,
+            "RAM cache limit"
+        );
+        assert_eq!(
+            form.choices[at(&form, "ram.empty-after")].picked_label(),
+            "never"
+        );
+        let picked: Vec<_> = form.choices.iter().map(|c| c.picked).collect();
+        let made = changes(&defs, &picked, &set);
+        assert!(made.is_empty(), "{budget}");
+        write(&located, &now, &made).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+    }
+}

@@ -15,6 +15,8 @@ use std::path::PathBuf;
 pub(super) struct Kept {
     /// `None` when it is no longer kept, or for an export.
     pub(super) report: Option<PathBuf>,
+    #[serde(skip)]
+    pub(super) older: bool,
     pub(super) log: Option<PathBuf>,
     /// Each target that ran though an earlier pass might have stood in for it.
     pub(super) again: Vec<Again>,
@@ -40,11 +42,19 @@ impl Kept {
             let why = format!("the report of the run could not be read: {e}");
             Diagnostic::error(&HOME_IO, why)
         })?;
-        Ok(saved.map_or_else(Self::default, |saved| Self {
-            log: saved.log().map(PathBuf::from),
-            again: again(saved.report()),
-            report: Some(path),
-        }))
+        Ok(match saved {
+            retained::Lookup::Missing => Self::default(),
+            retained::Lookup::Older => Self {
+                older: true,
+                ..Self::default()
+            },
+            retained::Lookup::Current(saved) => Self {
+                log: saved.log().map(PathBuf::from),
+                again: again(saved.report()),
+                report: Some(path),
+                older: false,
+            },
+        })
     }
 }
 
@@ -62,14 +72,11 @@ fn report_path(run: &Command) -> Result<Option<PathBuf>, Failure> {
     Ok(Some(folder.join(REPORT)))
 }
 
-/// A run's report lists its targets. Until 0.11.0 a gate listed those of each step.
+/// Why each check ran again in a current report.
 fn again(report: &Value) -> Vec<Again> {
-    let steps = report["rungs"].as_array().into_iter().flatten();
-    let lists = steps
-        .map(|step| &step["details"]["targets"])
-        .chain([&report["targets"]]);
-    lists
-        .filter_map(Value::as_array)
+    report["targets"]
+        .as_array()
+        .into_iter()
         .flatten()
         .filter(|target| target["cache"]["state"] == "fresh")
         .filter_map(|target| {

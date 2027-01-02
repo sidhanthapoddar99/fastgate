@@ -3,7 +3,7 @@ use super::*;
 /// A run document that says green, as a worker that saw every target pass writes it.
 fn says_green() -> Value {
     json!({
-        "schema_version": 1, "command": "run", "ok": true, "exit_code": 0,
+        "schema_version": 2, "command": "run", "ok": true, "exit_code": 0,
         "targets": [], "cases": {"selected": 0}, "failures": [], "diagnostics": [],
     })
 }

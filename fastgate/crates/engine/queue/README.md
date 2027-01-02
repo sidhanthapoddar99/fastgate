@@ -23,7 +23,7 @@ The Linux modules below read cgroups, `/proc` and pidfds. On macOS and Windows a
 | `scope` | `available` and `state`: whether this user's manager can make the lease slices that `fastgate-exec`'s `isolation::systemd::lease` makes and retires |
 | `disk` | `DiskProbes`, `Space`, `blocked` and `needs_reclamation`: admission on the filesystems that receive a run's outputs |
 | `run_table` | `Turns`, the table of one run, which every process of the run changes under one file lock: who holds a thread, who holds memory, and who has the run's one build turn. `Grant` is what a build or a launch holds until its processes are shown gone, `Line` a build that waits, and `Suite` what a suite of another runner takes. With `Turns::processes` a suite that starts its processes one by one gives slots back and gets others while it runs. `Feed` is how a build tool hears of its jobs while it runs, which its language fills. The rules are in `fastgate-schedule` |
-| `builds` | `Cache`, `Budget`, `Holding`, `Inventory`, `inventory`, `memory_room` and `Lease::ram_builds`: native build targets held under the queue's RAM budget |
+| `builds` | `Cache`, `Budget`, `Holding`, `Inventory`, `inventory`, `memory_room` and `Lease::ram_cache`: native build targets and private recipe folders in the queue's RAM cache |
 
 `Queue`, `Lease`, `Store`, `RunState`, `CpuWindow`, `Launch`, `Started`, `Ended`, `Finished`, `Cancelled`, `Reached`, `TreeState`, `Snapshot`, `DiskProbes`, `Probe` and `FIXED_QUEUE_CAPACITY_ENV` are also at the crate root, and `LAUNCHER` is on Linux. `Probe` says where a request reads the machine: the live host, or fixed numbers a test sets.
 
@@ -37,6 +37,7 @@ The `test-queue` feature keeps a test build's queue in the fixture runtime and t
 - `fastgate-exec`, for the monotonic deadline, the capture grace and the whole of process isolation: the lease slice and its evidence, cgroup membership and memory samples, a tree's members and the signals that reach them. Its `test-lease` feature opens the lease slice's test hooks to this crate's tests.
 - `fastgate-store`, for the home and its areas and for project IDs.
 - `serde` and `serde_json`, because tickets, leases, launch records, history files, a run's table and the snapshot are JSON.
+- `sha2` (Linux), for the identity of each checkout, recipe block and folder in the RAM cache.
 - `tempfile`, for staged files and the tests' folders.
 - `rustix` (Linux), for owned descriptors, file status, the effective user, pidfds and process groups, and `signal-hook` (Linux), for the signals a waiter and a launcher catch.
 - `sysinfo` (not Linux), for the host's memory, disks and uptime.

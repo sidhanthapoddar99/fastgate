@@ -35,7 +35,7 @@ pub fn set(needed: bool) -> Result<(), String> {
     let own = fastgate_base::own_program::own().map_err(|e| e.to_string())?;
     let exe = own.path.to_str().ok_or("no installed program path")?;
     let properties = vec![
-        ("Description", Variant::from("Save fastgate RAM builds")),
+        ("Description", Variant::from("Save the fastgate RAM cache")),
         ("Type", Variant::from("oneshot")),
         ("RemainAfterExit", Variant::from(true)),
         ("CollectMode", Variant::from("inactive-or-failed")),
@@ -78,7 +78,7 @@ pub fn schedule_idle(
     let saver = vec![
         (
             "Description",
-            Variant::from("Release idle fastgate RAM builds"),
+            Variant::from("Release idle fastgate RAM cache entries"),
         ),
         ("Type", Variant::from("oneshot")),
         ("CollectMode", Variant::from("inactive-or-failed")),

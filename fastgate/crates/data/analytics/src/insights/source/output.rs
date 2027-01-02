@@ -140,7 +140,7 @@ fn read_report(root: &Path, id: &str) -> Option<Vec<CapturedCase>> {
     let file = scoped_file(root, &path)?;
     let bytes = regular::read_from(file, MAX_REPORT_BYTES).ok()?;
     let report: Report = serde_json::from_slice(&bytes).ok()?;
-    if report.schema_version != 1 || report.run_id != id || report.command != "run" {
+    if !matches!(report.schema_version, 1 | 2) || report.run_id != id || report.command != "run" {
         return None;
     }
     Some(report.failure_output?.cases)
@@ -226,21 +226,25 @@ mod tests {
         };
         let report = dir.path().join("logs/r");
         fs::create_dir_all(&report).unwrap();
-        fs::write(
-            report.join("report.json"),
-            br#"{
-            "schema_version": 1, "command": "run", "run_id": "r",
-            "failure_output": {"cases": [
-                {"target":"t", "case":"name", "text":"1234"},
-                {"target":"another", "case":"name", "text":"12345678"}
-            ]}
-        }"#,
-        )
-        .unwrap();
-        let mut reports = Reports::new(
-            dir.path(),
-            Instant::now() + std::time::Duration::from_secs(1),
-        );
-        assert_eq!(reports.case_bytes("t", &[run])["name"], [4]);
+        for version in [1, 2, 3] {
+            let doc = serde_json::json!({
+                "schema_version": version, "command": "run", "run_id": "r",
+                "failure_output": {"cases": [
+                    {"target":"t", "case":"name", "text":"1234"},
+                    {"target":"another", "case":"name", "text":"12345678"}
+                ]}
+            });
+            fs::write(report.join("report.json"), doc.to_string()).unwrap();
+            let mut reports = Reports::new(
+                dir.path(),
+                Instant::now() + std::time::Duration::from_secs(1),
+            );
+            let cases = reports.case_bytes("t", std::slice::from_ref(&run));
+            if version == 3 {
+                assert!(cases.is_empty());
+            } else {
+                assert_eq!(cases["name"], [4]);
+            }
+        }
     }
 }

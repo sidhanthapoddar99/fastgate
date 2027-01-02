@@ -25,6 +25,9 @@ pub(super) struct Report {
     pub effective_bytes: Option<u64>,
     pub budget_source: Option<&'static str>,
     pub occupied_bytes: Option<u64>,
+    pub reserved_growth_bytes: Option<u64>,
+    pub rust: Option<builds::UsagePart>,
+    pub recipes: Option<builds::UsagePart>,
     pub checkouts: Vec<Holding>,
     pub retained_per_checkout_bytes: Option<u64>,
     pub active_grant_bytes: Option<u64>,
@@ -60,6 +63,9 @@ impl Report {
             effective_bytes: None,
             budget_source: None,
             occupied_bytes: None,
+            reserved_growth_bytes: None,
+            rust: None,
+            recipes: None,
             checkouts: Vec::new(),
             retained_per_checkout_bytes: None,
             active_grant_bytes: None,
@@ -110,7 +116,10 @@ impl Report {
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
         self.note = disk_advice(budget.bytes(), inventory.tmpfs_total_bytes, inventory.mount);
-        self.occupied_bytes = Some(inventory.occupied_bytes);
+        self.occupied_bytes = Some(inventory.usage.total.occupied_bytes);
+        self.reserved_growth_bytes = Some(inventory.usage.total.reserved_growth_bytes);
+        self.rust = Some(inventory.usage.rust);
+        self.recipes = Some(inventory.usage.recipes);
         self.checkouts = std::mem::take(&mut inventory.checkouts);
         let after = global
             .ram
@@ -131,11 +140,11 @@ impl Report {
         let (total, room) = usable_memory(seen.memory_total, room)?;
         if proposal_limit(total) == 0 {
             return Err(format!(
-                "fastgate recommends no RAM builds below 32 GB of usable memory. {YOURS}"
+                "fastgate recommends leaving the RAM cache off below 32 GB of usable memory. {YOURS}"
             ));
         }
         let reused = if source == "recent guarded runs" {
-            inventory.occupied_bytes
+            inventory.usage.total.occupied_bytes
         } else {
             0
         };
@@ -149,7 +158,7 @@ impl Report {
             room,
         )
         .ok_or_else(|| format!(
-            "the cache and one active build exceed the {} recommendation or available tmpfs and RAM. {YOURS}",
+            "the cache and one active writer exceed the {} recommendation or available tmpfs and RAM. {YOURS}",
             bytes(proposal_limit(total))
         ))?;
         self.proposed_checkouts = count;
@@ -175,11 +184,11 @@ impl Report {
     }
 
     pub(super) fn text(&self) -> String {
-        let mut text = format!("RAM build cache: {}\n", self.mode);
+        let mut text = format!("RAM cache: {}\n", self.mode);
         if let Some((amount, source)) = self.effective_bytes.zip(self.budget_source) {
             let _ = writeln!(
                 text,
-                "  {} machine-wide budget from {source}",
+                "  {} machine-wide RAM cache limit from {source}",
                 bytes(amount)
             );
         }
@@ -188,6 +197,16 @@ impl Report {
         }
         if let Some(used) = self.occupied_bytes {
             let _ = writeln!(text, "  {} occupied", bytes(used));
+        }
+        if let (Some(rust), Some(recipes)) = (self.rust, self.recipes) {
+            for (name, part) in [("Rust", rust), ("recipes", recipes)] {
+                let _ = writeln!(
+                    text,
+                    "  {name} {} occupied · {} growth reserved",
+                    bytes(part.occupied_bytes),
+                    bytes(part.reserved_growth_bytes)
+                );
+            }
         }
         for holder in &self.checkouts {
             use fastgate_base::format::duration;
@@ -201,15 +220,16 @@ impl Report {
             };
             let _ = writeln!(
                 text,
-                "  {} retained · {} growth reserved · {activity} · {}",
+                "  {} retained · {} growth reserved · {activity} · {} · {}",
                 bytes(holder.retained_bytes),
                 bytes(holder.reserved_growth_bytes),
+                holder.block.as_deref().unwrap_or("Rust"),
                 holder.checkout.display()
             );
         }
         if let Some(config) = &self.config {
             text.push_str(&format!(
-                "Proposed for {} checkout(s), allowing one active build:\n{config}\n",
+                "Proposed for {} checkout(s), allowing one active writer:\n{config}\n",
                 self.proposed_checkouts
             ));
         }
@@ -334,7 +354,13 @@ mod tests {
     #[test]
     fn live_room_and_measured_retention_limit_the_proposed_checkout_count() {
         let mut view = Inventory {
-            occupied_bytes: GIB,
+            usage: builds::Usage {
+                total: builds::UsagePart {
+                    occupied_bytes: GIB,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
             tmpfs_free_bytes: 10 * GIB,
             ..Inventory::default()
         };

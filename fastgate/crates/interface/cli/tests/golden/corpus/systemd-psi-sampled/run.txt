@@ -11,7 +11,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,
@@ -258,7 +258,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.fail --no-cache --json
 exit: Some(1)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": false,
   "exit_code": 1,
@@ -579,7 +579,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache --json
 exit: Some(1)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": false,
   "exit_code": 1,
@@ -966,7 +966,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,
@@ -1187,7 +1187,7 @@ $ fastgate run missing --json
 exit: Some(2)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": false,
   "exit_code": 2,
@@ -1251,7 +1251,7 @@ $ FASTGATE_GUARD=bogus fastgate run app.pass --json
 exit: Some(2)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": false,
   "exit_code": 2,
@@ -1317,7 +1317,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run app.pass --no-cach
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,

@@ -2,12 +2,12 @@
 //! runs reads back.
 
 /// Stands between why a build is where it is and why it is not in RAM.
-pub const NO_RAM: &str = ". No RAM folder: ";
+pub const NO_RAM: &str = ". RAM cache skipped: ";
 /// Stands between how many crates asked for RAM and why none got it.
 pub const CRATES_ON_DISK: &str = " crate builds in RAM: ";
 
 pub const NO_BUDGET: &str =
-    "builds in memory need `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero";
+    "the RAM cache needs `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero";
 pub const ZERO_BUDGET: &str = "`ram.budget` in `~/.fastgate/fastgate.yaml` is zero";
 /// Said of a check that is no Rust test of Cargo's.
 pub const NOT_CARGO: &str = "this runner has no managed native Cargo entry";

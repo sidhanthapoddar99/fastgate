@@ -196,6 +196,7 @@ fn def(block: Block, depends_on: Texts, faults: &mut Vec<Diagnostic>) -> BlockDe
         root: block.root,
         reads: block.reads,
         writes: block.writes,
+        ram_folder: block.ram_folder.map(|folder| folder.variable),
         packages: block.packages,
         language: block.language,
         platform: block.platform,

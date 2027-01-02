@@ -91,10 +91,14 @@ impl Target {
         allocated(&self.dir, &mut Walked::default())
     }
 
-    pub(super) fn lock_cargo(&self) -> io::Result<CargoLocks> {
+    /// Only native build trees can have a second writer outside the lease, such as plain Cargo.
+    pub(super) fn lock_cargo(&self, native: bool) -> io::Result<Option<CargoLocks>> {
+        if !native {
+            return Ok(None);
+        }
         let mut locks = CargoLocks::default();
         self.refresh_cargo_locks(&mut locks)?;
-        Ok(locks)
+        Ok(Some(locks))
     }
 
     pub(super) fn refresh_cargo_locks(&self, locks: &mut CargoLocks) -> io::Result<()> {

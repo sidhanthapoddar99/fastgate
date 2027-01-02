@@ -72,6 +72,18 @@ impl Finished {
             if self.hard_memory_limit || own.iter().any(|said| why.starts_with(said)))
     }
 
+    /// A recipe that overran its reservation, or a memory stop while using the RAM cache.
+    /// Ordinary command failures still stand.
+    pub fn retry_recipe_on_disk(&self) -> bool {
+        use super::temp::Recipe;
+        let Some(temp) = &self.temp else { return false };
+        match temp.recipe {
+            Recipe::None => false,
+            Recipe::Used => self.stopped_at_cap(),
+            Recipe::Over => matches!(self.ended, Ended::Retired(_) | Ended::Exited(_)),
+        }
+    }
+
     /// The warnings a run earns: a disk fell below its floor, the run reached its memory limit
     /// and still ended with `success`, or the session ledger could not be updated.
     pub fn warnings(&self, success: i32) -> impl Iterator<Item = Diagnostic> {

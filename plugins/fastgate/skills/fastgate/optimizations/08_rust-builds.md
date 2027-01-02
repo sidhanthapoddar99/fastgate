@@ -38,7 +38,7 @@ store = { path = "../store", features = ["test-util"] }
 
 - When a feature must stay out of the plain tests, make one group with all special features and not one for each.
 - `build-type`, `target-dir`, `env`, `wrap` and `recipes` also make a build of their own. Give all groups the same `build-type` in `.fastgate/languages/rust.yaml`, and the same `env` and `wrap` in the boundary or `fastgate.yaml`. (`flags` goes to the test binary, not Cargo.)
-- `target-dir` switches the shared build folders off, so each worktree compiles the outside packages again. Write it only when something needs the build at a fixed path, and name a folder inside the checkout: then `ram.budget` still keeps its compiler files in RAM (`../references/06_queue-and-status.md` § Rust test builds in RAM on Linux).
+- `target-dir` switches the shared build folders off, so each worktree compiles the outside packages again. Write it only when something needs the build at a fixed path, and name a folder inside the checkout: then the RAM cache can still keep its compiler files (`../references/06_queue-and-status.md` § RAM cache on Linux).
 - A `custom` or a recipe that calls `cargo` builds in a folder of its own and with Cargo's own settings. For another system or other flags use `lint.also` and not a `custom`:
 
 ```yaml

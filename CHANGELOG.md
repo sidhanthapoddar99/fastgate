@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **A run uses the free threads from its first minute.** A first run with a database or another service stayed on few threads, because each further thread was paid with the 4 GiB of the start, whatever its tests used. Now its real use decides. In a trial beside other runs such a run reached 20 threads after 5 seconds and not 6, and took 5.6 seconds and not 10.5. It also promises less memory, so a second run beside it starts sooner.
+- **Lint gets the free threads too.** Clippy kept the few compiler jobs of its start, and an idle run beside it took threads away. On Linux it now gets more jobs while it runs.
+- A whole run says how many of its threads it used, now that lint, type checks and the project's own checks count their core time. `fastgate improve` names a run that had few threads for long, and what the queue saw then.
+- **A second `fastgate run --delta HEAD` over the same changes starts nothing.** A format check, and a lint by Ruff or Oxlint, looks at the changed files alone there and kept no pass of that, so it ran each time. Every check without `reads` ran again with it, because such a check answers from its pass only when nothing else has to run.
+- A project without any test no longer repeats its checks without `reads` when nothing changed.
+- **`checks.path.remove` names folders of `PATH` that a project's checks never get.** An extra folder with a program in it runs every check again, to be safe. With the folder in this list, shells with and without it share their passes. `fastgate improve` names a folder whose coming and going ran checks again, with the time it cost.
+- A lint that passes with warnings no longer counts as failed in the log and in `fastgate why`. It still runs each time, so that its warnings show again.
+- **One RAM cache with one limit** for Rust builds and for the build folders of a project's own steps, on Linux. `ram.budget` and `ram.empty-after` stay as they are and count for both. A recipe names the variable of its build folder in `ram-folder.variable`. A step that doesn't fit runs on the disk.
+- Command JSON has `schema_version: 2`: `ram_builds` became `ram_cache` in `run` and `doctor`, and `ram_build_bytes` became `ram_cache.occupied_bytes` in `status`. `steps[].cpu_ms` says how much core time a step took.
+- `fastgate queue why` always gives a reason, also when the free disk space could not be read.
+
 ## 0.12.1
 
 - **A run says when it uses an older fastgate than the installed one,** in one line at its end and as `newer_fastgate` in `--json`: `this run uses fastgate 0.10.9, but 0.10.13 is installed`, with the file of the newer one. An agent's shell that is older than an update, or a project that brings its own version, used an old fastgate and nobody saw it. Nothing else changes, also not the exit code. `fastgate queue` and the live view name the version of each run that is older than their own.
@@ -9,10 +22,6 @@
 - **The last check of a run gives its idle threads back.** A single check that is left at the end, such as one of the project's own commands, kept the run's whole share until it ended. Now other runs get the threads it doesn't use.
 
 ## 0.12.0
-
-- **A second `fastgate run --delta HEAD` over the same changes starts nothing.** A format check, and a lint by Ruff or Oxlint, looks at the changed files alone there and kept no pass of that, so it ran each time. Every check without `reads` ran again with it, because such a check answers from its pass only when nothing else has to run.
-
-## Unreleased
 
 - **One command checks everything: `fastgate run`.** It checks lint and format, types, tests, and then the project's own checks, in this order and under one share of the machine. A check whose inputs did not change answers from its last pass, so the whole project is cheap to ask for. Until now a bare `fastgate run` took tests alone.
 - **`fastgate gate`, `fastgate lint` and `fastgate typecheck` are gone.** They check nothing, exit 2 (FG1039) and name the same call in its new form, so a CI file that still has one turns red and says what to write:

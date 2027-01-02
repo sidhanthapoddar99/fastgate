@@ -13,7 +13,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 1
+      "const": 2
     },
     "command": {
       "type": "string",
@@ -231,6 +231,26 @@
     }
   },
   "$defs": {
+    "ram_cache_part": {
+      "type": "object",
+      "required": ["occupied_bytes", "reserved_growth_bytes"],
+      "properties": {
+        "occupied_bytes": {"type": "integer", "minimum": 0},
+        "reserved_growth_bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ram_cache": {
+      "type": "object",
+      "description": "Last recorded RAM cache totals across checkouts. Occupied bytes exclude room reserved for new writes.",
+      "required": ["occupied_bytes", "reserved_growth_bytes", "effective_bytes", "rust", "recipes"],
+      "properties": {
+        "occupied_bytes": {"type": "integer", "minimum": 0},
+        "reserved_growth_bytes": {"type": "integer", "minimum": 0},
+        "effective_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "rust": {"$ref": "#/$defs/ram_cache_part"},
+        "recipes": {"$ref": "#/$defs/ram_cache_part"}
+      }
+    },
     "reserve_settings": {
       "type": "object",
       "additionalProperties": false,
@@ -770,9 +790,9 @@
       "additionalProperties": false,
       "required": ["code", "project", "runs", "first_ms", "written_bytes", "reason", "config", "may_save_bytes", "message", "next"],
       "properties": {
-        "code": {"enum": ["FG6928", "FG6929"], "description": "FG6928: a RAM budget is set, and the project's Rust builds never use it. FG6929: no budget is set, and Rust builds write much."},
+        "code": {"enum": ["FG6928", "FG6929"], "description": "FG6928: a RAM cache limit is set, and the project's Rust builds never use it. FG6929: no budget is set, and Rust builds write much."},
         "project": {"type": "string", "description": "The project whose builds wrote the most of it."},
-        "runs": {"type": "integer", "minimum": 5, "description": "The runs whose Rust builds used no RAM."},
+        "runs": {"type": "integer", "minimum": 5, "description": "The runs whose Rust builds skipped the RAM cache."},
         "first_ms": {"type": "integer", "description": "When the first of them started."},
         "written_bytes": {"type": "integer", "minimum": 1000000000, "description": "What the checks that built wrote in these runs, where it was measured."},
         "reason": {"type": ["string", "null"], "description": "Why no RAM was used, as the runs recorded it. Null for FG6929."},
@@ -1350,7 +1370,7 @@
             "null"
           ],
           "minimum": 0,
-          "description": "What compilers wrote to the RAM build cache."
+          "description": "What compilers wrote to the RAM cache."
         },
         "reused_bytes": {
           "type": [

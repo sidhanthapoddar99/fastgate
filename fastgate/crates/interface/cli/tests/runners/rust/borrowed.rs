@@ -81,7 +81,7 @@ fn disk_project() -> Sample {
         home.join("fastgate.yaml"),
         "reserve: { disk-floor: 0KiB }\nram: { budget: 1GiB }\n",
     )
-    .expect("enable the RAM build cache");
+    .expect("enable the RAM cache");
     sample
 }
 
