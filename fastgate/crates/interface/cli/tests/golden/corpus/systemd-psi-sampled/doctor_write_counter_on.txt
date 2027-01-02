@@ -2,6 +2,7 @@ $ fastgate doctor
 exit: Some(0)
 --- stdout
 Write accounting: io.stat
+Reserve  CPU from default, memory from default
 RAM build cache: disk
   0 B occupied
 provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation
@@ -41,6 +42,12 @@ exit: Some(0)
     "reason": null,
     "proposal": null,
     "applied": false
+  },
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB",
+    "source": "CPU from default, memory from default"
   },
   "ram_builds": {
     "shutdown_unit": null,

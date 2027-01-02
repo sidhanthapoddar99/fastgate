@@ -7,9 +7,9 @@ use std::time::Duration;
 /// The threads of one run, or of all runs together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct ThreadUse {
-    /// The most it may ever get.
+    /// A run’s maximum, or the current machine budget for all runs together.
     pub maximum: u32,
-    /// The threads it may use at this moment. They change while the run goes on.
+    /// A run’s current limit. The sum across runs can exceed the budget when they share CPUs.
     pub allowed_now: u32,
     /// The threads that work at this moment. `None` when nobody could measure them.
     pub busy: Option<f64>,

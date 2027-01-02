@@ -8,6 +8,10 @@ use std::time::Duration;
 /// A continuous climb is already bounded by the machine's thread count.
 const MOST: usize = 100;
 
+/// A run that could use more threads looks for them every five seconds. After a longer gap between two
+/// looks nobody knows what went on.
+const LOOK_GAP_MS: u64 = 15_000;
+
 /// The changes in the order in which they came.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Widths {
@@ -17,6 +21,27 @@ pub struct Widths {
     /// A service used a container engine whose CPU can be outside this grant.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub container_service: bool,
+    /// When it had few threads although nothing but fastgate's own count kept it from more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub few_threads: Vec<FewThreads>,
+}
+
+/// A time in which tests of a run waited for a thread while the cores and the memory for more of them
+/// were free. No limit of the user, no other run and no other program held it back at any look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FewThreads {
+    /// The first and the last of the looks that found it so, on the clock of the entries.
+    pub from_ms: u64,
+    pub until_ms: u64,
+    /// The threads that it had, and the most that it could ever get.
+    pub threads: u32,
+    pub most: u32,
+    /// The rest is what the last look found: the cores of the computer that nobody used,
+    pub idle: Cores,
+    /// the memory that was free,
+    pub free_bytes: u64,
+    /// and what one of its tests uses.
+    pub test_bytes: u64,
 }
 
 /// What a run held from one moment on.
@@ -93,7 +118,7 @@ impl<'de> Deserialize<'de> for Cores {
 
 impl Widths {
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.few_threads.is_empty()
     }
 
     /// Adds what the run holds now.
@@ -108,6 +133,34 @@ impl Widths {
             true => self.entries.push(width),
             false => self.left_out = self.left_out.saturating_add(1),
         }
+    }
+
+    /// Adds the moment of a look that found few threads. With `goes_on`, the look before it found the
+    /// same, so the time between them counts too.
+    pub fn push_few(&mut self, look: FewThreads, goes_on: bool) {
+        let same = |last: &&mut FewThreads| {
+            goes_on
+                && (last.threads, last.most) == (look.threads, look.most)
+                && look.until_ms.saturating_sub(last.until_ms) <= LOOK_GAP_MS
+        };
+        if let Some(last) = self.few_threads.last_mut().filter(same) {
+            let from_ms = last.from_ms;
+            *last = FewThreads { from_ms, ..look };
+        } else if self.few_threads.len() < MOST {
+            self.few_threads.push(look);
+        }
+    }
+
+    /// Whether nothing but the run itself was at work at any look of the queue: no other run held a
+    /// thread, and programs outside fastgate kept less than a quarter of its `most` threads busy. That
+    /// leaves enough cores for work that mostly uses one. At least one look must have measured them.
+    pub fn beside_nobody(&self, most: u32) -> bool {
+        let looks = || self.entries.iter().filter_map(|width| width.queue_saw);
+        let quiet = |saw: Saw| {
+            let busy = saw.others.map_or(0.0, Cores::number);
+            saw.granted.number() == 0.0 && busy * 4.0 < f64::from(most)
+        };
+        self.left_out == 0 && looks().all(quiet) && looks().any(|saw| saw.others.is_some())
     }
 
     /// When the last change took threads away, on the clock of the entries. `None` when it gave some,
@@ -175,6 +228,9 @@ impl Widths {
     /// Adds what a later grant of the same command held.
     pub fn join(&mut self, later: Self) {
         self.container_service |= later.container_service;
+        let room = MOST.saturating_sub(self.few_threads.len());
+        let few = later.few_threads.into_iter().take(room);
+        self.few_threads.extend(few);
         later.entries.into_iter().for_each(|width| self.push(width));
         self.left_out = self.left_out.saturating_add(later.left_out);
     }
@@ -183,6 +239,10 @@ impl Widths {
     pub fn since(mut self, began_ms: u64) -> Self {
         for width in &mut self.entries {
             width.at_ms = width.at_ms.saturating_sub(began_ms);
+        }
+        for few in &mut self.few_threads {
+            few.from_ms = few.from_ms.saturating_sub(began_ms);
+            few.until_ms = few.until_ms.saturating_sub(began_ms);
         }
         self
     }
@@ -352,7 +412,105 @@ mod tests {
         [90, 100, 350]
             .into_iter()
             .for_each(|at| widths.push(width(at)));
-        let at = |widths: Widths| widths.entries.iter().map(|w| w.at_ms).collect::<Vec<_>>();
-        assert_eq!(at(widths.since(100)), [0, 0, 250]);
+        widths.push_few(few(150, 2), false);
+        let widths = widths.since(100);
+        let at: Vec<_> = widths.entries.iter().map(|w| w.at_ms).collect();
+        assert_eq!(at, [0, 0, 250]);
+        assert_eq!(widths.few_threads, [few(50, 2)]);
+    }
+
+    /// A look at this time that found so few threads.
+    fn few(at_ms: u64, threads: u32) -> FewThreads {
+        FewThreads {
+            from_ms: at_ms,
+            until_ms: at_ms,
+            threads,
+            most: 16,
+            idle: Cores::of(12.0),
+            free_bytes: 1 << 34,
+            test_bytes: 1 << 29,
+        }
+    }
+
+    #[test]
+    fn a_look_makes_the_time_of_the_look_before_it_longer() {
+        let mut widths = Widths::default();
+        for (at_ms, threads, goes_on) in [
+            (1_000, 2, false),
+            (6_000, 2, true),
+            (11_000, 2, true),
+            // A look between these two found something else.
+            (20_000, 2, false),
+            (25_000, 3, true),
+            // Nobody looked for more than 15 s.
+            (40_001, 3, true),
+        ] {
+            widths.push_few(few(at_ms, threads), goes_on);
+        }
+        let times = widths.few_threads.iter();
+        let times: Vec<_> = times.map(|few| (few.from_ms, few.until_ms)).collect();
+        let expected = [
+            (1_000, 11_000),
+            (20_000, 20_000),
+            (25_000, 25_000),
+            (40_001, 40_001),
+        ];
+        assert_eq!(times, expected);
+        let text = serde_json::to_string(&widths).expect("it serializes");
+        assert_eq!(
+            serde_json::from_str::<Widths>(&text).expect("it reads"),
+            widths
+        );
+        let before = r#"{"entries":[],"left_out":0}"#;
+        let read: Widths = serde_json::from_str(before).expect("an older record reads");
+        assert_eq!(read, Widths::default());
+        assert_eq!(serde_json::to_string(&read).expect("it serializes"), before);
+    }
+
+    #[test]
+    fn the_times_with_few_threads_are_bounded_also_when_two_grants_are_joined() {
+        let mut widths = Widths::default();
+        (0..MOST as u64 + 5).for_each(|at| widths.push_few(few(at, 2), false));
+        assert_eq!(widths.few_threads.len(), MOST);
+        let mut two = Widths::default();
+        two.push_few(few(7, 1), false);
+        two.join(widths);
+        assert_eq!(two.few_threads.len(), MOST);
+        assert_eq!(
+            (two.few_threads[0], two.few_threads[1]),
+            (few(7, 1), few(0, 2))
+        );
+    }
+
+    #[test]
+    fn a_run_is_beside_nobody_when_every_look_saw_it_alone_and_one_saw_the_cores() {
+        let saw = |granted: f64, others: Option<f64>| Saw {
+            granted: Cores::of(granted),
+            busy: None,
+            starting: None,
+            others: others.map(Cores::of),
+        };
+        let beside = |looks: &[Option<Saw>]| {
+            let mut widths = Widths::default();
+            for queue_saw in looks {
+                widths.push(Width {
+                    queue_saw: *queue_saw,
+                    ..width(0)
+                });
+            }
+            widths.beside_nobody(16)
+        };
+        let quiet = Some(saw(0.0, Some(3.9)));
+        assert!(beside(&[quiet, None, Some(saw(0.0, None))]));
+        assert!(!beside(&[None]), "nobody looked");
+        assert!(
+            !beside(&[Some(saw(0.0, None))]),
+            "nobody measured the cores"
+        );
+        assert!(!beside(&[quiet, Some(saw(1.0, Some(0.0)))]), "another run");
+        assert!(
+            !beside(&[quiet, Some(saw(0.0, Some(4.0)))]),
+            "other programs"
+        );
     }
 }

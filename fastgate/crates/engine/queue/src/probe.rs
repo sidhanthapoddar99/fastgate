@@ -121,7 +121,14 @@ impl crate::Queue {
         for (live, &bytes) in scan.leases.iter_mut().zip(slices) {
             live.held = services.get(live.lease.run()).copied().unwrap_or(bytes);
         }
-        machine
+        let machine = machine?;
+        let limits = self
+            .store
+            .current_limits()?
+            .or(self.machine_limits)
+            .unwrap_or(self.limits);
+        self.store.apply_reserve(scan, &machine, limits)?;
+        Ok(machine)
     }
 }
 

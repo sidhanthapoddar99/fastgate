@@ -11,6 +11,9 @@ pub(super) struct Sample {
     /// One launch of the first wave finished. A look at startup alone proves little.
     pub(super) completed: bool,
     used: u64,
+    /// Cases a previous whole run held together, and its peak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proven: Option<(u32, u64)>,
     /// At most one more than was actually running, even after a burst of exits.
     limit: u32,
 }
@@ -21,19 +24,59 @@ impl Table {
         self.sample = None;
     }
 
-    /// Record a slice reading. Return the width worth asking the queue for, if any.
-    pub fn sample(&mut self, used: u64, until: u64) -> Option<u32> {
-        if self.cases.is_empty() {
+    /// A fully funded wave has nothing to gain from measuring memory.
+    /// Keep watching a measured wave until its cases have drained.
+    pub fn needs_sample(&self) -> bool {
+        !self.cases.is_empty()
+            && (self.sample.is_some()
+                || self.waiting.values().any(|(_, next, each)| {
+                    matches!(next, Next::Case { failed: false, .. })
+                        && self.allowance.width(self.slots, *each) < self.slots
+                }))
+    }
+
+    /// Only count a wave of ordinary cases using their own slots and memory.
+    pub fn measured_cases(&self) -> Option<u32> {
+        let held = self.held(true);
+        (held.bytes > self.allowance.memory
+            && self.lent == 0
+            && held.slots <= self.slots
+            && self.ordinary(held))
+        .then_some(held.slots)
+    }
+
+    fn ordinary(&self, held: Room) -> bool {
+        self.turn.is_none()
+            && self.suites.is_empty()
+            && held.jobs == 0
+            && held.again == 0
+            && self.retries == 0
+    }
+
+    #[cfg(test)]
+    pub(super) fn sample(&mut self, used: u64, until: u64) -> Option<u32> {
+        self.observe(used, until, None)
+    }
+
+    /// The previous wave can fill slots from the first fresh reading.
+    /// It never pays for another CPU, nor overrides a high reading.
+    pub fn observe(&mut self, used: u64, until: u64, proven: Option<(u32, u64)>) -> Option<u32> {
+        if self.cases.is_empty() && proven.is_none() {
             self.forget_sample();
             return None;
         }
         let held = self.held(true);
         let completed = self.sample.is_some_and(|s| s.completed);
-        let limit = held.slots.saturating_add(1);
+        let limit = if self.ordinary(held) {
+            held.slots.saturating_add(1)
+        } else {
+            0
+        };
         self.sample = Some(Sample {
             until,
             completed,
             used,
+            proven,
             limit,
         });
         self.sampled_width()
@@ -79,21 +122,19 @@ impl Table {
         if left < each {
             return Some(false);
         }
-        if self.turn.is_some()
-            || !self.suites.is_empty()
-            || held.jobs > 0
-            || held.again > 0
-            || self.retries > 0
-            || !matches!(next, Next::Case { failed: false, .. })
-        {
+        if !self.ordinary(held) || !matches!(next, Next::Case { failed: false, .. }) {
             return None;
         }
         // A larger ordinary grant can arrive after the reading. Do not
         // ration cases that fit in full, but still respect memory pressure.
         let funded = self.allowance.memory.saturating_sub(held.bytes) >= each;
-        if !funded && !sample.completed {
+        let proven = sample.proven.is_some_and(|(width, peak)| {
+            held.slots < width.min(self.slots)
+                && self.allowance.memory.saturating_sub(peak) >= each.saturating_add(peak / 4)
+        });
+        if !funded && !proven && !sample.completed {
             return None;
         }
-        Some((funded || held.slots < sample.limit) && left - each >= sample.used / 4)
+        Some((funded || proven || held.slots < sample.limit) && left - each >= sample.used / 4)
     }
 }

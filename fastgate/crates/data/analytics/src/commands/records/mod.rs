@@ -6,11 +6,13 @@ mod builds;
 mod cases;
 mod graph;
 mod read;
+mod same;
 
 pub use builds::{BuildUse, SharedBuild, shared_builds};
 pub use cases::{Listed, case_mark};
 pub use graph::{Graph, Needs};
 pub use read::{Kept, edits_in, passed_before, records, started_before};
+pub use same::same_work;
 
 pub(super) use cases::{insert as insert_cases, prune as prune_cases};
 pub(super) use graph::fill as fill_graphs;

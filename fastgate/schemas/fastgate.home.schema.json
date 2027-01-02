@@ -16,6 +16,11 @@
       "description": "Show hints after a run, such as a check whose time varies widely. Normal: `true`.",
       "default": true
     },
+    "ask-to-report": {
+      "type": "boolean",
+      "description": "Tell, at the end of a run, of a fault of fastgate itself and how to report it. Normal: `true`.",
+      "default": true
+    },
     "reserve": {
       "$ref": "#/$defs/Reserve",
       "description": "What stays free for other programs, and how the runs share the rest.",

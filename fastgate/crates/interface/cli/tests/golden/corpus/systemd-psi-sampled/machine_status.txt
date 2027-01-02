@@ -540,6 +540,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "ask-to-report",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "check-updates",
           "value": "true",
           "source": "built-in default",

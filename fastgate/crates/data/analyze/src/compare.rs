@@ -6,6 +6,7 @@
 mod judge;
 mod like;
 mod two;
+mod update;
 
 pub use judge::{Change, FEW, Side, Verdict};
 pub use like::{Changes, Group, RunKey, Sides, TargetKey};
@@ -13,6 +14,7 @@ pub(crate) use like::{Number, Sample, is_whole_and_green};
 pub use two::{
     Did, Judged, Numbers, One, OnlyIn, StagePair, TargetPair, TwoRuns, Unlike, two_runs,
 };
+pub use update::{OfFastgate, SlowerUpdate, slower_since_update};
 
 use fastgate_analytics::commands::Command;
 use fastgate_analytics::outcome;

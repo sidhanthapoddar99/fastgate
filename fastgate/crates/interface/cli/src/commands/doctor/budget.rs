@@ -17,6 +17,8 @@ const SMALLEST_GIB: u64 = 8;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Report {
+    #[serde(skip)]
+    pub reserve: serde_json::Value,
     pub shutdown_unit: Option<&'static str>,
     pub mode: &'static str,
     pub configured_bytes: Option<u64>,
@@ -34,9 +36,20 @@ pub(super) struct Report {
     pub note: Option<String>,
 }
 
+pub(in crate::commands) fn disk_advice(budget: u64, total: u64, mount: &str) -> Option<String> {
+    (total > 0 && budget > total).then(|| {
+        format!(
+            "{mount} holds {}. Run sudo mount -o remount,size={}G {mount} to enlarge it.",
+            bytes(total),
+            budget.div_ceil(GIB)
+        )
+    })
+}
+
 impl Report {
     fn empty(config: &RamSection, checkouts: u32) -> Self {
         Self {
+            reserve: serde_json::Value::Null,
             shutdown_unit: None,
             mode: if config.budget.is_some() {
                 "configured"
@@ -66,13 +79,21 @@ impl Report {
         let ram = &global.global.ram;
         let checkouts = args.get_one::<u32>("ram-checkouts").copied().unwrap_or(1);
         let mut result = Self::empty(ram, checkouts);
+        result.reserve = crate::runview::output::reserve(&global.global.reserve);
         if let Some(why) = builds::NOT_OFFERED {
             result.mode = "disk";
             result.note = Some(why.into());
         } else if let Err(why) = result.fill(args, &home.path, &global.global) {
-            result.note = Some(why);
+            result.add_note(why);
         }
         Ok(result)
+    }
+
+    fn add_note(&mut self, why: String) {
+        self.note = Some(match self.note.take() {
+            Some(first) => format!("{first} {why}"),
+            None => why,
+        });
     }
 
     fn fill(
@@ -88,6 +109,7 @@ impl Report {
         self.shutdown_unit = builds::shutdown_unit();
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
+        self.note = disk_advice(budget.bytes(), inventory.tmpfs_total_bytes, inventory.mount);
         self.occupied_bytes = Some(inventory.occupied_bytes);
         self.checkouts = std::mem::take(&mut inventory.checkouts);
         let after = global
@@ -134,7 +156,7 @@ impl Report {
         self.proposed_bytes = Some(bytes);
         self.config = Some(format!("ram:\n  budget: {}GiB", bytes / GIB));
         if count < self.requested_checkouts {
-            self.note = Some("the proposal covers fewer checkouts than requested".into());
+            self.add_note("the proposal covers fewer checkouts than requested".into());
         }
         Ok(())
     }
@@ -298,6 +320,16 @@ fn propose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advise_only_when_the_budget_exceeds_the_whole_disk() {
+        assert!(disk_advice(62 * GIB, 62 * GIB, "/dev/shm").is_none());
+        assert!(
+            disk_advice(90 * GIB, 62 * GIB, "/dev/shm")
+                .unwrap()
+                .contains("sudo mount -o remount,size=90G /dev/shm")
+        );
+    }
 
     #[test]
     fn live_room_and_measured_retention_limit_the_proposed_checkout_count() {

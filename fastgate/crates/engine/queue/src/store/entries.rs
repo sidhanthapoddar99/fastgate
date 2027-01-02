@@ -99,6 +99,7 @@ impl Damaged {
 /// Everything in the queue now.
 #[derive(Debug, Clone, Default)]
 pub struct Scan {
+    pub(crate) current: Option<fastgate_schedule::model::Kept>,
     pub leases: Vec<Live>,
     /// Detached containers with a readable charge, each under one kept service.
     pub(crate) service_groups: std::collections::BTreeMap<PathBuf, RunId>,

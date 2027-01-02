@@ -261,7 +261,7 @@ impl Supervisor<'_> {
             return Ok(Some(StopReason::OverLimit));
         }
         if let Tree::Slice(dir) = &self.call.tree
-            && let Some(why) = self.pressure.sample(dir)?
+            && let Some(why) = self.pressure.sample(dir, self.call.watch.as_ref())?
         {
             self.note(&format!("retired {why}"));
             return Ok(Some(StopReason::OverLimit));

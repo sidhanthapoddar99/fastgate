@@ -362,7 +362,8 @@ fn kept_generation_release_debits_the_capture_manager() {
 
 #[test]
 fn a_low_disk_stops_a_run_and_never_the_cleanup_that_gives_space_back() {
-    let dir = tempfile::tempdir().unwrap();
+    // A run can put the temporary folder in RAM, which takes nothing of a disk.
+    let dir = tempfile::tempdir_in("/var/tmp").unwrap();
     let store = Store::at(&dir.path().join("queue")).unwrap();
     let first = borrower(&store, "starter");
     let service = first.claim_kept_service(KEY).unwrap().unwrap();

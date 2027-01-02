@@ -267,17 +267,20 @@ impl Turns {
     pub fn measured_look(
         &self,
         busy: Option<Busy>,
-        used: Option<u64>,
+        read: impl FnOnce(&Table) -> Option<u64>,
+        proven: Option<(u32, u64)>,
         interval: Duration,
-    ) -> Result<(u64, bool), String> {
+    ) -> Result<(u64, bool, Option<u32>), String> {
         let now = boot_ms();
         let until = Some(now.saturating_add(millis(interval)));
         let mut wake = false;
+        let mut cases = None;
         let changed = self.change(|table| {
             let (mut table, answer) = table.next("", Ask::Look { busy, until })?;
-            if let Some(used) = used {
+            if let Some(used) = read(&table) {
+                cases = table.measured_cases();
                 wake = table
-                    .sample(used, now.saturating_add(millis(2 * interval)))
+                    .observe(used, now.saturating_add(millis(2 * interval)), proven)
                     .is_some();
             } else {
                 table.forget_sample();
@@ -285,7 +288,7 @@ impl Turns {
             Ok((table, answer))
         })?;
         match changed.answer {
-            Answer::Granted(room) => Ok((room.bytes, wake)),
+            Answer::Granted(room) => Ok((room.bytes, wake, cases)),
             Answer::Wait(_) => Err("the run's table did not say what loan the run uses".into()),
         }
     }
@@ -294,6 +297,11 @@ impl Turns {
         let mut table = read(&self.store.lock().ok()?).ok()?;
         table.expire(boot_ms());
         table.sampled_width()
+    }
+
+    /// The threads in use while more work waits for one; see [`Table::short_of_threads`].
+    pub(crate) fn short_of_threads(&self, ready: bool) -> Option<u32> {
+        read(&self.store.lock().ok()?).ok()?.short_of_threads(ready)
     }
 
     /// The run may borrow `bytes` beside its own memory from now on. Gives how much of a loan its cases

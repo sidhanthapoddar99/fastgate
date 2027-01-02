@@ -144,6 +144,9 @@ impl LogFile {
 
     fn publish(mut self, mut text: String, doc: &Value) -> Result<Option<String>, String> {
         use std::fmt::Write as _;
+        if let Some(source) = doc["reserve"]["source"].as_str() {
+            let _ = writeln!(text, "Reserve  {source}");
+        }
         let _ = writeln!(text, "report: {}", self.place.report.display());
         self.line(&text)
             .map_err(|e| format!("{}: {e}", self.place.log.display()))?;

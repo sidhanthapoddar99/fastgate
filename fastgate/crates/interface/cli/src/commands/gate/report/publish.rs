@@ -1,6 +1,7 @@
 //! What a gate prints, and the log and report it leaves for `fastgate last`.
 
 use super::{Again, Report, Row, Status, Step, rows, timing};
+use crate::fault;
 use crate::frame::{
     emit::{self, Printed},
     events::{self, LogPlace},
@@ -72,6 +73,9 @@ impl Report {
         let place = self.place.take().or_else(at_root);
         let command = leaves.costs.as_ref().map(|costs| &costs.command);
         leaves.warned = Some(warnings::after(&mut document, place.as_ref(), command));
+        let kept = self.kept.as_ref().and_then(Kept::report).is_some();
+        let end = fault::End { kept, read: true };
+        fault::add(&mut document, leaves.costs.as_ref(), end);
         if let Some(costs) = &leaves.costs {
             costs.tell_end(exit);
         }
@@ -87,7 +91,9 @@ impl Report {
                 .as_ref()
                 .unwrap_or(&Value::Null);
             let whole = self.text(exit, true, &last);
-            kept.save(whole, document.clone(), tests)
+            let mut saved = document.clone();
+            fault::told(&mut saved);
+            kept.save(whole, saved, tests)
         });
         let mut warned = None;
         match kept {
@@ -100,6 +106,7 @@ impl Report {
             }
             _ => {}
         }
+        text.extend(fault::for_reader(&document).map(|line| line + "\n"));
         let mut errors = String::new();
         if json {
             text = serde_json::to_string_pretty(&document).expect("gate report serializes") + "\n";
@@ -127,6 +134,9 @@ impl Report {
             .collect();
         let mut document = emit::diagnostics_envelope("gate", &[], exit);
         document["diagnostics"] = json!(self.diagnostics);
+        if let Some(reserve) = &self.reserve {
+            document["reserve"] = reserve.clone();
+        }
         document["mode"] = json!(self.mode);
         document["base_ref"] = json!(self.base_ref);
         document["base"] = json!(self.base);

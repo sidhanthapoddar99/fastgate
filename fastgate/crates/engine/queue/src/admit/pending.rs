@@ -492,7 +492,10 @@ impl Queue {
                 if self.limits.lends {
                     ticket.ask.borrow_by_measure();
                 }
-                let budget = self.limits.budget(&machine)?;
+                if let Some(current) = scan.current {
+                    crate::store::reserve::refresh(&mut ticket, current);
+                }
+                let budget = ticket.policy.budget(&machine);
                 ticket.ask.grow_as_started(budget.threads);
                 let kept = budget.kept();
                 Ok(Planned::Grant(Box::new(Offer {

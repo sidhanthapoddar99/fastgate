@@ -21,7 +21,7 @@ use std::time::Instant;
 /// The looks of one run at its cores, and the memory that it borrows for the cases they let start.
 pub(super) struct Looks<'a> {
     cores: Cores,
-    measure: bool,
+    measure: Option<&'a Lease>,
     turns: Turns,
     /// Confirmation can borrow memory for ordinary slots, but must never add a slot.
     confirming: bool,
@@ -61,7 +61,6 @@ impl<'a> Looks<'a> {
         let ask = &lease.record().ticket.ask;
         let measure = fastgate_queue::machine::measures_runner_slice()
             && limits.is_some()
-            && ask.service_bytes > 0
             && !ask.no_loan
             && !confirming;
         let events = limits.and_then(|limits| lease.loans(limits));
@@ -69,7 +68,7 @@ impl<'a> Looks<'a> {
             turns: turns()?,
             cores: lease.cores()?,
             confirming,
-            measure,
+            measure: measure.then_some(lease),
             loan: events.map(|events| Loan {
                 lease,
                 events,
@@ -88,28 +87,65 @@ impl<'a> Looks<'a> {
         })
     }
 
+    fn sample(
+        &self,
+        busy: Option<Busy>,
+        lease: &Lease,
+    ) -> Result<(u64, bool, Option<u32>), String> {
+        let ask = &lease.record().ticket.ask;
+        let proven = ask.grow.and_then(|growth| growth.cases);
+        self.turns.measured_look(
+            busy,
+            |table| {
+                let needed = ask.service_bytes > 0 || proven.is_some() || table.needs_sample();
+                needed.then(|| self.cores.held()).flatten()
+            },
+            proven,
+            Cores::EVERY,
+        )
+    }
+
+    fn begin(&mut self) {
+        self.look();
+        if let Some(lease) = self.measure
+            && lease
+                .record()
+                .ticket
+                .ask
+                .grow
+                .is_some_and(|g| g.cases.is_some())
+        {
+            let _ = self.sample(None, lease);
+        }
+    }
+
     /// Tells the run's table what each look finds, which counts until the next one, until `ended`.
     fn until(mut self, ended: &mpsc::Receiver<()>, wake: impl Fn()) {
         let runs = || ended.try_recv() == Err(mpsc::TryRecvError::Empty);
         let extra = (!self.confirming).then_some(Cores::EVERY);
-        // The first one only begins the first interval.
-        self.look();
+        self.begin();
+        let mut widest = None;
         while ended.recv_timeout(Cores::EVERY) == Err(RecvTimeoutError::Timeout) {
             let busy = self.look();
             // A table that cannot be written stops the run at its next launch.
-            let result = if self.measure {
-                self.turns
-                    .measured_look(busy, self.cores.held(), Cores::EVERY)
+            let result = if let Some(lease) = self.measure {
+                self.sample(busy, lease)
             } else {
-                self.turns.look(busy, extra).map(|uses| (uses, false))
+                self.turns.look(busy, extra).map(|uses| (uses, false, None))
             };
-            let Ok((uses, wider)) = result else { break };
+            let Ok((uses, wider, cases)) = result else {
+                break;
+            };
+            widest = widest.max(cases);
             if wider {
                 wake();
             }
             if let Some(loan) = &mut self.loan {
                 loan.follow(&self.turns, uses, &runs);
             }
+        }
+        if let Some((lease, cases)) = self.measure.zip(widest) {
+            let _ = lease.note_cases(cases);
         }
         // Another run need not wait until this process has ended, but only its end is sure to give back.
         if let Some(loan) = &mut self.loan {

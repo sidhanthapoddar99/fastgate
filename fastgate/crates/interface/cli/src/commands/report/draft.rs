@@ -4,6 +4,7 @@
 
 use super::{gh, redact};
 use crate::commands::named_run;
+use crate::fault::{Found, Kind};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use crate::runview::retained::{History, Saved};
 use clap::{Arg, ArgMatches, Command};
@@ -18,12 +19,12 @@ pub(super) const DOC: Doc = Doc {
     path: "report draft",
     examples: &[
         Example {
-            run: "fastgate report draft --help",
-            does: "Show what a draft holds and what it leaves out",
+            run: "fastgate report draft --title t --what w --run 1-1 --help",
+            does: "Show what a draft holds and what it leaves out; --run names the run the report is about",
         },
         Example {
-            run: "fastgate report draft --title t --what w --run 1-1 --help",
-            does: "The same help; --run names the run the report is about",
+            run: "fastgate report draft --fault internal-error --help",
+            does: "The same help; with --fault, fastgate writes the title and what happened",
         },
         Example {
             run: "fastgate report draft --title t --what w --config .fastgate/fastgate.yaml --case-limit 30s --limit 30m --worktree main --help",
@@ -54,18 +55,24 @@ pub(super) fn command() -> Command {
              become <file>, and the telling names of its checks, boundaries, services and steps a \
              kind and a number, such as check-1. It prints the file's path and every rule it \
              applied. Nothing is sent: when gh is logged in, only the run's FG codes go to \
-             GitHub, to list open issues that may be the same.",
+             GitHub, to list open issues that may be the same. With --fault, which the line at the \
+             end of a run or a gate gives, fastgate writes the title and what happened from the \
+             run's own numbers, with no name of yours in them. Then --title replaces its title, and \
+             --what adds to its text.",
         )
-        .arg(super::text_arg(
+        .arg(text_arg(
             "title",
-            "TEXT",
             "The issue's title: one line that names the problem",
         ))
-        .arg(super::text_arg(
+        .arg(text_arg(
             "what",
-            "TEXT",
             "What happened, what you expected, and how to make it happen again",
         ))
+        .arg(
+            super::fault_arg(FAULT)
+                .long(FAULT)
+                .help("The fault of fastgate itself that the run's end told of; it needs no --title and no --what"),
+        )
         .arg(
             Arg::new("run")
                 .long("run")
@@ -75,12 +82,35 @@ pub(super) fn command() -> Command {
         .args(crate::commands::load_args::load_args())
 }
 
+const FAULT: &str = "fault";
+
+/// The line of a report that says which fault it is about, before the fault's word.
+const ABOUT: &str = "Fault: ";
+
+/// A one-line text flag, which a report about a fault of fastgate itself does not need.
+fn text_arg(name: &'static str, help: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .value_name("TEXT")
+        .required_unless_present(FAULT)
+        .help(help)
+}
+
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let title = one_line(m, "title")?;
+    let title = m.contains_id("title").then(|| one_line(m, "title"));
+    let title = title.transpose()?;
     let what = m.get_one::<String>("what").map_or("", String::as_str);
-    let checkout = Checkout::read(m)?;
+    let mut checkout = Checkout::read(m)?;
+    let found = match super::fault_of(m, FAULT) {
+        Some(kind) => Some(checkout.fault(kind, m.contains_id("run"))?),
+        None => None,
+    };
     let codes = checkout.saved.as_ref().map(codes_of).unwrap_or_default();
-    let body = document(title, what, &checkout, &codes);
+    let (title, what) = match &found {
+        Some(found) => (title.unwrap_or(&found.title), told(found, what)),
+        None => (title.unwrap_or_default(), what.to_owned()),
+    };
+    let body = document(title, &what, &checkout, &codes);
     let (text, redactions) =
         redact::of_machine(checkout.root.as_deref(), checkout.projects.clone())
             .general(checkout.given_names())
@@ -102,6 +132,23 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("similar", &similar)
         .diagnostics(checkout.warnings())
         .next(format!("fastgate report send {}", path.display())))
+}
+
+/// What happened in fastgate's own words, then in the user's, then the line for [`about`].
+fn told(found: &Found, what: &str) -> String {
+    let about = format!("{ABOUT}{}", found.kind.name());
+    let parts = [found.happened.as_str(), what.trim(), &about];
+    let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join("\n\n")
+}
+
+/// The fault that a drafted report is about, by what it says happened.
+pub(super) fn about(happened: &str) -> Option<Kind> {
+    let last = happened
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())?;
+    Kind::of(last.strip_prefix(ABOUT)?.trim())
 }
 
 fn one_line<'a>(m: &'a ArgMatches, name: &str) -> Result<&'a str, Failure> {
@@ -150,6 +197,29 @@ impl Checkout {
             root,
             projects,
         })
+    }
+
+    /// What the run's own report says of the fault `kind`. An internal error can keep no report, so
+    /// one that was not `named` is told without a run, and not beside another one.
+    fn fault(&mut self, kind: Kind, named: bool) -> Result<Found, Failure> {
+        let report = self.saved.as_ref().map(Saved::report);
+        if let Some(found) = report.and_then(|report| Found::in_report(report, kind)) {
+            return Ok(found);
+        }
+        if kind == Kind::InternalError && !named {
+            self.saved = None;
+            return Ok(Found::of_no_report());
+        }
+        let run = if named { "that run" } else { "the last run" };
+        Err(Diagnostic::error(
+            &cli_code::USAGE,
+            format!(
+                "{run} has no fault `{}` in its report, so there is nothing to write; `--run` \
+                 names the run whose end told of it",
+                kind.name()
+            ),
+        )
+        .into())
     }
 
     /// What the project calls its checks, parts and services.

@@ -106,7 +106,7 @@ fastgate gate --all                          # the whole project
 - **Leave out `--no-cache`**, because a reused pass counts. Only the search for a flaky test needs it. Before a release name all checks with `reuse: false` in one `fastgate run`: they run fresh without the flag.
 - `fastgate run --all` includes the groups with `when: asked`. Read their commands first, because they are often slow or reach real services.
 - **Tell the user about each open `warning FG…`** above the verdict: what it is, what it costs and what you suggest. It turns no run red (`references/19_analyze.md` § Ignore a warning).
-- **When fastgate itself is the problem, ask the user whether to report it**, and let yes or no be enough: a crash, a wrong refusal, a wait or few threads without a reason, a run that got slower with an update, or a suggestion of yours. `references/11_report.md` has the question and the two commands.
+- **When fastgate itself is the problem, ask the user whether to report it**, and let yes or no be enough: a crash, a wrong refusal, a wait or few threads without a reason, a run that got slower with an update, or a suggestion of yours. `references/11_report.md` has the question and the two commands. When a run or a gate ends with `fastgate's own fault, not reported yet …`, fastgate has found the fault itself. The line comes each time and says whether the fault was reported: you decide when to ask the user, and run the commands that the line gives for a yes or a no.
 - **Report green only for exit 0 over named changes.** Name the command that proved it, so the user can run it again.
 
 ## What you decide

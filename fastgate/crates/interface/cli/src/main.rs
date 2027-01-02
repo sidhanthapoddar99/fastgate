@@ -1,6 +1,7 @@
 //! The `fastgate` binary: its commands, help, JSON output and exit codes.
 
 mod commands;
+mod fault;
 mod frame;
 mod languages;
 mod runview;

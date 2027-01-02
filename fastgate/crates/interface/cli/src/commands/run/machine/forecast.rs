@@ -256,6 +256,11 @@ pub(super) fn record(
                     lease.threads()
                 }
             });
+            let sample = if judged.exit == 0 {
+                sample
+            } else {
+                sample.without_cases()
+            };
             history.record_whole(sample, threads.filter(|_| !judged.cached))
         } else {
             history.record_pass(sample)

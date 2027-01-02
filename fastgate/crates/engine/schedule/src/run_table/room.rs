@@ -1,6 +1,6 @@
 //! What the work of a run holds of its threads and its memory, and what is left.
 
-use super::{Room, Table};
+use super::{Long, Room, Table};
 
 impl Table {
     /// All that is held now, or by anything but cases.
@@ -85,6 +85,16 @@ impl Table {
         }
         let held = self.in_use();
         (held < self.slots).then_some(held)
+    }
+
+    /// The threads in use, once they are all the run has and more work waits for one: a test or a suite
+    /// of this table, or, with `ready`, a check that has not started.
+    pub fn short_of_threads(&self, ready: bool) -> Option<u32> {
+        let mut line = self.line.values();
+        let suite = line.any(|(_, long, _)| matches!(long, Long::Suite { .. }));
+        let waits = ready || suite || !self.waiting.is_empty();
+        let used = self.in_use();
+        (waits && used >= self.slots).then_some(used)
     }
 
     /// One slot kept free for Rust tests while a build compiles or a Rust target is starting and

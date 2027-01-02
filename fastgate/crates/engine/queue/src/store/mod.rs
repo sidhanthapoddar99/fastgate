@@ -39,6 +39,7 @@ pub(crate) mod memory;
 mod open;
 mod projects;
 pub(crate) mod reservation;
+pub(crate) mod reserve;
 pub(crate) mod staged;
 
 pub(crate) use open::{open_lock, read_small};
@@ -101,6 +102,7 @@ type ServiceReadings = std::collections::BTreeMap<PathBuf, crate::history::servi
 /// The machine queue: its live state in one place for the user, and what its runs leave in a home.
 #[derive(Debug, Clone)]
 pub struct Store {
+    reserve_file: Option<std::sync::Arc<reserve::ReserveFile>>,
     id: String,
     root: PathBuf,
     lock: PathBuf,
@@ -148,7 +150,11 @@ impl Store {
     pub fn existing(kept: &Path) -> fastgate_diag::Result<Option<Self>> {
         let queue = queue_path()?;
         let account = private_runtime().is_none();
-        Ok(Self::existing_at(&queue, kept)?.map(|store| Self { account, ..store }))
+        Ok(Self::existing_at(&queue, kept)?.map(|store| Self {
+            account,
+            home: kept.parent().and_then(Path::to_str).map(str::to_owned),
+            ..store
+        }))
     }
 
     /// Where this user's live queue is, there or not. Nothing is read in it or created.
@@ -179,6 +185,7 @@ impl Store {
             kept: kept.join(KEPT_GENERATION),
             account: false,
             home: None,
+            reserve_file: None,
             service_readings: Default::default(),
         }))
     }
@@ -205,6 +212,7 @@ impl Store {
             kept_pin: None,
             account,
             home: None,
+            reserve_file: None,
             service_readings: Default::default(),
         })
     }
@@ -239,6 +247,7 @@ impl Store {
             kept,
             account: false,
             home: None,
+            reserve_file: None,
             service_readings: Default::default(),
         })
     }

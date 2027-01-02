@@ -486,3 +486,42 @@ fn a_stop_counts_as_one_on_a_loan_only_where_the_machine_lends() {
         assert_eq!(history().stopped_on_loan(), lends);
     }
 }
+
+#[test]
+fn changed_reserve_limits_new_work_before_live_threads_return() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join(fastgate_base::config_files::MAIN);
+    let mut store = Store::at(dir.path()).unwrap();
+    store.fixture_reserve(dir.path(), |home| {
+        let cpu = std::fs::read_to_string(home.join(fastgate_base::config_files::MAIN)).unwrap();
+        Ok(model::Limits {
+            reserve_cpu: Amount::Count(cpu.parse().unwrap()),
+            ..limits().lending(false)
+        })
+    });
+    let mut queue = Queue::new(store.clone(), limits().lending(false));
+    queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
+    let mut t = ticket("live", (1, 16), 1);
+    t.who.home = store.home().map(str::to_owned);
+    let mut record = model::Lease::fixture(t, 12);
+    record.kept = Some(record.ticket.policy.kept);
+    let file = hold(&store, &record, Stage::Running);
+    let lease = Lease::held(&queue, record, file, Duration::ZERO, GIB);
+    let events = lease.subscribe(queue, 16, || {}).unwrap();
+    let lone = Lone {
+        store,
+        lease,
+        events,
+        _dir: dir,
+    };
+    let memory = lone.lease.runner_memory();
+    std::fs::write(&config, "10").unwrap();
+    assert_eq!(lone.adjust(12, 12), 6);
+    assert_eq!(lone.charged(), 12);
+    assert_eq!(lone.adjust(6, 6), 6);
+    assert_eq!(lone.charged(), 6);
+    std::fs::write(&config, "0").unwrap();
+    assert_eq!(lone.adjust(6, 6), 16);
+    assert_eq!(lone.charged(), 16);
+    assert_eq!(lone.lease.runner_memory(), memory);
+}

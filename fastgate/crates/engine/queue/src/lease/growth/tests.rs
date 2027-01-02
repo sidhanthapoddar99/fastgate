@@ -502,6 +502,7 @@ fn populated_parent() -> LaunchRecord {
             },
         }),
         reservation: Some(Reservation::Returned),
+        cases: Some(7),
         expanded_threads: Some(8),
         expanded_memory: None,
         promised_memory: None,
@@ -537,6 +538,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         group: parent.group,
         unit: parent.unit.clone(),
         reservation: None,
+        cases: None,
         expanded_threads: None,
         expanded_memory: None,
         promised_memory: None,
@@ -640,7 +642,14 @@ fn a_gate_with_services_never_grows_past_the_machines_budget() {
     let admission = store.admission().unwrap();
     let offer = |sample| {
         events
-            .offer(&store, &admission, (1, 8), (4 * GIB, 2 * GIB, true), sample)
+            .offer(
+                &store,
+                &admission,
+                (1, 8),
+                (4 * GIB, 2 * GIB, true),
+                sample,
+                None,
+            )
             .expect("offer")
     };
     let ordinary = offer(None);

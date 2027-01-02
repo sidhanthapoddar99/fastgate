@@ -105,7 +105,7 @@ type Reclaim = fn(
 pub struct Queue {
     pub store: Store,
     pub limits: Limits,
-    machine_limits: Option<Limits>,
+    pub(crate) machine_limits: Option<Limits>,
     pub probe: Probe,
     /// The program that starts a run's command, and its first arguments, before the launcher's
     /// own arguments and the command. `None` is this program's own `__launch`, which is fastgate;
@@ -224,7 +224,7 @@ impl Queue {
     }
 
     /// Whether the machine this queue reads keeps the CPU counters that a lease is measured against.
-    fn counts_cpu(&self) -> bool {
+    pub(crate) fn counts_cpu(&self) -> bool {
         #[cfg(test)]
         if crate::store::fake_cpu::is_set() {
             return true;
@@ -559,7 +559,11 @@ fn waiting_with(own: &Ticket, scan: &Scan) -> Vec<Ticket> {
         .cloned()
         .collect();
     tickets.extend(scan.returned_tickets());
-    tickets.push(own.clone());
+    let mut own = own.clone();
+    if let Some(current) = scan.current {
+        crate::store::reserve::refresh(&mut own, current);
+    }
+    tickets.push(own);
     tickets
 }
 

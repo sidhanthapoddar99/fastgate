@@ -371,8 +371,11 @@ The commands you and your agents use most:
 | `fastgate projects` | Lists every project with its runs and disk use. `projects remove` cleans up old and temporary ones; it shows what would go and deletes only with `--apply` |
 | `fastgate tui` | Opens the live view |
 | `fastgate report draft` | Writes a redacted report about a problem in fastgate itself, for you to read. `fastgate report send <file>` then posts exactly that file as an issue on fastgate's GitHub, after your yes |
+| `fastgate report decline <kind>` | Remembers your no to a kind of fault, so no run on this computer tells of it again. `--undo` takes it back |
 
 `fastgate report send` is the only command that sends a report anywhere, and it sends only through your own logged-in `gh`, so fastgate stores no token. Without `gh` it prints a new-issue link and the file to paste. A draft sends nothing about you or your project: with `gh` logged in, only the run's FG codes go out, to find open issues that may be the same. [The report guide](plugins/fastgate/skills/fastgate/references/11_report.md) says when an agent should report.
+
+When a run or a gate shows by its own numbers that fastgate itself was at fault, such as a minute of waiting for memory while nothing else ran, its last line says so, and whether the fault was reported. Your agent decides when to ask you for a yes or no. After a yes, `fastgate report draft --fault <kind>` writes the title and the text. The line comes each time, never in CI, and never again for a kind after your no. `ask-to-report: false` in `~/.fastgate/fastgate.yaml` turns these lines off.
 
 ### The config
 

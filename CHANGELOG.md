@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **fastgate says at the end of a run when the problem was its own,** and whether that was reported already: a crash, a stop for memory while the computer had room, a wait beside nobody, few threads, its own slow steps, or a slower run after an update. `ask-to-report: false` turns the line off. Nothing goes out without a yes.
+- `fastgate queue why` and the page Now name who holds the memory, how much a waiting run can use again and what keeps a smaller start back. The same numbers are in `--json`.
+- **On Linux, a gate without a database uses all its threads for Rust tests** when the measured memory allows it. Until now it counted 1.5 GiB for each test. The next gate with the same checks starts as wide as the last one got.
+- **In CI, fastgate uses all threads and all memory by default,** but for 1.5 GiB that stay available. What you set yourself still counts.
+- **A changed reserve counts at once,** for the queue and for the runs that go on. Work that has begun keeps its memory limit.
+- Settings and `fastgate setup` offer the whole computer, for threads, for memory and for Rust builds in RAM. The bar shows the recommended maximum and the real one. `fastgate doctor` says when the memory disk is smaller than what you set, and how to enlarge it.
+- `fastgate queue` keeps the thread budget and the sum of all run limits apart. Runs can share idle threads, so the sum can be larger, and the queue says by how much.
+- **A run is no longer stopped for memory (FG8024) because of one program inside it with a small limit of its own,** such as a database in a container or a scope. It had room itself, and so had the computer. Now a run ends for memory pressure only at its own limit, or when the computer is short.
+- After a pause `fastgate queue` says `busy unknown` until it has measured, and `null` in `--json`. It said 0.0 busy.
+
 ## 0.11.0
 
 - **On Linux, a run with a database or another service gets more threads while it goes on.** It starts carefully, measures what its Rust tests really use, and takes more as long as the memory is there. Until now a guess at the start held it back for the whole run: on a computer with 16 threads some ran on 3.
