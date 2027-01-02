@@ -57,7 +57,7 @@ For example, on eight threads, `words` can start with four while `wasm` waits. I
 | `run` | one command, or a list |
 | `reads` | files that the commands open and don't name, docs too: § What you have to name in `reads` |
 | `writes` | files that the commands make |
-| `ram-folder` | disposable working directory for this block, off by default. See below |
+| `ram-folder` | disposable working directory for this block, off by default. It needs fastgate 0.12.2, so raise `min-version` with it. See below |
 | `depends-on` | blocks of the same file that run first |
 | `language` | of the code that it builds or runs. fastgate then finds that code itself: a script and its imports, or the `packages` |
 | `packages` | Rust, Go: these packages, and everything that they use |

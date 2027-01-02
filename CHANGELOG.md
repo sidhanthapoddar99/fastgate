@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.12.2
 
-- **A run uses the free threads from its first minute.** A first run with a database or another service stayed on few threads, because each further thread was paid with the 4 GiB of the start, whatever its tests used. Now its real use decides. In a trial beside other runs such a run reached 20 threads after 5 seconds and not 6, and took 5.6 seconds and not 10.5. It also promises less memory, so a second run beside it starts sooner.
+- **A run uses the free threads from its first minute.** A first run with a database or another service stayed on few threads, because each further thread was paid with the 4 GiB of the start, whatever its tests used. Now its real use decides. In a trial beside other runs such a run had 28 threads after 8.5 seconds, where 0.12.1 stayed on 6. It also promises less memory, so a second run beside it starts sooner.
 - **Lint gets the free threads too.** Clippy kept the few compiler jobs of its start, and an idle run beside it took threads away. On Linux it now gets more jobs while it runs.
 - A whole run says how many of its threads it used, now that lint, type checks and the project's own checks count their core time. `fastgate improve` names a run that had few threads for long, and what the queue saw then.
 - **A second `fastgate run --delta HEAD` over the same changes starts nothing.** A format check, and a lint by Ruff or Oxlint, looks at the changed files alone there and kept no pass of that, so it ran each time. Every check without `reads` ran again with it, because such a check answers from its pass only when nothing else has to run.
