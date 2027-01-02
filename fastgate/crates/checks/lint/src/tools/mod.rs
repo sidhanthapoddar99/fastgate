@@ -155,8 +155,9 @@ pub struct PassReads {
     /// Whether only the files that the unit rests on count. With no `endings`, each of them does,
     /// whatever its kind.
     pub own_files: bool,
-    /// The tool takes exactly the selected operands and discovers no other source by name.
-    pub only_operands: bool,
+    /// When the tool discovers no other source by name, the same predicate
+    /// that selects the operands supplied to the command.
+    pub operand: Option<fn(&str) -> bool>,
     /// Whether it is a build, which says what else it read.
     pub builds: bool,
     /// The endings of its source files, by which a build finds more of them.
@@ -168,6 +169,9 @@ pub struct PassReads {
 impl PassReads {
     /// Whether the file at `path` is of a kind that the tool opens.
     pub(crate) fn opens(&self, path: &Path) -> bool {
+        if let Some(operand) = self.operand {
+            return path.to_str().is_some_and(operand);
+        }
         let named = |part: Option<&std::ffi::OsStr>, known: &[&str]| {
             part.is_some_and(|part| known.iter().any(|name| part == *name))
         };

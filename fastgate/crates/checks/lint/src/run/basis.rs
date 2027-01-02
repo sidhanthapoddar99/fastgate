@@ -58,8 +58,8 @@ fn seen(
     } = starts;
     let mut plain = unit.clone();
     plain.incremental = false;
-    let stateless = words(&plain, root, &programs, reads.only_operands)?;
-    let words = words(unit, root, &programs, reads.only_operands)?;
+    let stateless = words(&plain, root, &programs, reads.operand.is_some())?;
+    let words = words(unit, root, &programs, reads.operand.is_some())?;
     let mut files: Vec<_> = files.into_iter().map(PathBuf::from).collect();
     let python = tools::environment_of(unit, root, &files);
     let source = |path: &&Path| {
