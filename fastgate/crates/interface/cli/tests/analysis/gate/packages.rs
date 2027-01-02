@@ -145,3 +145,33 @@ fn a_red_finding_ends_a_green_gate_whose_checks_are_all_reused() {
     assert_eq!(green["vulnerabilities"]["verdict"], "passed");
     assert!(green["vulnerabilities"]["line"].is_null(), "{green:#}");
 }
+
+#[test]
+fn only_a_fresh_ci_run_without_package_settings_omits_the_unread_list_line() {
+    let sample = Sample::new();
+    sample.write("Cargo.lock", LOCK);
+    commit(sample.dir.path(), "a lockfile");
+    let shows_line = |ci: &str| {
+        let out = sample.run_env(&["run"], &[super::LIGHT_JOBS, ("CI", ci)]);
+        let text = format!("{}{}", stdout(&out), crate::common::stderr(&out));
+        assert_eq!(code(&out), 0, "{text}");
+        text.contains("vulnerabilities: unknown, the list for Rust was never read here")
+    };
+    assert!(shows_line("false"), "a personal computer still shows it");
+    assert!(!shows_line("true"), "a fresh CI run has no list by default");
+    let doc = super::gate_with_env(&sample, &[], 0, &[("CI", "true")]);
+    assert_eq!(doc["vulnerabilities"]["verdict"], "unknown");
+    assert_eq!(doc["vulnerabilities"]["unknown"], 1);
+    assert!(doc["vulnerabilities"]["line"].is_null());
+    for section in ["{}", "{ development: true }"] {
+        sample.write(
+            ".fastgate/fastgate.yaml",
+            &format!("vulnerabilities: {section}\n"),
+        );
+        commit(sample.dir.path(), "explicit package settings");
+        assert!(shows_line("true"), "{section}");
+    }
+    with(&sample, "");
+    let doc = super::gate_with_env(&sample, &[], 3, &[("CI", "true")]);
+    assert!(line(&doc).contains("was never read here"));
+}

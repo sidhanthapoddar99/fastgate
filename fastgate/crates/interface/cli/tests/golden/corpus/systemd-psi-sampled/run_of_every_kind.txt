@@ -1013,7 +1013,7 @@ exit: Some(3)
       "code": "FG6031",
       "severity": "error",
       "exit_class": "could-not-run",
-      "title": "the memory guard is required but cannot start here",
+      "title": "the memory guard does not run here",
       "cause": "the memory guard cannot start: the machine queue has no user systemd scope; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI",
       "location": null,
       "next": "fastgate help run",

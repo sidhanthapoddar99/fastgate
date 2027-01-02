@@ -87,7 +87,7 @@ have=$(fastgate --version --json | jq -r .version)
 
 | Need | Why | Without it |
 |---|---|---|
-| On Linux, a user systemd manager of systemd 254 or newer, such as Ubuntu 24.04 or newer, and `busctl` on `PATH` (`busctl --user status org.freedesktop.systemd1` works) | fastgate runs every check in a systemd user scope with swap off, so a build cannot exhaust the machine | exit 3, FG6031. On a CI container with no user systemd, follow `09_wiring.md` § In CI |
+| On Linux, a user systemd manager of systemd 254 or newer, such as Ubuntu 24.04 or newer, and `busctl` on `PATH` (`busctl --user status org.freedesktop.systemd1` works) | fastgate runs every check in a systemd user scope with swap off, so a build cannot exhaust the machine | FG6031 stops the run (exit 3) when the guard is required. In a CI container without user systemd, `FASTGATE_GUARD=off` gives a warning instead if fastgate can verify that the children cannot swap. See `09_wiring.md` § In CI |
 | Git | selection reads the changed paths from Git | FG3001 outside a Git work tree, FG3004 when Git fails |
 | The project's own tools (cargo, go, bun, uv, the linters) in `node_modules/.bin`, `.venv/bin` or on `PATH` | fastgate's built-in Rust runner uses the project's Cargo and libtest | the check cannot start: FG6024 or FG9002 |
 

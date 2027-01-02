@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- FG6031 now says “the memory guard does not run here”. With `FASTGATE_GUARD=off` and swap disabled, the warning no longer suggests the guard had to start.
+- On a fresh CI machine, `fastgate run` omits the line about unread vulnerability lists when the project has no `vulnerabilities` section. The JSON verdict remains `unknown`. Old lists still get a warning.
+
 ## 0.12.2
 
 - **A run uses the free threads from its first minute.** A first run with a database or another service stayed on few threads, because each further thread was paid with the 4 GiB of the start, whatever its tests used. Now its real use decides. In a trial beside other runs such a run had 28 threads after 8.5 seconds, where 0.12.1 stayed on 6. It also promises less memory, so a second run beside it starts sooner.

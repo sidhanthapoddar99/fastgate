@@ -228,7 +228,7 @@ Every error code, its exit code and its title:
   FG6027  3  the run stopped before every case ended
   FG6029  2  a named target is not in the config
   FG6030  2  a name filter matches no test case
-  FG6031  3  the memory guard is required but cannot start here
+  FG6031  3  the memory guard does not run here
   FG6032  2  FASTGATE_GUARD has a value fastgate does not know
   FG6033  3  the report names a case twice, or a case that was not selected
   FG6034  1  inputs or compiler changed while the run was going
