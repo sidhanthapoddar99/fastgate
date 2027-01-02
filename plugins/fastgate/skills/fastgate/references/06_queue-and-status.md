@@ -188,7 +188,7 @@ When a save is needed, one low-priority worker moves idle outputs to disk first.
 
 If one worktree fills the cache on its own, fastgate makes room for the next edit by releasing compiler files from packages that this run has left untouched, least recently used first. Compilers can keep working on disk without waiting for a save. If the memory disk fills mid-build, only that compiler retries on disk.
 
-Fastgate saves changed compiler files only for packages with at least a minute of compiler time since their last disk copy. It adds the time across the package’s compilers. The same rule applies at shutdown. When you return to an older worktree, the first edit can take longer because Cargo has to redo work that fell below the cutoff.
+Fastgate saves changed compiler files when the latest builds of a package’s unsaved units took at least a minute of compiler time in total. For example, two edits that each take 35 seconds to rebuild the same unit count as 35 seconds. Two different units taking 35 seconds each count as 70 seconds. The same rule applies at shutdown. When you return to an older worktree, the first edit can take longer because Cargo has to redo work that fell below the cutoff.
 
 While RAM holds unsaved work, `fastgate doctor` names the temporary systemd user unit `fastgate-save-ram.service`, which can spend up to 30 seconds saving it at logout or shutdown. After a restart, Cargo reuses the saved files. After a crash, an interrupted save or a restart without a user manager, Cargo rebuilds what is missing. A crate whose only files were in RAM then compiles from the start once.
 

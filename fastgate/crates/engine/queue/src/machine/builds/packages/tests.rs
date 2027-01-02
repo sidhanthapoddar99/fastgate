@@ -335,3 +335,28 @@ fn checkout_outputs_share_the_budget_and_an_archive_needs_a_measured_seed() {
     finish_compiler(linked);
     finish_compiler(held);
 }
+
+#[test]
+fn repeated_small_edits_only_risk_the_latest_session_at_shutdown() {
+    use std::time::Duration;
+    let (temp, cache, dir) = fixture();
+    let bucket = parent(&cache.dir).unwrap();
+    let root = parent(bucket).unwrap().to_owned();
+    let unit = dir.join("app");
+    for edit in 1..=12 {
+        let pin = reserve(&unit, temp.path(), 4096).unwrap();
+        fs::create_dir_all(&unit).unwrap();
+        fs::write(unit.join("part"), [edit; 4096]).unwrap();
+        policy::compiled(&unit, Some(Duration::from_secs(6))).unwrap();
+        finish_compiler(pin);
+        usage(bucket, &cache.boot).unwrap();
+    }
+    let boot = cache.boot.clone();
+    drop(cache);
+    let bytes = save::shutdown(&root, &boot, |_, _, _| {
+        panic!("saved twelve edits' time for one short session")
+    })
+    .unwrap();
+    assert_eq!(bytes, 0);
+    assert!(!needs_saver(&root, &boot));
+}

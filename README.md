@@ -222,7 +222,7 @@ When a checkout uses its own build folder, a Rust library can be a link to the f
 
 By default a checkout gives its RAM back four hours after its last build. Set `empty-after: never` to keep it warm longer. A run waiting for memory can still reclaim idle builds. On Linux the systemd user manager wakes fastgate to clear them. Without it the next fastgate command does the work.
 
-`fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear cache** under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy builds alone. As at shutdown, fastgate saves changed compiler files for packages with at least a minute of compiler work since the last disk copy.
+`fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear cache** under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy builds alone. As at shutdown, fastgate saves changed compiler files when the latest builds of a package's unsaved units took at least a minute of compiler time in total. Repeated edits to one unit count only its most recent build.
 
 - **How much you save depends on what fits.** The three private crates fit into the cache completely. With only 3 GiB, the cache was full and they wrote 4.0 GB, 71% less. When one checkout of fastgate alone needed about twice what the cache holds, 15 small edits wrote 7.0 GB instead of 14.7 GB.
 - **The first edit after you return to an older worktree can take longer** when its files had to leave the cache. In our test it took 20 s instead of 9 s, and the edit after it was as fast as usual.
