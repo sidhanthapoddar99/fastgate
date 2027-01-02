@@ -133,6 +133,10 @@ pub(crate) fn command_in(dir: &Path, home: &Path, runtime: &Path) -> Command {
             cmd.env_remove(&k);
         }
     }
+    // A CI server keeps no cores free, so the same test would get other threads there.
+    for name in fastgate_base::starter::CI {
+        cmd.env_remove(name);
+    }
     // Two samples with a crate of the same name would overwrite each other's programs in it.
     cmd.env_remove("CARGO_TARGET_DIR");
     cmd.envs(tool_homes()).envs(super::NO_NETWORK);
