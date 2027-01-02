@@ -1,6 +1,7 @@
 //! Only a lane gives the run exclusive ownership from Cargo through the last
 //! test. Move whole units under that lock. Never move a package directory.
 
+pub(crate) mod checkout;
 mod files;
 
 use super::{directory, lane};
@@ -129,6 +130,12 @@ fn hold(lane: &Path) -> io::Result<(FileLock, (u64, u64))> {
 /// Runs only after the queue has pinned the idle owner. The lane lock
 /// excludes another checkout, even if that checkout has disabled RAM.
 pub(super) fn save(ram: &Path, package: &Path, written: &AtomicU64) -> io::Result<Publish> {
+    if ram
+        .file_name()
+        .is_some_and(|n| n.as_encoded_bytes().starts_with(b"link-"))
+    {
+        return checkout::restore::save(ram, package, written);
+    }
     let unit = index(ram, package)?;
     let lane = package.ancestors().nth(4).ok_or(rustix::io::Errno::INVAL)?;
     let (held, identity) = hold(lane)?;

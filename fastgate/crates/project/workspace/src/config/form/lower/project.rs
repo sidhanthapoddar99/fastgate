@@ -85,6 +85,10 @@ fn languages(out: &mut Out, form: &Form, merged: &Node) {
         &["rust", "test", "share-builds"],
         rust.share_builds.as_ref(),
     );
+    out.set(
+        &["rust", "test", "ram-test-programs"],
+        rust.ram_test_programs.as_ref(),
+    );
     whole(
         out,
         merged,

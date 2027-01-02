@@ -1,4 +1,6 @@
-//! Real Cargo builds with only incremental state in RAM, under a budget smaller than the lease.
+//! Real Cargo builds with a RAM cache smaller than the lease.
+
+mod outputs;
 
 use super::rust_group::{calls, recording};
 use super::rust_pool::boundary;

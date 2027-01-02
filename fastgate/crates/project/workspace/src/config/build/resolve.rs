@@ -84,12 +84,15 @@ pub struct Config {
 pub struct RustBuilds {
     /// Which checkouts take turns on the project's Cargo build folders in fastgate's home.
     pub share_builds: ShareBuilds,
+    /// Whether the project's test programs tolerate running from RAM.
+    pub ram_test_programs: bool,
 }
 
 impl Default for RustBuilds {
     fn default() -> Self {
         Self {
             share_builds: ShareBuilds::Auto,
+            ram_test_programs: false,
         }
     }
 }
@@ -335,6 +338,12 @@ pub fn resolve(
         recipes,
         rust: RustBuilds {
             share_builds: resolver.rust_share_builds(),
+            ram_test_programs: file
+                .rust
+                .test
+                .ram_test_programs
+                .as_ref()
+                .is_some_and(|value| value.value),
         },
     })
 }

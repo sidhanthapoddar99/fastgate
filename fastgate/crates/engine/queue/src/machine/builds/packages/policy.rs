@@ -78,7 +78,7 @@ impl Policy {
 }
 
 impl Pool {
-    /// Most recent use and work since the last disk copy, grouped across
+    /// Most recent use and cost of replacing the current sessions, grouped across
     /// the package's units. A live compiler protects its package.
     pub(super) fn activity(&self) -> std::collections::BTreeMap<String, (u64, u64)> {
         let mut ages = std::collections::BTreeMap::new();
@@ -139,9 +139,9 @@ pub fn compiled(path: &Path, elapsed: Option<Duration>) -> io::Result<()> {
         return Ok(());
     };
     slot.work_us = match elapsed {
-        Some(d) => slot
-            .work_us
-            .saturating_add(u64::try_from(d.as_micros()).unwrap_or(u64::MAX).max(1)),
+        // A new session replaces the previous one. Losing this session
+        // can only require rebuilding the current version of the unit.
+        Some(d) => u64::try_from(d.as_micros()).unwrap_or(u64::MAX).max(1),
         None => 0,
     };
     pool.clock = sum(pool.clock, 1)?;

@@ -565,12 +565,19 @@ const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// Sum the last recorded sizes. A live view never walks compiler files,
 /// takes the catalogue lock or counts a reservation as occupied RAM.
 pub fn retained_bytes(store: &Store) -> io::Result<u64> {
+    recorded_sizes(store, None).map(|(total, _)| total)
+}
+
+/// Read the current cache total and the checkout's previous successful
+/// footprint in one pass. Existing files already count in host availability.
+pub fn recorded_sizes(store: &Store, checkout: Option<&Path>) -> io::Result<(u64, Option<u64>)> {
     let root = disk::path(store);
     if !disk::exists(&root)? {
-        return Ok(0);
+        return Ok((0, None));
     }
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
     let mut bytes = 0;
+    let mut previous = None;
     for item in root.read_dir()? {
         let path = match item {
             Ok(item) => item.path(),
@@ -581,9 +588,12 @@ pub fn retained_bytes(store: &Store) -> io::Result<u64> {
             && let Ok(entry) = disk::entry(&path, boot)
         {
             bytes = sum(bytes, entry.idle.unwrap_or(entry.retained))?;
+            if checkout == Some(entry.checkout.as_path()) {
+                previous = entry.measured.map(|m| m.retained);
+            }
         }
     }
-    Ok(bytes)
+    Ok((bytes, previous))
 }
 
 pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
