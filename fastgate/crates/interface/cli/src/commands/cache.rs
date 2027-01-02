@@ -157,13 +157,14 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
             ram::clear(&located.path).map_err(|why| fault(command, io::Error::other(why)))?;
         return Ok(Outcome::new()
             .text(format!(
-                "Freed {} from the RAM cache (Rust {}, recipes 0 B).",
-                fastgate_base::format::bytes(freed),
-                fastgate_base::format::bytes(freed)
+                "Freed {} from the RAM cache (Rust {}, recipes {}).",
+                fastgate_base::format::bytes(freed.total()),
+                fastgate_base::format::bytes(freed.rust),
+                fastgate_base::format::bytes(freed.recipes),
             ))
-            .field("freed_bytes", freed)
-            .field("rust", freed)
-            .field("recipes", 0));
+            .field("freed_bytes", freed.total())
+            .field("rust", freed.rust)
+            .field("recipes", freed.recipes));
     }
     let home = Home::existing(&located)?;
     let chosen = args

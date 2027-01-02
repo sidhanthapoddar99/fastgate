@@ -4,7 +4,9 @@
 #[path = "budget.rs"]
 mod budget;
 
-pub use budget::{Budget, Holding, Inventory, PlacementSummary, Usage, UsagePart};
+pub use budget::{
+    Budget, FolderUse, Freed, Holding, Inventory, PlacementSummary, Usage, UsagePart,
+};
 
 use crate::store::Store;
 use std::io;
@@ -136,4 +138,38 @@ pub fn clear_home(_: &Store, _: &std::path::Path, stage: Stage) -> io::Result<u6
 
 pub fn shutdown_unit() -> Option<&'static str> {
     None
+}
+
+pub fn clear_usage(_: &Store, _: u64, stage: Stage) -> io::Result<Freed> {
+    match stage {}
+}
+
+pub enum RecipeFolder {}
+
+impl RecipeFolder {
+    pub fn directory(&self) -> &std::path::Path {
+        match *self {}
+    }
+    pub fn with_expiry(self, _: &std::path::Path, _: Option<std::time::Duration>) -> Self {
+        match self {}
+    }
+    pub fn capacity(&self) -> u64 {
+        match *self {}
+    }
+    pub fn finish(self, _: bool) -> io::Result<FolderUse> {
+        match self {}
+    }
+}
+
+impl crate::Lease {
+    pub fn recipe_folder(
+        &self,
+        _: &str,
+        _: &std::path::Path,
+        _: u64,
+        _: u64,
+        _: u64,
+    ) -> Result<RecipeFolder, String> {
+        Err(NOT_OFFERED.unwrap_or_default().to_owned())
+    }
 }

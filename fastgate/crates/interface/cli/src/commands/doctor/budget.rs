@@ -220,9 +220,10 @@ impl Report {
             };
             let _ = writeln!(
                 text,
-                "  {} retained · {} growth reserved · {activity} · {}",
+                "  {} retained · {} growth reserved · {activity} · {} · {}",
                 bytes(holder.retained_bytes),
                 bytes(holder.reserved_growth_bytes),
+                holder.block.as_deref().unwrap_or("Rust"),
                 holder.checkout.display()
             );
         }

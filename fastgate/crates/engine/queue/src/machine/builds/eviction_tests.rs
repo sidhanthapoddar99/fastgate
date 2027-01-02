@@ -117,7 +117,18 @@ fn stalled_removal_declines_ram_at_the_deadline_without_holding_admission() {
         let admission = peer.admission().expect("producer admission");
         let _stall = disk::install_eviction_stall(Some((entered, blocked)));
         let cutoff = MonotonicDeadline::from_instant(ends).expect("placement deadline");
-        let claim = claim_before(admission, cutoff, peer, 8192, 8192, next, None);
+        let claim = claim_before(
+            admission,
+            cutoff,
+            peer,
+            Claim {
+                budget: 8192,
+                grant: 8192,
+                recipe: None,
+            },
+            next,
+            None,
+        );
         complete
             .send(claim.err().map(|error| error.kind()))
             .unwrap();

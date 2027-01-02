@@ -8,12 +8,14 @@ fn existing(home: &Path) -> Result<Option<Store>, String> {
     Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)
 }
 
-pub(crate) fn clear(home: &Path) -> Result<u64, String> {
-    let Some(stage) = SAVE else { return Ok(0) };
-    let Some(store) = existing(home)? else {
-        return Ok(0);
+pub(crate) fn clear(home: &Path) -> Result<fastgate_queue::builds::Freed, String> {
+    let Some(stage) = SAVE else {
+        return Ok(Default::default());
     };
-    fastgate_queue::builds::clear_idle(&store, u64::MAX, stage).map_err(|e| e.to_string())
+    let Some(store) = existing(home)? else {
+        return Ok(Default::default());
+    };
+    fastgate_queue::builds::clear_usage(&store, u64::MAX, stage).map_err(|e| e.to_string())
 }
 
 pub(crate) fn expire(timer: bool) -> Result<(), String> {

@@ -55,7 +55,7 @@ const GRACE: Duration = Duration::from_secs(3);
 impl fastgate_tui::Actions for Local {
     fn clear_ram(&self) -> Result<u64, String> {
         let located = self.located.as_ref().map_err(Clone::clone)?;
-        crate::commands::cache::ram::clear(&located.path)
+        crate::commands::cache::ram::clear(&located.path).map(|freed| freed.total())
     }
 
     /// Reads on a thread of its own and waits at most [`LOG_WAIT`], so a log on a stalled disk

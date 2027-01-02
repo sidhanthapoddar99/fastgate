@@ -51,9 +51,33 @@ impl Usage {
     }
 }
 
+/// Space retained and allocated during a recipe step.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FolderUse {
+    pub bytes: u64,
+    pub written: u64,
+    pub over: bool,
+}
+
+/// Bytes released by a single sweep, by type of cache entry.
+#[derive(Debug, Default)]
+pub struct Freed {
+    pub rust: u64,
+    pub recipes: u64,
+}
+
+impl Freed {
+    pub fn total(&self) -> u64 {
+        self.rust.saturating_add(self.recipes)
+    }
+}
+
 /// A verified checkout's retained bytes and any extra room held for an active writer.
 #[derive(Debug, serde::Serialize)]
 pub struct Holding {
+    /// The qualified recipe block. Absent for Rust.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<String>,
     pub checkout: std::path::PathBuf,
     pub retained_bytes: u64,
     pub reserved_growth_bytes: u64,

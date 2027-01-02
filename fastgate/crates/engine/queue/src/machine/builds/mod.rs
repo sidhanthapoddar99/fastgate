@@ -1,4 +1,4 @@
-//! Owned native build targets under the queue's machine-wide RAM cache limit.
+//! Native build targets and disposable recipe folders under the queue's machine-wide RAM cache limit.
 
 mod budget;
 mod disk;
@@ -8,12 +8,16 @@ mod journal;
 #[cfg(test)]
 mod lru_tests;
 pub mod packages;
+mod recipe;
 mod reclaim;
+pub use recipe::RecipeFolder;
 mod tree;
 
-pub use budget::{Budget, Holding, Inventory, PlacementSummary, Usage, UsagePart};
+pub use budget::{
+    Budget, FolderUse, Freed, Holding, Inventory, PlacementSummary, Usage, UsagePart,
+};
 pub use packages::Stage;
-pub use reclaim::{alarm, clear_home, clear_idle};
+pub use reclaim::{alarm, clear_home, clear_idle, clear_usage};
 
 /// Why this platform offers no RAM cache; `None` where it may offer one.
 pub const NOT_OFFERED: Option<&str> = None;
@@ -25,7 +29,6 @@ use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::time::now_ms;
 use fastgate_schedule::model::Registration;
-use fastgate_store::ProjectId;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -74,6 +77,8 @@ struct Entry {
     idle: Option<u64>,
     #[serde(default)]
     packages: Option<packages::Pool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recipe: Option<recipe::Slot>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -226,18 +231,29 @@ impl Lease {
     /// Open an isolated cache while this lease still owns all the producer cgroups. `grant` is
     /// what the lease can spare for the files.
     pub fn ram_cache(&self, budget: u64, grant: u64) -> Result<Cache, String> {
-        let deadline = cache_cutoff();
-        bounded_io::within_cutoff(Some(deadline), || {
-            self.claim_ram_builds(budget, grant, deadline)
-        })
+        self.claim_folder(budget, grant, None)
     }
 
-    fn claim_ram_builds(
+    fn claim_folder(
         &self,
         budget: u64,
         grant: u64,
-        deadline: MonotonicDeadline,
+        recipe: Option<recipe::Request>,
     ) -> Result<Cache, String> {
+        let deadline = cache_cutoff();
+        bounded_io::within_cutoff(Some(deadline), || {
+            self.claim_checked(
+                Claim {
+                    budget,
+                    grant,
+                    recipe,
+                },
+                deadline,
+            )
+        })
+    }
+
+    fn claim_checked(&self, request: Claim, deadline: MonotonicDeadline) -> Result<Cache, String> {
         let registration = self.record().ticket.registration();
         let slice = self
             .enclosing_slice()
@@ -261,8 +277,7 @@ impl Lease {
             admission,
             deadline,
             store,
-            budget,
-            grant,
+            request,
             checkout,
             Some((registration, slice)),
         )
@@ -317,12 +332,17 @@ fn check_deadline() -> io::Result<()> {
     bounded_io::call_cutoff().map_or(Ok(()), |end| end.time_left().map(|_| ()))
 }
 
+struct Claim {
+    budget: u64,
+    grant: u64,
+    recipe: Option<recipe::Request>,
+}
+
 fn claim_before(
     admission: Admission,
     deadline: MonotonicDeadline,
     store: Store,
-    budget: u64,
-    grant: u64,
+    request: Claim,
     checkout: PathBuf,
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
@@ -334,7 +354,7 @@ fn claim_before(
         #[cfg(test)]
         let _stall = disk::install_eviction_stall(stall);
         let (checkout, identity) = resolve_checkout(&checkout)?;
-        claim_catalogue(&store, budget, grant, checkout, identity, owner)
+        claim_catalogue(&store, request, checkout, identity, owner)
     })
 }
 
@@ -353,17 +373,31 @@ fn claim(
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
     let (checkout, identity) = resolve_checkout(checkout)?;
-    claim_catalogue(store, budget, grant, checkout, identity, owner)
+    claim_catalogue(
+        store,
+        Claim {
+            budget,
+            grant,
+            recipe: None,
+        },
+        checkout,
+        identity,
+        owner,
+    )
 }
 
 fn claim_catalogue(
     store: &Store,
-    budget: u64,
-    grant: u64,
+    request: Claim,
     checkout: PathBuf,
     checkout_identity: Identity,
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
+    let Claim {
+        budget,
+        grant,
+        recipe,
+    } = request;
     if budget == 0 {
         return Err(io::Error::other(
             "`ram.budget` in `~/.fastgate/fastgate.yaml` is not set",
@@ -374,10 +408,12 @@ fn claim_catalogue(
     // Cache growth and retained bytes share this transaction across projects. It never holds
     // the machine admission lock while sizing or unlinking a target.
     let _catalogue = disk::lock_catalogue(&root)?;
-    let key = ProjectId::from_git_common_dir(&checkout).folder_name();
+    let key = Entry::key(&checkout, recipe.as_ref().map(|r| &r.slot))?;
     let bucket = root.join(&key);
     let mine = (key.as_str(), checkout.as_path(), checkout_identity);
     let mut scan = scan_caches(store, &root, boot, Some(mine))?;
+    let discarded = recipe::discard_incomplete(&bucket, &mut scan.ours)?;
+    scan.used = scan.used.saturating_sub(discarded);
     if let Some((entry, size)) = &mut scan.ours
         && entry.packages.is_none()
         && *size > budget
@@ -386,26 +422,25 @@ fn claim_catalogue(
         let _pin = disk::pin(&bucket)?;
         empty_outgrown(&bucket, entry, *size)?;
     }
-    // A live producer reserves the small control files now. Each compiler
-    // claims its own growth when Cargo actually starts it.
-    let growth = if owner.is_some() {
-        packages::CONTROL
-    } else {
-        expected_growth(scan.ours.as_ref(), budget)?.min(grant)
-    };
+    let growth = growth_for(
+        recipe.as_ref(),
+        scan.ours.as_ref(),
+        owner.is_some(),
+        budget,
+        grant,
+    )?;
     let enough = |used| fits(&root, used, scan.pending, growth, budget);
-    if owner.is_some() && growth > grant {
-        return Err(io::Error::other("insufficient memory for the cache index"));
-    }
     if !make_room(scan.used, scan.evict, enough)? {
         return Err(io::Error::other(
             "`ram.budget` or the memory disk has no room",
         ));
     }
+    let slot = recipe.map(|r| r.slot);
     let (mut entry, retained, pin) = match scan.ours {
         Some((entry, retained)) => (entry, retained, disk::pin(&bucket)?),
-        None => disk::create(&bucket, checkout, checkout_identity, boot)?,
+        None => disk::create(&bucket, checkout, checkout_identity, boot, slot.clone())?,
     };
+    entry.recipe = slot;
     (entry.owner, entry.slice) = owner.unzip();
     entry.home = store.home().map(PathBuf::from);
     entry.retained = retained;
@@ -425,6 +460,41 @@ fn claim_catalogue(
         _pin: pin,
         saver: None,
     })
+}
+
+fn growth_for(
+    recipe: Option<&recipe::Request>,
+    ours: Option<&(Entry, u64)>,
+    live: bool,
+    budget: u64,
+    grant: u64,
+) -> io::Result<u64> {
+    // A live producer reserves the small control files now. Each compiler
+    // claims its own growth when Cargo actually starts it.
+    let growth = if let Some(request) = recipe {
+        let retained = ours.map_or(0, |(_, bytes)| *bytes);
+        if request.capacity == 0 || request.capacity < retained {
+            return Err(io::Error::other(
+                "the recipe folder needs a larger measurement",
+            ));
+        }
+        if request.capacity > budget {
+            return Err(io::Error::other(
+                "the measured recipe folder exceeds `ram.budget`",
+            ));
+        }
+        request.capacity - retained
+    } else if live {
+        packages::CONTROL
+    } else {
+        expected_growth(ours, budget)?.min(grant)
+    };
+    if growth > grant {
+        return Err(io::Error::other(
+            "insufficient memory for the RAM cache reservation",
+        ));
+    }
+    Ok(growth)
 }
 
 /// Empties a folder that holds more than the budget, and keeps its size first, which sends the
@@ -532,6 +602,14 @@ fn scan_caches(
                 ));
             }
             (Some((_, checkout, identity)), State::Idle(size)) => {
+                if entry.checkout == checkout
+                    && entry.recipe.is_some()
+                    && entry.checkout_identity != identity
+                {
+                    let pin = disk::pin(&path)?;
+                    disk::evict(&path, &entry, pin)?;
+                    continue;
+                }
                 if entry.checkout != checkout || entry.checkout_identity != identity {
                     return Err(io::Error::other(
                         "the claimed checkout was moved or replaced",
@@ -574,8 +652,13 @@ fn retained_bytes(store: &Store) -> io::Result<u64> {
 }
 
 impl Usage {
-    fn record(&mut self, bytes: u64, growth: u64) -> io::Result<()> {
-        for part in [&mut self.total, &mut self.rust] {
+    fn record(&mut self, recipe: bool, bytes: u64, growth: u64) -> io::Result<()> {
+        let kind = if recipe {
+            &mut self.recipes
+        } else {
+            &mut self.rust
+        };
+        for part in [&mut self.total, kind] {
             part.occupied_bytes = sum(part.occupied_bytes, bytes)?;
             part.reserved_growth_bytes = sum(part.reserved_growth_bytes, growth)?;
         }
@@ -607,10 +690,10 @@ fn recorded(store: &Store, checkout: Option<&Path>) -> io::Result<(Usage, Option
             && let Ok(entry) = disk::entry(&path, boot)
         {
             match entry.idle {
-                Some(bytes) => usage.record(bytes, 0)?,
-                None => usage.record(entry.retained, entry.growth)?,
+                Some(bytes) => usage.record(entry.recipe.is_some(), bytes, 0)?,
+                None => usage.record(entry.recipe.is_some(), entry.retained, entry.growth)?,
             }
-            if checkout == Some(entry.checkout.as_path()) {
+            if entry.recipe.is_none() && checkout == Some(entry.checkout.as_path()) {
                 previous = entry.measured.map(|m| m.retained);
             }
         }
@@ -658,15 +741,21 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
             State::Active(_) => (entry.retained, entry.growth),
             State::Idle(actual) => (actual, 0),
         };
-        view.usage.record(retained_bytes, reserved_growth_bytes)?;
+        view.usage.record(
+            entry.recipe.is_some(),
+            retained_bytes,
+            reserved_growth_bytes,
+        )?;
         view.checkouts.push(Holding {
+            block: entry.recipe.as_ref().map(|r| r.block().to_owned()),
             checkout: entry.checkout,
             retained_bytes,
             reserved_growth_bytes,
             idle_ms: matches!(held, State::Idle(_)).then(|| now_ms().saturating_sub(entry.used_at)),
             empty_in_ms: None,
         });
-        if let Some(sample) = entry.measured
+        if entry.recipe.is_none()
+            && let Some(sample) = entry.measured
             && now_ms()
                 .checked_sub(sample.when)
                 .is_some_and(|age| age <= RECENT_MS)
@@ -676,7 +765,7 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
         }
     }
     view.checkouts
-        .sort_unstable_by(|a, b| a.checkout.cmp(&b.checkout));
+        .sort_unstable_by(|a, b| (&a.checkout, &a.block).cmp(&(&b.checkout, &b.block)));
     view.tmpfs_free_bytes = view
         .tmpfs_free_bytes
         .saturating_sub(view.usage.total.reserved_growth_bytes);
@@ -752,6 +841,10 @@ fn idle_size(path: &Path, entry: &mut Entry, keep: bool) -> io::Result<u64> {
     let size = disk::allocated(&path.join(disk::PAYLOAD), entry.payload)?;
     if keep {
         entry.idle = Some(size);
+        if entry.recipe.is_some() {
+            entry.retained = size;
+            entry.growth = 0;
+        }
         let _ = disk::save(path, entry);
     }
     Ok(size)

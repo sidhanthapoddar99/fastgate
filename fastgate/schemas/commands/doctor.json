@@ -208,6 +208,7 @@
                 ],
                 "additionalProperties": false,
                 "properties": {
+                  "block": {"type":"string", "description": "The recipe block, absent for Rust."},
                   "checkout": {
                     "type": "string"
                   },
