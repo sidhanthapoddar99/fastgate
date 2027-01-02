@@ -210,9 +210,12 @@ fn a_check_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
         for name in names {
             let row = target(&report, name);
             assert_eq!(row["cache"]["state"], "sampled", "{name}: {report}");
+            assert!(row["cache"]["origin"].is_string(), "{name}: {report}");
             assert!(row["reused"].is_null(), "{name}: {report}");
         }
     }
+    let ran = executions(&project);
+    assert_eq!(ran.iter().filter(|name| *name == "gamma.unit").count(), 3);
 }
 
 /// Each command's key holds the word it declares, whatever the run as a whole was granted.
