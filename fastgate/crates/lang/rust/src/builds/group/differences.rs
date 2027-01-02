@@ -34,28 +34,41 @@ fn compare(loaded: &Loaded, group: &RustGroup, messages: &mut Vec<String>) -> Op
     all.features.clone_from(&group.features);
     let common = tree(&loaded.root, run, &all)?;
     let mut seen = BTreeSet::new();
-    for share in &group.shares {
+    let mut checks = group.shares.iter().filter_map(|share| {
         let [spec] = share.packages.as_slice() else {
-            continue;
+            return None;
         };
-        let Some(package) = name_of(spec).filter(|p| seen.insert(*p)) else {
-            continue;
-        };
+        let package = name_of(spec).filter(|p| seen.insert(*p))?;
         let one = loaded.config.runs.get(&share.name)?;
-        let build = rust_build(&one.kind)?;
-        let alone = tree(&loaded.root, one, build)?;
-        if let Some(change) = alone.difference(&common, &loaded.root) {
-            let command = test_command(&loaded.root, build, package);
-            messages.push(format!(
-                "{} may pass only with the other checks. Try it alone with `{command}`.\nIf it fails because the feature is missing, {change}",
-                share.name
-            ));
-            if messages.len() == LIMIT {
-                break;
+        Some((&share.name, package, one, rust_build(&one.kind)?))
+    });
+    let root = &loaded.root;
+    // A first batch may already fill the finding. Keep Cargo calls bounded for large workspaces.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8);
+    let mut batch = LIMIT - messages.len();
+    loop {
+        let next: Vec<_> = checks.by_ref().take(batch).collect();
+        if next.is_empty() {
+            return Some(());
+        }
+        let results = fastgate_base::parallel::ordered(&next, workers, |(_, _, one, build)| {
+            tree(root, one, build).map(|alone| alone.difference(&common, root))
+        });
+        for ((check, package, _, build), result) in next.into_iter().zip(results) {
+            if let Some(change) = result?? {
+                let command = test_command(root, build, package);
+                messages.push(format!(
+                    "{check} may pass only with the other checks. Try it alone with `{command}`.\nIf it fails because the feature is missing, {change}"
+                ));
+                if messages.len() == LIMIT {
+                    return Some(());
+                }
             }
         }
+        batch = workers;
     }
-    Some(())
 }
 
 fn test_command(root: &Path, build: &RustBuild, package: &str) -> String {
