@@ -26,6 +26,13 @@ pub struct Use {
     pub wanted: u32,
 }
 
+/// Work that can spend a larger grant within its own memory allowance.
+pub(super) enum Work<'a> {
+    Tests(&'a Turns),
+    Checks(fastgate_schedule::run_table::Demand),
+    Fixed,
+}
+
 /// What the queue as it is says about a run's width.
 struct Fit {
     width: u32,
@@ -81,6 +88,18 @@ impl CapacityEvents {
         self.adjust_while(lease, now, &|| true, settle)
     }
 
+    /// A native check knows its compiler cost before the tool starts. Its table
+    /// holds the full cost of every job, including jobs beside other checks.
+    pub fn adjust_checks<E: From<Box<Diagnostic>>>(
+        &self,
+        lease: &Lease,
+        now: Use,
+        funded: fastgate_schedule::run_table::Demand,
+        settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
+    ) -> std::result::Result<u32, E> {
+        self.adjust_for(lease, now, &|| true, Work::Checks(funded), settle)
+    }
+
     /// Publish the whole grant so the next look repairs a failed table write.
     /// Returns the threads still in use.
     pub fn adjust_table(
@@ -102,7 +121,7 @@ impl CapacityEvents {
                 wanted,
             },
             runs,
-            Some(turns),
+            Work::Tests(turns),
             settle,
         );
         if let Ok(next) = &adjusted {
@@ -127,7 +146,7 @@ impl CapacityEvents {
         runs: &dyn Fn() -> bool,
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
     ) -> std::result::Result<u32, E> {
-        self.adjust_for(lease, now, runs, None, settle)
+        self.adjust_for(lease, now, runs, Work::Fixed, settle)
     }
 
     fn adjust_for<E: From<Box<Diagnostic>>>(
@@ -135,17 +154,20 @@ impl CapacityEvents {
         lease: &Lease,
         now: Use,
         runs: &dyn Fn() -> bool,
-        table: Option<&Turns>,
+        work: Work<'_>,
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
     ) -> std::result::Result<u32, E> {
         self.pending.store(false, Ordering::Release);
         let usual = self.usual();
-        let width = match self.borrows() || now.width >= usual {
-            true => now.width,
-            false => self
-                .within_usual(lease, now, runs, table)
-                .unwrap_or(now.width),
-        };
+        // At the CPU limit a later stage may still need memory to fill
+        // the threads it has. A loan never permits another CPU here.
+        let mut ask = now;
+        if self.borrows() || now.width >= usual {
+            ask.wanted = ask.wanted.min(now.width);
+        }
+        let width = self
+            .within_usual(lease, ask, runs, work)
+            .unwrap_or(now.width);
         if !self.lends() && !self.flexible && width <= usual && !self.borrows() {
             return Ok(width);
         }
@@ -229,14 +251,20 @@ impl CapacityEvents {
         }
         // The last CPU interval of a retired lease must not count as another program's work.
         store.reclaim(admission, &scan.dead).ok()?;
-        let machine = self.queue.measured(admission, &mut scan).ok()?;
+        let machine = self
+            .queue
+            .measured_after_window(admission, &mut scan)
+            .ok()?;
         let own = scan.registered(&self.registration)?.clone();
         let leases: Vec<Live> = scan.charged_leases().cloned().collect();
         let saw = Some(schedule::saw(&machine, &leases, Some(&self.registration)));
         let waiting = waiting(&scan, &leases);
         let alone = waiting.is_empty() && schedule::beside(&leases, &own).next().is_none();
         // A loan brings no memory of its own.
-        let ceiling = now.wanted.min(self.ceiling).min(lease.width_limit());
+        // A fully funded or sampled expansion has already passed admission. Do not
+        // cut it back to the cold rate in the same decision when there is a peer.
+        let paid = lease.width_limit().max(now.width);
+        let ceiling = now.wanted.min(self.ceiling).min(paid);
         let usual = own.lease.ticket.policy.budget(&machine).threads;
         if !self.lends() || (!alone && !borrowed && own.remaining_threads.is_none()) {
             let (part, peers) = self.division(&machine, &leases, &own, ceiling, &waiting);

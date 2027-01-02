@@ -214,7 +214,7 @@ fn real_use_funds_waiting_checks_above_the_measured_start_without_a_loan() {
             .measured_look(None, |_| Some(used), None, Duration::from_secs(5))
             .unwrap()
     };
-    assert!(launch(14).is_none());
+    assert!(ready_cases(&turns, 14, 15).is_none());
     assert_eq!(measure(5 * GIB), (0, true, None));
     events
         .adjust_table(&lease, 28, &|| true, &turns, &mut width, &mut allowance)
@@ -262,12 +262,119 @@ fn measured_service(store: &Store) -> (Lease, CapacityEvents) {
 }
 
 fn case(turns: &crate::run_table::Turns, i: u32) -> Option<crate::run_table::Grant> {
+    ready_cases(turns, i, 1)
+}
+
+fn ready_cases(
+    turns: &crate::run_table::Turns,
+    i: u32,
+    ready: u32,
+) -> Option<crate::run_table::Grant> {
     use fastgate_schedule::run_table::{Next, Takes};
     let next = Next::Case {
         failed: false,
         takes: Takes::Unknown,
     };
     turns
-        .launch((&format!("target{i}"), i), next, (3 * GIB / 2, None))
+        .launch_ready((&format!("target{i}"), i), next, (3 * GIB / 2, None), ready)
         .unwrap()
+}
+
+#[test]
+fn a_peer_does_not_erase_an_expansion_paid_for_by_the_native_table() {
+    let (_temp, store) = store();
+    let (lease, events) = measured_service(&store);
+    let _peer = peer(&store, 2);
+    let change = |width, wanted, funded| {
+        events
+            .adjust_checks(
+                &lease,
+                Use { width, wanted },
+                fastgate_schedule::run_table::Demand::funded(funded),
+                Ok::<_, Box<fastgate_diag::Diagnostic>>,
+            )
+            .unwrap()
+    };
+    assert_eq!(change(13, 28, 24), 24);
+    assert_eq!(lease.sync_growth().unwrap(), 24);
+    assert_eq!(change(24, 28, 24), 24);
+    assert_eq!(lease.runner_memory(), 52 * GIB);
+}
+
+#[test]
+fn an_idle_peer_does_not_look_new_again_after_admission() {
+    let (_temp, store) = store();
+    let (lease, q) = running_beside(&store, 32, 28);
+    let mut older = model::Lease::fixture(Ticket::fixture("idle", 24, GIB), 24);
+    older.grant.at_ms = fastgate_base::time::now_ms() - 1200;
+    let _file = store
+        .write_lease(&store.admission().unwrap(), &older)
+        .unwrap();
+    let counters = Counters {
+        cpus: 32,
+        busy: 1,
+        runs: [("run", 1), ("idle", 0)].into(),
+    };
+    counters.clone().set();
+    store.seed_windows(&counters, &[1800, 600], &store.scan().unwrap().leases);
+    let events = lease.subscribe(q, 28, || {}).unwrap();
+    assert_eq!(grow(&events, &lease, 1, 28), 28);
+}
+
+/// The preceding stage filled the CPU grant. A missing slice makes the
+/// kernel refuse the additional memory. It must have been asked, and the
+/// worker must never be told it may spend the unconfirmed bytes.
+#[test]
+fn at_the_thread_ceiling_memory_can_still_be_requested_and_refused() {
+    use fastgate_schedule::run_table::Allowance;
+    let (_temp, store) = store();
+    let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB));
+    q.probe = Probe::Fixed(Machine::fixed(4, 64 * GIB, 64 * GIB));
+    let mut ticket = Ticket::fixture("wave", 4, 6 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.service_bytes = 3 * GIB;
+    ticket.ask.grow = Some(model::Growth {
+        base: 3 * GIB,
+        per_thread: 4 * GIB,
+        most: 32 * GIB,
+        ..Default::default()
+    });
+    ticket.ask = ticket.ask.granted(6 * GIB);
+    ticket.ask.allow_samples(6 * GIB);
+    let record = model::Lease::fixture(ticket, 4);
+    let mut launch = LaunchRecord::for_ticket(&record.ticket);
+    launch.stage = Stage::Running;
+    launch.external_memory = std::num::NonZeroU64::new(3 * GIB);
+    launch.slice_dir = Some(store.root().join("missing.slice"));
+    let file = store
+        .write_lease_with_launch(&store.admission().unwrap(), &record, &launch)
+        .unwrap();
+    let mut lease = Lease::held(&q, record, file, Duration::ZERO, GIB);
+    lease.runner_memory = (3 * GIB).into();
+    lease.external_memory = 3 * GIB;
+    let events = lease.subscribe(q, 4, || {}).unwrap();
+    let mut allowance = Allowance {
+        memory: 3 * GIB,
+        most: None,
+    };
+    let (_dir, _run, turns) = crate::run_table::tests::turns(allowance.memory);
+    let mut width = 4;
+    turns.width(Some(width)).unwrap();
+    let jobs = [case(&turns, 1).unwrap(), case(&turns, 2).unwrap()];
+    assert!(case(&turns, 3).is_none());
+    turns
+        .measured_look(None, |_| Some(3 * GIB), None, Duration::from_secs(5))
+        .unwrap();
+    events
+        .adjust_table(&lease, 4, &|| true, &turns, &mut width, &mut allowance)
+        .unwrap();
+    for job in jobs {
+        job.end().unwrap();
+    }
+    assert!(
+        lock(&lease.raises).refused,
+        "the limit was never asked to grow"
+    );
+    assert_eq!((width, allowance.memory), (4, 3 * GIB));
+    assert_eq!(lease.runner_memory(), 3 * GIB);
 }

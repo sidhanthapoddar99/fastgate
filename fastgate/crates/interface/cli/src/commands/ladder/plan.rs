@@ -13,7 +13,7 @@ use crate::runview::{self, Picked};
 use crate::selection::{
     asked::Asked,
     step::Step,
-    unseen::{Seen, Sight},
+    unseen::{self, Seen, Sight},
 };
 use clap::ArgMatches;
 use fastgate_base::started::Mark;
@@ -91,7 +91,24 @@ impl Selection {
         }
         let tests = inputs.tests(asked);
         match &tests {
-            Ok(tests) => inputs.seen.clone_from(&tests.seen),
+            Ok(tests) if tests.seen.is_some() => inputs.seen.clone_from(&tests.seen),
+            // An empty test rung made no plan. Keep the first selection's
+            // reasons anyway: answering a native check can clear its earlier
+            // failure before the confirmation or the worker selects it again.
+            Ok(_) => {
+                if inputs.seen.is_none()
+                    && let Scope::Changed(changed, _) = &inputs.scope
+                {
+                    let candidates = unseen::Candidates::new(&inputs.repo, &changed.links);
+                    let changes = unseen::changes(changed);
+                    inputs.seen = Some(unseen::unseen(
+                        &inputs.loaded,
+                        &candidates,
+                        &changes,
+                        Sight::Gate,
+                    ));
+                }
+            }
             // A mistake in the config stops the run before its first check.
             Err(Failure(why)) if fastgate_diag::exit_code(why) == ExitClass::Usage.code() => {
                 return Err(Failure(why.clone()));

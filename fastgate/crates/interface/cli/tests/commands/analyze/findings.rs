@@ -14,6 +14,41 @@ fn without_next(mut findings: Value) -> (Value, Vec<Value>) {
 }
 
 #[test]
+fn improve_names_the_run_on_few_threads_and_what_held_it_back() {
+    use fastgate_base::widths::{Cores, FewThreads};
+    let sample = Sample::new();
+    let id = "aaaa00000001";
+    let root = sample.dir.path().display().to_string();
+    let mut test = run(&project(&sample), &root, id, 9);
+    test.whole += secs(70);
+    test.parts.as_mut().expect("times").tested += secs(70);
+    test.targets[0].wall += secs(70);
+    test.targets[0].span = Some((secs(4), secs(98)));
+    let widths = test.widths.as_mut().expect("record");
+    widths.few_threads.push(FewThreads {
+        from_ms: 20_000,
+        until_ms: 80_000,
+        threads: 4,
+        most: 24,
+        idle: Cores::of(18.0),
+        free_bytes: 32 << 30,
+        test_bytes: 1 << 30,
+    });
+    sample.keep(&[test]);
+    let (doc, out) = sample.json(&["improve"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    super::conforms(&sample, &["improve"], &doc);
+    let changes = doc["changes"].as_array().expect("changes");
+    let row = changes.iter().find(|c| c["cause"] == "few_threads");
+    let row = row.unwrap_or_else(|| panic!("{doc}"));
+    assert_eq!(row["next"], json!(["fastgate", "analyze", "run", id]));
+    let text = stdout(&sample.run(&["improve"]));
+    for words in [id, "memory", "18 idle", "32.0 GiB"] {
+        assert!(text.contains(words), "{text}");
+    }
+}
+
+#[test]
 fn a_store_and_its_export_have_the_same_findings_and_each_names_a_command_that_works() {
     let sample = Sample::new();
     let (project, root) = (project(&sample), sample.dir.path().display().to_string());

@@ -654,13 +654,13 @@ fn a_gate_with_services_never_grows_past_the_machines_budget() {
             )
             .expect("offer")
     };
-    let ordinary = offer(None);
-    let offer = offer(Some(2));
+    let measured = offer(Some(fastgate_schedule::run_table::Demand::funded(2)));
     assert_eq!(
-        (offer.width, offer.memory),
-        (ordinary.width, ordinary.memory),
-        "a measured step cannot displace a larger ordinary grant"
+        (measured.width, measured.memory),
+        (2, 6 * GIB),
+        "the two ready jobs fit without another reservation"
     );
+    let offer = offer(None);
     assert!(
         offer.memory > 6 * GIB && offer.memory <= 12 * GIB,
         "total charge (runner + service) grows within 12 GiB budget: {offer:?}"

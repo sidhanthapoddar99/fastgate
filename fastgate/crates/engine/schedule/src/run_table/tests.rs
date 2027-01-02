@@ -92,6 +92,7 @@ fn long(place: u32, work: Long) -> Ask<'static> {
 
 fn case(place: u32) -> Ask<'static> {
     Ask::Case {
+        ready: 1,
         next: ANY,
         place,
         each: CASE,
@@ -615,6 +616,7 @@ fn no_order_of_a_wide_suite_and_cases_breaks_a_rule() {
 
 fn ranked(place: u32, next: Next) -> Ask<'static> {
     Ask::Case {
+        ready: 1,
         next,
         place,
         each: CASE,
@@ -654,6 +656,7 @@ fn no_order_of_a_listing_cases_and_a_build_breaks_a_rule() {
 #[test]
 fn no_order_of_doctests_beside_cases_breaks_a_rule() {
     let beside = Ask::Case {
+        ready: 1,
         next: ANY,
         place: 0,
         each: CASE,
@@ -673,6 +676,7 @@ fn no_order_of_doctests_beside_cases_breaks_a_rule() {
 fn no_order_of_loans_breaks_a_rule() {
     let rank = |place, failed, takes| ranked(place, Next::Case { failed, takes });
     let beside = Ask::Case {
+        ready: 1,
         next: ANY,
         place: 0,
         each: CASE,
@@ -786,6 +790,7 @@ fn a_run_that_grows_runs_more_cases_once_it_has_the_memory_for_them_too() {
 fn a_held_target_builds_and_lists_but_runs_no_test() {
     let mut table = table(64 * JOB, 1);
     let list = Ask::Case {
+        ready: 1,
         place: 0,
         next: Next::Listing,
         each: CASE,

@@ -3,6 +3,10 @@
 //! validate against the schema of `run`, and unchanged reruns must stay clean without spurious
 //! retries.
 
+#[cfg(target_os = "linux")]
+mod inherited;
+#[cfg(target_os = "linux")]
+mod jobs;
 mod passes;
 mod shared;
 #[cfg(target_os = "linux")]

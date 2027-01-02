@@ -109,7 +109,16 @@ case "$1" in
     if [ "${FG_FIXTURE_READ_PRIOR_ARTIFACT:-}" = 1 ]; then
       cat -- "$CARGO_TARGET_DIR/previous.rmeta" >/dev/null
     fi
-    case " $* " in *' -j '*) ;; *) exit 2 ;; esac
+    # With a live jobserver Cargo ignores an explicit job count and warns.
+    case " $* " in
+      *' -j '*) ;;
+      *)
+        jobs=${CARGO_MAKEFLAGS##*--jobserver-auth=}
+        jobs=${jobs%% *}
+        test -p "/proc/self/fd/${jobs%,*}"
+        test -p "/proc/self/fd/${jobs#*,}"
+        ;;
+    esac
     case " $* " in *' -- '*) exit 2 ;; esac
     if grep -q 'another-build-first' src/lib.rs; then
       printf '%s\n' '    Blocking waiting for file lock on build directory' >&2

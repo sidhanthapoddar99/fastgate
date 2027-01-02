@@ -145,7 +145,11 @@ fn write(body: &mut String, list: &List, change: &Change, all: bool, width: usiz
     if matches!(
         change.cause,
         None | Some(
-            Rule::UnopenedRecipe | Rule::NeverCounts | Rule::RedAndGreen | Rule::NeverReused
+            Rule::UnopenedRecipe
+                | Rule::NeverCounts
+                | Rule::RedAndGreen
+                | Rule::NeverReused
+                | Rule::FewThreads
         )
     ) && let Some(msg) = &change.message
     {

@@ -2,7 +2,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: lint, types, tests and checks · 1 check with tests · cases unknown · time unknown
-fastgate run: green · 3 checks · 1 case · <dur> · threads <allowed> of 2, used unknown · in .<project-name> (main)
+fastgate run: green · 3 checks · 1 case · <dur> · threads <allowed> of 2, <share>% used · in .<project-name> (main)
 lint: passed (<secs> s)
 types: passed (<secs> s)
 tests: passed (<secs> s)
@@ -42,6 +42,7 @@ exit: Some(0)
       "exit_code": 0,
       "elapsed_ms": <live>,
       "write_bytes": 0,
+      "cpu_ms": <live>,
       "lines": []
     },
     {
@@ -50,6 +51,7 @@ exit: Some(0)
       "exit_code": 0,
       "elapsed_ms": <live>,
       "write_bytes": 0,
+      "cpu_ms": <live>,
       "checkers": {
         "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
       },
@@ -69,6 +71,7 @@ exit: Some(0)
       "exit_code": 0,
       "elapsed_ms": <live>,
       "write_bytes": 0,
+      "cpu_ms": <live>,
       "lines": []
     }
   ],
@@ -235,7 +238,7 @@ exit: Some(0)
     "finish_ms": null,
     "queue": null
   },
-  "effective_width": null,
+  "effective_width": <live>,
   "waiting_share": null,
   "phases": null,
   "log": {
@@ -285,7 +288,7 @@ exit: Some(0)
     ],
     "left_out": 0
   },
-  "threads_used": null,
+  "threads_used": <live>,
   "threads_allowed": <live>,
   "threads_maximum": 2,
   "warnings": [],
@@ -591,7 +594,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: lint, types, tests and checks · 1 check with tests · about 1 case · time unknown
-fastgate run: red · 1 of 3 checks failed · 1 case, 1 failed · <dur> · threads <allowed> of 2, used unknown · in .<project-name> (main)
+fastgate run: red · 1 of 3 checks failed · 1 case, 1 failed · <dur> · threads <allowed> of 2, <share>% used · in .<project-name> (main)
 lint: passed (<secs> s)
 types: passed (<secs> s)
 tests: failed (<secs> s)
@@ -648,6 +651,7 @@ exit: Some(1)
       "exit_code": 0,
       "elapsed_ms": <live>,
       "write_bytes": 0,
+      "cpu_ms": <live>,
       "lines": []
     },
     {
@@ -656,6 +660,7 @@ exit: Some(1)
       "exit_code": 0,
       "elapsed_ms": <live>,
       "write_bytes": 0,
+      "cpu_ms": <live>,
       "checkers": {
         "app.typecheck": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
       },
@@ -924,7 +929,7 @@ exit: Some(1)
     "finish_ms": null,
     "queue": null
   },
-  "effective_width": null,
+  "effective_width": <live>,
   "waiting_share": null,
   "phases": null,
   "log": {
@@ -974,7 +979,7 @@ exit: Some(1)
     ],
     "left_out": 0
   },
-  "threads_used": null,
+  "threads_used": <live>,
   "threads_allowed": <live>,
   "threads_maximum": 2,
   "warnings": [],

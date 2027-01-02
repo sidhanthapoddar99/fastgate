@@ -204,8 +204,10 @@ impl Queue {
         })
     }
 
-    /// As [`Queue::measured`], for a run that has waited for a window of its own.
-    fn measured_after_window(
+    /// As [`Queue::measured`], using a reading from within the current grants where
+    /// available. A running job must not undo its admission because an older
+    /// reading includes time before an idle peer started.
+    pub(crate) fn measured_after_window(
         &self,
         a: &Admission,
         scan: &mut Scan,

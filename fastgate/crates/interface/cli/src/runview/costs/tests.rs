@@ -898,7 +898,8 @@ fn long_admission_waits_reach_the_agent_and_the_log() {
 
 #[test]
 fn only_a_single_folder_change_identifies_the_cause_of_a_path_miss() {
-    let path = if cfg!(windows) { "C:/tools" } else { "/tools" };
+    let folder = std::env::temp_dir();
+    let path = folder.to_str().unwrap();
     let mut target = json!({"cache": {
         "why": NO_MATCH, "state": "fresh", "changed": ["environment"],
         "changed_environment": ["PATH"], "changed_search_path": {"added": [path]}

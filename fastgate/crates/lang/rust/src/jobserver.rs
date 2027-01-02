@@ -19,7 +19,8 @@ use std::process::{Command, ExitCode};
 /// The word that makes fastgate's own program open the pipe. The pipe, the jobs that the build starts
 /// with and the command come after it.
 const COMMAND: &str = "__fastgate-jobs";
-const AVAILABLE: bool = cfg!(target_os = "linux");
+/// Whether this platform supports the jobserver pipes.
+pub const AVAILABLE: bool = cfg!(target_os = "linux");
 /// Cargo reads its own variable before make's, and gives it to its compilers and build scripts alone.
 const FLAGS: [&str; 3] = ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"];
 
@@ -96,6 +97,13 @@ fn variables(
 pub(crate) fn takes_tokens(env: &BTreeMap<String, String>) -> bool {
     let sets = |name| env.get(name).is_some_and(|flags| sets_jobs(flags));
     AVAILABLE && !FLAGS.into_iter().any(sets)
+}
+
+/// Cargo reads the same flags even when fastgate provides no pipe of its own.
+pub(crate) fn inherited() -> bool {
+    FLAGS.into_iter().any(|name| {
+        std::env::var_os(name).is_some_and(|flags| flags.to_str().is_none_or(sets_jobs))
+    })
 }
 
 /// The place in make's `flags` of the word `--`, after which come variables and no options.

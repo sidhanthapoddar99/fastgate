@@ -9,6 +9,7 @@
 mod again;
 mod cause;
 mod ends;
+mod few_threads;
 mod refused;
 mod slower;
 pub(crate) mod unopened;
@@ -74,6 +75,7 @@ pub enum Rule {
     SetsTheEnd,
     WaitedForThreads,
     WaitedForMemory,
+    FewThreads,
     NeverReused,
     SameCause,
     RedAndGreen,
@@ -206,7 +208,8 @@ fn of_project<'a>(runs: &[&'a Command], days: &[Day], improve: bool) -> Vec<Foun
         slower::found(runs, days),
         unopened::found(runs, improve),
     ];
-    found.into_iter().flatten().collect()
+    let narrow = improve.then(|| few_threads::found(runs)).flatten();
+    found.into_iter().flatten().chain(narrow).collect()
 }
 
 fn ranked(runs: &[&Command], days: &[Day], most: usize, improve: bool) -> Findings {
@@ -218,7 +221,12 @@ fn ranked(runs: &[&Command], days: &[Day], most: usize, improve: bool) -> Findin
     let whole: Duration = runs.iter().map(|run| run.whole).sum();
     all.retain(|(_, found)| {
         let time = found.time();
-        if improve && matches!(found.rule, Rule::UnopenedRecipe | Rule::NeverCounts) {
+        if improve
+            && matches!(
+                found.rule,
+                Rule::UnopenedRecipe | Rule::NeverCounts | Rule::FewThreads
+            )
+        {
             return millis(time) > 0;
         }
         found.rule == Rule::RedAndGreen || !time.is_zero() && time >= whole / WORTH

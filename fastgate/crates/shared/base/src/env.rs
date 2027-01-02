@@ -160,13 +160,15 @@ pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 /// The link that Clippy's driver runs through. A fastgate that Clippy's front end starts with it
 /// stands in for Cargo.
 pub const CLIPPY_DRIVER_ENV: &str = "FASTGATE_CLIPPY_DRIVER";
+/// The live compiler tokens for the Cargo process that Clippy starts.
+pub const CLIPPY_JOBS_ENV: &str = "FASTGATE_CLIPPY_JOBS";
 
 /// The check whose Cargo call starts the compiler, so that what the compiler writes to memory counts
 /// for that check.
 pub const RAM_WRITER_ENV: &str = "FASTGATE_RAM_WRITER";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 26] = [
+pub const ALL: [&str; 27] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -192,6 +194,7 @@ pub const ALL: [&str; 26] = [
     NATIVE_CASE_ENV_PREFIX,
     DOCTEST_PACKAGES_ENV,
     CLIPPY_DRIVER_ENV,
+    CLIPPY_JOBS_ENV,
     RAM_WRITER_ENV,
 ];
 

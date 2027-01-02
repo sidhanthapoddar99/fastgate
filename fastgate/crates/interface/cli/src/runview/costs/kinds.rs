@@ -4,7 +4,7 @@
 use super::targets::to_ram;
 use super::{Stages, rows};
 use crate::selection::step::Step;
-use fastgate_analytics::commands::{Held, Phases, TargetCost, Waits};
+use fastgate_analytics::commands::{Busy, Held, Phases, TargetCost, Waits};
 use fastgate_analytics::outcome;
 use serde_json::Value;
 use std::time::Duration;
@@ -31,6 +31,12 @@ fn timed(doc: &Value) -> bool {
 /// The targets that are tests, and all of them in a run of the test runner alone.
 pub(super) fn tests(doc: &Value) -> impl Iterator<Item = &Value> {
     of_kind(doc, "targets", Step::Test.word())
+}
+
+/// The kinds that count their CPU time together with their commands. Their individual
+/// target rows must not count a second time.
+pub(crate) fn charged_kinds(doc: &Value) -> impl Iterator<Item = &Value> {
+    beside(doc).map(|kind| kind.entry)
 }
 
 /// The errors that the tests gave.
@@ -91,7 +97,13 @@ impl<'a> Kind<'a> {
             writes: writes
                 .map(|bytes| (bytes, "getrusage".to_owned()))
                 .ok_or_else(|| "this system did not count what the step wrote".into()),
-            cpu: Err("fastgate counts processor time for tests only".into()),
+            cpu: self.entry["cpu_ms"]
+                .as_u64()
+                .map(|ms| Busy {
+                    cpu: Duration::from_millis(ms),
+                    waiting: None,
+                })
+                .ok_or_else(|| "this system did not count the step's processor time".into()),
             phases: Ok(Phases {
                 test: Some(self.elapsed),
                 ..Phases::default()

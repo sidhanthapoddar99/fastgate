@@ -103,12 +103,12 @@ impl<'e> Desk<'e> {
     fn ask(&self) -> Result<Option<Work>, String> {
         let choice = self.queue.choose();
         let job = self.doctests_wait().then_some(JOB_BYTES);
-        let (next, each) = match (choice.next(), job) {
-            (Some(next), _) => (next, CASE_BYTES),
-            (None, Some(job)) => (Next::Doctest, job),
+        let (next, each, ready) = match (choice.next(), job) {
+            (Some((next, ready)), _) => (next, CASE_BYTES, ready),
+            (None, Some(job)) => (Next::Doctest, job, 1),
             (None, None) => return Ok(None),
         };
-        let Some(launch) = self.asker.launch(next, each, job)? else {
+        let Some(launch) = self.asker.launch(next, each, job, ready)? else {
             return Ok(None);
         };
         if launch.is_job() && self.counts.doctests.swap(false, Ordering::AcqRel) {

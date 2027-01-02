@@ -12,7 +12,7 @@
 
 use super::configs::Configs;
 use crate::toolchain::{Launch, program_file};
-use fastgate_base::env::CLIPPY_DRIVER_ENV;
+use fastgate_base::env::{CLIPPY_DRIVER_ENV, CLIPPY_JOBS_ENV};
 use fastgate_lint::language::Toolchain;
 use fastgate_workspace::check::Tool;
 use sha2::{Digest, Sha256};
@@ -155,6 +155,10 @@ pub(super) fn dispatch() -> Option<ExitCode> {
         .env_remove(CLIPPY_DRIVER_ENV)
         .env("CARGO", &cargo)
         .env(WRAPPER, &link);
+    if let Some(pipe) = std::env::var_os(CLIPPY_JOBS_ENV) {
+        command.env_remove(CLIPPY_JOBS_ENV);
+        crate::jobserver::exec::cargo_pipe(&mut command, Path::new(&pipe));
+    }
     let why = crate::toolchain::become_it(&mut command);
     eprintln!("error: Cargo could not start: {why}");
     Some(ExitCode::FAILURE)

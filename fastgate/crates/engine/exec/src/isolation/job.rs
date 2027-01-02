@@ -36,6 +36,23 @@ pub struct Driver;
 /// Where every run Job's name starts. `Local\` keeps the name in the creator's session.
 pub const RUN_JOB_PREFIX: &str = "Local\\fastgate-";
 
+/// Read the counter of the worker's own run Job. Never hold the handle across a check,
+/// because the last handle closing is what ends the tree if the launcher dies.
+#[cfg(windows)]
+pub(crate) fn run_cpu(handle: &super::handle::Handle) -> Option<std::time::Duration> {
+    let super::handle::Handle::Job { name, .. } = handle else {
+        return None;
+    };
+    if !is_run_job_name(name) {
+        return None;
+    }
+    let job = os::Job::open_to_read(name).ok()?;
+    if !job.holds_self().ok()? {
+        return None;
+    }
+    job.cpu().ok()
+}
+
 /// Whether the commit cap of the run Job named `name` refused nothing so far, read from the Job
 /// itself. An error says why that is not shown: the cap was reached, or the Job could not be read.
 #[cfg(windows)]

@@ -560,7 +560,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: lint, types, tests and checks · 2 checks with tests · about 2 cases · about <dur>
-fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · threads <allowed> of 12, used unknown · idle <share>% of the time · in .<project-name> (main)
+fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · threads <allowed> of 12, <share>% used · idle <share>% of the time · in .<project-name> (main)
 lint: no work (<secs> s)
   no boundary has it
 types: no work (<secs> s)
@@ -651,6 +651,7 @@ exit: Some(1)
       "exit_code": 0,
       "elapsed_ms": <live>,
       "write_bytes": 0,
+      "cpu_ms": <live>,
       "lines": []
     }
   ],
@@ -945,7 +946,7 @@ exit: Some(1)
     ],
     "left_out": 0
   },
-  "threads_used": null,
+  "threads_used": <live>,
   "threads_allowed": <live>,
   "threads_maximum": 12,
   "warnings": [],

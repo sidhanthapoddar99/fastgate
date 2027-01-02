@@ -58,11 +58,16 @@ pub(in crate::runner) struct Choice<'c, 'q, T> {
 }
 
 impl<T: Named> Choice<'_, '_, T> {
-    /// Where the case that waits first stands in the run, when one waits.
-    pub(in crate::runner) fn next(&self) -> Option<Next> {
+    /// The first case and the size of its ready wave, from the same look.
+    pub(in crate::runner) fn next(&self) -> Option<(Next, u32)> {
         let state = self.queue.state();
         let first = state.waiting.peek().filter(|_| !state.stopped);
-        first.map(|waiting| waiting.rank.0)
+        first.map(|waiting| {
+            (
+                waiting.rank.0,
+                u32::try_from(state.waiting.len()).unwrap_or(u32::MAX),
+            )
+        })
     }
 
     /// That case, when it still waits. It runs until [`Queue::ended`].

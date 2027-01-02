@@ -67,6 +67,8 @@ pub struct Control<'a> {
     pub project: Option<&'a fastgate_store::ProjectId>,
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
+    /// The jobserver of a compiler that can change width after launch.
+    pub jobs: Option<&'a Path>,
     /// What each unit's native reports may hold. Each unit gets its own allowance under them.
     pub report_limits: Option<ReportLimits>,
     /// The running unit's own allowance, which [`scoped`] makes from `report_limits`.

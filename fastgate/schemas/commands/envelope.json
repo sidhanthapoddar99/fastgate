@@ -415,7 +415,7 @@
     "threads_used": {
       "type": ["number", "null"],
       "minimum": 0,
-      "description": "How many threads the targets of the command kept busy, on average over its time without the wait in line. Divided by `threads_allowed` it is the share of its threads that it used. Null when a target that ran was not measured, as the lint and type checks of a gate, and when the command was granted nothing."
+      "description": "How many threads the targets of the command kept busy, on average over its time without the wait in line. Divided by `threads_allowed` it is the share of its threads that it used. Null when a target or kind that ran was not measured, or the command had no grant."
     },
     "threads_allowed": {
       "type": ["number", "null"],
@@ -834,8 +834,8 @@
         "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a check of a whole run whose kind is not known. Null without a target, and for a red cause."},
         "code": {"enum": ["FG6926", "FG6927"], "description": "Present on repeated measured unopened recipe advice, and on a check whose passes never count."},
         "cause": {
-          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", "never_counts", null],
-          "description": "What costs the time, as the rule of a finding of fastgate analyze. Null for a suggestion whose cause no rule has, such as one about output or memory."
+          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "few_threads", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", "never_counts", null],
+          "description": "The rule behind the finding. In improve, few_threads names a run with a small grant for at least a minute and the evidence of spare capacity. Null for a suggestion whose cause no rule has, such as one about output or memory."
         },
         "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "The most that one change of the entry wins, over the runs of the period. Null when no_time says why there is none."},
         "no_time": {"enum": ["closed", "unknown", null], "description": "Why time_ms is null, as in tracked_row."},

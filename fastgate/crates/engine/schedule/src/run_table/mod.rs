@@ -46,12 +46,13 @@ mod suite;
 
 pub use allowance::Allowance;
 pub use ask::{Answer, Ask, Busy, Grows, Lack, Long, Next, Room, Takes};
+pub use memory::Demand;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Another version's table is a fault, never an empty one.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 /// What one run's work holds and waits for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -90,9 +91,8 @@ pub struct Table {
     /// itself takes an extra slot. Returning a slot never decreases the count.
     extra_starts: u64,
     retries: u32,
-    /// The targets that have a launch waiting, by their place, with what it is and the most bytes
-    /// that it takes.
-    waiting: BTreeMap<u32, (String, Next, u64)>,
+    /// The first waiting launch per target, in order of place.
+    waiting: BTreeMap<u32, Waiting>,
     /// Permission to start extra cases until the current look expires.
     more: Option<More>,
     /// A recent reading can let ordinary cases share the runner's memory.
@@ -108,6 +108,15 @@ pub struct Table {
     extras: Vec<(String, u64)>,
     /// Why nothing of the run may start any more. It never changes back.
     refused: Option<String>,
+}
+
+/// A waiting launch speaks for the other cases ready at its target.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+struct Waiting {
+    member: String,
+    next: Next,
+    each: u64,
+    ready: u32,
 }
 
 /// The build that has the turn.
@@ -276,11 +285,12 @@ impl Table {
             } => next.long(member, (place, work), passes)?,
             Ask::Processes { slots, each } => next.processes(member, (slots, each))?,
             Ask::Case {
+                ready,
                 place,
                 next: first,
                 each,
                 job,
-            } => next.case(member, (place, first), (each, job))?,
+            } => next.case(member, (place, first), (each, job), ready)?,
         };
         next.grow();
         if let Ask::Width { .. } = ask {
@@ -310,7 +320,7 @@ impl Table {
         self.extras.retain(|(who, _)| who != member);
         self.long_ended(member);
         self.held.remove(member);
-        self.waiting.retain(|_, (who, ..)| who != member);
+        self.waiting.retain(|_, wait| wait.member != member);
     }
 }
 

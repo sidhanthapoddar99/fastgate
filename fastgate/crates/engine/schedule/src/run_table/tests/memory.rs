@@ -27,7 +27,17 @@ fn real_use_waits_for_a_completion_then_funds_one_more_case_per_sample() {
     assert!(starts(&mut run, "", Ask::Width { slots: Some(8) }));
     let extra = granted(&mut run, "two", case(2)).expect("a small measured wave");
     assert!(!starts(&mut run, "two", case(2)), "only one step");
-    assert_eq!(run.sample(4 * CASE - MIB, 300), None);
+    pressure_blocks_refills(run, extra);
+}
+
+fn pressure_blocks_refills(mut run: Table, extra: Room) {
+    assert_eq!(
+        run.sample(4 * CASE - MIB, 300),
+        Some(8),
+        "wake the queue for memory within the current eight slots"
+    );
+    assert_eq!(run.sampled_width(), None, "no more threads are funded");
+    assert!(!starts(&mut run, "two", case(2)), "the grant is unchanged");
     assert!(starts(&mut run, "two", Ask::CaseEnded { room: extra }));
     assert!(starts(&mut run, "one", CASE_ENDED));
     assert!(
@@ -184,4 +194,79 @@ fn full_charges_that_fit_and_thread_shares_need_no_extra_measurement() {
         assert!(!starts(&mut run, "a", case(1)));
         assert!(!run.needs_sample());
     }
+}
+
+#[test]
+fn a_live_build_can_use_fully_paid_jobs_before_the_first_case() {
+    let mut run = table(8 * JOB + CASE, 3);
+    assert!(starts(&mut run, "build", soon(1, 12)));
+    assert_eq!(run.jobs(), Some(3));
+    assert_eq!(run.sample(JOB, 100), Some(8));
+    assert_eq!(run.sample(8 * JOB + CASE, 200), None, "pressure");
+    run.forget_sample();
+    assert_eq!(run.sampled_width(), None);
+}
+
+#[test]
+fn a_wave_with_no_spare_memory_asks_for_one_more_case_with_headroom() {
+    let (mut run, first) = full();
+    run.sample(CASE, 100);
+    assert_eq!(
+        run.demand().unwrap().bytes(5),
+        6 * CASE,
+        "the first four may still grow and need their margin"
+    );
+    assert!(starts(&mut run, "one", Ask::CaseEnded { room: first }));
+    assert!(starts(&mut run, "two", case(2)));
+    assert!(!starts(&mut run, "two", case(2)));
+    run.sample(3 * CASE, 200);
+    let next = run.demand().unwrap();
+    assert_eq!(next.threads, 5);
+    assert_eq!(next.bytes(5), 3 * CASE + 3 * CASE / 4 + CASE);
+    assert_eq!(next.fits(next.bytes(5) - 1), 4);
+    assert_eq!(next.fits(next.bytes(5)), 5);
+    run.expire(201);
+    assert_eq!(run.demand(), None, "expired readings grant nothing");
+}
+
+#[test]
+fn a_wave_of_heavy_cases_asks_for_all_ready_work_even_below_the_slot_limit() {
+    for (slots, loan) in [(8, 0), (28, 0), (28, CASE)] {
+        let mut run = table(8 * CASE, slots);
+        for _ in 0..8 {
+            assert!(starts(&mut run, "busy", case(0)));
+        }
+        for i in 1..=20 {
+            assert!(!starts(&mut run, &format!("waiting{i}"), case(i)));
+        }
+        granted(&mut run, "run", Ask::Lent { bytes: loan });
+        run.sample(8 * CASE, 100);
+        let demand = run.demand().unwrap();
+        assert_eq!(demand.threads, 28, "{slots} slots, loan {loan}");
+        assert_eq!(
+            demand.bytes(28),
+            30 * CASE,
+            "one quarter on what is running"
+        );
+        assert_eq!(demand.fits(18 * CASE), 16);
+    }
+}
+
+/// The first eight cases are still faulting in their 1.5 GiB each.
+/// A ninth case must leave memory for the runner and late growth too.
+#[test]
+fn a_half_loaded_first_wave_leaves_room_for_the_runner() {
+    let mut run = table(8 * CASE + 56 * MIB, 8);
+    for _ in 0..8 {
+        assert!(starts(&mut run, "a", case(1)));
+    }
+    assert!(!starts(&mut run, "a", case(1)));
+    run.sample(5 * CASE, 100);
+    let need = run.demand().unwrap();
+    assert_eq!(need.bytes(9), 11 * CASE);
+    assert!(need.fits(9 * CASE) < 9, "only the payloads would fit");
+    run = run.raised(gate(9 * CASE));
+    assert_eq!(run.sample(6 * CASE, 200), None, "not yet paid");
+    run = run.raised(gate(11 * CASE));
+    assert_eq!(run.sample(6 * CASE, 300), Some(9));
 }

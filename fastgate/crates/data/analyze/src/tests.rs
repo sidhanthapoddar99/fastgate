@@ -3,6 +3,7 @@
 mod advice;
 mod compare;
 mod failures;
+mod few_threads;
 mod filters;
 mod findings;
 mod hours;

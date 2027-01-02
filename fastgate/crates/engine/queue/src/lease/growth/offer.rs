@@ -78,7 +78,7 @@ impl CapacityEvents {
         admission: &Admission,
         (width, ceiling): (u32, u32),
         (held, external, raises): (u64, u64, bool),
-        sampled: Option<u32>,
+        sampled: Option<fastgate_schedule::run_table::Demand>,
         full: Option<u32>,
     ) -> Option<Offer> {
         let seen = self.seen(store, admission)?;
@@ -93,7 +93,14 @@ impl CapacityEvents {
         } else {
             ceiling
         };
-        let sampled = sampled.map(|next| own.lease.recorded_limit(held).min(next));
+        let sampled = sampled.map(|mut next| {
+            next.threads = own
+                .lease
+                .recorded_limit(held)
+                .min(next.threads)
+                .min(ceiling);
+            next
+        });
         if raises {
             let own = (own, own.held);
             let next = schedule::live_growth(
@@ -109,7 +116,7 @@ impl CapacityEvents {
         }
         // Its slice allows what the runner holds: services may have a part of the grant, and a limit
         // that did not go up is charged all the same.
-        let funded = own.lease.width_limit(held).max(sampled.unwrap_or(0));
+        let funded = sampled.map_or_else(|| own.lease.width_limit(held), |next| next.fits(held));
         let next = schedule::live_width(machine, leases, own, ceiling.min(funded));
         Some(seen.offer((next, held.saturating_add(external)), width, full))
     }
@@ -126,7 +133,10 @@ impl CapacityEvents {
         }
         // Discard the last CPU interval of a retired lease before measuring.
         store.reclaim(admission, &scan.dead).ok()?;
-        let machine = self.queue.measured(admission, &mut scan).ok()?;
+        let machine = self
+            .queue
+            .measured_after_window(admission, &mut scan)
+            .ok()?;
         let next = self.goes_first(&machine, &mut scan)?;
         let ticket = scan.registered(&self.registration)?.lease.ticket.clone();
         let bounds = crate::admit::bounds_above(&ticket, &mut scan.leases);

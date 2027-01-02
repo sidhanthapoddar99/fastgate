@@ -1,14 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.12.2
 
-- **A run uses the free threads from its first minute.** A first run with a database or another service stayed on few threads, because each further thread was paid with the 4 GiB of the start, whatever its tests used. Now its real use decides. In a trial beside other runs such a run reached 20 threads after 5 seconds and not 6, and took 5.6 seconds and not 10.5. It also promises less memory, so a second run beside it starts sooner.
+- **A run uses the free threads from its first minute.** A first run with a database or another service stayed on few threads, because each further thread was paid with the 4 GiB of the start, whatever its tests used. Now its real use decides. In a trial beside other runs such a run had 28 threads after 8.5 seconds, where 0.12.1 stayed on 6. It also promises less memory, so a second run beside it starts sooner.
 - **Lint gets the free threads too.** Clippy kept the few compiler jobs of its start, and an idle run beside it took threads away. On Linux it now gets more jobs while it runs.
 - A whole run says how many of its threads it used, now that lint, type checks and the project's own checks count their core time. `fastgate improve` names a run that had few threads for long, and what the queue saw then.
 - **A second `fastgate run --delta HEAD` over the same changes starts nothing.** A format check, and a lint by Ruff or Oxlint, looks at the changed files alone there and kept no pass of that, so it ran each time. Every check without `reads` ran again with it, because such a check answers from its pass only when nothing else has to run.
 - A project without any test no longer repeats its checks without `reads` when nothing changed.
 - **`checks.path.remove` names folders of `PATH` that a project's checks never get.** An extra folder with a program in it runs every check again, to be safe. With the folder in this list, shells with and without it share their passes. `fastgate improve` names a folder whose coming and going ran checks again, with the time it cost.
 - A lint that passes with warnings no longer counts as failed in the log and in `fastgate why`. It still runs each time, so that its warnings show again.
+- A clean Clippy no longer turns red when fastgate runs inside `make -j`. Cargo warns there that it ignores `-j`, and the check took that warning as a failure.
 - **One RAM cache with one limit** for Rust builds and for the build folders of a project's own steps, on Linux. `ram.budget` and `ram.empty-after` stay as they are and count for both. A recipe names the variable of its build folder in `ram-folder.variable`. A step that doesn't fit runs on the disk.
 - Command JSON has `schema_version: 2`: `ram_builds` became `ram_cache` in `run` and `doctor`, and `ram_build_bytes` became `ram_cache.occupied_bytes` in `status`. `steps[].cpu_ms` says how much core time a step took.
 - `fastgate queue why` always gives a reason, also when the free disk space could not be read.

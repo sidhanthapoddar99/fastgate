@@ -1,7 +1,6 @@
 //! The queue forecasts the whole run from complete results for the same selection.
 
-use super::{Failure, Queue, Request, RunKind, Work, selected_leaves};
-use fastgate_base::env::TOOL_WIDTH_ENV_NAMES;
+use super::{Failure, Queue, Request, Work};
 use fastgate_base::format::bytes;
 use fastgate_diag::Diagnostic;
 use fastgate_queue::Finished;
@@ -9,9 +8,11 @@ use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_run::contract::Filter;
 use fastgate_schedule::model::Pace;
 use fastgate_store::Home;
-use sha2::{Digest, Sha256};
 
 mod stopped;
+mod width;
+pub(in crate::commands::run) use width::fund;
+use width::{Source, key};
 
 pub(in crate::commands) use stopped::{Raise, Stopped};
 
@@ -21,16 +22,17 @@ pub(super) fn load(
     work: &Work<'_>,
     request: &mut Request,
     warnings: &mut Vec<Diagnostic>,
-) -> Result<(Option<WorkloadHistory>, Option<String>), Failure> {
+) -> Result<(Option<Source>, Option<String>), Failure> {
     let Some(key) = key(work, request) else {
         request.pace = filtered_pace(home, work);
         return Ok((None, None));
     };
     let first = (request.ask.memory, stopped::width(queue, request)?);
-    let history = queue.size_from_history(request, &key)?;
+    let name = key.for_target(&request.target);
+    let history = queue.size_from_history(request, &name)?;
     warnings.extend(stopped::narrower(&history, first.1, request));
     let why = asks_because(&history, first.0, request);
-    Ok((Some(history), why))
+    Ok((Some(Source { key, history }), why))
 }
 
 /// An edit has no queue history per search string. Look up its timing only for a tool
@@ -89,14 +91,15 @@ pub(in crate::commands::run) fn gate(
     work: &Work<'_>,
     width: u32,
     request: &mut Request,
-) -> Result<Option<(WorkloadHistory, Option<Diagnostic>)>, Failure> {
+) -> Result<Option<(Source, Option<Diagnostic>)>, Failure> {
     let Some(key) = key(work, request) else {
         return Ok(None);
     };
     let width = stopped::width(queue, request)?.min(width);
-    let history = queue.size_gate_from_history(request, &key)?;
+    let name = key.for_target(&request.target);
+    let history = queue.size_gate_from_history(request, &name)?;
     let narrower = stopped::narrower(&history, width, request);
-    Ok(Some((history, narrower)))
+    Ok(Some((Source { key, history }, narrower)))
 }
 
 /// A run whose report judged every selected case, so its peak is the peak of the whole work.
@@ -265,85 +268,6 @@ pub(super) fn record(
         } else {
             history.record_pass(sample)
         };
-    }
-}
-
-/// What the history of this run is kept under: its work, which of its targets keep to one thread or
-/// leave it, and the thread limits the user set. What a run on more threads took says little about
-/// the next one, so a new limit starts a new history.
-fn key(work: &Work<'_>, request: &Request) -> Option<String> {
-    let targets = work.picked.targets.as_slice();
-    let own: Vec<_> = selected_leaves(&work.loaded.config, targets)
-        .filter_map(|(name, kind)| match kind {
-            // The work of one command names its width already. That of a split target does not.
-            RunKind::Command { .. } if targets == [name] => None,
-            RunKind::Command { .. } => kind.parallel().then_some((name, true)),
-            kind => (!kind.parallel()).then_some((name, false)),
-        })
-        .collect();
-    let shares = [request.cap, request.checkout_cap].map(|cap| (cap.threads, cap.threads_percent));
-    let mut key = format!("{}:{}", request.target, workload(work)?);
-    if !own.is_empty() || shares != [(None, None); 2] {
-        key.push(':');
-        key.push_str(&digest(work, &("threads-v1", own, shares))?);
-    }
-    Some(key)
-}
-
-fn workload(work: &Work<'_>) -> Option<String> {
-    if work.write_cap.is_some() {
-        return None;
-    }
-    if let [name] = work.picked.targets.as_slice() {
-        let kind = &work.loaded.config.runs[name].kind;
-        return match kind {
-            RunKind::Command { .. } if work.filter.is_some() => None,
-            RunKind::Command { junit, .. } if kind.parallel() => {
-                let run = &work.loaded.config.runs[name];
-                let overrides = TOOL_WIDTH_ENV_NAMES.map(|key| run.env.get(key));
-                digest(work, &("command-width-v2", name, junit, overrides))
-            }
-            RunKind::Command { junit: false, .. } => digest(work, &[name]),
-            RunKind::Rust(_) | RunKind::Go(_) | RunKind::Suite(_) => match work.filter {
-                Some(Filter::Case(case)) => digest(work, &[&case.0]),
-                None => digest(work, &[name]),
-                _ => None,
-            },
-            _ => selection(work),
-        };
-    }
-    selection(work)
-}
-
-fn selection(work: &Work<'_>) -> Option<String> {
-    if work.filter.is_some() {
-        return None;
-    }
-    digest(
-        work,
-        &("run-v1", &work.picked.targets, &work.picked.rust_scopes),
-    )
-}
-
-fn digest(work: &Work<'_>, value: &impl serde::Serialize) -> Option<String> {
-    let value = serde_json::to_value(value).ok()?;
-    let redactor = fastgate_run::session::run_redactor(&work.loaded.config, work.filter);
-    if contains_secret(&value, &|text| redactor.apply(text) != text) {
-        return None;
-    }
-    serde_json::to_vec(&value)
-        .ok()
-        .map(|bytes| fastgate_base::hex::encode(Sha256::digest(bytes)))
-}
-
-fn contains_secret(value: &serde_json::Value, hidden: &impl Fn(&str) -> bool) -> bool {
-    match value {
-        serde_json::Value::String(text) => hidden(text),
-        serde_json::Value::Array(items) => items.iter().any(|item| contains_secret(item, hidden)),
-        serde_json::Value::Object(fields) => fields
-            .iter()
-            .any(|(name, item)| hidden(name) || contains_secret(item, hidden)),
-        _ => false,
     }
 }
 

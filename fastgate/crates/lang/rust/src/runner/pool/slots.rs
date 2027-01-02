@@ -245,17 +245,27 @@ impl Asker<'_> {
         next: Next,
         each: u64,
         job: Option<u64>,
+        ready: u32,
     ) -> Result<Option<Launch>, String> {
         if self.member.listings.load(Ordering::Acquire) > 0 {
             return Ok(None);
         }
-        self.ask(next, each, job)
+        self.ask(next, each, job, ready)
     }
 
-    fn ask(&self, next: Next, each: u64, job: Option<u64>) -> Result<Option<Launch>, String> {
+    fn ask(
+        &self,
+        next: Next,
+        each: u64,
+        job: Option<u64>,
+        ready: u32,
+    ) -> Result<Option<Launch>, String> {
         let target = self.member;
         let mut line = lock(&target.line);
-        if target.launches.load(Ordering::Acquire) >= target.cap {
+        let available = target
+            .cap
+            .saturating_sub(target.launches.load(Ordering::Acquire));
+        if available == 0 {
             self.waits(&mut line, false);
             target.leave(&mut line)?;
             return Ok(None);
@@ -263,7 +273,8 @@ impl Asker<'_> {
         let mut grant = None;
         if let Some((turns, (member, place))) = &target.run {
             turns.waits("a test slot")?;
-            grant = turns.launch((member, *place), next, (each, job))?;
+            grant =
+                turns.launch_ready((member, *place), next, (each, job), ready.min(available))?;
             line.stands = grant.is_none();
             self.waits(&mut line, grant.is_none());
             if grant.is_none() {
@@ -324,7 +335,7 @@ impl Asker<'_> {
                 self.rest()?;
                 return Ok(None);
             }
-            if let Some(launch) = self.ask(next, each, None)? {
+            if let Some(launch) = self.ask(next, each, None, 1)? {
                 return Ok(Some(launch));
             }
             fastgate_base::trace::record_poll_wakeup();

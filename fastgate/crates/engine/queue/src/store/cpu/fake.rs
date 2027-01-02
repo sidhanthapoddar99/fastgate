@@ -109,10 +109,18 @@ pub(super) fn reading(leases: &[Live]) -> Option<(Reading, Option<u32>)> {
 impl crate::Store {
     /// Keeps one reading of `counters`, which this thread has set, taken `age_ms` ago.
     pub(crate) fn seed_cpu(&self, counters: &Counters, age_ms: u64, leases: &[Live]) {
+        self.seed_windows(counters, &[age_ms], leases)
+    }
+
+    pub(crate) fn seed_windows(&self, counters: &Counters, ages: &[u64], leases: &[Live]) {
         let booted_at = SET.with_borrow(|set| set.booted_at);
+        let now = boot_ms();
         let ring = super::Ring {
             format: fastgate_schedule::model::FORMAT,
-            readings: vec![counters.at(boot_ms() - age_ms, booted_at, leases)],
+            readings: ages
+                .iter()
+                .map(|age| counters.at(now - age, booted_at, leases))
+                .collect(),
             boot_id: crate::store::boot_id().expect("boot").to_owned(),
         };
         self.write_ring(&ring, None).expect("seed");

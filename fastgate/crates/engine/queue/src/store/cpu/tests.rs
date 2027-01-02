@@ -1356,3 +1356,28 @@ fn allowed_cores_of_equal_width_cannot_mix_samples() {
     assert_eq!(pick(&ring.readings, 1_500, &[2, 3]).unwrap().boot_ms, 1_001);
     assert!(pick(&ring.readings, 1_500, &[]).is_none());
 }
+
+#[test]
+fn a_private_window_restores_only_fresh_readings_for_other_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let admission = store.admission().unwrap();
+    let mut leases = [held(4, 2_000, false)];
+    let counters = fake::Counters {
+        cpus: 8,
+        busy: 1,
+        runs: [("peer", 1)].into(),
+    };
+    counters.clone().set();
+    store.seed_windows(&counters, &[KEEP_MS + 2_000, 4_000, 500], &leases);
+    let boot = crate::store::boot_id().unwrap();
+    let ring = || parse_ring(store.read_stored().as_deref(), boot);
+    let old = ring().readings;
+    let (_, window) = store
+        .sample_own_window(&[], &admission, &mut leases, 0.0, None)
+        .unwrap();
+    assert!(window.unwrap() < 2_000);
+    let after = ring();
+    assert_eq!(after.readings[0].boot_ms, old[1].boot_ms);
+    assert_eq!(after.readings[1].boot_ms, old[2].boot_ms);
+}

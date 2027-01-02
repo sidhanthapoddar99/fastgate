@@ -26,6 +26,7 @@ fn look(table: &mut Table, (run, machine, usual): (u32, u32, u32)) {
 
 fn failed_before(place: u32) -> Ask<'static> {
     Ask::Case {
+        ready: 1,
         place,
         next: Next::Case {
             failed: true,
@@ -206,6 +207,7 @@ fn a_repeated_case_keeps_no_guest_back_while_a_suite_holds_every_slot() {
 fn a_doctest_call_starts_on_a_slot_of_its_own() {
     let mut table = full(64 * CASE, 2);
     let call = Ask::Case {
+        ready: 1,
         place: 2,
         next: Next::Doctest,
         each: JOB,
@@ -224,6 +226,7 @@ fn a_doctest_call_starts_on_a_slot_of_its_own() {
 fn a_doctest_on_one_slot_only_borrows_a_free_build_turn() {
     let mut table = table(32 * JOB, 8);
     let either = |place| Ask::Case {
+        ready: 1,
         place,
         next: ANY,
         each: CASE,
@@ -447,6 +450,7 @@ fn a_case_taking_the_doctest_slot_returns_the_extra_memory_at_once() {
     let gib = 1024 * MIB;
     let mut table = Table::new(plain_run(2 * gib, 2), 2);
     let either = Ask::Case {
+        ready: 1,
         place: 0,
         next: ANY,
         each: CASE,
@@ -480,6 +484,7 @@ fn a_doctest_never_requests_or_consumes_a_loan() {
     assert!(starts(&mut table, "a", case(0)));
     assert!(starts(&mut table, "a", case(0)));
     let only = Ask::Case {
+        ready: 1,
         place: 1,
         next: Next::Doctest,
         each: JOB,
@@ -490,6 +495,7 @@ fn a_doctest_never_requests_or_consumes_a_loan() {
     lend(&mut table, 2);
     assert!(!starts(&mut table, "b", only));
     let either = Ask::Case {
+        ready: 1,
         place: 1,
         next: ANY,
         each: CASE,
@@ -502,6 +508,7 @@ fn a_doctest_never_requests_or_consumes_a_loan() {
 fn a_case_can_use_an_idle_core_when_its_doctest_cannot() {
     let mut table = full(64 * CASE, 2);
     let either = Ask::Case {
+        ready: 1,
         place: 2,
         next: ANY,
         each: CASE,
@@ -515,6 +522,7 @@ fn a_case_can_use_an_idle_core_when_its_doctest_cannot() {
 fn a_compiler_job_cannot_displace_two_native_cases() {
     let mut table = table(2 * CASE, 2);
     let either = Ask::Case {
+        ready: 1,
         place: 0,
         next: ANY,
         each: CASE,
