@@ -212,27 +212,47 @@ impl Run<'_> {
         unkeyed: &BTreeSet<String>,
         since: Option<SystemTime>,
     ) -> bool {
+        self.withdraw(asked, unkeyed, since, &BTreeSet::new())
+    }
+
+    /// A passing check with findings supersedes a quiet pass too, but says
+    /// nothing about other inputs. Only a failure needs the fallback by name.
+    pub fn withdraw(
+        &mut self,
+        asked: &[Asked],
+        unkeyed: &BTreeSet<String>,
+        since: Option<SystemTime>,
+        findings: &BTreeSet<&str>,
+    ) -> bool {
         let mut ended = true;
         for name in unkeyed {
-            ended &= self.mark_red_unknown(name);
+            ended &= self.unknown_end(name, findings);
         }
         if asked.is_empty() {
             return ended;
         }
         let since = since.and_then(|since| unix(since.checked_sub(TICK)?));
-        let known = self.remember_failed(asked, since);
+        let known = self.withdraw_keyed(asked, since);
         if since.is_some() {
             let names = asked.iter().map(|(name, _)| name);
             for name in names.filter(|name| !known.contains(*name)) {
-                ended &= self.mark_red_unknown(name);
+                ended &= self.unknown_end(name, findings);
             }
         }
         ended
     }
 
-    /// Remembers a failure of each of `jobs` over the files as they are now, and gives those that
+    fn unknown_end(&mut self, name: &str, findings: &BTreeSet<&str>) -> bool {
+        if findings.contains(name) {
+            self.tell_end(name, false);
+            return true;
+        }
+        self.mark_red_unknown(name)
+    }
+
+    /// Withdraws the passes of each of `jobs` over the files as they are now, and gives those that
     /// began with the same files and whose older pass is ended.
-    fn remember_failed(&mut self, jobs: &[Asked], since: Option<(i64, i64)>) -> BTreeSet<String> {
+    fn withdraw_keyed(&mut self, jobs: &[Asked], since: Option<(i64, i64)>) -> BTreeSet<String> {
         let Ok(listing) = self.moment(jobs, false) else {
             return BTreeSet::new();
         };
@@ -244,7 +264,7 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            let ended = self.fail(&job.target, &keys.failed);
+            let ended = self.invalidate(&job.target, &keys.failed);
             if ended
                 && since
                     .is_none_or(|since| !self.written_during_failure(&job.target, &before, since))

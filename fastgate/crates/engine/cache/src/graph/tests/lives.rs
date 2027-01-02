@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 const BEGINS: &str = "FG_GRAPH_BEGINS";
 const BEGAN: &str = "it has begun";
 const NOT_ENDED: &str = "another run of this work has not ended yet";
-const LOST: &str = "this work failed, or its run was lost, since its last green";
+const LOST: &str = "a later run invalidated its last green";
 
 /// Does nothing but as the process of a run.
 #[test]
@@ -123,7 +123,7 @@ fn whoever_finds_the_work_of_a_killed_run_ends_it() {
         Reply::Unknown(NOT_ENDED.into())
     );
     first.kill();
-    let none = "this work failed or its run was lost, and it has no result since";
+    let none = "a run invalidated earlier passes and no result was stored since";
     assert_eq!(case.asks("one").unwrap_err(), unproved(none));
     case.ran(1, "one", End::Green).unwrap();
     Runs::of(&case, 7, "one").kill();

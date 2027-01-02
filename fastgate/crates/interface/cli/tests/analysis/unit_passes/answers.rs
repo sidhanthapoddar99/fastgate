@@ -218,3 +218,39 @@ fn a_fresh_note_cannot_leave_a_quiet_pass_that_hides_it() {
         "{row}"
     );
 }
+
+#[test]
+fn a_fresh_note_leaves_the_pass_of_other_files_in_another_worktree() {
+    let project = Project::new();
+    crate::common::commit(project.root(), "the change");
+    let places = tempfile::tempdir().unwrap();
+    let peer = places.path().join("peer");
+    project.worktree(&peer);
+    assert!(!project.answered_in(&peer, "py"));
+    assert!(project.answered_in(&peer, "py"));
+
+    project.write("app/a.py", "a = 3\n");
+    project.settled("py", "a different file");
+    project.write(".git/note", "");
+    let (doc, exit) = document(&project.run(&["run", "py", "--no-cache", "--json"]));
+    assert_eq!(exit, 0, "{doc}");
+    assert!(project.answered_in(&peer, "py"), "{doc}");
+    project.fresh("py", "the quiet pass of these files is gone");
+}
+
+#[test]
+fn a_fresh_note_stays_green_when_the_graph_cannot_withdraw_a_pass() {
+    let project = Project::new();
+    project.settled("py", "a quiet pass");
+    let graphs = project.sample.home.path().join("fastgate/run-graphs");
+    fs::rename(&graphs, graphs.with_file_name("saved")).unwrap();
+    fs::write(&graphs, "not a directory").unwrap();
+    project.write(".git/note", "");
+    let (doc, exit) = document(&project.run(&["run", "py", "--no-cache", "--json"]));
+    assert_eq!(exit, 0, "{doc}");
+    let row = &doc["targets"][0];
+    assert_eq!(row["status"], "passed", "{doc}");
+    assert_eq!(row["findings"][0]["level"], "note", "{doc}");
+    let warnings = doc["diagnostics"].as_array().unwrap();
+    assert!(warnings.iter().any(|d| d["code"] == "FG6047"), "{doc}");
+}

@@ -287,20 +287,17 @@ pub(in crate::commands::native_check) fn check(
         Some(answers) => answers.ended(&red),
         None => red.clone(),
     };
-    // An unchecked fresh result with findings supersedes a quiet pass too. With
-    // no key to compare, withdraw the old answers without reporting a failure.
+    // Without a lookup, a fresh finding can contradict a quiet pass over
+    // these files too. Only failures may end passes over other files.
+    let mut findings = BTreeSet::new();
     if answers.is_none() {
         let shown = fresh
             .iter()
             .filter(|unit| unit.status() == Status::Passed && reuse::has_findings(unit));
-        let names = shown.map(|unit| unit.name().to_owned()).collect();
-        if !fastgate_cache::graph::withdraw_everywhere(home, project, &names) {
-            return Err(fault("could not withdraw a pass that would hide findings"));
-        }
+        findings.extend(shown.map(UnitResult::name));
     }
-    // One that nobody looked up contradicts the pass all the same.
-    let failed = (&unknown, began);
-    let (kept_on, ended) = Ground::failed(loaded, &jobs, observed, scope, repo, failed);
+    let ends = (&unknown, &findings, began);
+    let (kept_on, ended) = Ground::withdraw(loaded, &jobs, observed, scope, repo, ends);
     if ended {
         open.close();
     }

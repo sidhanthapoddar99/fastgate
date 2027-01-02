@@ -301,7 +301,7 @@ fn detail(outcome: &Outcome, says: Says) -> Option<fastgate_graph::Detail> {
 fn ended(known: &Known) -> &'static str {
     let Some(last) = &known.last else {
         return match known.last_red > Seq::default() {
-            true => "this work failed or its run was lost, and it has no result since",
+            true => "a run invalidated earlier passes and no result was stored since",
             false => Reply::STOPPED,
         };
     };
@@ -309,7 +309,7 @@ fn ended(known: &Known) -> &'static str {
         return "this work failed, and it has no green result since";
     }
     if known.last_red > last.started {
-        return "this work failed, or its run was lost, since its last green";
+        return "a later run invalidated its last green";
     }
     if known.withdrawn > last.started {
         return "every result of its name was taken back";

@@ -206,21 +206,25 @@ impl<'a> Ground<'a> {
         Some(ground)
     }
 
-    /// Ends the pass of each check in `failed`, which did not end clean, over the files as they are
-    /// now. The next command would be answered from it. A check that reads a file written after
-    /// `since`, when the checks began, loses every pass, and so does one that nothing can key any
-    /// more. A clean run opens nothing. Gives what there is to tell a person of that, and whether it
-    /// worked.
-    pub(super) fn failed(
+    /// Withdraw quiet passes over the files as they stand now, for checks
+    /// nobody looked up. Only failures need a fallback if the key is lost.
+    /// The flag says whether all failures have been dealt with.
+    pub(super) fn withdraw(
         loaded: &Loaded,
         jobs: &[Job<'_>],
         observed: &Observation,
         scope: Scoped<'a>,
         repo: &Repo,
-        (failed, since): (&BTreeSet<&str>, SystemTime),
+        (failed, findings, since): (&BTreeSet<&str>, &BTreeSet<&str>, SystemTime),
     ) -> (Vec<Diagnostic>, bool) {
+        if failed.is_empty() && findings.is_empty() {
+            return (Vec::new(), true);
+        }
         let units = jobs.iter().map(|job| job.unit);
-        let units = units.filter(|unit| failed.contains(unit.name.as_str()));
+        let units = units.filter(|unit| {
+            let name = unit.name.as_str();
+            failed.contains(name) || findings.contains(name)
+        });
         let units = units.filter(|unit| fastgate_lint::tools::keeps_pass(unit.tool));
         let whole = units.map(|unit| Job {
             unit,
@@ -231,35 +235,46 @@ impl<'a> Ground<'a> {
         if whole.is_empty() {
             return (Vec::new(), true);
         }
-        let Some(ground) = Self::over(loaded, &whole, observed, scope, repo) else {
-            return (Vec::new(), false);
+        let ground = Self::over(loaded, &whole, observed, scope, repo);
+        let result = ground.and_then(|g| g.withdraw_passes(&whole, observed, since, findings));
+        result.unwrap_or_else(|| {
+            let warning = Diagnostic::warning(
+                &fastgate_diag::codes::run::PASS_NOT_WITHDRAWN,
+                "could not open the store to withdraw older passes",
+            );
+            (vec![warning], failed.is_empty())
+        })
+    }
+
+    fn withdraw_passes(
+        &self,
+        whole: &[Job<'_>],
+        observed: &Observation,
+        since: SystemTime,
+        findings: &BTreeSet<&str>,
+    ) -> Option<(Vec<Diagnostic>, bool)> {
+        let mut verdicts = self.verdicts()?;
+        // The key holds the configs as they are now, and leaves out one that is gone. One that Git
+        // ignores, or that lies outside the checkout, can go or come with its whole folder and
+        // keep its times, so each must still be the file that stood when the checks began. So
+        // must the ignore rules that all worktrees share, which lie outside a linked one.
+        let before = observed.baseline();
+        let exclude = self.exclude.display().to_string();
+        let loses = |name: &str| {
+            let configs = before.configs.get(name).into_iter().flatten();
+            let now = Snapshot::take(&self.loaded.root, configs.chain([&exclude]));
+            now.map_or(true, |now| {
+                !now.changed_since(&before.identities).is_empty()
+            })
         };
-        if let Some(mut verdicts) = ground.verdicts() {
-            // The key holds the configs as they are now, and leaves out one that is gone. One that Git
-            // ignores, or that lies outside the checkout, can go or come with its whole folder and
-            // keep its times, so each must still be the file that stood when the checks began. So
-            // must the ignore rules that all worktrees share, which lie outside a linked one.
-            let before = observed.baseline();
-            let exclude = ground.exclude.display().to_string();
-            let loses = |name: &str| {
-                let configs = before.configs.get(name).into_iter().flatten();
-                let now = Snapshot::take(&loaded.root, configs.chain([&exclude]));
-                now.map_or(true, |now| {
-                    !now.changed_since(&before.identities).is_empty()
-                })
-            };
-            let names = whole.iter().map(|job| job.unit.name.clone());
-            let (keyed, unkeyed): (Vec<_>, _) =
-                names.partition(|name| ground.checks.contains_key(name) && !loses(name));
-            let asked = keyed.into_iter();
-            let asked: Vec<_> = asked
-                .map(|name| (name, ground.environment.clone()))
-                .collect();
-            let unkeyed = BTreeSet::from_iter(unkeyed);
-            let ended = verdicts.failed(&asked, &unkeyed, Some(since));
-            return (verdicts.said(), ended);
-        }
-        (Vec::new(), false)
+        let names = whole.iter().map(|job| job.unit.name.clone());
+        let (keyed, unkeyed): (Vec<_>, _) =
+            names.partition(|name| self.checks.contains_key(name) && !loses(name));
+        let asked = keyed.into_iter();
+        let asked: Vec<_> = asked.map(|name| (name, self.environment.clone())).collect();
+        let unkeyed = BTreeSet::from_iter(unkeyed);
+        let ended = verdicts.withdraw(&asked, &unkeyed, Some(since), findings);
+        Some((verdicts.said(), ended))
     }
 
     /// What a pass of `job` rests on, when it may keep one.

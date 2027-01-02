@@ -51,10 +51,10 @@ impl Run<'_> {
         let Some(failed) = self.failed_key(target) else {
             return false;
         };
-        self.fail(target, &failed)
+        self.invalidate(target, &failed)
     }
 
-    pub(super) fn fail(&mut self, target: &str, failed: &VerdictKey) -> bool {
+    pub(super) fn invalidate(&mut self, target: &str, failed: &VerdictKey) -> bool {
         let ended = self.graph_red(failed);
         self.tell_end(target, ended)
     }
@@ -65,7 +65,7 @@ impl Run<'_> {
         pending.map(|pending| pending.choice.failed.clone())
     }
 
-    fn tell_end(&mut self, target: &str, ended: bool) -> bool {
+    pub(super) fn tell_end(&mut self, target: &str, ended: bool) -> bool {
         if !ended {
             let cause = format!("an older pass of {target} could not be withdrawn");
             self.warn_once(&PASS_NOT_WITHDRAWN, Some(target), &cause);
@@ -102,7 +102,7 @@ impl Run<'_> {
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
             Some(now) if now.failed.selector == pending.choice.failed.selector => (),
-            Some(now) => _ = self.fail(target, &now.failed),
+            Some(now) => _ = self.invalidate(target, &now.failed),
             None => _ = self.mark_red_unknown(target),
         }
     }

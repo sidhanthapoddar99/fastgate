@@ -135,3 +135,25 @@ fn a_check_whose_tool_broke_off_is_a_failure_without_a_row() {
     let why = note.told.graph.expect("a graph").unwrap_err();
     assert!(why.contains("read-by-the-build"), "{why}");
 }
+
+#[test]
+fn a_changed_files_pass_writes_no_whole_check_record_even_when_reused() {
+    let mut case = Case::new();
+    let mut checks = check(&mut case);
+    checks.get_mut("t.unit").unwrap().over = Some(BTreeSet::from(["t/lib.rs".into()]));
+    let green = Checked {
+        status: TargetStatus::Passed,
+        coverage: covered(&["t/lib.rs"]),
+    };
+    let (_, known) = ran(&case, ("one", &checks), green);
+    assert_eq!(known.expect("a work").proofs.len(), 1);
+    let c = &case.checkout;
+    let (dir, languages) = (c.claim("two"), Languages::new());
+    let mut run = c.run(&c.home, &dir, &languages).with_checks(checks);
+    run.part_of("two");
+    let counted = |run: &Run<'_>| run.store.counted(&c.loaded.root, "t.unit").is_some();
+    assert!(!counted(&run), "storing the changed files alone");
+    let answer = run.decide_all(&c.asked(&c.names[..1]));
+    assert!(answer.reused.contains_key("t.unit"));
+    assert!(!counted(&run), "reusing the changed files alone");
+}

@@ -324,9 +324,9 @@ with `mise exec --`. The warning never changes the exit code.",
 pub const PASS_NOT_WITHDRAWN: Code = Code {
     id: "FG6047",
     exit: ExitClass::CouldNotRun,
-    title: "a failure could not end an older pass",
-    explain: "The run graph could not confirm that the failure invalidated an earlier result. \
-Check free space and permissions in fastgate's home. Until the graph can record the failure, an \
+    title: "an older pass could not be withdrawn",
+    explain: "The run graph could not confirm that the run invalidated an earlier result. \
+Check free space and permissions in fastgate's home. Until the graph can record the change, an \
 earlier result might still answer. Use --no-cache to check the target afresh. This warning does \
 not change the exit code.",
     next: Some("fastgate run --no-cache"),

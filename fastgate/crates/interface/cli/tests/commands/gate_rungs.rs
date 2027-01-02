@@ -299,3 +299,40 @@ fn a_project_without_tests_reuses_a_check_without_reads_only_until_an_edit() {
     sample.write("inputs", "bad\n");
     run(1);
 }
+
+#[test]
+fn a_gate_without_tests_detects_a_lint_edit_before_reusing_a_check() {
+    let sample = Sample::with_config(&[
+        ("fastgate.yaml", "gate: { without: [typecheck] }\n"),
+        (
+            "boundaries/api.yaml",
+            "paths: [api/**]\ncustom:\n  \
+             rewrite: { type: lint, run: [sh, -c, 'if grep -q edit api/trigger; then echo bad > api/input; fi'], reads: [api/trigger] }\n  \
+             check: { type: check, run: [grep, -q, good, api/input], reads: [api/input] }\n",
+        ),
+    ]);
+    sample.write("api/trigger", "keep\n");
+    sample.write("api/input", "good\n");
+    commit(sample.dir.path(), "one lint and one check");
+    let run = |exit| {
+        let out = sample
+            .kept_command()
+            .args(["run", "--json"])
+            .output()
+            .unwrap();
+        crate::common::assert_json_exit(&out, exit)
+    };
+    run(0);
+    let again = run(0);
+    assert!(again["lease"].is_null(), "{again}");
+    sample.write("api/trigger", "edit\n");
+    let moved = run(3);
+    assert!(
+        moved["diagnostics"].to_string().contains("FG9013"),
+        "{moved}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(sample.dir.path().join("api/input")).unwrap(),
+        "bad\n"
+    );
+}

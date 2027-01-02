@@ -876,7 +876,7 @@ impl<'a> Run<'a> {
         note.why.push_str(&pending.before.data_note);
         let chosen = self.chosen(&target, &pass);
         // What a run of the whole target counts is said by its own passes alone.
-        if chosen.is_none() {
+        if !self.keeps_to_some(&target) {
             let ignored = pending.before.ignored();
             self.store
                 .bind_ignored(&mut note, &key, ignored, &pass.origin);

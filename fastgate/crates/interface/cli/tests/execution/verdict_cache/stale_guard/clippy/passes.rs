@@ -105,7 +105,7 @@ fn a_finding_is_a_result_for_the_run_graph_and_a_build_that_broke_off_is_none() 
         "{finding}"
     );
     let broke = why_after(&MATHLIB.replace("{ 3 }", "{ \"three\" }"));
-    let unsaid = "this work failed or its run was lost, and it has no result since";
+    let unsaid = "a run invalidated earlier passes and no result was stored since";
     assert!(broke.contains(unsaid), "{broke}");
 }
 
