@@ -376,6 +376,7 @@ jobs:
           set -o pipefail
           red=0
           cargo test --locked --no-fail-fast -p fastgate-exec -p fastgate-queue -p fastgate-graph 2>&1 | tee "$RUNNER_TEMP/windows-tests.log" || red=1
+          cargo test --locked --no-fail-fast -p fastgate-lang-rust --lib rustfmt:: 2>&1 | tee -a "$RUNNER_TEMP/windows-tests.log" || red=1
           cargo test --locked --no-fail-fast -p fastgate-cache --lib 2>&1 | tee -a "$RUNNER_TEMP/windows-tests.log" || red=1
           exit "$red"
       - if: ${{ always() }}

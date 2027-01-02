@@ -44,7 +44,7 @@ sh "$root/install.sh" --from "$url" --version "$version" --to "$work/bin"
 mkdir -p "$work/project/src"; cd "$work/project"
 printf '[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n' > Cargo.toml
 write_lib() { # <the sum the test expects>
-  printf 'pub fn add(a: i32, b: i32) -> i32 { a + b }\n#[test]\nfn adds() { assert_eq!(add(1, 2), %s); }\n' "$1" > src/lib.rs
+  printf 'pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\n#[test]\nfn adds() {\n    assert_eq!(add(1, 2), %s);\n}\n' "$1" > src/lib.rs
 }
 write_lib 3
 printf 'target/\n' > .gitignore
@@ -98,7 +98,8 @@ custom:
     run: [git, --version]
 YAML
 commit 'two checks'
-run 0 'green · 2 ' run --no-cache
+# The two with tests, the format and the lint.
+run 0 'green · 4 checks' run --no-cache
 
 # project <folder> — a new project there, without its config.
 project() { mkdir -p "$work/$1/.fastgate/boundaries"; cd "$work/$1"; git init -q; }

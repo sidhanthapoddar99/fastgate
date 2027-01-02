@@ -40,6 +40,7 @@
 - A check that fastgate runs again to compare it with its stored pass is compared also while another run of a part of that check goes on. Until now it ran and wasn't compared.
 - **`ram.budget: 0GiB` releases only the idle builds of its own fastgate folder.** One run with that setting switched off the saving of every other project's RAM builds at shutdown.
 - After a pause `fastgate queue` says `busy unknown` until it has measured, and `null` in `--json`. It said 0.0 busy.
+- **On Windows the format check of a Rust project works again.** Since 0.10.9 fastgate couldn't read rustfmt's answer there, so the check ended with exit 3 (FG9004).
 
 ## 0.11.0
 
