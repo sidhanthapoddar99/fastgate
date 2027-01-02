@@ -152,11 +152,23 @@ Start with the first one and run its last line. The hours are time from a comman
 | a check takes longer for each case since a day | in each run since, how much longer its cases took, as far as nothing else still ran. A wait for others is not in it | look at what changed on that day |
 | green commands ran again at the same commit, with no newer uncommitted file | those runs | do not repeat a green command |
 
-- A check with both red and green runs appears in `fastgate improve` even below one percent of the time or with no recorded time alone. FG6926 and FG6927 appear there below one percent too. Other findings below one percent are left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
+- A check with both red and green runs appears in `fastgate improve` even below one percent of the time or with no recorded time alone. FG6926, FG6927 and a run on few threads appear there below one percent too. Other findings below one percent are left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
 - A finding says only what the records show. A run in which a check does not say when it ran counts for no check, and a time that some runs do not know names how many.
 - `fastgate improve` groups suggestions under the finding they answer. Each entry shows the most time one change could save. For one long test it counts at most what splitting that test could save. The same holds for test setup. A time limit counts only the runs that ran into it. The time reads `unknown` when the kept runs cannot measure a saving, as for a check whose time varies widely.
 
 A failing run can say `api.unit: login passed before on the same recorded inputs` (`previous_pass` in JSON). It checks recent commands in the project, looking back up to 100. The work and its supporting input records must match, and the earlier execution must have passed that case on its first try. A skipped or reused case cannot supply that evidence. The failure still counts.
+
+### A run on few threads
+
+When a long check gets few threads, look for `few_threads` in `fastgate improve --json`. In `fastgate improve` the entry names one run so you can inspect it.
+
+```text
+   1m10s  the queue counted only 6 threads for run 6fc6a981e8d6 from 15s
+          Each extra thread came with 4.0 GiB more memory for checks. At 15s, other runs held 18 threads and all other work used 4.6 cores. Check whether more jobs were ready.
+          see more: fastgate analyze run 6fc6a981e8d6
+```
+
+The time covers a small grant that lasted at least a minute. The queue can say that its memory estimate held ready work back when it checked for spare cores and memory throughout that time. Otherwise it can show the extra memory that came with more threads. In that case the CPU numbers are a reading at one end of the interval. They cannot prove that cores stayed idle or that the tool could use more. Read the named run to see which check ran then. A run that only gave threads back and took them again gets no finding. A single test may have needed just one thread.
 
 ## What the tests themselves cost
 

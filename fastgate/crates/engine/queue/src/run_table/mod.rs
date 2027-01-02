@@ -6,7 +6,7 @@
 //! everything that runs beside a build is charged in the same table: a build for each of its compiler
 //! jobs, a case for itself, and a suite of another runner what its language charges for its processes.
 //!
-//! The table is one file. It changes only under a lock of its own, in one step: read, decide, write
+//! A table shared across processes is one file. It changes only under a lock of its own, in one step: read, decide, write
 //! a new file and rename it over the old one. A reader so sees the old table or the new one, and a
 //! process that dies halfway leaves the old one. All rules are in [`fastgate_schedule::run_table`],
 //! and where the file lies is in `store`.
@@ -67,6 +67,19 @@ pub struct Turns {
 static KEPT: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
 impl Turns {
+    /// A private command exposes only jobserver pipes to its children. All
+    /// changes, including token returns, happen in the coordinator process.
+    pub fn local(
+        folder: fastgate_base::fs::claimed::Claimed,
+        table: Table,
+        feed: &'static dyn Feed,
+    ) -> Self {
+        Self {
+            store: Arc::new(Store::local(folder, table)),
+            feed,
+        }
+    }
+
     /// The table of the run at `place`, whose work shares `allowance` and `slots` test slots, one for
     /// each of its threads. The first to open it makes it, which is the coordinator before it starts a
     /// worker, or a run's only process. Whoever comes later and finds no table gets an error. Every
@@ -83,7 +96,7 @@ impl Turns {
         };
         if new {
             // Under the lock, as every change: a look waits for the table instead of finding none.
-            write(&turns.store.lock()?, &Table::new(allowance, slots))?;
+            write(&mut turns.store.lock()?, &Table::new(allowance, slots))?;
         }
         Ok(turns)
     }
@@ -163,8 +176,21 @@ impl Turns {
         next: Next,
         (each, job): (u64, Option<u64>),
     ) -> Result<Option<Grant>, String> {
+        self.launch_ready((member, place), next, (each, job), 1)
+    }
+
+    /// One launch and how many cases this member could start, including it.
+    /// A wait still holds a single place in line.
+    pub fn launch_ready(
+        &self,
+        (member, place): (&str, u32),
+        next: Next,
+        (each, job): (u64, Option<u64>),
+        ready: u32,
+    ) -> Result<Option<Grant>, String> {
         let ask = Ask::Case {
             place,
+            ready,
             next,
             each,
             job,
@@ -293,15 +319,24 @@ impl Turns {
         }
     }
 
-    pub(crate) fn sampled_width(&self) -> Option<u32> {
-        let mut table = read(&self.store.lock().ok()?).ok()?;
-        table.expire(boot_ms());
-        table.sampled_width()
-    }
-
-    /// The threads in use while more work waits for one; see [`Table::short_of_threads`].
-    pub(crate) fn short_of_threads(&self, ready: bool) -> Option<u32> {
-        read(&self.store.lock().ok()?).ok()?.short_of_threads(ready)
+    /// How many threads a fresh reading can fund, and how many are busy
+    /// while other work waits. Both answers must come from the same rows.
+    pub(crate) fn demand(
+        &self,
+        samples: bool,
+        ready: bool,
+    ) -> (Option<fastgate_schedule::run_table::Demand>, Option<u32>) {
+        let snapshot = || read(&self.store.lock().ok()?).ok();
+        let Some(mut table) = snapshot() else {
+            return (None, None);
+        };
+        let sampled = if samples {
+            table.expire(boot_ms());
+            table.demand()
+        } else {
+            None
+        };
+        (sampled, table.short_of_threads(ready))
     }
 
     /// The run may borrow `bytes` beside its own memory from now on. Gives how much of a loan its cases

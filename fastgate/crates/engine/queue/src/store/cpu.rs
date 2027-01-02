@@ -113,9 +113,9 @@ impl Store {
         self.with_stored(|ring| measure(ring, leases, load1, unmeasured_cap, allowed))
     }
 
-    /// As [`Store::sample_cpu`], for a run that has waited for a window of its own: it measures from
-    /// a reading that every other run was there for. Only this run does, because such a window is
-    /// short, and one that waits for its turn can wait for a longer one.
+    /// As [`Store::sample_cpu`], for a running job or one that waited for its own window.
+    /// Keep the full startup charge for new grants. For a peer old enough to
+    /// lend, prefer a reading taken after it received its current grant.
     pub(crate) fn sample_own_window(
         &self,
         allowed: &[u32],
@@ -127,8 +127,13 @@ impl Store {
         self.with_stored(|ring| {
             let early = ring.take_early(boot_ms(), leases);
             let measured = measure(ring, leases, load1, unmeasured_cap, allowed);
-            // The other runs measure from them.
-            ring.readings.splice(0..0, early);
+            // A peer can still measure from an earlier reading, but keep()
+            // could not expire the ones we set aside for this window.
+            if !early.is_empty() {
+                let now = boot_ms();
+                let fresh = early.into_iter().filter(|r| fresh_at(r, now));
+                ring.readings.splice(0..0, fresh);
+            }
             measured
         })
     }
@@ -658,10 +663,14 @@ fn keep(ring: &mut Ring, now: Reading) {
     }
     if ring.readings.len() > 1 {
         let newest = ring.readings.iter().map(|r| r.boot_ms).max().unwrap_or(at);
-        ring.readings.retain(|r| {
-            r.boot_ms == newest || at.checked_sub(r.boot_ms).is_some_and(|age| age <= KEEP_MS)
-        });
+        ring.readings
+            .retain(|r| r.boot_ms == newest || fresh_at(r, at));
     }
+}
+
+fn fresh_at(reading: &Reading, at: u64) -> bool {
+    at.checked_sub(reading.boot_ms)
+        .is_some_and(|age| age <= KEEP_MS)
 }
 
 #[cfg(test)]

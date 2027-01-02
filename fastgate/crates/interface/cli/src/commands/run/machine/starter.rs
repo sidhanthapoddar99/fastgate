@@ -198,14 +198,7 @@ impl Starter<'_> {
         if let Some(why) = why {
             self.ctx.admission.asks_memory_because(&request.run, why);
         }
-        funding::require_room(
-            work.loaded,
-            &work.picked.targets,
-            work.filter,
-            &mut request,
-            queue,
-            history.as_ref(),
-        )?;
+        let history = forecast::fund(queue, work, &mut request, history)?;
         let fitted = queue
             .fit_default_memory(&mut request)
             .map_err(queue_fault)?;

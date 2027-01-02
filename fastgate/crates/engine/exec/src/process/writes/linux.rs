@@ -79,6 +79,10 @@ impl Drop for Window {
 
 fn usage() -> Option<u64> {
     use nix::sys::resource::{UsageWho, getrusage};
+    blocks(|| getrusage(UsageWho::RUSAGE_CHILDREN).ok())
+}
+
+pub(super) fn blocks(read: impl FnOnce() -> Option<nix::sys::resource::Usage>) -> Option<u64> {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     if !SUPPORTED.get_or_init(|| {
         std::fs::read_to_string("/proc/self/io")
@@ -86,14 +90,7 @@ fn usage() -> Option<u64> {
     }) {
         return None;
     }
-    let usage = getrusage(UsageWho::RUSAGE_CHILDREN).ok()?;
-    u64::try_from(usage.as_ref().ru_oublock).ok()
-}
-
-/// Bytes written so far by every process this one started that has ended, with what those started.
-/// Two readings around some work give what that work wrote, when nothing else ended between them.
-pub fn by_ended_children() -> Option<u64> {
-    usage()?.checked_mul(512)
+    u64::try_from(read()?.as_ref().ru_oublock).ok()
 }
 
 pub(crate) fn reaping<T, E>(wait: impl FnOnce() -> Result<Option<T>, E>) -> Result<Option<T>, E> {

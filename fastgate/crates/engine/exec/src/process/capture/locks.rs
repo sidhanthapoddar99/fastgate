@@ -45,7 +45,7 @@ pub use observe::sample;
 mod observe {
     use super::{Probe, Session};
     use crate::isolation::systemd::cgroup;
-    use fastgate_base::{bounded_io, kernel_files, process::linux};
+    use fastgate_base::{bounded_io, process::linux};
     use serde_json::json;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
@@ -70,9 +70,7 @@ mod observe {
             if self.found.get().is_some() {
                 return Some((dir.to_owned(), false));
             }
-            let cpu = bounded_io::text(&dir.join("cpu.stat"))
-                .ok()
-                .and_then(|text| kernel_files::cpu_usage_usec(&text));
+            let cpu = cgroup::usage::cpu_usec(dir);
             let before = self.previous.replace(cpu);
             let quiet = before.zip(cpu).is_some_and(|(a, b)| idle(a, b));
             Some((dir.to_owned(), quiet))

@@ -20,9 +20,9 @@ impl<T: Named> Queue<'_, T> {
     }
 }
 
-fn passed(takes: Takes) -> Option<Next> {
+fn passed(takes: Takes, ready: u32) -> Option<(Next, u32)> {
     let failed = false;
-    Some(Next::Case { failed, takes })
+    Some((Next::Case { failed, takes }, ready))
 }
 
 fn drained<'a>(queue: &Queue<'_, &'a CaseId>) -> Vec<&'a CaseId> {
@@ -140,10 +140,10 @@ fn the_queue_names_the_case_it_gives_next() {
     let queue = Queue::open(&priors, 1);
     queue.add(cases.iter());
     let first = queue.choose();
-    assert_eq!(first.next(), passed(Takes::Unknown));
+    assert_eq!(first.next(), passed(Takes::Unknown, 2));
     assert_eq!(first.claim(), Some(&cases[0]), "no run has timed it");
     let second = queue.choose();
-    assert_eq!(second.next(), passed(Takes::Millis(30_000)));
+    assert_eq!(second.next(), passed(Takes::Millis(30_000), 1));
     assert_eq!(second.claim(), Some(&cases[1]));
     assert_eq!(queue.choose().next(), None);
 }
@@ -162,13 +162,13 @@ fn two_callers_never_ask_with_the_same_case() {
     queue.add(cases.iter());
     std::thread::scope(|scope| {
         let first = queue.choose();
-        assert_eq!(first.next(), passed(Takes::Millis(100_000)));
+        assert_eq!(first.next(), passed(Takes::Millis(100_000), 2));
         let second = scope.spawn(|| queue.choose().next());
         std::thread::sleep(Duration::from_millis(20));
         assert!(!second.is_finished(), "the first has not claimed its case");
         assert_eq!(first.claim(), Some(&cases[0]));
         let next = second.join().expect("the second caller");
-        assert_eq!(next, passed(Takes::Millis(1_000)));
+        assert_eq!(next, passed(Takes::Millis(1_000), 1));
     });
 }
 

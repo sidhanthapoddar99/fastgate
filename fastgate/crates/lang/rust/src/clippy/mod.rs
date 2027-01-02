@@ -45,7 +45,16 @@ pub fn run(
         let why = "requires Cargo 1.97 or newer to deny warnings without changing build flags";
         return Err(invoke::unreadable(unit, why));
     }
-    let argv = crate::lint::clippy_argv(unit.clippy, ctx.threads);
+    let mut argv = crate::lint::clippy_argv(unit.clippy, ctx.threads);
+    if let Some(pipe) = ctx.control.jobs.and_then(Path::to_str) {
+        // An explicit -j makes Cargo ignore the jobserver. The environment sets NUM_JOBS
+        // for build scripts and fixes Cargo's width if the pipe cannot be opened.
+        argv.threads.clear();
+        argv.env
+            .push((crate::jobs::JOBS.into(), ctx.threads.max(1).to_string()));
+        argv.env
+            .push((fastgate_base::env::CLIPPY_JOBS_ENV.into(), pipe.into()));
+    }
     let cwd = unit.cwd(ctx.root);
     // One toolchain for the unit: Cargo's metadata, Clippy itself and the compiler stamp.
     let launch = crate::toolchain::launch(unit, ctx.root)?;

@@ -156,6 +156,28 @@ fn a_split_target_gives_the_run_its_cpu_but_leaves_the_waiting_unknown() {
 }
 
 #[test]
+fn a_kind_counts_its_commands_once_and_a_missing_reading_stays_unknown() {
+    let mut doc = json!({
+        "kinds": [
+            {"name": "lint", "status": "passed", "elapsed_ms": 500, "cpu_ms": 800},
+            {"name": "tests", "status": "passed", "elapsed_ms": 500},
+        ],
+        "targets": [
+            {"kind": "lint", "wall_ms": 200, "cpu_ms": 300},
+            {"kind": "lint", "wall_ms": 300},
+            {"kind": "tests", "wall_ms": 500, "cpu_ms": 400},
+        ]
+    });
+    assert_eq!(observe::run_busy(&doc, 1_000), (Some(1.2), None));
+    for target in doc["targets"].as_array_mut().unwrap() {
+        target["waiting_ms"] = json!(100);
+    }
+    assert_eq!(observe::run_busy(&doc, 1_000), (Some(1.2), Some(0.3)));
+    doc["kinds"][0]["cpu_ms"] = Value::Null;
+    assert_eq!(observe::run_busy(&doc, 1_000), (None, Some(0.3)));
+}
+
+#[test]
 fn a_fully_reused_split_has_no_cpu_sample_to_add_to_a_measured_run() {
     let cached = json!({"name": "suite", "status": "passed", "wall_ms": 30.0,
                         "reused": {"origin": "first", "passed": 1}, "cpu_ms": null,

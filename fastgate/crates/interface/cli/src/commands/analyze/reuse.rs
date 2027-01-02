@@ -93,7 +93,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, reuse: &Reuse) -> String {
     chosen(&mut page, &reuse.chosen);
     targets(&mut page, reuse, read.projects.len() > 1);
     page.line("");
-    page.line("The time of a check is without what it is known to have waited for others, and nobody measures the core time of a lint, type or custom check. Checks of one run work side by side, so their times add up to more than the runs took. `fastgate why <CHECK>` tells what a pass of a check counts.");
+    page.line("A check's time leaves out known waits for others. A run records core time for lint, types and the project's own checks by kind, so each check's share is unknown. Checks of one run work side by side, so their times add up to more than the runs took. `fastgate why <CHECK>` tells what a pass of a check counts.");
     page.into_text()
 }
 

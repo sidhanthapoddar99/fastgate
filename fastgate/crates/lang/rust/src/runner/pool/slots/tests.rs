@@ -39,7 +39,7 @@ fn later() -> Instant {
 /// for another.
 fn got(asker: &Asker<'_>) -> Option<Launch> {
     std::thread::scope(|scope| {
-        let worker = scope.spawn(|| asker.launch(ANY, GIB, None).expect("an answer"));
+        let worker = scope.spawn(|| asker.launch(ANY, GIB, None, 1).expect("an answer"));
         worker.join().expect("a worker")
     })
 }
@@ -235,7 +235,7 @@ fn a_launch_not_shown_gone_stops_the_run() {
         .end(Ended::Unknown("it may still run".into()))
         .expect_err("it stays held");
     assert!(why.contains("it may still run"), "{why}");
-    assert!(b.launch(ANY, GIB, None).is_err());
+    assert!(b.launch(ANY, GIB, None, 1).is_err());
 }
 
 #[test]

@@ -841,6 +841,19 @@ pub(super) fn is_rust(kind: &RunKind) -> bool {
     matches!(kind, RunKind::Rust(_))
 }
 
+fn test_target(loaded: &Loaded, targets: &[String]) -> String {
+    let [name] = targets else {
+        return "run:targets".to_owned();
+    };
+    let tool = match &loaded.config.runs[name].kind {
+        RunKind::Rust(_) => "rust",
+        RunKind::Go(_) => "go",
+        RunKind::Suite(suite) => suite.tool.name(),
+        _ => return format!("run:target:{name}"),
+    };
+    format!("run:target:{name}:{tool}")
+}
+
 pub(super) fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
     let project = work.project.as_str().to_owned();
     let class = if work.filter.is_some() {
@@ -848,25 +861,10 @@ pub(super) fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure
     } else {
         Class::Suite
     };
-    let mut target = match work.picked.targets.as_slice() {
-        [one] => format!("run:target:{one}"),
-        _ => "run:targets".to_owned(),
-    };
-    if let [name] = work.picked.targets.as_slice() {
-        match work.loaded.config.runs[name].kind {
-            fastgate_workspace::config::RunKind::Rust(_) => target.push_str(":rust"),
-            fastgate_workspace::config::RunKind::Go(_) => target.push_str(":go"),
-            fastgate_workspace::config::RunKind::Suite(ref suite) => {
-                target.push(':');
-                target.push_str(suite.tool.name());
-            }
-            _ => {}
-        }
-    }
     let mut request = Request {
         run: RunId::new(work.run_id)?,
         project,
-        target,
+        target: test_target(work.loaded, &work.picked.targets),
         worktree: work.checkout.folder(work.loaded)?,
         class,
         ask: Ask::resources(u32::MAX, 0),

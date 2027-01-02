@@ -19,7 +19,8 @@ use std::process::{Command, ExitCode};
 /// The word that makes fastgate's own program open the pipe. The pipe, the jobs that the build starts
 /// with and the command come after it.
 const COMMAND: &str = "__fastgate-jobs";
-const AVAILABLE: bool = cfg!(target_os = "linux");
+/// Whether this platform supports the jobserver pipes.
+pub const AVAILABLE: bool = cfg!(target_os = "linux");
 /// Cargo reads its own variable before make's, and gives it to its compilers and build scripts alone.
 const FLAGS: [&str; 3] = ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"];
 

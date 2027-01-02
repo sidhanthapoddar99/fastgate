@@ -56,3 +56,32 @@ impl Table {
         !self.wishes.is_empty()
     }
 }
+
+impl Table {
+    /// Resize a compiler row that can yield its cores to other checks. Offer
+    /// only jobs paid in full. A job in flight keeps its memory and its slot
+    /// until the tool returns its token, even above the new width.
+    pub fn compiler_row(
+        &mut self,
+        member: &str,
+        each: u64,
+        wanted: u32,
+        change: impl FnOnce(u32) -> u32,
+    ) -> Option<u32> {
+        let free = self.free(true);
+        let row = self.suites.get_mut(member)?;
+        let bytes = row.bytes.saturating_add(free.bytes);
+        let fit = u32::try_from(bytes.checked_div(each)?).unwrap_or(u32::MAX);
+        let slots = if row.slots > 0 {
+            free.slots.saturating_add(row.slots)
+        } else {
+            self.slots
+        };
+        let jobs = change(wanted.min(slots).min(fit).max(1));
+        if row.slots > 0 {
+            row.slots = jobs;
+        }
+        row.bytes = each.saturating_mul(jobs.into()).min(bytes);
+        Some(jobs)
+    }
+}

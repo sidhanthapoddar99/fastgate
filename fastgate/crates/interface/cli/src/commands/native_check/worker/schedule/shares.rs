@@ -10,13 +10,15 @@
 //! - The memory of all that runs stays within what the run has. A check that wants more than that
 //!   runs alone.
 
+mod jobs;
+
 use fastgate_lint::tools::{LARGE_CRATE_BYTES, Takes};
 use fastgate_queue::{
     Lease,
     lease::{CapacityEvents, Use},
 };
 use fastgate_schedule::Limits;
-use fastgate_schedule::run_table::{Allowance, Answer, Ask, Long, Table};
+use fastgate_schedule::run_table::{Allowance, Answer, Ask, Demand, Long, Table};
 use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 
@@ -53,11 +55,12 @@ impl Shared {
 }
 
 /// What a check runs with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in super::super) struct Share {
     pub threads: u32,
     /// Whether it leaves the cores to the others and takes what they leave idle.
     pub yields: bool,
+    pub pipe: Option<PathBuf>,
 }
 
 /// Calls `work` once with each check of `order` and its share.
@@ -84,7 +87,11 @@ pub(super) fn run(
     let work = &work;
     std::thread::scope(|scope| {
         loop {
-            while let Some((unit, share)) = rows.start() {
+            while let Some((unit, mut share)) = rows.start() {
+                if watch.is_some() {
+                    rows.connect(unit, &mut share);
+                }
+                let fallback = share.clone();
                 let tell = tell.clone();
                 let end = End { unit, tell };
                 let one = move || {
@@ -94,7 +101,7 @@ pub(super) fn run(
                 let started = std::thread::Builder::new().spawn_scoped(scope, one);
                 // Without another thread it runs here, and the others wait for it.
                 if started.is_err() {
-                    work(unit, share);
+                    work(unit, fallback);
                 }
             }
             if rows.running.is_empty() {
@@ -119,7 +126,8 @@ pub(super) fn run(
                 Event::Ended(unit, panicked) => {
                     rows.ended(unit, panicked);
                     if let Some((lease, events)) = &watch
-                        && (events.watches_width() || !rows.waiting.is_empty())
+                        && (!rows.waiting.is_empty()
+                            || !rows.running.is_empty() && events.watches_width())
                     {
                         rows.grow(lease, events);
                     }
@@ -168,21 +176,35 @@ struct Rows<'a> {
     /// The longest first.
     waiting: Vec<usize>,
     running: Vec<usize>,
+    compilers: Vec<jobs::Build>,
+    /// A check in line gets first use of room that just came free.
+    refill: bool,
+    job_bytes: Option<u64>,
+}
+
+/// Leave a large crate beside all compiler jobs. A byte remains because
+/// a check taking all of nothing could never keep another one waiting.
+fn allowance(memory: u64, job: Option<u64>) -> Allowance {
+    let kept = if job.is_some() { LARGE_CRATE_BYTES } else { 0 };
+    Allowance {
+        memory: memory.saturating_sub(kept).max(1),
+        most: None,
+    }
 }
 
 impl<'a> Rows<'a> {
     fn new(waiting: Vec<usize>, needs: &'a [Need], shared: Shared) -> Self {
-        let builds = needs.iter().any(|need| need.takes.job.is_some());
-        let kept = if builds { LARGE_CRATE_BYTES } else { 0 };
-        // A byte is left, because a check that takes all of nothing would keep nobody waiting.
-        let memory = shared.memory.saturating_sub(kept).max(1);
-        let allowance = Allowance { memory, most: None };
+        let job_bytes = needs.iter().filter_map(|need| need.takes.job).max();
+        let allowance = allowance(shared.memory, job_bytes);
         Self {
             needs,
             shared,
             table: Table::new(allowance, shared.threads),
             waiting,
             running: Vec::new(),
+            compilers: Vec::new(),
+            refill: false,
+            job_bytes,
         }
     }
 
@@ -191,7 +213,12 @@ impl<'a> Rows<'a> {
         if !self.running.is_empty() && !self.shared.apart {
             return None;
         }
-        let next = self.on_threads().or_else(|| self.build())?;
+        let Some(next) = self.on_threads().or_else(|| self.build()) else {
+            if std::mem::take(&mut self.refill) {
+                self.resize(self.shared.threads);
+            }
+            return None;
+        };
         self.waiting.retain(|unit| *unit != next.0);
         self.running.push(next.0);
         Some(next)
@@ -209,8 +236,14 @@ impl<'a> Rows<'a> {
         // On less than half of its share it would take longer than it waits.
         let threads = Some(wants.min(free)).filter(|threads| *threads >= wants.div_ceil(2))?;
         let yields = false;
-        self.takes_row(unit, threads, (1, takes.bytes))
-            .then_some((unit, Share { threads, yields }))
+        self.takes_row(unit, threads, (1, takes.bytes)).then_some((
+            unit,
+            Share {
+                threads,
+                yields,
+                pipe: None,
+            },
+        ))
     }
 
     /// The longest build whose folder nobody writes to. The first one that runs waits for the memory
@@ -223,14 +256,26 @@ impl<'a> Rows<'a> {
         if yields && !self.shared.low {
             return None;
         }
-        let most = takes.threads.min(self.shared.threads);
+        let each = takes.job?;
+        let funded = allowance(self.shared.memory, self.job_bytes);
+        let most = funded
+            .width(takes.threads.min(self.shared.threads), each)
+            .max(1);
         let beside = self.running.iter().any(|unit| self.builds(*unit));
         let least = if beside { 1 } else { most };
         let threads = (least..=most).rev().find(|jobs| {
             let slots = if yields { 0 } else { *jobs };
-            self.takes_row(unit, slots, (*jobs, takes.job.unwrap_or(takes.bytes)))
+            self.takes_row(unit, slots, (*jobs, each))
         })?;
-        Some((unit, Share { threads, yields }))
+        self.track(unit, threads, each);
+        Some((
+            unit,
+            Share {
+                threads,
+                yields,
+                pipe: None,
+            },
+        ))
     }
 
     fn next_build(&self) -> Option<usize> {
@@ -284,6 +329,7 @@ impl<'a> Rows<'a> {
         if panicked {
             self.waiting.clear();
         }
+        self.forget(unit);
         self.running.retain(|other| *other != unit);
         if let Ok((table, _)) = self.table.next(&unit.to_string(), Ask::LongEnded) {
             self.table = table;
@@ -297,57 +343,65 @@ impl<'a> Rows<'a> {
             return;
         }
         let wanted = if self.waiting.is_empty() {
-            self.table.in_use()
+            self.wanted()
         } else {
             self.wanted().max(self.shared.threads)
         };
-        let before = lease.runner_memory();
+        let before = self.shared.memory;
         let now = Use {
             width: self.shared.threads,
             wanted,
         };
-        let next = events.adjust(lease, now, |width| {
-            self.set_width(width);
-            Ok::<_, Box<fastgate_diag::Diagnostic>>(self.table.in_use())
+        let funded = self
+            .job_bytes
+            .map_or(Demand::funded(wanted), |each| Demand {
+                threads: wanted,
+                runner: LARGE_CRATE_BYTES,
+                active: 0,
+                each,
+            });
+        let mut settled = None;
+        let next = events.adjust_checks(lease, now, funded, |width| {
+            // Only a reduction must reach the tool before the queue commits.
+            if width < now.width || self.held() > width {
+                self.set_width(width);
+                settled = Some(width);
+            }
+            Ok::<_, Box<fastgate_diag::Diagnostic>>(self.held())
         });
         let Ok(next) = next else {
             return;
         };
         let memory = lease.runner_memory();
-        self.shared.threads = next;
         self.shared.memory = memory;
         if memory > before {
-            let builds = self.needs.iter().any(|need| need.takes.job.is_some());
-            let kept = if builds { LARGE_CRATE_BYTES } else { 0 };
-            let allowance = Allowance {
-                memory: memory.saturating_sub(kept).max(1),
-                most: None,
-            };
-            self.table = self.table.raised(allowance);
+            self.table = self.table.raised(allowance(memory, self.job_bytes));
         }
-        self.set_width(next);
+        if settled != Some(next) || memory > before {
+            self.set_width(next);
+        }
     }
 
-    /// Returns any threads borrowed from the reserve once all units have finished, keeping
-    /// usual-budget growth for later gate steps.
+    /// Once the last tool ends, finish any return that was waiting on its
+    /// in-flight jobs. A run can owe a peer threads even without reserve loans.
     fn finish(&mut self, lease: &Lease, events: &CapacityEvents) {
-        if !events.lends() || !events.borrows() {
+        if !events.borrows() {
             return;
         }
         let usual = events.usual();
         let kept = self.shared.threads.min(usual);
         let now = Use {
             width: kept,
-            wanted: kept.max(lease.granted_threads().min(usual)),
+            wanted: kept,
         };
         let _ = events.adjust(lease, now, |width| {
             self.set_width(width);
-            Ok::<_, Box<fastgate_diag::Diagnostic>>(self.table.in_use())
+            Ok::<_, Box<fastgate_diag::Diagnostic>>(self.held())
         });
     }
 
     fn wanted(&self) -> u32 {
-        let running = self.table.in_use();
+        let running = self.table.in_use().max(self.building());
         if !self.shared.apart && !self.running.is_empty() {
             return running;
         }
@@ -371,6 +425,10 @@ impl<'a> Rows<'a> {
     fn set_width(&mut self, slots: u32) {
         if let Ok((table, _)) = self.table.next("", Ask::Width { slots: Some(slots) }) {
             self.table = table;
+            self.shared.threads = slots;
+            self.refill =
+                self.shared.apart && !self.compilers.is_empty() && !self.waiting.is_empty();
+            self.resize(slots);
         }
     }
 }

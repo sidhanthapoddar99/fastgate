@@ -142,6 +142,8 @@ pub enum Ask<'a> {
     /// `job` is the memory of a compiler job that would go first and gets the slot when it fits, as a
     /// doctest call does. The target stands in line for the case alone.
     Case {
+        /// The count ready at this place, bounded by the member's own limit.
+        ready: u32,
         place: u32,
         next: Next,
         each: u64,

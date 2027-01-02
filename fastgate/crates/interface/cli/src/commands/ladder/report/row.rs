@@ -90,6 +90,9 @@ pub(in crate::commands::ladder) struct Row {
     /// What the step's processes wrote, where the system counts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::commands::ladder) write_bytes: Option<u64>,
+    /// CPU time of the step's tools together. Tests report theirs by target instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::commands::ladder) cpu_ms: Option<u64>,
 }
 
 impl Row {
@@ -106,6 +109,7 @@ impl Row {
             details,
             lines: Vec::new(),
             write_bytes: None,
+            cpu_ms: None,
         }
     }
 
@@ -203,6 +207,7 @@ impl Row {
             details: None,
             lines: Vec::new(),
             write_bytes: None,
+            cpu_ms: None,
         }
     }
 }

@@ -12,6 +12,7 @@
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_base::sync::lock;
+use fastgate_schedule::run_table::Table;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -51,16 +52,28 @@ struct Memory {
     identity: (u64, u64),
 }
 
+/// A shared table lives in a file. When only one process ever touches
+/// the table, the same mutex can hold it directly.
+type Inside = Arc<Mutex<Option<Box<Table>>>>;
+
 #[derive(Debug)]
 pub(super) struct Store {
     /// The folder on the disk.
     pub(super) folder: Folder,
     memory: Option<Folder>,
     /// This process's own line for the lock.
-    inside: Arc<Mutex<()>>,
+    inside: Inside,
 }
 
 impl Store {
+    pub(super) fn local(folder: Folder, table: Table) -> Self {
+        Self {
+            folder,
+            memory: None,
+            inside: Arc::new(Mutex::new(Some(Box::new(table)))),
+        }
+    }
+
     /// The store of the run at `place`, and whether this call made it, so that its table is still to
     /// be written.
     pub(super) fn open(place: Place<'_>) -> Result<(Self, bool), String> {
@@ -86,6 +99,14 @@ impl Store {
     pub(super) fn lock(&self) -> Result<Locked<'_>, String> {
         let end = Instant::now() + LOCKED_FOR;
         let inside = lock(&self.inside);
+        if inside.is_some() {
+            return Ok(Locked {
+                store: self,
+                memory: Cell::new(None),
+                _file: None,
+                inside,
+            });
+        }
         let path = self.folder.path().join(LOCK);
         let fault = |why: io::Error| format!("{}: {why}", path.display());
         let file = open_lock_file(&path).map_err(fault)?;
@@ -97,8 +118,8 @@ impl Store {
         Ok(Locked {
             store: self,
             memory: Cell::new(memory),
-            _file: file,
-            _inside: inside,
+            _file: Some(file),
+            inside,
         })
     }
 }
@@ -109,8 +130,8 @@ pub(super) struct Locked<'s> {
     /// The folder in memory, while the table is there.
     memory: Cell<Option<&'s Folder>>,
     // Fields drop in this order: the file is free before the next thread of this process asks.
-    _file: FileLock,
-    _inside: MutexGuard<'s, ()>,
+    _file: Option<FileLock>,
+    pub(super) inside: MutexGuard<'s, Option<Box<Table>>>,
 }
 
 impl Locked<'_> {
@@ -169,8 +190,8 @@ fn on_disk(folder: &Folder) -> Result<bool, String> {
 }
 
 /// The one mutex of this process for the table of `folder`, whichever view of it asks.
-fn inside(folder: &Path) -> Arc<Mutex<()>> {
-    static INSIDE: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+fn inside(folder: &Path) -> Inside {
+    static INSIDE: Mutex<BTreeMap<PathBuf, Inside>> = Mutex::new(BTreeMap::new());
     lock(&INSIDE).entry(folder.to_owned()).or_default().clone()
 }
 
