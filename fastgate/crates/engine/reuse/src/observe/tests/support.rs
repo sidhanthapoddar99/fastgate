@@ -11,7 +11,15 @@ use super::super::{Observed, Observer, Watched};
 
 /// A real, absolute temporary folder, so observed paths compare equal to the ones built here.
 pub(super) fn root() -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
+    // A queue supervisor lists its TMPDIR to measure space. Those are real
+    // directory reads to inotify, so keep the watched tree outside that walk.
+    let dir = match std::env::var_os("FG_TEST_RUNTIME") {
+        Some(base) => {
+            fs::create_dir_all(&base).unwrap();
+            tempfile::tempdir_in(base).unwrap()
+        }
+        None => tempfile::tempdir().unwrap(),
+    };
     let path = fs::canonicalize(dir.path()).unwrap();
     (dir, path)
 }
