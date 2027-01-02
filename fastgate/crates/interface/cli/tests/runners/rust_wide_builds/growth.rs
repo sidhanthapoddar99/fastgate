@@ -200,18 +200,23 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
         );
         assert_eq!(asked(&sample), 1, "{more:?}");
     }
-    let sample = project(inherits, 12);
-    let mut run = sample.kept_command();
-    let run = run
-        .envs([FIXED_QUEUE, leads])
-        .env("FG_TEST_COLD_MEMORY_MIB", "24576")
-        .args(["run", "rust.big", "--json", "--no-cache"]);
-    let (doc, exit) = crate::common::document(&run.output().expect("the run ends"));
-    assert_eq!(exit, 0, "{doc}");
-    let told = &target(&doc, "rust.big")["compiler_jobs"];
-    let all = (&12.into(), &12.into());
-    assert_eq!((&told["start"], &told["most"]), all, "{doc}");
-    assert_eq!(asked(&sample), 0, "it had all its jobs from the start");
+    // The home may release four reserved cores later. A command's own
+    // reserve of four leaves it at twelve regardless of a home edit.
+    for (extra, probes) in [(&[][..], 1), (&["--set", "reserve.cpu=4"], 0)] {
+        let sample = project(inherits, 12);
+        let mut run = sample.kept_command();
+        let run = run
+            .envs([FIXED_QUEUE, leads])
+            .env("FG_TEST_COLD_MEMORY_MIB", "24576")
+            .args(["run", "rust.big", "--json", "--no-cache"])
+            .args(extra);
+        let (doc, exit) = crate::common::document(&run.output().expect("the run ends"));
+        assert_eq!(exit, 0, "{doc}");
+        let told = &target(&doc, "rust.big")["compiler_jobs"];
+        let all = (&12.into(), &12.into());
+        assert_eq!((&told["start"], &told["most"]), all, "{doc}");
+        assert_eq!(asked(&sample), probes, "{extra:?}");
+    }
 }
 
 /// A job count that the words of `wrap` set is the build's own, so it does not grow. One that is the
