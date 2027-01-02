@@ -30,7 +30,8 @@ fn saving_obeys_cargo_locks_and_keeps_the_program_at_its_original_time() {
     lock.try_lock().unwrap();
     assert!(stage()().is_err());
     assert!(path.is_symlink());
-    drop(lock);
+    // Closing alone is not enough: a process that another test starts has a copy until its exec.
+    lock.unlock().unwrap();
     let publish = stage();
     assert_eq!(fs::read(&path).unwrap(), b"built");
     publish().unwrap();
