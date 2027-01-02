@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.1
 
 - **A run says when it uses an older fastgate than the installed one,** in one line at its end and as `newer_fastgate` in `--json`: `this run uses fastgate 0.10.9, but 0.10.13 is installed`, with the file of the newer one. An agent's shell that is older than an update, or a project that brings its own version, used an old fastgate and nobody saw it. Nothing else changes, also not the exit code. `fastgate queue` and the live view name the version of each run that is older than their own.
 - `fastgate why` names the other checks whose packages shared the Rust build that made a pass. `fastgate improve` points out tests that may rely on features those packages enabled, with a Cargo command to try alone and a suggested manifest change.
