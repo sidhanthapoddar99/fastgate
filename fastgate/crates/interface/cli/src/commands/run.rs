@@ -34,6 +34,7 @@ pub(super) mod fail_fast;
 mod machine;
 pub(super) mod other_rust;
 mod reuse;
+pub(super) use machine::WidthWatch;
 pub(crate) use machine::again::keyed_leaf;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;

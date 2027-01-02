@@ -59,6 +59,7 @@ impl Run<'_> {
         looked: &mut Looked,
         whole: Option<&Builds>,
         stamps: &Arc<Stamps>,
+        already_drawn: bool,
     ) -> Result<(VerdictPass, Place), Reply> {
         let nobody = || Reply::Unknown("no run graph could be asked".to_owned());
         let beside = self.graph_beside().ok_or_else(nobody)?;
@@ -73,6 +74,11 @@ impl Run<'_> {
         let (mut unsaid, mut none) = (None, None);
         for (asked, is_whole, _) in asked.into_iter().filter(|(.., counts)| *counts) {
             let mut question = self.graph_question(looked, asked, stamps);
+            // A peer's open attempt bars reuse. A sample drawn before waiting
+            // runs fresh regardless and only needs a still-matching reference.
+            if already_drawn {
+                question.purpose = Purpose::Confirms;
+            }
             if !is_part
                 && !self.selecting
                 && !self.audit

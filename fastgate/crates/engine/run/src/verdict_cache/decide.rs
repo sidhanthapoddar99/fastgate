@@ -591,10 +591,8 @@ impl<'a> Run<'a> {
         };
         self.returned_borrower(&target, before.key());
         self.note_start(&target, &before, snapshots);
-        let sample = match self.always_runs(&target) {
-            true => SampleRate::NEVER,
-            false => self.checks.rate(self.drawn.contains(&target)),
-        };
+        let drawn = self.drawn.contains(&target);
+        let sample = !self.always_runs(&target) && self.checks.verifies(drawn);
         if let Err(why) = self.store.reuse_allowed(&target) {
             self.refuse_known(target, why, &keys.failed);
             return Ok(None);
@@ -642,7 +640,12 @@ impl<'a> Run<'a> {
         let answer = if self.audit {
             Err(Reply::Unknown("a read audit runs every target".into()))
         } else {
-            self.graph_answer(&mut looked, whole.as_ref(), listing.stamps())
+            self.graph_answer(
+                &mut looked,
+                whole.as_ref(),
+                listing.stamps(),
+                sample && drawn,
+            )
         };
         let choice = &mut looked.pending.choice;
         choice.matched = answer.is_ok();
@@ -680,7 +683,7 @@ impl<'a> Run<'a> {
         mut looked: Looked,
         pass: VerdictPass,
         place: Place,
-        sample: SampleRate,
+        sample: bool,
     ) -> Option<Matched> {
         if self.only_keeps(&looked.target) {
             looked.note.why = looked.pending.before.draft.take().unwrap_or_else(|| {
@@ -701,7 +704,7 @@ impl<'a> Run<'a> {
             self.wait(looked, None);
             return None;
         }
-        if sample.draw(1).is_some() {
+        if sample {
             if place.checkable {
                 self.verify(looked, pass);
             } else {

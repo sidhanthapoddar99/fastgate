@@ -522,3 +522,37 @@ fn service_memory_cannot_pay_for_live_growth() {
     let own = live(t, 1);
     assert_eq!(own.lease.width_limit(6 * GIB), 2);
 }
+
+#[test]
+fn a_narrow_run_grows_on_the_measured_idle_part_of_a_live_peer() {
+    let mut m = Machine::fixed(32, 128 * GIB, 120 * GIB);
+    m.cpu_window_ms = Some(1000);
+    m.busy_threads = 3.6;
+    let make = |name: &str, seq, width, busy| {
+        let mut t = ticket(name, name, Class::Suite, (1, 32), 4, seq);
+        t.policy.kept.threads = 0;
+        let mut run = live(t, width);
+        run.cpu_threads = Some(busy);
+        run
+    };
+    let own = make("small", 1, 2, 2.0);
+    let mut peer = make("large", 2, 27, 1.6);
+    let offer = |machine: &Machine, peer: &Live| {
+        live_width(machine, &[own.clone(), peer.clone()], &own, 32)
+    };
+    assert_eq!(
+        offer(&m, &peer),
+        30,
+        "only two of the peer's threads are busy"
+    );
+    peer.grown_ms = Some(100);
+    assert_eq!(offer(&m, &peer), 5, "new work has yet to show up");
+    peer.grown_ms = None;
+    m.busy_threads = 29.0;
+    peer.cpu_threads = Some(27.0);
+    assert_eq!(offer(&m, &peer), 5, "a waking peer leaves only three free");
+    m.cpu_window_ms = None;
+    peer.cpu_threads = None;
+    m.busy_threads = 0.0;
+    assert_eq!(offer(&m, &peer), 5, "no measured interval");
+}

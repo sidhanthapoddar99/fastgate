@@ -253,3 +253,59 @@ fn the_jobs_told_before_a_build_are_the_ones_it_gets() {
         }
     }
 }
+
+#[test]
+fn a_returned_token_pays_down_running_jobs_before_another_can_start() {
+    use std::io::Write;
+    let (_dir, _run, turns) = turns(64 * GIB);
+    turns.width(Some(4)).unwrap();
+    let build = in_line(&turns, "a", 0).ready(8, 0).unwrap().unwrap();
+    let cargo = compilers(&build);
+    assert_eq!(cargo.take(3).unwrap(), 3);
+    assert_eq!(turns.width(Some(2)), Ok(4));
+    let path = build.tokens().unwrap().with_extension("back");
+    let back = std::fs::OpenOptions::new().write(true).open(path);
+    let Ok(mut back) = back else {
+        build.end().unwrap();
+        panic!("returned jobs need a separate pipe");
+    };
+    back.write_all(b"+++").unwrap();
+    let supply = std::fs::File::open(build.tokens().unwrap()).unwrap();
+    let mut fds = [rustix::event::PollFd::new(
+        &supply,
+        rustix::event::PollFlags::IN,
+    )];
+    let timeout = std::time::Duration::from_secs(3).try_into().unwrap();
+    assert_eq!(rustix::event::poll(&mut fds, Some(&timeout)), Ok(1));
+    let acquired = cargo.take(3).unwrap();
+    let held = turns.width(None).unwrap();
+    build.end().unwrap();
+    assert_eq!((acquired, held), (1, 2));
+}
+
+/// Only the owner holds the other ends. Its disappearance cannot leave
+/// a tool waiting for a byte that no process can ever write.
+#[test]
+fn the_tool_sees_eof_when_the_owner_of_the_build_goes_away() {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    let (_dir, _run, turns) = turns(64 * GIB);
+    turns.width(Some(1)).unwrap();
+    let build = in_line(&turns, "a", 0).ready(8, 0).unwrap().unwrap();
+    let path = build.tokens().unwrap();
+    let mut read = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+        .open(path)
+        .unwrap();
+    let mut write = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path.with_extension("back"))
+        .unwrap();
+    build.end().unwrap();
+    assert_eq!(read.read(&mut [0]).unwrap(), 0);
+    assert_eq!(
+        write.write(b"+").unwrap_err().kind(),
+        std::io::ErrorKind::BrokenPipe
+    );
+}

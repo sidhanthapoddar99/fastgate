@@ -138,11 +138,15 @@ fn use_lines(r: &Running) -> String {
     if r.claim {
         return String::new();
     }
-    format!(
+    let mut lines = format!(
         "    threads: {}\n    memory: {}\n",
         uses::threads(&r.thread_use),
         uses::memory(&r.memory_use)
-    )
+    );
+    if let Some(note) = r.thread_sharing.words() {
+        let _ = writeln!(lines, "    {note}");
+    }
+    lines
 }
 
 fn running_line(r: &Running) -> String {
@@ -491,6 +495,7 @@ mod tests {
             memory: 3 << 29,
             memory_now: None,
             cpu_threads: None,
+            thread_sharing: Default::default(),
             thread_use: ThreadUse {
                 maximum: 4,
                 allowed_now: 4,
@@ -593,6 +598,9 @@ mod tests {
         let said = "    threads: 28 maximum, 16 allowed now, 11.4 busy, 71% used, held back by memory\n    \
                     memory: 1.5 GiB maximum, 1.5 GiB allowed now, use unknown\n";
         assert_eq!(use_lines(&r), said);
+        r.thread_sharing.returned = 4;
+        r.thread_sharing.for_runs = vec!["other".into()];
+        assert!(use_lines(&r).contains("Gave back 4 threads for other"));
         let why = why_runs(&r);
         assert!(why.ends_with("for 4.2s; held back by memory\n"), "{why}");
         r.claim = true;

@@ -464,7 +464,7 @@ fn a_gate_starts_on_a_host_without_a_scope() {
             |cmd| {
                 cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root.path());
             },
-            |_| |_: &Path| {},
+            (|_| |_: &Path| {}, |_, wait| wait()),
         )
         .expect("the gate starts")
         .expect("not cancelled");

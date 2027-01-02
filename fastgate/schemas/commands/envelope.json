@@ -407,6 +407,17 @@
       "minimum": 1,
       "description": "The most threads the command could have had with nothing else running: what it asked for, within the budget of the computer and the caps of its project and checkout. Null when it had no grant of its own, and when nobody knows it."
     },
+    "thread_sharing": {
+      "type": "object",
+      "description": "How a queue command follows width changes and the last release for competing runs. A release does not guarantee that the named runs took every thread.",
+      "additionalProperties": false,
+      "required": ["returned", "for_runs"],
+      "properties": {
+        "follows_jobs": {"type": "boolean", "description": "Whether this command can change its job count. Absent outside queue exec."},
+        "returned": {"type": "integer", "minimum": 0},
+        "for_runs": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "thread_use": {
       "type": "object",
       "description": "The threads of a live run, or of all runs together. Absent from a run or a queue of an older fastgate.",

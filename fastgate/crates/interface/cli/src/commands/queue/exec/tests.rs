@@ -43,6 +43,7 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
     let path = dir.path().join("out");
     let d = launch(
         &mut lease,
+        &queue.limits,
         &argv,
         Some((
             fastgate_store::logs::new_file(&path).expect("fixture log"),

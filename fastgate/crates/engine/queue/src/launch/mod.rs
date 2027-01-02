@@ -245,6 +245,24 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
         begun: impl FnOnce(&mut Started) -> O,
     ) -> fastgate_diag::Result<Option<Finished>> {
+        self.run_to_end_watching(argv, wait, (role, interrupt), setup, begun, |_, wait| {
+            wait()
+        })
+    }
+
+    /// Run the coordinator's watcher only while its payload has a live grant.
+    pub fn run_to_end_watching<O: FnMut(&Path)>(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        (role, interrupt): (Role, &Interrupt),
+        setup: impl FnOnce(&mut Command),
+        begun: impl FnOnce(&mut Started) -> O,
+        during: impl FnOnce(
+            &Lease,
+            Box<dyn FnOnce() -> fastgate_diag::Result<Finished> + '_>,
+        ) -> fastgate_diag::Result<Finished>,
+    ) -> fastgate_diag::Result<Option<Finished>> {
         let refused = |why: &str| Diagnostic::error(&code::COMMAND_NOT_RUN, why).boxed();
         let mut binding = LaunchBinding {
             interrupt: Some(interrupt),
@@ -265,11 +283,16 @@ impl Lease {
             Ok(Launch::Cancelled) => Ok(None),
             Ok(Launch::Started(mut started)) => {
                 let observe = begun(&mut started);
-                self.wait_observed(
-                    *started,
-                    interrupt,
-                    observe,
-                    matches!(role, Role::Coordinator),
+                during(
+                    self,
+                    Box::new(|| {
+                        self.wait_observed(
+                            *started,
+                            interrupt,
+                            observe,
+                            matches!(role, Role::Coordinator),
+                        )
+                    }),
                 )
                 .map(Some)
             }

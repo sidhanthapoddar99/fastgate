@@ -187,6 +187,7 @@ fn also(it: &ThreadUse, q: &QueueView, r: &Running) -> Vec<(&'static str, String
     let beyond = (busy > f64::from(it.allowed_now) * 10.0)
         .then(|| "than allowed, because its tests can start programs of their own".to_owned());
     let said = [
+        ("Sharing", r.thread_sharing.words()),
         ("On loan", lent),
         ("At start", start),
         ("More busy", beyond),
@@ -248,6 +249,20 @@ mod tests {
             let line = said(|q| held_by(q, Some(why)), SMALL).swap_remove(2);
             assert!(line.contains(&format!("Held back by {words}")), "{line}");
         }
+    }
+
+    #[test]
+    fn a_release_names_the_run_that_could_use_the_threads() {
+        let words = said(
+            |q| {
+                let sharing = &mut q.running[0].thread_sharing;
+                sharing.returned = 4;
+                sharing.for_runs = vec!["peer".into()];
+            },
+            BESIDE,
+        )
+        .join(" ");
+        assert!(words.contains("Gave back 4 threads for peer"), "{words}");
     }
 
     #[test]

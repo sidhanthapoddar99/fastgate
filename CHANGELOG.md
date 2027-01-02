@@ -25,6 +25,8 @@
 - `fastgate run` takes checks with `when: change` too. The value means the same as `always` now.
 - `fastgate merge --json` holds the run that checked the merged commit under `run`, and that stage is called `run` too. Both were called `gate`.
 - Earlier runs of `gate`, `lint` and `typecheck` stay in the history under the names that they had.
+- **Runs hand threads to each other while they work, on Linux.** A run that starts beside a large but idle one takes the idle threads right away, and a run that has many gives some back as its tests and compiler jobs end, so a new one doesn't wait for its end. `fastgate queue` and the page Now say how many went back and who can use them.
+- **Cargo and GNU Make under `fastgate queue exec` get more or fewer jobs while they build,** when you give a range such as `--threads 1-32`. Until now a build that started on one thread stayed there. A command with its own number of jobs keeps it. Cargo gives a job back only when it has nothing ready to start.
 - **fastgate says at the end of a run when the problem was its own,** and whether that was reported already: a crash, a stop for memory while the computer had room, a wait beside nobody, few threads, its own slow steps, or a slower run after an update. `ask-to-report: false` turns the line off. Nothing goes out without a yes.
 - `fastgate queue why` and the page Now name who holds the memory, how much a waiting run can use again and what keeps a smaller start back. The same numbers are in `--json`.
 - **A run that checks everything uses all its threads for Rust tests,** as a run of the tests alone does. `fastgate gate` counted 1.5 GiB for each test, so it left threads idle, and with little memory it refused tests that `fastgate run` passed.
@@ -32,6 +34,9 @@
 - **A changed reserve counts at once,** for the queue and for the runs that go on. Work that has begun keeps its memory limit.
 - Settings and `fastgate setup` offer the whole computer, for threads, for memory and for Rust builds in RAM. The bar shows the recommended maximum and the real one. `fastgate doctor` says when the memory disk is smaller than what you set, and how to enlarge it.
 - `fastgate queue` keeps the thread budget and the sum of all run limits apart. Runs can share idle threads, so the sum can be larger, and the queue says by how much.
+- **A run is no longer stopped for memory (FG8024) because of one program inside it with a small limit of its own,** such as a database in a container or a scope. It had room itself, and so had the computer. Now a run ends for memory pressure only at its own limit, or when the computer is short.
+- **FG6038 names the recipe that changed a file while a check ran,** and says to wait for it when the check reads the file. It told you to declare the file as the check's own, which is wrong there.
+- A check that fastgate runs again to compare it with its stored pass is compared also while another run of a part of that check goes on. Until now it ran and wasn't compared.
 - After a pause `fastgate queue` says `busy unknown` until it has measured, and `null` in `--json`. It said 0.0 busy.
 
 ## 0.11.0
