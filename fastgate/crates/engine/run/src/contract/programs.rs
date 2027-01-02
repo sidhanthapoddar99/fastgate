@@ -174,6 +174,7 @@ impl ProgramGraph {
             checkout: None,
         };
         let verdict = Verdict {
+            built_with: Vec::new(),
             counts: PassCounts {
                 passed: NonZeroUsize::MIN,
                 skipped: 0,

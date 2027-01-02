@@ -169,7 +169,12 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
         _ => None,
     };
-    let list = List::of(&located, &project, &loaded.root)?;
+    let mut list = List::of(&located, &project, &loaded.root)?;
+    if set.is_none()
+        && let Some(message) = fastgate_lang_rust::builds::group::differences::advice(&loaded)
+    {
+        list.changes.push(list::Change::shared_features(message));
+    }
     let mut body = set.as_ref().map(now).unwrap_or_default();
     body.push_str(&text(&list, m.get_flag("all"), version::shown()));
     Ok(Outcome::new()

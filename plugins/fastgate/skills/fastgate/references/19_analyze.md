@@ -194,6 +194,20 @@ The first column is a time or a size, and at most what one change wins. For FG69
 - Only the owner of the computer sets `ram.budget`, so show FG6928 and FG6929 to the user before you change it. The saving in FG6929 is an estimate (`06_queue-and-status.md` § Rust test builds in RAM on Linux).
 - FG6924 and FG6930 need some days of runs after an update, because older records do not say why Cargo built. Each build counts for one of the two at most. A package in `also` watches Git in the same builds, so change all of them, and do not add their rows up.
 
+## Rust features in a shared build
+
+A check can pass because a second package turns on a feature of a dependency they share. Run `fastgate why api.unit` to see which other checks supplied packages to the build that made the pass. Older passes may have no names. The names alone say nothing about which features changed.
+
+`fastgate improve` compares the shared and separate Cargo feature trees offline for packages with a check of their own. It lists up to three in one finding. A missing lock file, an unavailable dependency or a failed lookup can leave no finding. No test runs during this comparison.
+
+For example, if the check for package `api` may depend on the `json` feature of `wire`, try `cargo test -p api` from the Cargo workspace. Even `fastgate run api.unit --no-cache` can use the shared build. If the separate test fails because it really requires JSON support, add the suggested line under `[dev-dependencies]` in `api/Cargo.toml`, keeping the project's source and version. For a local `wire` package that might be
+
+```toml
+wire = { path = "../wire", features = ["json"] }
+```
+
+Try the separate test again. If the test should work without the feature, fix the assumption in the test or the package instead. Check that the separate failure really needs the feature before changing a manifest.
+
 ## Ignore a warning
 
 `fastgate improve` is one list. An entry is a suggestion or a warning. A suggestion shows only there. A warning also stands after every run, just above the verdict, until its cause is gone:

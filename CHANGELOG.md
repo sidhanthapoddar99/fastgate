@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- `fastgate why` names the other checks whose packages shared the Rust build that made a pass. `fastgate improve` points out tests that may rely on features those packages enabled, with a Cargo command to try alone and a suggested manifest change.
+
 - **One command checks everything: `fastgate run`.** It checks lint and format, types, tests, and then the project's own checks, in this order and under one share of the machine. A check whose inputs did not change answers from its last pass, so the whole project is cheap to ask for. Until now a bare `fastgate run` took tests alone.
 - **`fastgate gate`, `fastgate lint` and `fastgate typecheck` are gone.** They check nothing, exit 2 (FG1039) and name the same call in its new form, so a CI file that still has one turns red and says what to write:
 

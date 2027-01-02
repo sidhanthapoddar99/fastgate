@@ -135,6 +135,8 @@ pub struct TargetReport {
     /// How the runner built the tests it ran, when it names one, such as Rust's `group` or
     /// `alone` features. `None` when nothing was built or the runner has one way to build.
     pub build_mode: Option<&'static str>,
+    /// Checks whose packages this build included beyond the target's own.
+    pub built_with: Vec<String>,
     /// When its first red result was sure, in milliseconds since the Unix epoch: that of a case, as
     /// soon as its runner said it, or else the end of a target that failed. `None` for one with
     /// none, and for one that could not run.
@@ -238,6 +240,7 @@ impl TargetReport {
             tool: None,
             filterable: false,
             build_mode: None,
+            built_with: Vec::new(),
             first_red_ms: None,
             shared_build: None,
             binaries: Vec::new(),
@@ -273,6 +276,7 @@ impl TargetReport {
             unmatched: self.unmatched.clone(),
             diagnostics: self.diagnostics.clone(),
             build_mode: self.build_mode,
+            built_with: self.built_with.clone(),
             shared_build: self.shared_build.clone(),
             compiled_inputs: self.compiled_inputs.clone(),
             held_by: self.held_by.clone(),

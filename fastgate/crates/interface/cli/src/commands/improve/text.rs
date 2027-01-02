@@ -144,10 +144,14 @@ fn write(body: &mut String, list: &List, change: &Change, all: bool, width: usiz
     let _ = writeln!(body, "{time:>width$}  {}", change.title);
     if matches!(
         change.cause,
-        Some(Rule::UnopenedRecipe | Rule::NeverCounts | Rule::RedAndGreen | Rule::NeverReused)
+        None | Some(
+            Rule::UnopenedRecipe | Rule::NeverCounts | Rule::RedAndGreen | Rule::NeverReused
+        )
     ) && let Some(msg) = &change.message
     {
-        let _ = writeln!(body, "{:under$}{msg}", "");
+        for line in msg.lines() {
+            let _ = writeln!(body, "{:under$}{line}", "");
+        }
     }
     if let Some(next) = &change.next {
         let _ = writeln!(body, "{:under$}see more: {}", "", next.join(" "));

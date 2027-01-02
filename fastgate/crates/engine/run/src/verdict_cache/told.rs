@@ -73,7 +73,10 @@ impl Run<'_> {
                 Err("the target was red once in this run, so its pass is not stored".to_owned())
             }
             TargetStatus::Passed if target.reused.is_some() || awaits => return,
-            TargetStatus::Passed if stored => Ok(()),
+            TargetStatus::Passed if stored => {
+                note.built_with.clone_from(&target.built_with);
+                Ok(())
+            }
             // An earlier end of the same target in this run took the look, and says it for both.
             TargetStatus::Passed if said.is_none() && note.told.kept.is_some() => return,
             TargetStatus::Passed => Err(said.unwrap_or_else(|| note.why.clone())),

@@ -842,8 +842,15 @@ impl<'a> Run<'a> {
         let Matched {
             mut looked,
             pass,
-            place: Place { key, whole, .. },
+            place:
+                Place {
+                    key,
+                    whole,
+                    by_graph,
+                    ..
+                },
         } = found;
+        looked.note.built_with = by_graph.answer.verdict.built_with;
         looked.note.origin = Some(pass.origin.clone());
         let evidence = self.store.evidence(&self.loaded.root, artifacts);
         self.graph_matched(&looked.target, &looked.pending.choice);
