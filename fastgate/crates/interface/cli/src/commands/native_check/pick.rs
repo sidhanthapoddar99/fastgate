@@ -400,13 +400,22 @@ impl Pick {
             fastgate_lint::tools::keeps_pass(job.unit.tool)
                 && unit.is_none_or(|unit| unit.value.cache_inputs != CacheInputs::Never)
         };
+        if self.no_work(loaded) {
+            return true;
+        }
         let jobs = self.jobs(loaded);
-        let store = Results::open_read_only(home, project).ok();
-        self.no_work(loaded)
-            || jobs.iter().all(keeps)
-                && !jobs
-                    .iter()
-                    .any(|job| edited(job, &loaded.root, store.as_ref()))
+        let store = std::cell::OnceCell::new();
+        jobs.iter().all(|job| {
+            keeps(job)
+                && match job.scope {
+                    Scope::Full => true,
+                    Scope::Changed(files) => {
+                        let store =
+                            store.get_or_init(|| Results::open_read_only(home, project).ok());
+                        !edited(job, files, &loaded.root, store.as_ref())
+                    }
+                }
+        })
     }
 
     /// Whether a whole run picked no unit of this rung, so only a pass another rung of the gate
@@ -455,10 +464,7 @@ impl Pick {
 
 /// Whether `job` is kept to files and one of them was written after the last decision on its unit in
 /// the checkout at `root`.
-fn edited(job: &Job<'_>, root: &Path, store: Option<&Results>) -> bool {
-    let Scope::Changed(files) = job.scope else {
-        return false;
-    };
+fn edited(job: &Job<'_>, files: &BTreeSet<String>, root: &Path, store: Option<&Results>) -> bool {
     let decided = store.and_then(|store| store.decided_at(root, &job.unit.name));
     let written = |file: &String| root.join(file).symlink_metadata().ok()?.modified().ok();
     decided.is_some_and(|decided| files.iter().filter_map(written).any(|at| at > decided))

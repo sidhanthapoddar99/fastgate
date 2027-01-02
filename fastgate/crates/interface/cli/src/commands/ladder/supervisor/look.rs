@@ -20,7 +20,7 @@ use crate::commands::native_check::{
 };
 use crate::commands::run::Tests;
 use crate::frame::spec::Failure;
-use crate::runview::{EmptyPlan, Picked, nothing_to_run};
+use crate::runview::{EmptyPlan, Picked, empty_tests};
 use crate::selection::{asked::Asked, step::Step};
 use fastgate_base::RunId;
 use fastgate_cache::ordinary::Results;
@@ -61,18 +61,27 @@ impl Selected {
                 })
                 .collect::<Option<_>>()?,
         };
-        let mut made = Self {
+        Some(Self {
             pair,
             alone,
             commands: Vec::new(),
-        };
+        })
+    }
+
+    /// Plan command units only if the native tools can all be answered. A joint pick
+    /// already discovered the changed configs of every native unit for every rung.
+    fn with_commands(mut self, inputs: &Inputs, asked: &Asked) -> Option<Self> {
         for step in beside(asked) {
-            let native = Kind::of_step(step).and_then(|kind| made.native(kind));
+            let native = self
+                .pair
+                .as_ref()
+                .map(|pair| &pair[0])
+                .or_else(|| Kind::of_step(step).and_then(|kind| self.native(kind)));
             let configs = native.map(|pick| &pick.changed_configs);
             let picked = inputs.commands(asked, step, configs).ok()?;
-            made.commands.push((step, picked));
+            self.commands.push((step, picked));
         }
-        Some(made)
+        Some(self)
     }
 
     fn native(&self, kind: Kind) -> Option<&Pick> {
@@ -104,9 +113,10 @@ impl Selected {
 
     /// Whether stored passes could answer every native unit. A command unit may always keep one.
     fn may_be_answered(&self, inputs: &Inputs, kept: (&Home, &ProjectId)) -> bool {
-        let kinds = self.commands.iter().map(|(step, _)| *step);
-        let picks = kinds.filter_map(Kind::of_step);
-        (picks.filter_map(|kind| self.native(kind)))
+        let joint = self.pair.iter().flatten();
+        let alone = self.alone.iter().filter_map(|(_, pick)| pick.as_ref());
+        joint
+            .chain(alone)
             .all(|pick| pick.may_be_answered(&inputs.checked, kept))
     }
 
@@ -360,22 +370,26 @@ impl Coordinator<'_, '_> {
         }
         if self.inputs.loaded.config.reuse == Reuse::Nothing
             || self.asked.steps.contains(&Step::Test)
-                && nothing_to_run(tests) == Some(EmptyPlan::NoTargets)
+                && empty_tests(tests, &self.inputs.loaded) == Some(EmptyPlan::NoTargets)
             || !Results::holds_a_pass(self.home, self.project)
         {
             return None;
         }
         let selected = Selected::of(self.inputs, self.asked)?;
-        selected
-            .may_be_answered(self.inputs, (self.home, self.project))
-            .then_some(Some(selected))
+        if !selected.may_be_answered(self.inputs, (self.home, self.project)) {
+            return None;
+        }
+        selected.with_commands(self.inputs, self.asked).map(Some)
     }
 
     /// Whether the same changes would select the same work now. A file that Git ignores is no
     /// change that Git names: only the passes that count one say whether it moved during the look.
     fn still(&self, tests: &Picked, before: Option<&Selected>) -> bool {
-        let same =
-            |before| Selected::of(self.inputs, self.asked).is_some_and(|now| now.same(before));
+        let same = |before| {
+            Selected::of(self.inputs, self.asked)
+                .and_then(|selection| selection.with_commands(self.inputs, self.asked))
+                .is_some_and(|now| now.same(before))
+        };
         let again = self.inputs.tests(self.asked);
         again.is_ok_and(|again| again.targets == tests.targets) && before.is_none_or(same)
     }

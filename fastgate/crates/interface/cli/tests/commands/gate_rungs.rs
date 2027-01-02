@@ -271,3 +271,31 @@ fn a_project_without_a_test_runs_its_other_checks() {
     let miss = sample.run(&["run", "--filter", "absent"]);
     assert_ne!(code(&miss), 0);
 }
+
+#[test]
+fn a_project_without_tests_reuses_a_check_without_reads_only_until_an_edit() {
+    let sample = Sample::with_config(&[
+        ("fastgate.yaml", "gate: { without: [lint, typecheck] }\n"),
+        (
+            "boundaries/api.yaml",
+            "paths: [api/**]\ncustom:\n  check: { type: check, run: [grep, -q, good, inputs] }\n",
+        ),
+    ]);
+    sample.write("api/file", "api\n");
+    sample.write("inputs", "good\n");
+    commit(sample.dir.path(), "only a check without reads");
+    let run = |exit| {
+        let out = sample
+            .kept_command()
+            .args(["run", "--json"])
+            .output()
+            .unwrap();
+        crate::common::assert_json_exit(&out, exit)
+    };
+    assert!(run(0)["lease"].is_string());
+    let again = run(0);
+    assert!(again["lease"].is_null(), "{again:#}");
+    assert!(again["targets"][0]["reused"].is_object(), "{again:#}");
+    sample.write("inputs", "bad\n");
+    run(1);
+}

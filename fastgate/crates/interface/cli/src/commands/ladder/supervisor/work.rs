@@ -332,7 +332,10 @@ impl Work<'_> {
             Step::Test => {
                 let picked = ladder.tests.take().expect("one test rung");
                 let older = older_of(&picked);
-                if let Ok(picked) = &picked {
+                // No test ran between the pre-test look and this empty rung.
+                if let Ok(picked) = &picked
+                    && !picked.targets.is_empty()
+                {
                     ladder.ground.runs(picked);
                     ladder.stage.get_or_insert(Stage::Tests);
                 }

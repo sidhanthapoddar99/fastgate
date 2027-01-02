@@ -298,7 +298,7 @@ impl Inputs {
 
     pub(super) fn tests(&self, asked: &Asked) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
-        if !asked.steps.contains(&Step::Test) {
+        if !asked.steps.contains(&Step::Test) || !loaded.config.model.has_tests() {
             return runview::named(loaded, &[]);
         }
         let names = runview::taken(loaded, asked, &[Step::Test])?;
