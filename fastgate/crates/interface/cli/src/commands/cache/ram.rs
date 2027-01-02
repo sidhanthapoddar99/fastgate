@@ -31,7 +31,15 @@ pub(crate) fn expire(timer: bool) -> Result<(), String> {
             .next()
             .map_or_else(|| "invalid machine config".into(), |d| d.cause)
     })?;
-    let after = config.global.ram.empty_after().map_err(|d| d.cause)?;
+    let ram = &config.global.ram;
+    let budget = crate::commands::queue::ram_budget(ram, || {
+        fastgate_queue::machine::probe().map(|m| m.memory_total)
+    })?;
+    if budget == fastgate_queue::builds::Budget::Configured(0) {
+        fastgate_queue::builds::clear_home(&store, &home, stage).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let after = ram.empty_after().map_err(|d| d.cause)?;
     alarm::expire(&store, &home, after, stage, timer).map_err(|e| e.to_string())?;
     Ok(())
 }
