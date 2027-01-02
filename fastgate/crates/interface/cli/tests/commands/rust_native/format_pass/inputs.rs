@@ -102,3 +102,21 @@ fn a_tracked_source_link_still_counts_the_bytes_of_its_ignored_target() {
     sample.write("build/linked.txt", "// formatter-fault\n");
     assert_eq!(format(&sample, 1)["findings"][0]["file"], "src/linked.rs");
 }
+
+#[test]
+fn a_module_and_an_include_outside_the_operands_never_reach_rustfmt() {
+    let sample = project();
+    sample.write(".gitignore", "/generated/\n");
+    sample.write("src/lib.rs", "#[path = \"../generated/part.rs\"]\nmod part;\ninclude!(\"../generated/items.rs\");\n");
+    let check = || {
+        let doc = super::report(&sample, &["run", "app.format"], 0);
+        super::super::unit(&doc["targets"], "app.format").clone()
+    };
+    assert!(!reused(&check()));
+    for path in ["generated/part.rs", "generated/items.rs"] {
+        sample.write(path, "// formatter-fault\n");
+        let unit = check();
+        assert!(reused(&unit), "{unit:#}");
+        assert_eq!(unit["checked"], 2);
+    }
+}
