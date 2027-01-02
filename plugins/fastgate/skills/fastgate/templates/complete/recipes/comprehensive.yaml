@@ -19,6 +19,9 @@ recipes: [types]                    # other recipes; `types.api` would be one bl
 blocks:                             # side by side, unless one depends on another
   data:                             # just a name: comprehensive.data
     description: The word list      # normal: none
+    env: { BUILD_ROOT: "{project}/target/words" }
+    ram-folder:                     # optional. The first build uses the folder on disk
+      variable: BUILD_ROOT          # words.py can rebuild these files from scratch
     run:                            # in order; when one fails, the block fails
       - [python, clean.py]
       - [python, words.py]
