@@ -1,6 +1,8 @@
 //! A rustfmt unit that its last pass answers, and what takes that answer away, for the whole unit
 //! and for the changed files alone.
 
+mod inputs;
+
 use super::{fs, git, project, report};
 use crate::common::Sample;
 use crate::common::kinds::kind;
