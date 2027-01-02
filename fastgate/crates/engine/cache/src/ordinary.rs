@@ -42,7 +42,7 @@ pub use verdict::{
 pub use verdict_notes::{
     ChangedEnvironment, ChangedFolders, Told, VerdictDiff, VerdictNote, VerdictState,
 };
-pub use verdict_notes::{compiled, counted, ignored, not_green};
+pub use verdict_notes::{changes, compiled, counted, ignored, not_green};
 
 const MAX_ENTRY: usize = 16 << 20;
 pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);

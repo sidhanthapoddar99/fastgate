@@ -263,6 +263,7 @@ impl Run<'_> {
                     note.told.kept = Some(Err(why.clone()));
                     note.why = format!("the graph did not store the result: {why}");
                 }
+                super::miss::explain(note, of.changes);
                 note.told.graph = Some(of.kept);
             }
             if let Some(deferred) = &mut self.resources.deferred {

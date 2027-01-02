@@ -45,6 +45,9 @@ impl Run<'_> {
         let words = match known {
             Some(diff) => {
                 let words = changed(&diff).or_else(|| missed.then(|| note_last(note, &diff.why)));
+                if missed {
+                    note.previous = diff.previous;
+                }
                 note.changed = diff.parts;
                 note.changed_environment = diff.environment;
                 note.changed_search_path = diff.search_path;
@@ -190,6 +193,23 @@ pub(super) fn search_reason(note: &mut VerdictNote, before: &super::Snapshot) {
             name.escape_debug()
         ));
     }
+}
+
+/// Expand the changed groups without disturbing the rest of the decision.
+pub(super) fn explain(note: &mut VerdictNote, details: fastgate_cache::ordinary::changes::Changes) {
+    if details.changed_files.is_none() && details.changed_tool.is_none() {
+        return;
+    }
+    let groups = note
+        .changed
+        .iter()
+        .filter(|name| name.as_str() != "environment");
+    let names: Vec<_> = groups.map(String::as_str).collect();
+    let before = format!("(changed: {}", names.join(", "));
+    let words = names.iter().map(|part| details.group(part));
+    let after = format!("(changed: {}", words.collect::<Vec<_>>().join(", "));
+    note.why = note.why.replacen(&before, &after, 1);
+    note.details = details;
 }
 
 /// What changed since this checkout's last run, or `None` when nothing that counts did.

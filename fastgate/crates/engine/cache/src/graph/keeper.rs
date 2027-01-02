@@ -30,7 +30,7 @@ pub(super) struct Keeper {
     pub(super) run: u64,
     /// The number that its attempts bear.
     pub(super) holder: u64,
-    masks: Masks,
+    pub(super) masks: Masks,
     /// How often this process has begun the graph anew. A number of a thing in it says nothing in
     /// the next one.
     pub(super) life: u32,
@@ -38,7 +38,7 @@ pub(super) struct Keeper {
     open: HashMap<Scope, Attempt>,
     /// The scopes in which this process saw a failure.
     failed: HashSet<Print>,
-    lists: Lists,
+    pub(super) lists: Lists,
     pub(super) signs: Signs,
     /// Whether it looked for attempts that a lost run left.
     looked: bool,
@@ -279,6 +279,7 @@ impl Keeper {
             }
             outcomes => outcomes?,
         };
+        let changes = self.changes(&judged, &outcomes);
         let mut waiting = Vec::new();
         let ends = attempts.iter().zip(&judged).zip(outcomes);
         let ends = ends.map(|((attempt, row), outcome)| {
@@ -296,14 +297,19 @@ impl Keeper {
         let ends = ends.collect();
         let added = self.end_open(ends)?;
         let judged = judged.into_iter().zip(waiting).zip(&attempts);
-        written.extend(judged.map(|((row, waiting), attempt)| Written {
-            name: row.work.scope.name,
-            kept: match waiting {
-                Some(_) => Err(WAITS.to_owned()),
-                None => became(&added, attempt),
-            },
-            waiting,
-        }));
+        written.extend(
+            judged
+                .zip(changes)
+                .map(|(((row, waiting), attempt), changes)| Written {
+                    changes,
+                    name: row.work.scope.name,
+                    kept: match waiting {
+                        Some(_) => Err(WAITS.to_owned()),
+                        None => became(&added, attempt),
+                    },
+                    waiting,
+                }),
+        );
         Ok(written)
     }
 
@@ -337,8 +343,16 @@ impl Keeper {
     /// The outcome of each of `rows`, with every name, list and detail that it points at in the
     /// graph.
     fn outcomes(&mut self, rows: &[Row]) -> Answer<Vec<Outcome>> {
+        let explain = rows
+            .iter()
+            .flat_map(|row| &row.over)
+            .any(|over| over.compare.is_some());
         let over = rows.iter().map(|row| &row.over);
-        let snapshots = over.map(|over| over.as_ref().map(|over| self.list_of(over)).transpose());
+        let snapshots = over.map(|over| {
+            over.as_ref()
+                .map(|over| self.list_of(over, explain))
+                .transpose()
+        });
         let snapshots: Vec<_> = snapshots.collect::<Answer<_>>()?;
         let mut names: Vec<NewName> = Vec::new();
         let mut lists: Vec<Vec<(u8, usize)>> = Vec::new();
@@ -476,6 +490,9 @@ fn details(row: &Row) -> Vec<(u8, NewDetail)> {
     ];
     if let Asked::Some(words) = &row.asked {
         all.push((Says::Asked, words.clone()));
+    }
+    if !row.tools.is_empty() {
+        all.push((Says::Tools, json(&row.tools)));
     }
     if !row.facts.0.is_empty() {
         all.push((Says::Facts, json(&row.facts)));

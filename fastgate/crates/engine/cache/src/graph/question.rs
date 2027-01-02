@@ -126,6 +126,7 @@ pub(super) struct List {
 /// What became of a row that a run told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
+    pub changes: crate::ordinary::changes::Changes,
     /// The name of the work.
     pub name: String,
     /// Written, or why not.
@@ -140,6 +141,7 @@ impl Written {
     pub(super) fn not(name: String, why: &str) -> Self {
         Self {
             name,
+            changes: Default::default(),
             kept: Err(why.to_owned()),
             waiting: None,
         }

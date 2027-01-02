@@ -1055,6 +1055,28 @@
             "unverified_count": { "type": "integer", "minimum": 1, "description": "How many consumers lack a revision on either side of the steps, the ones `unverified` names included." }
           }
         },
+        "changed_files": {
+          "type": "object",
+          "description": "Listed inputs that changed, when the previous decision matches a comparable snapshot.",
+          "required": ["first", "count"],
+          "additionalProperties": false,
+          "properties": {
+            "first": { "type": "string" },
+            "count": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "changed_tool": {
+          "type": "object",
+          "description": "A changed tool or tool input. Paths outside the project are shortened.",
+          "required": ["name", "before", "after", "moved"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string" },
+            "before": { "type": "string" },
+            "after": { "type": "string" },
+            "moved": { "type": "boolean" }
+          }
+        },
         "changed_ignored": {
           "type": "object",
           "description": "Ignored entries differing from the verified pass at lookup. An entry can reflect a stamp change. Partial results omit some or all paths.",

@@ -215,6 +215,17 @@ impl Whole {
         self.kept.holds(path) && opens.is_none_or(|(opens, _)| opens.holds(path))
     }
 
+    /// A tool can count additions by name even when it never opens that kind of file.
+    pub(crate) fn counts_change(&self, project: &Path, added: bool) -> bool {
+        let files = &self.kept.files;
+        let path = files.prefix().join(project);
+        let wide = self.opens.as_ref().is_some_and(|(rule, _)| {
+            !self.scoped && (!rule.only_operands || !rule.names.is_empty())
+        });
+        files.file(&path).is_some_and(|f| f.kind == Kind::File)
+            && (self.opens(&path) || (added && wide))
+    }
+
     /// An installation inside the checkout may also be the environment
     /// the runner selected. Use its existing record in this snapshot.
     pub fn records_installation(&self, marker: &Path) -> bool {

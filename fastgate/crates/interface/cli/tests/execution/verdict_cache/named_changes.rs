@@ -56,3 +56,44 @@ fn several_changes_have_one_sorted_name_and_a_count() {
             .contains("files: ambient and 2 more")
     );
 }
+
+#[test]
+fn the_plain_run_line_names_the_file() {
+    let f = Fixture::new();
+    f.commit_inputs();
+    f.prime();
+    f.write("shared.in", "dependency two");
+    let out = f.invoke(&["run", "--cache", CHECK], "one");
+    let text = format!("{}{}", stdout(&out), String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success() && text.contains("files: shared.in"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_protected_change_keeps_only_the_group() {
+    use super::whole::{CHECK, CUSTOM, Project};
+    let project = Project::custom(CUSTOM);
+    let token = "temporary-private-name-329";
+    let file = format!("src/{token}.txt");
+    project.write(&file, "one");
+    crate::common::commit(project.root(), "protected input");
+    let run = || {
+        let out = project
+            .sample
+            .kept_command()
+            .args(["run", "--cache", CHECK, "--json"])
+            .env("GITHUB_TOKEN", token)
+            .output()
+            .unwrap();
+        assert_eq!(code(&out), 0, "{}", stdout(&out));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        crate::common::target(&report, CHECK)["cache"].clone()
+    };
+    run();
+    project.write(&file, "two");
+    let note = run();
+    assert_eq!(note["changed"], serde_json::json!(["files"]), "{note}");
+    assert!(note.get("changed_files").is_none() && !note.to_string().contains(token));
+}

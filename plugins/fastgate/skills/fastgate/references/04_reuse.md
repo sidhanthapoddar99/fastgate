@@ -47,6 +47,8 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    | a test passed only when it was tried again | repair the flaky test. A pass needs each test green on its first try |
    | it has no `reads` (a `custom`) | name what it opens in `reads`, or write `reads: []` |
    | it sets `reuse: false` | take that out, when files alone decide the result |
+   | `changed: files: src/lib.rs and 2 more` | inspect that file first. The count covers the files that the check counts. Touching a file without changing its contents or executable bit does not add it to this list |
+   | `changed: tools: bash (changed at …/bin/bash)` | the tool changed at the same path. A move shows the old and new paths. External paths are shortened. When only the group appears, fastgate could not verify an individual name |
    | no earlier run in this checkout, and the last one in `x` differs in … | run `fastgate why web.unit` for a check named `web.unit`. It names added or changed ignored inputs when the earlier checkout kept their names. Removed or protected files appear as counts |
 
 3. Run the same once more. A pass must answer now.

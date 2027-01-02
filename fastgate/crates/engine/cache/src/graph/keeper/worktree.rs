@@ -16,9 +16,10 @@ const LOOK: &[u8] = b"files";
 
 /// The lists that this process has stored, by what stands for the look that each was made from.
 #[derive(Default)]
-pub(super) struct Lists {
+pub(in crate::graph) struct Lists {
     of: HashMap<Print, Snapshot>,
     last: Option<Snapshot>,
+    pub(in crate::graph) moves: HashMap<(Snapshot, Snapshot), Vec<(Name, bool)>>,
 }
 
 impl Keeper {
@@ -40,7 +41,7 @@ impl Keeper {
         if new.is_empty() && self.lists.last.is_none() {
             return Ok(());
         }
-        let snapshot = self.list_of(over)?;
+        let snapshot = self.list_of(over, false)?;
         let names = new.iter().map(|work| {
             let scope = &work.scope;
             new_name(scope.kind, scope.name.as_bytes())
@@ -63,7 +64,7 @@ impl Keeper {
 
     /// The list of the files as the look of `over` found them. A file that it did not read stays as
     /// the list before has it.
-    pub(super) fn list_of(&mut self, over: &Over) -> Answer<Snapshot> {
+    pub(super) fn list_of(&mut self, over: &Over, explain: bool) -> Answer<Snapshot> {
         let look = over.look();
         if let Some(list) = self.lists.of.get(&look) {
             return Ok(*list);
@@ -74,7 +75,7 @@ impl Keeper {
         };
         let list = match before {
             Some((list, true)) => list,
-            before => self.new_list(&over.files, before.map(|(list, _)| list))?,
+            before => self.new_list(&over.files, before.map(|(list, _)| list), explain)?,
         };
         self.lists.of.insert(look, list);
         self.lists.last = Some(list);
@@ -92,13 +93,21 @@ impl Keeper {
     }
 
     /// Stores how `files` differ from the list `parent`, or all of them when there is none.
-    fn new_list(&mut self, files: &Files, parent: Option<Snapshot>) -> Answer<Snapshot> {
+    fn new_list(
+        &mut self,
+        files: &Files,
+        parent: Option<Snapshot>,
+        explain: bool,
+    ) -> Answer<Snapshot> {
         let old = parent.map(|list| self.graph.contents(list)).transpose()?;
         let old = old.into_iter().flatten().collect();
         let moved = moved(&old, self.named(files)?);
         if let Some(parent) = parent.filter(|_| moved.is_empty()) {
             return Ok(parent);
         }
+        let changes = parent.filter(|_| explain).and_then(|was| {
+            crate::graph::changes::additions(&old, &moved).map(|paths| (was, paths))
+        });
         let list = NewSnapshot {
             parent,
             files: moved,
@@ -108,7 +117,11 @@ impl Keeper {
             ..Piece::default()
         })?;
         let list = added.snapshots.first().copied();
-        list.ok_or(Trouble::Unknown("snapshot"))
+        let list = list.ok_or(Trouble::Unknown("snapshot"))?;
+        if let Some((was, paths)) = changes {
+            self.lists.moves.insert((was, list), paths);
+        }
+        Ok(list)
     }
 
     /// Each of `files` with its content, and `None` for one that the look did not read. Of those

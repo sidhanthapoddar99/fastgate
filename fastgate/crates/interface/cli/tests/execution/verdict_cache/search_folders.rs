@@ -79,10 +79,15 @@ fn a_folder_with_another_program_in_front_ends_the_pass_and_is_named() {
     search(&mut f, &[&other, system]);
     let note = ran_again(&f);
     assert_eq!(note["changed"], serde_json::json!(["environment", "tools"]));
+    let tool = &note["changed_tool"];
+    assert_eq!(tool["name"], "bash", "{note}");
+    assert_eq!(tool["moved"], true);
+    assert_eq!(tool["before"], "…/bin/bash");
+    assert_eq!(tool["after"], "…/other/bash");
     let named = serde_json::json!({ "added": [other.display().to_string()] });
     assert_eq!(note["changed_search_path"], named, "{note}");
     let says = format!(
-        "(changed: tools; environment variables changed: PATH; in PATH added `{}`)",
+        "; environment variables changed: PATH; in PATH added `{}`)",
         other.display()
     );
     assert!(note["why"].as_str().unwrap().contains(&says), "{note}");

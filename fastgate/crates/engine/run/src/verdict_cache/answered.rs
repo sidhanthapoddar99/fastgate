@@ -457,6 +457,8 @@ mod tests {
                 last_why: String::new(),
                 changed_environment: Default::default(),
                 changed_search_path: Default::default(),
+                details: Default::default(),
+                previous: None,
                 compared_with: None,
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),

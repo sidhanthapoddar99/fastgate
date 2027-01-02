@@ -165,6 +165,7 @@ pub(super) enum Says {
     /// Which files say that a build folder still holds the build that its tests came from.
     Held = 9,
     ScriptOutput = 10,
+    Tools = 11,
 }
 
 #[test]
@@ -217,6 +218,7 @@ fn a_number_keeps_its_meaning() {
         (Says::Verdict, 8),
         (Says::Held, 9),
         (Says::ScriptOutput, 10),
+        (Says::Tools, 11),
     ];
     let same = kinds.iter().all(|(kind, number)| *kind as u8 == *number)
         && roles.iter().all(|(role, number)| *role as u8 == *number)

@@ -425,6 +425,15 @@ pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '
         .flat_map(|target| std::iter::once(target).chain(rows(target, "parts")))
         .filter_map(|target| {
             let cache = &target["cache"];
+            if cache.get("changed_files").is_some() || cache.get("changed_tool").is_some() {
+                let changes: fastgate_cache::ordinary::changes::Changes =
+                    serde::Deserialize::deserialize(cache).ok()?;
+                return Some(format!(
+                    "{}: changed: {}",
+                    target["name"].as_str()?,
+                    single_line(&changes.describe()?)
+                ));
+            }
             let why = cache["code"].as_str().and_then(|_| cache["why"].as_str())?;
             let name = target["name"].as_str()?;
             Some(format!("{name}: {}", single_line(why)))

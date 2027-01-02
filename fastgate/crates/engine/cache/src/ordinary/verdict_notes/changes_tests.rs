@@ -197,3 +197,11 @@ fn another_build_of_the_same_target_is_no_change() {
         (vec![action, environment.clone()], vec![environment])
     );
 }
+
+#[test]
+fn an_older_note_has_no_individual_file_or_program() {
+    let old = serde_json::json!({"state":"fresh","why":"changed: files","changed":["files"]});
+    let note = serde_json::from_value::<super::VerdictNote>(old.clone()).unwrap();
+    assert!(note.details.describe().is_none());
+    assert_eq!(serde_json::to_value(&note).unwrap(), old);
+}
