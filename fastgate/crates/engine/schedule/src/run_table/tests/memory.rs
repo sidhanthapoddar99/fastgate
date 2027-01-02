@@ -213,8 +213,8 @@ fn a_wave_with_no_spare_memory_asks_for_one_more_case_with_headroom() {
     run.sample(CASE, 100);
     assert_eq!(
         run.demand().unwrap().bytes(5),
-        5 * CASE,
-        "no case has ended"
+        6 * CASE,
+        "the first four may still grow and need their margin"
     );
     assert!(starts(&mut run, "one", Ask::CaseEnded { room: first }));
     assert!(starts(&mut run, "two", case(2)));
@@ -250,4 +250,23 @@ fn a_wave_of_heavy_cases_asks_for_all_ready_work_even_below_the_slot_limit() {
         );
         assert_eq!(demand.fits(18 * CASE), 16);
     }
+}
+
+/// The first eight cases are still faulting in their 1.5 GiB each.
+/// A ninth case must leave memory for the runner and late growth too.
+#[test]
+fn a_half_loaded_first_wave_leaves_room_for_the_runner() {
+    let mut run = table(8 * CASE + 56 * MIB, 8);
+    for _ in 0..8 {
+        assert!(starts(&mut run, "a", case(1)));
+    }
+    assert!(!starts(&mut run, "a", case(1)));
+    run.sample(5 * CASE, 100);
+    let need = run.demand().unwrap();
+    assert_eq!(need.bytes(9), 11 * CASE);
+    assert!(need.fits(9 * CASE) < 9, "only the payloads would fit");
+    run = run.raised(gate(9 * CASE));
+    assert_eq!(run.sample(6 * CASE, 200), None, "not yet paid");
+    run = run.raised(gate(11 * CASE));
+    assert_eq!(run.sample(6 * CASE, 300), Some(9));
 }

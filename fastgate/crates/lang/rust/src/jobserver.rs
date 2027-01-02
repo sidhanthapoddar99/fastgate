@@ -99,6 +99,13 @@ pub(crate) fn takes_tokens(env: &BTreeMap<String, String>) -> bool {
     AVAILABLE && !FLAGS.into_iter().any(sets)
 }
 
+/// Cargo reads the same flags even when fastgate provides no pipe of its own.
+pub(crate) fn inherited() -> bool {
+    FLAGS.into_iter().any(|name| {
+        std::env::var_os(name).is_some_and(|flags| flags.to_str().is_none_or(sets_jobs))
+    })
+}
+
 /// The place in make's `flags` of the word `--`, after which come variables and no options.
 fn options_end(flags: &str) -> usize {
     let is_word = |(at, dashes): &(usize, &str)| {

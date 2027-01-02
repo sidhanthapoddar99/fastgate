@@ -4,6 +4,8 @@
 //! retries.
 
 #[cfg(target_os = "linux")]
+mod inherited;
+#[cfg(target_os = "linux")]
 mod jobs;
 mod passes;
 mod shared;

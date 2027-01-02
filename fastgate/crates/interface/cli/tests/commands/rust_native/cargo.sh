@@ -109,7 +109,7 @@ case "$1" in
     if [ "${FG_FIXTURE_READ_PRIOR_ARTIFACT:-}" = 1 ]; then
       cat -- "$CARGO_TARGET_DIR/previous.rmeta" >/dev/null
     fi
-    # An explicit job count would make Cargo ignore a live jobserver.
+    # With a live jobserver Cargo ignores an explicit job count and warns.
     case " $* " in
       *' -j '*) ;;
       *)
