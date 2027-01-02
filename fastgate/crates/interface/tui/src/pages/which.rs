@@ -7,6 +7,7 @@ use crate::theme::Role;
 use crate::widgets::{details, under, wrapped};
 use crate::{fmt, say};
 use fastgate_base::starter::Starter;
+use fastgate_base::version::newer;
 use ratatui::text::Line;
 
 /// The facts of one run, a kept one or one in the queue.
@@ -198,7 +199,7 @@ pub(crate) fn lines(cx: &Cx<'_>, which: &Which<'_>, (width, names): (u16, u16)) 
         (Stays::Started, row("Started", started(cx, which))),
         (Stays::RanOn, row("Ran on", (machine, Role::Text))),
         (Stays::RunId, run_id.into_iter().collect()),
-        (Stays::Fastgate, row("Fastgate", known(which.fastgate))),
+        (Stays::Fastgate, row("Fastgate", version(cx, which))),
         (Stays::ProjectId, id.unwrap_or_default()),
         (Stays::System, row("System", system)),
         (Stays::Project, project),
@@ -212,6 +213,20 @@ fn known(said: Option<&str>) -> (String, Role) {
     match said.filter(|s| !s.is_empty() && *s != fmt::UNKNOWN) {
         Some(said) => (said.to_owned(), Role::Text),
         None => (fmt::UNKNOWN.to_owned(), Role::Dim),
+    }
+}
+
+/// The version it runs or ran with. In the queue, one that is older than this view is named as
+/// such, because not every version can say so of itself.
+fn version(cx: &Cx<'_>, which: &Which<'_>) -> (String, Role) {
+    let own = &cx.doc.fastgate;
+    let queued = which.fastgate.filter(|_| which.run_id.is_none());
+    match queued.filter(|version| newer(own, version)) {
+        Some(version) => (
+            format!("{version}, older than this view's {own}"),
+            Role::Warn,
+        ),
+        None => known(which.fastgate),
     }
 }
 

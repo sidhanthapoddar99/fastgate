@@ -101,6 +101,36 @@ fn the_id_is_copied_by_a_click_in_a_small_and_in_a_large_panel() {
 }
 
 #[test]
+fn a_run_that_goes_on_or_waits_with_an_older_fastgate_than_the_view_says_so() {
+    let shown = |version: &str, keys: &str| {
+        let mut doc = story();
+        let Part::Read(queue) = &mut doc.queue else {
+            panic!("a queue");
+        };
+        let running = queue.running.iter_mut().map(|run| &mut run.fastgate);
+        let waiting = queue.waiting.iter_mut().map(|run| &mut run.fastgate);
+        running
+            .chain(waiting)
+            .for_each(|own| *own = Some(version.into()));
+        let mut s = Stage::new(doc);
+        s.press(keys);
+        s.screen(190, 50)
+    };
+    let (runs, waits) = (
+        "0.1.99, older than this view's 0.1.230",
+        "with the older fastgate 0.1.99",
+    );
+    for (keys, said) in [("1 up", runs), ("1", waits)] {
+        let screen = shown("0.1.99", keys);
+        assert!(screen.contains(said), "{keys}\n{screen}");
+        for other in ["0.1.230", "0.2.0"] {
+            let screen = shown(other, keys);
+            assert!(!screen.contains(" older "), "{keys} {other}\n{screen}");
+        }
+    }
+}
+
+#[test]
 fn the_details_of_a_run_say_its_version_and_unknown_where_nothing_says_it() {
     let version = |doc: Status, keys: &str| -> String {
         let mut s = Stage::new(doc);

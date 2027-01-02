@@ -548,4 +548,12 @@ fn a_persons_run_names_the_release_already_known_once() {
     };
     let shown = printed(&s, &releases.source(), &way);
     assert_eq!(shown.matches(&is_out(&new)).count(), expected, "{shown}");
+
+    // It is on this computer already, so the run names that one alone.
+    let program = s.home.path().join("newer");
+    super::older_version::installs(&s, &program, &new);
+    let shown = printed(&s, &releases.source(), &way);
+    let said = super::older_version::said(&new, &program);
+    assert_eq!(shown.matches(&said).count(), 1, "{shown}");
+    assert_eq!(shown.matches(&is_out(&new)).count(), 0, "{shown}");
 }

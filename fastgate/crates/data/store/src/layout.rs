@@ -37,6 +37,7 @@ pub enum Area {
     LastPage,
     Reports,
     Update,
+    Program,
     Vulnerabilities,
     Secrets,
     Removed,
@@ -45,7 +46,7 @@ pub enum Area {
 }
 
 impl Area {
-    pub const ALL: [Area; 17] = [
+    pub const ALL: [Area; 18] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -58,6 +59,7 @@ impl Area {
         Self::LastPage,
         Self::Reports,
         Self::Update,
+        Self::Program,
         Self::Vulnerabilities,
         Self::Secrets,
         Self::Removed,
@@ -80,6 +82,7 @@ impl Area {
             Self::LastPage => "last-page",
             Self::Reports => "reports",
             Self::Update => "update.json",
+            Self::Program => "program.json",
             Self::Vulnerabilities => "vulnerabilities",
             Self::Secrets => "secrets",
             Self::Removed => "removed",
@@ -90,7 +93,12 @@ impl Area {
 
     pub const fn kind(self) -> Kind {
         match self {
-            Self::Config | Self::Store | Self::Tui | Self::LastPage | Self::Update => Kind::File,
+            Self::Config
+            | Self::Store
+            | Self::Tui
+            | Self::LastPage
+            | Self::Update
+            | Self::Program => Kind::File,
             Self::Cache | Self::Runs | Self::Logs | Self::Secrets | Self::Removed => {
                 Kind::PerProject
             }
@@ -115,7 +123,7 @@ impl Area {
             Self::Logs => "fastgate-store",
             Self::Tools | Self::Resources => "fastgate-run",
             Self::Tui | Self::LastPage | Self::Reports => "fastgate-store",
-            Self::Update => "fastgate-update",
+            Self::Update | Self::Program => "fastgate-update",
             Self::Vulnerabilities => "fastgate-vulnerabilities",
             Self::Secrets => "fastgate-secrets",
             Self::Removed => "fastgate-projects",
@@ -155,6 +163,10 @@ impl Area {
                  its maintainers only when the person says yes"
             }
             Self::Update => "when fastgate last looked for a newer release, and what it found",
+            Self::Program => {
+                "the newest fastgate that has run with this home and where its program is, so a run \
+                 with an older one can name it"
+            }
             Self::Vulnerabilities => {
                 "the public lists of known vulnerabilities, for every project here, in SQLite"
             }

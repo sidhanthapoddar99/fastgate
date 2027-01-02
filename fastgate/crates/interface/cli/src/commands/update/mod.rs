@@ -2,14 +2,17 @@
 //! one there is. The live view's Updates rows and the line after a person's run use the same look.
 
 pub(crate) mod daily;
+mod older;
 mod view;
 pub(crate) use view::{Watch, check_now, install_newest, known};
 
+use crate::frame::events::Live;
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use crate::version::{EMBEDDED, shown};
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_base::version::newer;
 use fastgate_diag::{Diagnostic, codes::cli as code};
-use fastgate_update::{Checked, Download, Manager, Placed, Release, SELF_INSTALLS, Source, newer};
+use fastgate_update::{Checked, Download, Manager, Placed, Release, SELF_INSTALLS, Source};
 use serde::Serialize;
 use std::io::IsTerminal;
 use std::path::Path;
@@ -265,6 +268,13 @@ fn is_out_for(version: &str, have: &str, manager: Option<Manager>) -> String {
 fn by_hand(download: &Download) -> String {
     let Download { page, file } = download;
     format!("does not replace itself here: from {page} download {file}")
+}
+
+/// What a run asks about versions as it starts: whether a newer release is out, and whether a newer
+/// fastgate than this one is installed here.
+pub(crate) fn beside(live: &Live, home: &Path) {
+    live.daily(daily::start(live.draws(), home));
+    live.newer(older::look(home));
 }
 
 /// Where the releases are, or why this copy has none to update from.

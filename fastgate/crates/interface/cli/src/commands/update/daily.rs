@@ -3,7 +3,8 @@
 
 use crate::version::{EMBEDDED, shown};
 use fastgate_base::starter::Starter;
-use fastgate_update::{Checked, Look, Manager, Source, newer};
+use fastgate_base::version::newer;
+use fastgate_update::{Checked, Look, Manager, Source};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 

@@ -93,7 +93,7 @@ It picks the file for your system, shows the download as it comes, checks its SH
 
 A coding agent can install it too. Ask yours: *"Install fastgate with `curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh`, then set it up in this project."* The installer sees that an agent runs it, asks nothing, keeps the recommended settings, and tells the agent its next steps: the fastgate skill and `fastgate init`.
 
-To update it, run `fastgate update`. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off.
+To update it, run `fastgate update`. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off. A run that uses an older fastgate than the newest one on your computer names both versions in one line, because an agent's shell can be older than your last update.
 
 To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `.fastgate/` stays.
 

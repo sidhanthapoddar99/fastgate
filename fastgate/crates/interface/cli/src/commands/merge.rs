@@ -289,6 +289,7 @@ impl Driver for Terminal {
             gate::packages,
             gate::day_old,
             gate::not_asked,
+            gate::newer_fastgate,
         ];
         let lines = lines.map(|line| gated.document.as_ref().and_then(line));
         for line in lines.into_iter().flatten() {

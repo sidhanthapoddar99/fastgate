@@ -14,6 +14,7 @@ mod init;
 mod inspect;
 mod no_tool;
 mod older_flags;
+pub(crate) mod older_version;
 mod one_command;
 mod optimizations;
 // Which folders are for temporary files is fixed on Unix alone, so the made-up ones are its own.
