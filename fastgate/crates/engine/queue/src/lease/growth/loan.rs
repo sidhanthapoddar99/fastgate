@@ -22,6 +22,27 @@ impl Lease {
             .then(|| self.watch(queue, width, true, || {}))?
     }
 
+    /// The cache has settled or declined placement. Return only its promise,
+    /// leaving any case loans in place. Never lower a live kernel ceiling.
+    pub fn end_build(&self) -> Result<()> {
+        let mut raises = lock(&self.raises);
+        if raises.build == 0 {
+            return Ok(());
+        }
+        let admission = self.store.admission()?;
+        let mut record = self.store.registered_launch(&self.registration())?;
+        let next = Raises {
+            build: 0,
+            ..*raises
+        };
+        record.promised_memory = next
+            .promise(self.runner_memory())
+            .map(|n| n.saturating_add(self.external_memory()));
+        self.store.write_launch(&admission, self.run(), &record)?;
+        *raises = next;
+        Ok(())
+    }
+
     /// What this process borrowed for the run and has not given back.
     pub fn loan(&self) -> u64 {
         lock(&self.raises).loan
@@ -139,6 +160,7 @@ impl CapacityEvents {
     ) -> std::result::Result<(), E> {
         let mut raises = lock(&lease.raises);
         let awaited = raises.awaited.unwrap_or(0);
+        let with_build = wanted.saturating_add(raises.build);
         self.pending.store(false, Ordering::Release);
         let mut look = |admission: &Admission,
                         record: &mut LaunchRecord|
@@ -147,10 +169,11 @@ impl CapacityEvents {
             // Nothing when the queue cannot be told, or while a run waits that needs the room.
             let offer = self.seen(&lease.store, admission).map_or(0, |seen| {
                 let own = (&seen.own, seen.own.held);
-                schedule::live_loan(&seen.machine, &seen.leases, own, &seen.bounds, wanted)
+                schedule::live_loan(&seen.machine, &seen.leases, own, &seen.bounds, with_build)
+                    .saturating_sub(raises.build)
             });
             let more = wanted > had && offer >= wanted;
-            if more && !record.allows(own.saturating_add(wanted)) {
+            if more && !record.allows(own.saturating_add(with_build)) {
                 return Ok(Some(record.clone()));
             }
             let loan = if more {
@@ -175,7 +198,10 @@ impl CapacityEvents {
         let low = self.recorded(lease, runs, &mut look)?.flatten();
         // The limit goes up without the queue's lock, so what the queue lends is looked at again. A
         // smaller one than the run awaits would only end that question.
-        let limit = lease.runner_memory().saturating_add(wanted).max(awaited);
+        let limit = lease
+            .runner_memory()
+            .saturating_add(with_build)
+            .max(awaited);
         if let Some(record) = low
             && lease.raise(&record, limit, RAISED_WITHIN) == Ok(true)
         {
@@ -213,16 +239,17 @@ impl CapacityEvents {
             let next = held.saturating_add(extra);
             record.promised_memory = Some(next.saturating_add(lease.external_memory()));
             lease.store.write_launch(admission, lease.run(), record)?;
-            raises.awaited = Some(next);
-            Ok(Some((record.clone(), seen.own.charged_threads())))
+            raises.build = extra;
+            Ok(Some((record.clone(), next)))
         };
-        let Ok(Some(Some((record, width)))) = self.recorded(lease, &|| true, reserve) else {
+        let Ok(Some(Some((record, next)))) = self.recorded(lease, &|| true, reserve) else {
             return 0;
         };
-        if self.raised(lease, &record, (width, width), &mut raises) {
-            lease.runner_memory().saturating_sub(held)
-        } else {
-            0
+        if lease.raise(&record, next, RAISED_WITHIN) == Ok(true) && record.allows(next) {
+            return raises.build;
         }
+        drop(raises);
+        let _ = lease.end_build();
+        0
     }
 }

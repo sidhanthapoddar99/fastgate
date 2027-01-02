@@ -30,6 +30,8 @@ pub(in crate::lease) struct Raises {
     pub(super) awaited: Option<u64>,
     /// What it borrows beside its own.
     pub(super) loan: u64,
+    /// Temporary room for compiler files, separate from what cases may borrow.
+    pub(super) build: u64,
     /// systemd could not be asked for more memory of the run's own, so the run grows only as far as the
     /// memory it has reaches.
     pub(super) refused: bool,
@@ -38,7 +40,7 @@ pub(in crate::lease) struct Raises {
 impl Raises {
     /// What the queue charges the run for, when that is more than its `own` memory.
     pub(super) fn promise(self, own: u64) -> Option<u64> {
-        let borrows = own.saturating_add(self.loan);
+        let borrows = own.saturating_add(self.loan).saturating_add(self.build);
         Some(borrows.max(self.awaited.unwrap_or(0))).filter(|all| *all > own)
     }
 }
@@ -75,7 +77,9 @@ impl CapacityEvents {
         if let Some(arrived) = arrived {
             next.awaited = None;
             // What the run gets of its own it owes no more.
-            next.loan = next.loan.saturating_sub(own.saturating_sub(held));
+            let added = own.saturating_sub(held);
+            next.build = next.build.saturating_sub(added.saturating_sub(next.loan));
+            next.loan = next.loan.saturating_sub(added);
             now.expanded_memory = Some(arrived.saturating_add(ext));
             // Only now may the run use the width that it was promised with this memory.
             now.width_since_ms = Some(crate::clock::boot_ms());

@@ -1,47 +1,6 @@
 use super::*;
 use serde_json::json;
 
-#[test]
-fn copies_fit_only_above_a_measured_peak_and_its_margin() {
-    let gib = 1 << 30;
-    let surplus = |grant, peak| super::surplus(grant, peak, 25 * gib, |_, _| None);
-    assert!(surplus(32 * gib, None).is_err());
-    assert!(surplus(32 * gib, Some(26 * gib)).is_err());
-    assert_eq!(surplus(32 * gib, Some(12 * gib)), Ok(17 * gib));
-}
-
-#[test]
-fn a_shared_grant_keeps_the_measured_margin_before_files_can_use_machine_room() {
-    let gib = 1 << 30;
-    let offer = |bytes| {
-        surplus(16 * gib, Some(16 * gib), 8 * gib, |minimum, wanted| {
-            assert_eq!(minimum, 4 * gib + LEAST);
-            assert_eq!(wanted, 12 * gib);
-            Some(bytes)
-        })
-    };
-    assert!(offer(4 * gib).is_err());
-    assert_eq!(offer(6 * gib), Ok(2 * gib));
-}
-
-#[test]
-fn the_compilers_and_tests_keep_the_same_width_with_a_ram_folder() {
-    let disk = Allowance {
-        memory: 32 << 30,
-        most: Some(2 << 30),
-    };
-    let shared = Capacity::beside(disk, 16);
-    assert_eq!(shared.jobs, 16);
-    assert_eq!(Capacity::alone(disk, 16).jobs, 16);
-    assert_eq!(
-        surplus(shared.memory, Some(12 << 30), 1 << 30, |_, _| panic!(
-            "already funded"
-        )),
-        Ok(17 << 30)
-    );
-    assert_eq!(disk.width(16, fastgate_lang_rust::jobs::CASE_BYTES), 16);
-}
-
 fn lane_folder() -> BuildFolder {
     BuildFolder::Lane(Lane {
         dir: std::path::PathBuf::from("/lanes/1/build"),

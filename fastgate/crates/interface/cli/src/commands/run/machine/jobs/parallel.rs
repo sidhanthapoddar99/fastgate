@@ -383,9 +383,11 @@ impl Driver<'_, '_> {
         }
         if !batch.interrupted
             && let Some(cache) = &claimed
-            && let Some(passed) = batch.built_in_ram()
         {
-            batch.warnings.extend(builds::settle(cache, passed));
+            let passed = batch.built_in_ram();
+            batch
+                .warnings
+                .extend(builds::settle(self.lease, cache, passed));
         }
         let outcome = report::render_selection(self, &dir, &mut batch)?;
         Ok(builds::account(

@@ -799,10 +799,13 @@ fn run_targets(
         audit::leave(folder, &finished.audits)?;
     }
     let in_ram = |target: &session::TargetReport| target.build_placement.name() == "ram";
-    if let Some(cache) = run.machine.claimed_builds()
-        && report.targets.iter().any(in_ram)
-    {
-        diags.extend(machine::builds::settle(cache, report.exit() == 0));
+    if let Some(cache) = run.machine.claimed_builds() {
+        let passed = report
+            .targets
+            .iter()
+            .any(in_ram)
+            .then(|| report.exit() == 0);
+        diags.extend(machine::builds::settle(run.machine.lease(), cache, passed));
     }
     let empty = Default::default();
     let answered = work.answered.unwrap_or(&empty);
