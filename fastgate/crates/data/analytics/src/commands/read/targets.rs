@@ -189,3 +189,36 @@ fn read_stored(
     }
     Ok(())
 }
+
+pub(super) fn recipe_cache(
+    conn: &Connection,
+    ages: &mut Ages,
+    written: u32,
+) -> rusqlite::Result<Vec<super::RecipeDay>> {
+    let mut out = Vec::new();
+    if written < crate::store::RECIPE_CACHE_SCHEMA {
+        return Ok(out);
+    }
+    let mut query = conn.prepare_cached(
+        "SELECT day, project, in_ram, on_disk, ram_bytes, unknown FROM recipe_cache_day
+         WHERE day BETWEEN date(?1, ?2) AND ?1 ORDER BY day, project",
+    )?;
+    let mut rows = query.query(params![ages.today(), back()])?;
+    while let Some(row) = rows.next()? {
+        let day: String = row.get(0)?;
+        let Some(age) = kept_age(conn, ages, &day)? else {
+            continue;
+        };
+        out.push(super::RecipeDay {
+            age,
+            project: row.get(1)?,
+            totals: crate::commands::RecipeTotals {
+                in_ram: unsigned(row.get(2)?),
+                on_disk: unsigned(row.get(3)?),
+                ram_bytes: unsigned(row.get(4)?),
+                unknown: unsigned(row.get(5)?),
+            },
+        });
+    }
+    Ok(out)
+}

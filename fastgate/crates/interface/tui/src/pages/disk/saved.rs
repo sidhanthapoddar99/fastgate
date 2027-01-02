@@ -36,6 +36,7 @@ pub(super) struct Saved {
     /// Today, the last 7 days, and a longer range when that is in view.
     ranges: Vec<Named>,
     builds: Option<String>,
+    recipes: Option<String>,
 }
 
 impl Saved {
@@ -52,7 +53,8 @@ impl Saved {
                 (columns::head(cx, range), all.bytes)
             })
             .collect();
-        if ranges.iter().all(|(_, bytes)| bytes.is_empty()) {
+        let recipes = recipe_line(c, project);
+        if recipes.is_none() && ranges.iter().all(|(_, bytes)| bytes.is_empty()) {
             return None;
         }
         Some(Self {
@@ -62,6 +64,7 @@ impl Saved {
             },
             ranges,
             builds: builds(c, project),
+            recipes,
         })
     }
 
@@ -104,8 +107,43 @@ impl Saved {
             let more = if text.ends_with('…') { "" } else { "…" };
             *last = Line::from(cx.theme.span(Role::Text, text + more));
         }
+        if let Some(recipes) = &self.recipes {
+            lines.extend(wrapped(cx.theme, Role::Text, recipes, width));
+        }
         lines
     }
+}
+
+fn recipe_line(c: &Commands, project: Option<&str>) -> Option<String> {
+    let week = Range::Week.window();
+    let mut ram = 0;
+    let mut disk = 0;
+    let mut bytes = 0u64;
+    let mut unknown = 0;
+    for day in &c.recipe_cache {
+        if week.holds(day.age) && project.is_none_or(|name| name == day.project) {
+            ram += day.in_ram;
+            disk += day.on_disk;
+            bytes = bytes.saturating_add(day.ram_bytes);
+            unknown += day.unknown;
+        }
+    }
+    if ram + disk == 0 {
+        return None;
+    }
+    let wrote = if ram == 0 {
+        String::new()
+    } else if unknown == ram {
+        " · RAM writes unknown".to_owned()
+    } else {
+        let mark = if unknown == 0 { "" } else { "+" };
+        format!(" · {}{mark} written to RAM", fmt::disk(bytes))
+    };
+    Some(format!(
+        "Recipe steps in 7 days: {} in RAM, {} on disk{wrote}",
+        fmt::number(ram),
+        fmt::number(disk)
+    ))
 }
 
 /// The days since fastgate began to count, at most the last 7.

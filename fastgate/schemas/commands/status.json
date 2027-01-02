@@ -545,6 +545,22 @@
                 ]
               }
             },
+            "recipe_cache": {
+              "type": "array",
+              "description": "Daily totals for steps that requested a recipe folder. Counts exclude reused steps and Rust build totals.",
+              "items": {
+                "type": "object",
+                "required": ["age", "project", "in_ram", "on_disk", "ram_bytes", "unknown"],
+                "properties": {
+                  "age": {"type":"integer","minimum":0},
+                  "project": {"type":"string"},
+                  "in_ram": {"type":"integer","minimum":0},
+                  "on_disk": {"type":"integer","minimum":0},
+                  "ram_bytes": {"type":"integer","minimum":0},
+                  "unknown": {"type":"integer","minimum":0,"description":"Steps in RAM without a byte measurement."}
+                }
+              }
+            },
             "builds": {
               "type": "array",
               "description": "The Cargo builds of each day and project, one for each check that built, by why they kept out of RAM.",

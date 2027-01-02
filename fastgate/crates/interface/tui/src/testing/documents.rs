@@ -102,6 +102,7 @@ pub(crate) fn fresh() -> Status {
         days: Vec::new(),
         targets: Vec::new(),
         written: Vec::new(),
+        recipe_cache: Vec::new(),
         builds: Vec::new(),
         read_at_ms,
     }));

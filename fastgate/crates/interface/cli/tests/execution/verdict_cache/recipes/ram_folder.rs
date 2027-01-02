@@ -193,3 +193,24 @@ fn the_machine_can_turn_the_cache_off_after_measurement() {
     let attempted = paths(&sample, "started");
     assert_eq!(attempted[0], attempted[1]);
 }
+
+#[test]
+fn machine_status_counts_each_requested_folder_once_and_omits_a_kept_step() {
+    if guard_off() || has_swap() {
+        return;
+    }
+    let sample = project();
+    run(&sample, 0);
+    run(&sample, 0);
+    write(sample.dir.path(), "input", "two\n");
+    let warm = run(&sample, 0);
+    let (doc, _) = sample.json(&["status", "--machine"]);
+    conforms(&sample, &["status"], &doc);
+    let commands = &doc["status"]["commands"];
+    let day = &commands["recipe_cache"][0];
+    assert_eq!(day["in_ram"], 1, "{day}");
+    assert_eq!(day["on_disk"], 1, "{day}");
+    assert_eq!(day["ram_bytes"], location(&warm)["write_bytes"]);
+    assert_eq!(day["unknown"], 0);
+    assert_eq!(commands["builds"], serde_json::json!([]));
+}

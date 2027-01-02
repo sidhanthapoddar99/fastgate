@@ -30,9 +30,9 @@ pub use parts::{LANE_WAIT, Parts, Span, extent, is_test, spent_in, split};
 pub(crate) use read::duration;
 pub use read::{
     Activity, Anchor, Bucket, BuildDay, By, CommandDayRow, DayRow, DiskDay, Find, Listing,
-    MOST_BUCKETS, Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity,
-    first_of_version, newest, newest_end, newest_of_checkouts, project_of, projects, read,
-    started_in, versions, window,
+    MOST_BUCKETS, Passed, Place, Read, RecipeDay, Seen, StarterSums, Sums, Today, Window,
+    WindowAsk, activity, first_of_version, newest, newest_end, newest_of_checkouts, project_of,
+    projects, read, started_in, versions, window,
 };
 pub use records::{
     BuildUse, Changed, Graph, Kept, Listed, Needs, Proof, Question, Records, SharedBuild, StepCost,
@@ -45,7 +45,7 @@ pub use sums::spread;
 pub use units::{UnitCost, unit_times};
 pub use waits::for_what;
 pub use why_ran::WhyRan;
-pub use write::{Ended, record_ended};
+pub use write::{Ended, RecipeTotals, record_ended};
 
 use crate::outcome;
 use fastgate_base::rerun_cause::RerunCause;

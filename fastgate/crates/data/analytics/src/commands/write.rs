@@ -22,6 +22,8 @@ use std::time::Duration;
 pub struct Ended<'a> {
     pub runs: &'a [(RunRow, &'a [TargetRow], &'a [CaseRow])],
     pub command: Option<&'a Command>,
+    /// Daily recipe totals for this command.
+    pub recipe_cache: RecipeTotals,
     /// What `command` leaves beside its costs.
     pub records: Option<&'a Records>,
     /// The cases of the targets of these runs.
@@ -50,6 +52,9 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
         }
         if let Some(command) = ended.command {
             insert_command(tx, command, known)?;
+            if known >= crate::store::RECIPE_CACHE_SCHEMA {
+                ended.recipe_cache.add(tx, command)?;
+            }
             if let Some(kept) = ended.records {
                 records::insert(tx, command, kept, known)?;
             }
@@ -268,4 +273,40 @@ fn insert_failures(tx: &Transaction<'_>, c: &Command, ended_ms: i64) -> rusqlite
         ])?;
     }
     Ok(())
+}
+
+/// One count per requested folder. No estimate of disk writes or credit for reuse.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecipeTotals {
+    pub in_ram: u64,
+    pub on_disk: u64,
+    pub ram_bytes: u64,
+    pub unknown: u64,
+}
+
+impl RecipeTotals {
+    fn add(self, tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
+        if self.in_ram == 0 && self.on_disk == 0 {
+            return Ok(());
+        }
+        let ended = c
+            .started_ms
+            .saturating_add(i64::try_from(c.whole.as_millis()).unwrap_or(i64::MAX));
+        tx.prepare_cached(
+            "INSERT INTO recipe_cache_day (day, project, in_ram, on_disk, ram_bytes, unknown)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (day, project) DO UPDATE SET
+                in_ram = in_ram + excluded.in_ram, on_disk = on_disk + excluded.on_disk,
+                ram_bytes = ram_bytes + excluded.ram_bytes, unknown = unknown + excluded.unknown",
+        )?
+        .execute(params![
+            disk::day_of(tx, ended)?,
+            c.project,
+            clamp(self.in_ram),
+            clamp(self.on_disk),
+            clamp(self.ram_bytes),
+            clamp(self.unknown)
+        ])?;
+        Ok(())
+    }
 }

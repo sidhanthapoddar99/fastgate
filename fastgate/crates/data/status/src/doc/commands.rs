@@ -31,6 +31,8 @@ pub struct Commands {
     pub written: Vec<WrittenIn>,
     /// Per day and project, the Cargo builds with their files in RAM, and why the others were not.
     pub builds: Vec<BuildDay>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recipe_cache: Vec<super::RecipeDay>,
     pub read_at_ms: u64,
 }
 

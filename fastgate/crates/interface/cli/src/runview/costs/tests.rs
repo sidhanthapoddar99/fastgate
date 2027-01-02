@@ -895,3 +895,17 @@ fn long_admission_waits_reach_the_agent_and_the_log() {
     assert!(short.get("queue_wait").is_none());
     assert!(!report_text(&short).contains("waited"));
 }
+
+#[test]
+fn recipe_cache_days_count_only_steps_with_placement_and_leave_missing_bytes_unknown() {
+    let doc = json!({"ram_cache": {
+        "rust":{"output_admitted_bytes": 123},
+        "recipes":[{"name":"cold","placement":"disk"},{"name":"warm","placement":"ram","write_bytes":4096},{"name":"unknown","placement":"ram"}]
+    }});
+    let got = super::recipe_totals(&doc);
+    assert_eq!(
+        (got.in_ram, got.on_disk, got.ram_bytes, got.unknown),
+        (2, 1, 4096, 1)
+    );
+    assert_eq!(super::recipe_totals(&json!({})), Default::default());
+}

@@ -182,6 +182,8 @@ Set `ram.budget` to `0GiB` to turn it off. On the next command, fastgate release
 
 A recipe block can offer a private directory with `ram-folder.variable`. See `21_recipes.md` for the conditions. The owner’s limit and idle timer apply to Rust and recipes together. Clearing the cache discards these working directories. `fastgate cache clear-ram --json` reports `freed_bytes`, including `rust` and `recipes`.
 
+The live Disk page counts recipe steps separately from Cargo builds. In `fastgate status --machine --json`, `status.commands.recipe_cache` lists each day and project that requested a folder. `in_ram` and `on_disk` count steps. `ram_bytes` counts allocated bytes of new or changed files still present at the end. When `unknown` is positive, the byte count is a lower bound. Reusing a step adds no writes. These amounts exclude temporary files that were removed during the step.
+
 ### Which Rust builds can use it
 
 Every build folder inside the checkout, also one that the project names itself:

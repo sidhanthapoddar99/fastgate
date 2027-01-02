@@ -27,3 +27,19 @@ CREATE TRIGGER builds_of_a_dropped_day AFTER DELETE ON command_day BEGIN
   DELETE FROM build_day WHERE day = OLD.day;
 END;
 ";
+
+/// Older binaries can still write commands. Their unmeasured steps contribute no samples.
+pub(super) const RECIPE_CACHE: &str = "
+CREATE TABLE recipe_cache_day (
+  day TEXT NOT NULL,
+  project TEXT NOT NULL,
+  in_ram INTEGER NOT NULL,
+  on_disk INTEGER NOT NULL,
+  ram_bytes INTEGER NOT NULL,
+  unknown INTEGER NOT NULL,
+  PRIMARY KEY (day, project)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER recipe_cache_of_a_dropped_day AFTER DELETE ON command_day BEGIN
+  DELETE FROM recipe_cache_day WHERE day = OLD.day;
+END;
+";

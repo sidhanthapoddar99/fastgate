@@ -83,6 +83,18 @@ pub(crate) fn read(
             written: added_up(&targets),
             targets,
             builds: read.builds.into_iter().map(build_day).collect(),
+            recipe_cache: read
+                .recipe_cache
+                .into_iter()
+                .map(|day| crate::doc::RecipeDay {
+                    age: day.age,
+                    project: day.project,
+                    in_ram: day.totals.in_ram,
+                    on_disk: day.totals.on_disk,
+                    ram_bytes: day.totals.ram_bytes,
+                    unknown: day.totals.unknown,
+                })
+                .collect(),
             read_at_ms: now_ms,
         })),
         disks: read.disks,

@@ -151,6 +151,7 @@ fn commands() -> Commands {
         targets: days::targets(),
         // The view adds up the days itself.
         written: Vec::new(),
+        recipe_cache: Vec::new(),
         builds: days::builds(),
         read_at_ms: NOW as u64 - 400,
     }
