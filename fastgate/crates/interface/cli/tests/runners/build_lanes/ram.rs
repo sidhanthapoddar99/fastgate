@@ -217,7 +217,9 @@ fn goes_on(lab: &Lab, tree: &Path) {
 fn a_disk_build_after_an_edit_that_did_not_compile_leaves_ram_usable() {
     let Some(lab) = lab() else { return };
     let a = with_links(&lab);
-    budget(&lab, 0);
+    // An explicit zero clears this home's idle builds, including the links
+    // this test needs. An unset budget runs on disk without clearing them.
+    lab.settings("reserve: { disk-floor: 0KiB }\n");
     Lab::give(&a, 4, 4);
     build(&lab, &a).built_in(1, 0);
     budget(&lab, 2);

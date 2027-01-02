@@ -176,7 +176,7 @@ ram:
 
 The budget is a ceiling. The queue counts retained files and room for active writes. Linux often gives `/dev/shm` half of RAM. If a 90 GiB budget exceeds the disk’s capacity, Setup and Doctor show the command the user can run to enlarge it until reboot, `sudo mount -o remount,size=90G /dev/shm`. It may ask for a password. Never run it for the user.
 
-Set `ram.budget` to `0GiB` to turn it off. All worktrees share the budget. Each keeps its own compiler files.
+Set `ram.budget` to `0GiB` to turn it off. On the next command, fastgate releases idle builds last claimed by this home. Other homes keep their builds and the shared shutdown saver stays on while any build needs saving. All worktrees share the budget. Each keeps its own compiler files.
 
 ### Which builds can use it
 

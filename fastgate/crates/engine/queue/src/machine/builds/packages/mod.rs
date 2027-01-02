@@ -519,7 +519,7 @@ pub fn reader(path: &Path, source: &Path) -> io::Result<File> {
 }
 
 /// The absence of a user manager makes a restart equivalent to a crash.
-pub(super) fn arm(enabled: bool) {
+pub(super) fn arm() {
     let root = disk::account();
     if !matches!(disk::exists(&root), Ok(true)) {
         return;
@@ -527,8 +527,12 @@ pub(super) fn arm(enabled: bool) {
     let Ok(boot) = crate::store::boot_id() else {
         return;
     };
-    let needed = enabled && save::dirty(&root, boot).unwrap_or(true);
+    let needed = needs_saver(&root, boot);
     let _ = fastgate_exec::isolation::systemd::cache_save::set(needed);
+}
+
+fn needs_saver(root: &Path, boot: &str) -> bool {
+    save::dirty(root, boot).unwrap_or(true)
 }
 
 pub fn shutdown(stage: Stage) -> io::Result<u64> {
