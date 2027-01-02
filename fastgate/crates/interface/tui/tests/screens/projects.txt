@@ -231,10 +231,10 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮
- │ Runs             3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 1 set here    │ │ none                 │
- │ Errors        ✗2 4 │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 9          │ │ runs stay here       │
- │                    │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰───────────────╯ ╰──────────────────────╯
+ │ Recent           2 │ ╭ Version ────────────╮ ╭ Abilities ─────────────╮ ╭ Settings ─────────╮ ╭ Machines ──────────╮
+ │ Runs             3 │ │ 0.1.230             │ │ 4 of 5 on              │ │ 1 set here        │ │ none               │
+ │ Errors        ✗2 4 │ │ 1 older this week   │ │ ! 1 can be turned on   │ │ of 9 it can set   │ │ runs stay here     │
+ │                    │ ╰─────────────────────╯ ╰────────────────────────╯ ╰───────────────────╯ ╰────────────────────╯
  │ Resources          │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────── 10 of 12 ─╮
  │ Speed            5 │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK             FOLDER, OR WHY IT STAYS    │
  │ Disk             6 │ │ [ ]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop     │
@@ -534,10 +534,10 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Recent           2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ────────────────╮ ╭ Other machines ─────────────────╮
- │ Runs             3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 1 set here               │ │ none                            │
- │ Errors        ✗2 4 │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 9 it can set          │ │ runs stay on this one           │
- │                    │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯
+ │ Recent           2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ───────────────╮ ╭ Other machines ──────────────────╮
+ │ Runs             3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 1 set here              │ │ none                             │
+ │ Errors        ✗2 4 │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 9 it can set         │ │ runs stay on this one            │
+ │                    │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────────╯ ╰──────────────────────────────────╯
  │ Resources          │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────────────────────────────────────────────── 10 of 12 ─╮
  │ Speed            5 │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK             FOLDER, OR WHY IT STAYS                                            │
  │ Disk             6 │ │ [ ]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop                                             │
