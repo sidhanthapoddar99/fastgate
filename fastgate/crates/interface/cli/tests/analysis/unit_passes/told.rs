@@ -30,7 +30,7 @@ fn a_gate_says_why_a_unit_ran() {
     project.run(&["run"]);
     project.write("app/a.py", "a = 3\n");
     let text = stdout(&project.run(&["run"]));
-    let line = "  py.typecheck ran: there is no matching verified pass (changed: files). ";
+    let line = "  py.typecheck ran: there is no matching verified pass (changed: files: app/a.py). ";
     assert!(text.contains(line), "{text}");
     assert!(text.contains(" · 1 of 2 reused, "), "{text}");
 }

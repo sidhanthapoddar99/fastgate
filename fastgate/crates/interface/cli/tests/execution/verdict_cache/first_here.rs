@@ -102,7 +102,7 @@ fn a_first_run_in_a_worktree_names_what_the_last_run_in_another_one_had_differen
     fs::write(here.join("shared.in"), "dependency two").unwrap();
     let note = ran(&f, &here, &search);
     let why = note["why"].as_str().unwrap();
-    let changed = "there is no matching verified pass (changed: files). ";
+    let changed = "there is no matching verified pass (changed: files: shared.in). ";
     assert!(why.starts_with(changed), "{note}");
     assert!(note.get("compared_with").is_none(), "{note}");
 }
