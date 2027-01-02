@@ -9,6 +9,7 @@
 - **A changed reserve counts at once,** for the queue and for the runs that go on. Work that has begun keeps its memory limit.
 - Settings and `fastgate setup` offer the whole computer, for threads, for memory and for Rust builds in RAM. The bar shows the recommended maximum and the real one. `fastgate doctor` says when the memory disk is smaller than what you set, and how to enlarge it.
 - `fastgate queue` keeps the thread budget and the sum of all run limits apart. Runs can share idle threads, so the sum can be larger, and the queue says by how much.
+- **A run is no longer stopped for memory (FG8024) because of one program inside it with a small limit of its own,** such as a database in a container or a scope. It had room itself, and so had the computer. Now a run ends for memory pressure only at its own limit, or when the computer is short.
 - After a pause `fastgate queue` says `busy unknown` until it has measured, and `null` in `--json`. It said 0.0 busy.
 
 ## 0.11.0
