@@ -854,3 +854,44 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
         .expect("test rung width");
     assert!(width >= 4, "test rung reported narrow width {width}: {doc}");
 }
+
+#[test]
+fn one_idle_final_check_leaves_the_rest_of_the_run_to_a_waiter() {
+    if guard_off() {
+        return;
+    }
+    let sample = parallel_project("cpu=4 memory=8192MiB");
+    let root = sample.dir.path();
+    let file = ".fastgate/boundaries/api.yaml";
+    let mut api = std::fs::read_to_string(root.join(file)).expect("fixture");
+    api.push_str(
+        "  after: { type: check, run: [sh, -c, 'touch last-started; while [ ! -e waiter-up ]; do sleep 0.02; done'], reads: [], limit: 8s }\n",
+    );
+    sample.write(file, &api);
+    commit(root, "one check after four tests");
+    sample.write("go", "");
+    let mut run = piped(sample.kept_command().args(["run", "--json"]).envs([
+        COLD,
+        PER_THREAD,
+        ("FG_TEST_BUSY_CORES", "0 0"),
+    ]));
+    until_beside(&mut run, "one final check", || {
+        root.join("last-started").exists()
+    });
+    let mut waiter = hold_threads(&sample, "3", "waiter");
+    until_beside_all(
+        &mut [&mut *run, &mut *waiter],
+        "the waiter starts before the last check ends",
+        || root.join("waiter-up").exists(),
+    );
+    sample.write("waiter-done", "");
+    assert!(waiter.wait_with_output().unwrap().status.success());
+    let (doc, exit) = document(&run.wait_with_output().unwrap());
+    assert_eq!(exit, 0, "{doc}");
+    let entries = widths(&doc);
+    assert_eq!(started_width(&entries).0, 4, "{entries:?}");
+    assert!(
+        entries.iter().any(|&(_, width, _)| width == 1),
+        "{entries:?}"
+    );
+}
