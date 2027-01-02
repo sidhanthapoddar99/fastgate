@@ -578,6 +578,7 @@ fn keyed(
             node: reads.node,
             python: reads.python,
             within: own_files,
+            only_operands: reads.only_operands,
         },
         over,
     };

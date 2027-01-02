@@ -107,7 +107,10 @@ fn a_tracked_source_link_still_counts_the_bytes_of_its_ignored_target() {
 fn a_module_and_an_include_outside_the_operands_never_reach_rustfmt() {
     let sample = project();
     sample.write(".gitignore", "/generated/\n");
-    sample.write("src/lib.rs", "#[path = \"../generated/part.rs\"]\nmod part;\ninclude!(\"../generated/items.rs\");\n");
+    sample.write(
+        "src/lib.rs",
+        "#[path = \"../generated/part.rs\"]\nmod part;\ninclude!(\"../generated/items.rs\");\n",
+    );
     let check = || {
         let doc = super::report(&sample, &["run", "app.format"], 0);
         super::super::unit(&doc["targets"], "app.format").clone()

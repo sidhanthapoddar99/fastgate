@@ -144,6 +144,27 @@ pub struct Whole {
     until: Instant,
 }
 
+/// A complete set of listed operands needs no ignored inventory. Configs and
+/// tools have their own stamps. Keep the wider key for additional input rules
+/// or a generated operand outside this listing.
+fn operands_only(request: &Request<'_>, derived: &Derived<'_>, kept: &Kept) -> bool {
+    let Some(tool) = request.around.opens.filter(|tool| tool.only_operands) else {
+        return false;
+    };
+    derived.folders.is_empty()
+        && request.around.made.is_empty()
+        && request.around.scripts.is_empty()
+        && reads(request).is_empty()
+        && rewrites(request).is_empty()
+        && tool.within.as_ref().is_some_and(|files| {
+            files.iter().all(|path| {
+                kept.files
+                    .file(path)
+                    .is_some_and(|f| f.kind != Kind::Absent)
+            })
+        })
+}
+
 impl Whole {
     pub(super) fn of(
         request: &Request<'_>,
@@ -157,17 +178,26 @@ impl Whole {
         if request.around.opens.is_some() {
             kept.refuse(&|_| true)?;
         }
-        let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
-        let mut wanted = wanted(request, listing, (folders, &links), until)?;
-        wanted.stamped.clone_from(&stamped);
-        let one = request.targets.first().filter(|_| {
-            request.around.own && request.targets.len() == 1 && request.around.opens.is_none()
-        });
-        let own = one.map(|name| (request, *name));
-        let ignored = ignored(listing, own, wanted, until)?;
+        let only = operands_only(request, derived, &kept);
+        let ignored = if only {
+            Arc::default()
+        } else {
+            let folders = super::inside(listing.files().root(), derived.folders)?;
+            let mut wanted = wanted(request, listing, (folders, &links), until)?;
+            wanted.stamped.clone_from(&stamped);
+            let one = request.targets.first().filter(|_| {
+                request.around.own && request.targets.len() == 1 && request.around.opens.is_none()
+            });
+            let own = one.map(|name| (request, *name));
+            ignored(listing, own, wanted, until)?
+        };
         let opens = request.around.opens.cloned().map(|opens| {
-            let digest = kept.files.digest_opening(&|_| true, Some(&opens));
+            let digest = if only {
+                kept.files.digest(&|path| opens.holds(path))
+            } else {
+                kept.files.digest_opening(&|_| true, Some(&opens))
+            };
             (opens, digest)
         });
         Ok(Self {

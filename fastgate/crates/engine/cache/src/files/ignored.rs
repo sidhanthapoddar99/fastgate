@@ -118,6 +118,7 @@ pub enum Where {
     All,
 }
 
+#[derive(Default)]
 pub struct Ignored {
     installed: Digests,
     files: Digests,

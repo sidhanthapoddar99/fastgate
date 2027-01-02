@@ -191,6 +191,8 @@ impl Language for Rust<'_> {
         Some(PassReads {
             endings,
             own_files: true,
+            // Each source is passed explicitly and skip_children is fixed by the invocation.
+            only_operands: tool == Tool::Rustfmt,
             builds: tool == Tool::Clippy,
             sources: &["rs"],
             ..PassReads::default()

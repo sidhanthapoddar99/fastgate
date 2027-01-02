@@ -155,6 +155,8 @@ pub struct PassReads {
     /// Whether only the files that the unit rests on count. With no `endings`, each of them does,
     /// whatever its kind.
     pub own_files: bool,
+    /// The tool takes exactly the selected operands and discovers no other source by name.
+    pub only_operands: bool,
     /// Whether it is a build, which says what else it read.
     pub builds: bool,
     /// The endings of its source files, by which a build finds more of them.

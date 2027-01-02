@@ -19,6 +19,8 @@ pub struct Opens {
     /// Exact project paths for one scoped target. The inventory, whose order
     /// decides the digest, probes this set once per listed file.
     pub within: Option<HashSet<PathBuf>>,
+    /// The tool cannot discover more names beyond its operands and separately stamped settings.
+    pub only_operands: bool,
 }
 
 impl Opens {
