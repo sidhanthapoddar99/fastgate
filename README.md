@@ -93,7 +93,7 @@ It picks the file for your system, shows the download as it comes, checks its SH
 
 A coding agent can install it too. Ask yours: *"Install fastgate with `curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh`, then set it up in this project."* The installer sees that an agent runs it, asks nothing, keeps the recommended settings, and tells the agent its next steps: the fastgate skill and `fastgate init`.
 
-To update it, run `fastgate update`. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off.
+To update it, run `fastgate update`. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off. A run that uses an older fastgate than the newest one on your computer names both versions in one line, because an agent's shell can be older than your last update.
 
 To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `.fastgate/` stays.
 
@@ -218,9 +218,11 @@ ram:
 
 The first Rust test build runs on disk to measure its memory use. `fastgate run` and `fastgate merge` share that measurement across compiler job counts.
 
+When a checkout uses its own build folder, a Rust library can be a link to the file in RAM. To include test programs, set `ram-test-programs: true` in `.fastgate/languages/rust.yaml`. Leave it off if tests find files relative to their executable or run where the RAM directory is invisible. Cargo keeps its usual paths. The cache saves the last build to disk when it frees the space, so several edits can share one disk write. After a restart Cargo rebuilds any missing files.
+
 By default a checkout gives its RAM back four hours after its last build. Set `empty-after: never` to keep it warm longer. A run waiting for memory can still reclaim idle builds. On Linux the systemd user manager wakes fastgate to clear them. Without it the next fastgate command does the work.
 
-`fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear cache** under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy builds alone. As at shutdown, fastgate saves changed compiler files for packages with at least a minute of compiler work since the last disk copy.
+`fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear cache** under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy builds alone. As at shutdown, fastgate saves changed compiler files when the latest builds of a package's unsaved units took at least a minute of compiler time in total. Repeated edits to one unit count only its most recent build.
 
 - **How much you save depends on what fits.** The three private crates fit into the cache completely. With only 3 GiB, the cache was full and they wrote 4.0 GB, 71% less. When one checkout of fastgate alone needed about twice what the cache holds, 15 small edits wrote 7.0 GB instead of 14.7 GB.
 - **The first edit after you return to an older worktree can take longer** when its files had to leave the cache. In our test it took 20 s instead of 9 s, and the edit after it was as fast as usual.
@@ -476,14 +478,14 @@ cd fastgate/fastgate && cargo build --release --locked
 
 ```powershell
 # a certain version, or another folder (Windows PowerShell 5.1 or 7)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.11.0 -To "$HOME\bin"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.ps1))) -Version 0.12.1 -To "$HOME\bin"
 ```
 
 With [mise](https://mise.jdx.dev), pin a release in `mise.toml` using its `github:` backend (the older `ubi:` backend was removed from mise):
 
 ```toml
 [tools]
-"github:sidhanthapoddar99/fastgate" = "0.11.0"
+"github:sidhanthapoddar99/fastgate" = "0.12.1"
 ```
 
 When mise installed fastgate, update it with `mise upgrade`; `fastgate update` refuses to replace it behind mise's back.

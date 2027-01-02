@@ -229,6 +229,7 @@ fn languages() -> Vec<Row> {
         ("rust", "rust", "target-dir", json!("built"), COUNTS),
         ("rust", "rust", "build-type", json!("release"), COUNTS),
         ("rust", "rust", "share-builds", json!(false), COUNTS),
+        ("rust", "rust", "ram-test-programs", json!(true), COUNTS),
         ("rust", "rust", "profile", json!({ "debug": true }), COUNTS),
         ("python", "python", "case-limit", json!("9s"), NEVER),
         ("python", "python", "mypy-incremental", json!(true), COUNTS),

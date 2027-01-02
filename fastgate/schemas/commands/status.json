@@ -1302,6 +1302,10 @@
           "type": "string"
         },
         "started_by": { "$ref": "envelope.json#/$defs/starter" },
+        "fastgate": {
+          "type": "string",
+          "description": "The version of fastgate it runs with. A run of an older fastgate does not say it."
+        },
         "threads_min": {
           "type": "integer",
           "minimum": 0

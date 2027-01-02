@@ -208,9 +208,9 @@ impl Job {
         owner: Option<&str>,
         removal: Option<&disk::Removal>,
     ) -> io::Result<()> {
-        let _owner = (self.slot.output && removal.is_none())
-            .then(|| disk::pin(&self.bucket))
-            .transpose()?;
+        if self.slot.output && self.active {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
         let reader = if removal.is_some() {
             Some(FileLock::try_exclusive(pin(&self.bucket, &self.key)?)?)
         } else {
@@ -227,8 +227,18 @@ impl Job {
             }
             Err(e) => return Err(e),
         };
-        if self.source_intact(removal.is_some())? && !self.discard {
-            let publish = stage(&ram, disk, written)?;
+        // A new build may take the checkout while we copy an idle output.
+        // Only publication and retirement need the checkout pin. A returning
+        // writer either still holds it or has changed the recorded generation.
+        let staged = if self.source_intact(removal.is_some())? && !self.discard {
+            Some(stage(&ram, disk, written)?)
+        } else {
+            None
+        };
+        let _owner = (self.slot.output && removal.is_none())
+            .then(|| disk::pin(&self.bucket))
+            .transpose()?;
+        if let Some(publish) = staged {
             {
                 let _lock = lock(&self.bucket)?;
                 self.validate(&disk::entry(&self.bucket, boot)?, owner)?;
@@ -377,6 +387,84 @@ mod tests {
         usage,
     };
     use std::fs;
+
+    fn idle_output() -> (tempfile::TempDir, String, Job, PathBuf) {
+        use crate::builds::packages::reserve_output;
+        let (temp, cache, dir) = fixture();
+        let bucket = parent(&cache.dir).unwrap();
+        let boot = cache.boot.clone();
+        let mut entry = disk::entry(bucket, &boot).unwrap();
+        entry.packages.as_mut().unwrap().initial = 4096;
+        disk::save(bucket, &entry).unwrap();
+        let ram = dir.join("link-0123456789abcdef");
+        let pin = reserve_output(&ram, temp.path(), 4096, false).unwrap();
+        fs::create_dir(&ram).unwrap();
+        fs::write(ram.join("output"), b"built").unwrap();
+        finish_compiler(pin);
+        usage(bucket, &boot).unwrap();
+        let mut entry = disk::entry(bucket, &boot).unwrap();
+        entry.slice = None;
+        disk::save(bucket, &entry).unwrap();
+        let root = parent(bucket).unwrap().to_owned();
+        drop(cache);
+        let mut jobs = candidates(&root, &boot).unwrap();
+        assert_eq!(jobs.len(), 1);
+        (temp, boot, jobs.pop().unwrap(), ram)
+    }
+
+    #[test]
+    fn a_returning_checkout_can_take_the_pin_while_its_output_is_being_copied() {
+        let (_temp, boot, job, ram) = idle_output();
+        let restart = |_: &Path, source: &Path, _: &AtomicU64| -> io::Result<Publish> {
+            let store = crate::Store::at(&source.join("queue")).unwrap();
+            let next = crate::builds::fixture_cache(&store, source);
+            Ok(Box::new(move || {
+                drop(next);
+                panic!("a returning checkout prevents late publication")
+            }))
+        };
+        let why = job
+            .save(&boot, restart, &AtomicU64::new(0), None)
+            .unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(fs::read(ram.join("output")).unwrap(), b"built");
+    }
+
+    #[test]
+    fn a_completed_replacement_invalidates_the_staged_output_even_after_releasing_the_pin() {
+        let (_temp, boot, job, ram) = idle_output();
+        let replace = |ram: &Path, source: &Path, _: &AtomicU64| -> io::Result<Publish> {
+            let staged = tempfile::NamedTempFile::new_in(source)?;
+            fs::copy(ram.join("output"), staged.path())?;
+            let store = crate::Store::at(&source.join("queue")).unwrap();
+            let next = crate::builds::fixture_cache(&store, source);
+            let bucket = parent(&next.dir)?;
+            let mut entry = disk::entry(bucket, &next.boot)?;
+            entry.slice = Some(source.to_owned());
+            entry.growth = crate::builds::packages::CONTROL;
+            disk::save(bucket, &entry)?;
+            let pin = crate::builds::packages::reserve_output(ram, source, 4096, false)?;
+            fs::write(ram.join("next"), b"new generation")?;
+            fs::rename(ram.join("next"), ram.join("output"))?;
+            finish_compiler(pin);
+            usage(parent(&next.dir)?, &next.boot)?;
+            drop(next);
+            let destination = source.join("published");
+            Ok(Box::new(move || {
+                staged.persist(destination).map_err(|e| e.error)?;
+                Ok(())
+            }))
+        };
+        let error = job
+            .save(&boot, replace, &AtomicU64::new(0), None)
+            .unwrap_err();
+        assert_eq!(
+            error.raw_os_error(),
+            Some(rustix::io::Errno::STALE.raw_os_error())
+        );
+        assert_eq!(fs::read(ram.join("output")).unwrap(), b"new generation");
+        assert!(!job.slot.source.join("published").exists());
+    }
 
     #[test]
     fn an_edit_overtakes_a_slow_save_without_losing_the_new_generation() {

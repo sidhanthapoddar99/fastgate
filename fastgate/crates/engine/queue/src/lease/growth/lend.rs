@@ -157,7 +157,8 @@ impl CapacityEvents {
                 let granted = lease.granted_threads();
                 let charged = record.charged_width(granted);
                 self.settle(lease, admission, record, (charged, &mut raises))?;
-                let fit = self.fitting(lease, admission, now);
+                let returned = record.gave_way && record.remaining_threads.is_some();
+                let fit = self.fitting(lease, admission, now, returned);
                 let next = fit.as_ref().map_or(now.width, |fit| fit.width);
                 let gave_way = record.gave_way || fit.is_some() && next < now.width.min(granted);
                 // A confirmed increase must reach the caller even when its
@@ -201,7 +202,13 @@ impl CapacityEvents {
     }
 
     /// The width that suits the queue as it is, or `None` when it cannot be told.
-    fn fitting(&self, lease: &Lease, admission: &Admission, now: Use) -> Option<Fit> {
+    fn fitting(
+        &self,
+        lease: &Lease,
+        admission: &Admission,
+        now: Use,
+        returned: bool,
+    ) -> Option<Fit> {
         let store = &lease.store;
         let mut scan = store.scan().ok()?;
         if !scan.damaged.is_empty() || scan.cancels.contains(&self.registration.run) {
@@ -211,7 +218,9 @@ impl CapacityEvents {
         let own = scan.registered(&self.registration)?;
         let solo = alone(&scan, own);
         self.contended.store(!solo, Ordering::Release);
-        if !self.lends() && !borrowed && now.width <= self.usual() && solo {
+        // A new stage has a fresh watch. Only the launch record still remembers
+        // the threads a previous stage gave a peer. Try to recover them below.
+        if !returned && !self.lends() && !borrowed && now.width <= self.usual() && solo {
             return Some(Fit {
                 width: now.width,
                 why: Why::Usual,

@@ -345,6 +345,20 @@ fn describe_cache(loaded: &Loaded, text: &mut String, cache: &serde_json::Value)
     if let Some(origin) = cache["origin"].as_str() {
         let _ = writeln!(text, "  origin run {origin}");
     }
+    if let Some(others) = cache["built_with"]
+        .as_array()
+        .filter(|others| !others.is_empty())
+    {
+        let names: Vec<_> = others
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        let _ = writeln!(
+            text,
+            "  The last pass used a build with packages from {}.",
+            names.join(", ")
+        );
+    }
     if let Some(count) = cache["protected_unwatched"].as_u64() {
         let entries = if count == 1 {
             "entry is"

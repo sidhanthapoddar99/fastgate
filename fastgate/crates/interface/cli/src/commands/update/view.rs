@@ -4,8 +4,9 @@ use super::{DEVELOPMENT, by_hand, keep, look, placed, ready, source};
 use crate::version::shown;
 use fastgate_base::own_program::{self, Stamp};
 use fastgate_base::sync::lock;
+use fastgate_base::version::newer;
 use fastgate_tui::updates::{InPlace, Updates};
-use fastgate_update::{Checked, Manager, SELF_INSTALLS, Source, newer, version_of};
+use fastgate_update::{Checked, Manager, SELF_INSTALLS, Source, version_of};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 

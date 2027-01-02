@@ -1,6 +1,7 @@
 //! A gate that started narrow takes the cores and memory that come free while its tests run,
 //! after any run that already waits for room.
 
+mod recovery;
 mod small;
 
 use crate::common::busy::{Running, piped, until_beside, until_beside_all};
@@ -33,8 +34,7 @@ fn parallel_project(machine: &str) -> Sample {
     sample
 }
 
-fn rust_project(machine: &str) -> Sample {
-    let sample = Sample::new();
+fn rust_cases(sample: &Sample) {
     let root = sample.dir.path();
     let source = format!(
         r#"
@@ -57,6 +57,12 @@ fn hold(name: &str) {{
         "[package]\nname = 'grows'\nversion = '0.1.0'\nedition = '2024'\n",
     );
     fixture::lock(root, "grows");
+}
+
+fn rust_project(machine: &str) -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    rust_cases(&sample);
     let ignored = "/*-started\n/go\n/peer-*\n/target\n";
     sample.config(&[
         (
@@ -853,4 +859,45 @@ fn queue_and_status_show_a_grown_gates_threads_and_memory() {
         .as_u64()
         .expect("test rung width");
     assert!(width >= 4, "test rung reported narrow width {width}: {doc}");
+}
+
+#[test]
+fn one_idle_final_check_leaves_the_rest_of_the_run_to_a_waiter() {
+    if guard_off() {
+        return;
+    }
+    let sample = parallel_project("cpu=4 memory=8192MiB");
+    let root = sample.dir.path();
+    let file = ".fastgate/boundaries/api.yaml";
+    let mut api = std::fs::read_to_string(root.join(file)).expect("fixture");
+    api.push_str(
+        "  after: { type: check, run: [sh, -c, 'touch last-started; while [ ! -e waiter-up ]; do sleep 0.02; done'], reads: [], limit: 8s }\n",
+    );
+    sample.write(file, &api);
+    commit(root, "one check after four tests");
+    sample.write("go", "");
+    let mut run = piped(sample.kept_command().args(["run", "--json"]).envs([
+        COLD,
+        PER_THREAD,
+        ("FG_TEST_BUSY_CORES", "0 0"),
+    ]));
+    until_beside(&mut run, "one final check", || {
+        root.join("last-started").exists()
+    });
+    let mut waiter = hold_threads(&sample, "3", "waiter");
+    until_beside_all(
+        &mut [&mut *run, &mut *waiter],
+        "the waiter starts before the last check ends",
+        || root.join("waiter-up").exists(),
+    );
+    sample.write("waiter-done", "");
+    assert!(waiter.wait_with_output().unwrap().status.success());
+    let (doc, exit) = document(&run.wait_with_output().unwrap());
+    assert_eq!(exit, 0, "{doc}");
+    let entries = widths(&doc);
+    assert_eq!(started_width(&entries).0, 4, "{entries:?}");
+    assert!(
+        entries.iter().any(|&(_, width, _)| width == 1),
+        "{entries:?}"
+    );
 }

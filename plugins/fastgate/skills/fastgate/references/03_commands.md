@@ -55,6 +55,8 @@ These two options work on every command. The result is the one after `cd`: the s
 
 Look for them in CI files, Git hooks, scripts and agent instructions after an update, because exit 2 stops those.
 
+Set `min-version: 0.12.0` in `.fastgate/fastgate.yaml` in the same commit. Before 0.12.0 a bare `fastgate run` took the tests alone. A CI that has the new call and installs an older fastgate would be green without the lint and the types. With `min-version`, the older one exits 2 (FG2035) and names the version to install.
+
 ## `fastgate plan`
 
 Shows what a run would check, and why, and runs nothing. Each check has its reasons (the changed path, its boundary, its recipes) and its last time. It takes `--delta` and `--only` as `run` does.

@@ -51,7 +51,7 @@ struct Evidence {
 }
 
 /// What a CI server sets in every job. Most set `CI`; the others set only their own.
-const CI: [&str; 5] = [
+pub const CI: [&str; 5] = [
     "CI",
     "TF_BUILD",
     "JENKINS_URL",

@@ -149,6 +149,14 @@ fn use_lines(r: &Running) -> String {
     lines
 }
 
+/// Names the fastgate of a run when it is older than this one, because not every version can say so
+/// of itself.
+fn older(version: Option<&str>) -> String {
+    fastgate_base::version::older_run(version, crate::version::shown())
+        .map(|said| format!(", {said}"))
+        .unwrap_or_default()
+}
+
 fn running_line(r: &Running) -> String {
     let allowed = cores(r.pid);
     let orphan = if r.holder_alive {
@@ -163,7 +171,7 @@ fn running_line(r: &Running) -> String {
         .collect();
     let holds: String = holds(r).map(|why| format!(", {why}")).collect();
     format!(
-        "  {}  {}  {}  {} ({}){allowed}  for {}, started by {}{orphan}{uncertainty}{holds}{}\n",
+        "  {}  {}  {}  {} ({}){allowed}  for {}, started by {}{}{orphan}{uncertainty}{holds}{}\n",
         r.run,
         r.project,
         folder(&r.worktree),
@@ -171,6 +179,7 @@ fn running_line(r: &Running) -> String {
         r.class.name(),
         duration(r.running_ms),
         r.started_by.label(),
+        older(r.fastgate.as_deref()),
         start_reason(r),
     )
 }
@@ -203,7 +212,7 @@ fn waiting_line(w: &Waiting) -> String {
         .map(|e| format!(" (about {} more)", duration(e)))
         .unwrap_or_default();
     format!(
-        "  {place} {}  {}  {}  {} ({})  waited {}{}{eta}{allowed}, started by {}: {}\n",
+        "  {place} {}  {}  {}  {} ({})  waited {}{}{eta}{allowed}, started by {}{}: {}\n",
         w.run,
         w.project,
         folder(&w.worktree),
@@ -212,6 +221,7 @@ fn waiting_line(w: &Waiting) -> String {
         duration(w.waited_ms),
         waits_for(w),
         w.started_by.label(),
+        older(w.fastgate.as_deref()),
         waiting_reason(w)
     )
 }
@@ -535,6 +545,7 @@ mod tests {
             class: Class::Edit,
             priority: Priority::Normal,
             started_by: Starter::Person,
+            fastgate: None,
             threads_min: 1,
             threads_max: 2,
             memory: 1 << 30,
@@ -583,6 +594,20 @@ mod tests {
         r.start_reason = Some("At start, its tools asked for 4 threads.".into());
         assert!(running_line(&r).ends_with("started by you\n"));
         assert!(why_runs(&r).ends_with("for 4.2s\n"));
+    }
+
+    #[test]
+    fn a_run_of_an_older_fastgate_than_this_one_is_named_with_its_version() {
+        let (mut r, mut w) = (running(4_200), waiting(1_000, None));
+        let said = ", started by you, with the older fastgate 0.0.1";
+        (r.fastgate, w.fastgate) = (Some("0.0.1".into()), Some("0.0.1".into()));
+        assert!(running_line(&r).ends_with(&format!("{said}\n")));
+        assert!(waiting_line(&w).contains(&format!("{said}: it needs")));
+        for other in [Some(crate::version::shown().to_owned()), None] {
+            (r.fastgate, w.fastgate) = (other.clone(), other);
+            let lines = running_line(&r) + &waiting_line(&w);
+            assert!(!lines.contains("fastgate"), "{lines}");
+        }
     }
 
     #[test]

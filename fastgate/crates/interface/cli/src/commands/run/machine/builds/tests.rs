@@ -1,27 +1,6 @@
 use super::*;
 use serde_json::json;
 
-#[test]
-fn copies_fit_only_above_a_measured_peak_and_its_margin() {
-    let gib = 1 << 30;
-    assert!(surplus(32 * gib, None).is_err());
-    assert!(surplus(32 * gib, Some(26 * gib)).is_err());
-    assert_eq!(surplus(32 * gib, Some(12 * gib)), Ok(17 * gib));
-}
-
-#[test]
-fn the_compilers_and_tests_keep_the_same_width_with_a_ram_folder() {
-    let disk = Allowance {
-        memory: 32 << 30,
-        most: Some(2 << 30),
-    };
-    let shared = Capacity::beside(disk, 16);
-    assert_eq!(shared.jobs, 16);
-    assert_eq!(Capacity::alone(disk, 16).jobs, 16);
-    assert_eq!(surplus(shared.memory, Some(12 << 30)), Ok(17 << 30));
-    assert_eq!(disk.width(16, fastgate_lang_rust::jobs::CASE_BYTES), 16);
-}
-
 fn lane_folder() -> BuildFolder {
     BuildFolder::Lane(Lane {
         dir: std::path::PathBuf::from("/lanes/1/build"),

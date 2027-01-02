@@ -175,6 +175,9 @@ pub struct Origin {
 /// What a run tells of a green that answers it, beside the list of what that found.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Verdict {
+    /// Checks that contributed other packages to the Rust build that made this pass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub built_with: Vec<String>,
     pub counts: PassCounts,
     /// What a later run compares with its own cases. `None` for a check, which names the files that it
     /// covered in the list.

@@ -508,3 +508,5 @@ fn a_late_increase_reaches_the_cases_after_the_table_recovers() {
     assert_eq!(after, confirmed.1, "no new memory on the second look");
     ask().unwrap().expect("the case fits now").end().unwrap();
 }
+
+mod builds;

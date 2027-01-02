@@ -52,6 +52,9 @@ pub struct VerdictNote {
     pub last_why: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Checks that contributed other packages to the Rust build that made this pass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub built_with: Vec<String>,
     /// The first ignored folders and files that are not in the key, for a target keyed by the
     /// whole checkout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -415,6 +418,7 @@ mod tests {
                     unwatched: Vec::new(),
                     protected_unwatched: 0,
                     rerun_cause: None,
+                    built_with: Vec::new(),
                     programs: Vec::new(),
                     told: Told::default(),
                 },
@@ -487,6 +491,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             rerun_cause: None,
+            built_with: Vec::new(),
             programs: Vec::new(),
             told: Told::default(),
         };
@@ -509,6 +514,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             rerun_cause: None,
+            built_with: Vec::new(),
             programs: Vec::new(),
             told: Told::default(),
         };
@@ -534,6 +540,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             rerun_cause: None,
+            built_with: Vec::new(),
             programs: Vec::new(),
             told: Told::default(),
         };

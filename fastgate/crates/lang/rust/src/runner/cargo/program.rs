@@ -25,12 +25,20 @@ fn changed(before: &Identity, now: &Identity) -> bool {
         || before.modified() != now.modified()
 }
 
+/// A checkout may link its harness to RAM. Check the program that will actually start.
+pub(in crate::runner) fn executable_identity(path: &Path) -> Option<Identity> {
+    let metadata = path.metadata().ok()?;
+    metadata
+        .is_file()
+        .then(|| Identity::from_path(path, &metadata).ok())?
+}
+
 impl Binary {
     /// Check at launch, after any wait for a service. Nothing locks or copies a name
     /// on the ordinary path. The OS can still replace the program after this check.
     pub(in crate::runner) fn check_program(&self, case: Option<&str>) {
         let Some(before) = &self.original else { return };
-        let current = Identity::of_plain_file(Path::new(&self.executable));
+        let current = executable_identity(Path::new(&self.executable));
         if current.as_ref().is_some_and(|now| changed(before, now)) {
             let mut starts = lock(&self.replacements.0);
             if starts.first.len() < 5 {

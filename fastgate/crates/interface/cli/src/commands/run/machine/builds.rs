@@ -27,8 +27,7 @@ use std::cell::OnceCell;
 use std::path::Path;
 use std::time::Instant;
 
-/// Less than this is no room for a build's files.
-const LEAST: u64 = 256 << 20;
+mod funding;
 
 /// Whether the builds of `targets` in `checkout` go to a build lane when one can be had. Under
 /// `auto` that is so in a linked worktree alone: the main checkout's own folder is warm, and a
@@ -136,7 +135,7 @@ pub(super) fn place(
     home: &Path,
     (loaded, checkout): (&Loaded, &Checkout),
     targets: &[String],
-    capacity: Capacity,
+    capacity: (Capacity, fastgate_schedule::Limits),
 ) -> Placed {
     let lane = match plan {
         _ if !shares(&loaded.config, targets, checkout) => None,
@@ -168,6 +167,9 @@ pub(super) fn place(
             held,
         )
     });
+    if claim.is_err() {
+        let _ = lease.end_build();
+    }
     placed(lease, lane, claim, reader)
 }
 
@@ -230,7 +232,7 @@ fn claim(
     (home, after): (&Path, Option<std::time::Duration>),
     loaded: &Loaded,
     targets: &[String],
-    capacity: Capacity,
+    (capacity, limits): (Capacity, fastgate_schedule::Limits),
     lane: Option<&Lane>,
 ) -> Result<Cache, String> {
     let budget = configured(budget)?;
@@ -239,14 +241,11 @@ fn claim(
         &cargo_runs(&loaded.config, targets),
         lane,
     )?;
-    let peak = lease
-        .store()
-        .build_peak(&lease.record().ticket.who.project, capacity.jobs);
-    let grant = capacity.memory.min(lease.runner_memory());
+    let spare = funding::available(lease, capacity, limits, budget)?;
     let cache = lease
-        .ram_builds(budget, surplus(grant, peak)?)
+        .ram_builds(budget, spare)
         .map(|cache| cache.with_expiry(home, after))?;
-    seeds.start(cache)
+    seeds.start(cache, loaded.config.rust.ram_test_programs)
 }
 
 /// Disk placement before admission when this run takes neither a build lane nor RAM.
@@ -314,23 +313,17 @@ impl Capacity {
     }
 }
 
-fn surplus(grant: u64, peak: Option<u64>) -> Result<u64, String> {
-    let peak = peak
-        .filter(|n| *n > 0)
-        .ok_or("no measured disk build for this project")?;
-    let kept = peak.saturating_add(peak.div_ceil(4));
-    let spare = grant.saturating_sub(kept);
-    if spare < LEAST {
-        return Err(
-            "the grant has no memory to spare above the disk build's peak and margin".into(),
-        );
-    }
-    Ok(spare)
-}
-
 /// Measures the folder after the last build and test in it, and warns when that failed.
-pub(in crate::commands::run) fn settle(cache: &Cache, passed: bool) -> Option<Diagnostic> {
-    let error = cache.complete(passed).err()?;
+pub(in crate::commands::run) fn settle(
+    lease: &Lease,
+    cache: &Cache,
+    passed: Option<bool>,
+) -> Option<Diagnostic> {
+    let measured = passed.and_then(|passed| cache.complete(passed).err());
+    let returned = lease.end_build().err();
+    let error = measured
+        .map(|e| e.to_string())
+        .or_else(|| returned.map(|d| d.cause))?;
     Some(
         Diagnostic::warning(
             &CANNOT_START,

@@ -118,7 +118,8 @@ More fields of `run`:
 | Field | Holds |
 |---|---|
 | `short_id` | the run's ID that a person sees and copies, for `fastgate analyze run` and `fastgate why --run`. Also in the `report` that `fastgate last --json` gives, and in each run of `fastgate status --machine --json`. Absent when nothing of the run was kept, as in a project without a home |
-| `fastgate` | the version of fastgate that made the document of a run. In `fastgate queue --json` and `fastgate status --json`, each run that goes on has the version it runs with; a run of an older fastgate has none |
+| `fastgate` | the version of fastgate that made the document of a run. In `fastgate queue --json` and `fastgate status --json`, each run that goes on or waits has the version it runs with; a run of an older fastgate has none |
+| `newer_fastgate` | a newer fastgate than the run's own is installed on this computer: `this_run`, the newer `version`, its file in `program`, and the same in words in `line`. Absent when none is known. `01_install.md` says what to do |
 | `verdict.state` | `green`, `red`, `could_not_run` or `no_work` |
 | `verdict.reason` | why the run is not green, in one line |
 | `verdict.targets` | the counts `selected`, `passed`, `failed`, `not_run`, `no_tests` and `reused` |

@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.12.1
+
+- **A run says when it uses an older fastgate than the installed one,** in one line at its end and as `newer_fastgate` in `--json`: `this run uses fastgate 0.10.9, but 0.10.13 is installed`, with the file of the newer one. An agent's shell that is older than an update, or a project that brings its own version, used an old fastgate and nobody saw it. Nothing else changes, also not the exit code. `fastgate queue` and the live view name the version of each run that is older than their own.
+- `fastgate why` names the other checks whose packages shared the Rust build that made a pass. `fastgate improve` points out tests that may rely on features those packages enabled, with a Cargo command to try alone and a suggested manifest change.
+- **With `ram.budget` set, a checkout's own build folder keeps the project's compiled Rust libraries in RAM too,** on Linux. Several edits then share one write to the disk. In three edits of a large workspace fastgate's builds wrote 20 % less for 1.5 % more time. `ram-test-programs: true` in `.fastgate/languages/rust.yaml` adds the test programs, for projects whose tests don't look for files beside their own program.
+- Saving RAM builds to the disk writes less: several edits of the same code count as one build when fastgate decides what is worth saving.
+- **The last check of a run gives its idle threads back.** A single check that is left at the end, such as one of the project's own commands, kept the run's whole share until it ended. Now other runs get the threads it doesn't use.
+
+## 0.12.0
 
 - **A second `fastgate run --delta HEAD` over the same changes starts nothing.** A format check, and a lint by Ruff or Oxlint, looks at the changed files alone there and kept no pass of that, so it ran each time. Every check without `reads` ran again with it, because such a check answers from its pass only when nothing else has to run.
 
@@ -31,6 +39,7 @@
 - `fastgate merge --json` holds the run that checked the merged commit under `run`, and that stage is called `run` too. Both were called `gate`.
 - Earlier runs of `gate`, `lint` and `typecheck` stay in the history under the names that they had.
 - **Runs hand threads to each other while they work, on Linux.** A run that starts beside a large but idle one takes the idle threads right away, and a run that has many gives some back as its tests and compiler jobs end, so a new one doesn't wait for its end. `fastgate queue` and the page Now say how many went back and who can use them.
+- A later stage of `fastgate run` can take back threads an earlier stage gave to another run. A check that sets its worker count once takes what is free when it starts.
 - **Cargo and GNU Make under `fastgate queue exec` get more or fewer jobs while they build,** when you give a range such as `--threads 1-32`. Until now a build that started on one thread stayed there. A command with its own number of jobs keeps it. Cargo gives a job back only when it has nothing ready to start.
 - **fastgate says at the end of a run when the problem was its own,** and whether that was reported already: a crash, a stop for memory while the computer had room, a wait beside nobody, few threads, its own slow steps, or a slower run after an update. `ask-to-report: false` turns the line off. Nothing goes out without a yes.
 - `fastgate queue why` and the page Now name who holds the memory, how much a waiting run can use again and what keeps a smaller start back. The same numbers are in `--json`.
@@ -44,6 +53,7 @@
 - A check that fastgate runs again to compare it with its stored pass is compared also while another run of a part of that check goes on. Until now it ran and wasn't compared.
 - **`ram.budget: 0GiB` releases only the idle builds of its own fastgate folder.** One run with that setting switched off the saving of every other project's RAM builds at shutdown.
 - After a pause `fastgate queue` says `busy unknown` until it has measured, and `null` in `--json`. It said 0.0 busy.
+- **On Windows the format check of a Rust project works again.** Since 0.10.9 fastgate couldn't read rustfmt's answer there, so the check ended with exit 3 (FG9004).
 
 ## 0.11.0
 

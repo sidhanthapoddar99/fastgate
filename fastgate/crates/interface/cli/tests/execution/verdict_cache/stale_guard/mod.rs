@@ -150,6 +150,8 @@ fn log_compile_count(report: &Value, target_name: &str) -> usize {
 fn plain_cargo_test(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) {
     let mut cmd = Command::new("cargo");
     cmd.arg("test").arg("--offline").args(args).current_dir(dir);
+    // Cargo builds another way where it is set, and the sample's fastgate doesn't see it.
+    cmd.env_remove("CI");
     for (k, v) in extra_env {
         cmd.env(k, v);
     }

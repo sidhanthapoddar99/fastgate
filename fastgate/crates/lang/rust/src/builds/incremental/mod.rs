@@ -26,6 +26,7 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+const PROGRAMS: &str = "ram-test-programs";
 pub(super) const READER: &str = "fastgate-reader-rustc";
 pub(super) const WRAPPER: &str = "fastgate-incremental-rustc";
 
@@ -59,9 +60,9 @@ pub fn available(root: &Path, runs: &[&Run], lane: Option<&Lane>) -> Result<Seed
 }
 
 impl Seeds {
-    pub fn start(self, mut cache: Cache) -> Result<Cache, String> {
+    pub fn start(self, mut cache: Cache, programs: bool) -> Result<Cache, String> {
         let result = self
-            .record(cache.directory())
+            .record(cache.directory(), programs)
             .and_then(|()| cache.packages(save::stage));
         if let Err(reason) = result {
             cache.decline().map_err(|e| e.to_string())?;
@@ -70,7 +71,19 @@ impl Seeds {
         Ok(cache)
     }
 
-    fn record(self, root: &Path) -> io::Result<()> {
+    fn record(self, root: &Path, programs: bool) -> io::Result<()> {
+        if self.own.is_none() {
+            // One checkout pin covers all compilers until the last test.
+            // No user environment variable can grant this permission.
+            let permission = root.join(PROGRAMS);
+            if programs {
+                if !permission.try_exists()? {
+                    fs::File::create_new(permission)?;
+                }
+            } else if permission.try_exists()? {
+                fs::remove_file(permission)?;
+            }
+        }
         if let Some(own) = self.own {
             let record = serde_json::to_vec(&own)?;
             for (workspace, src) in self.sources {
@@ -230,7 +243,15 @@ fn redirect(
     if notes.is_none() && artifact.is_none() && !ram.is_dir() {
         return None;
     }
+    let link =
+        if notes.is_some() && own.is_none() && (!program || dir.parent()?.join(PROGRAMS).is_file())
+        {
+            outputs::checkout::Link::claim(words, &ram, src, output, program)
+        } else {
+            None
+        };
     Some(compiler::Session {
+        link,
         index,
         source: src.to_owned(),
         ram,

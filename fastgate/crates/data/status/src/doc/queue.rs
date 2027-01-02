@@ -159,6 +159,9 @@ pub struct Waiting {
     pub priority: String,
     #[serde(default)]
     pub started_by: Starter,
+    /// The version of fastgate it runs with. `None` for a run of an older one, which does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fastgate: Option<String>,
     pub threads_min: u32,
     pub threads_max: u32,
     pub memory: u64,

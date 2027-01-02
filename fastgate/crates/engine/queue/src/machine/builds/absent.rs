@@ -12,6 +12,10 @@ use std::io;
 /// Why this platform offers no RAM build cache, for every report that would describe one.
 pub const NOT_OFFERED: Option<&str> = Some("RAM build placement is unavailable on this platform");
 
+pub fn recorded_sizes(_: &Store, _: Option<&std::path::Path>) -> io::Result<(u64, Option<u64>)> {
+    Ok((0, None))
+}
+
 pub fn retained_bytes(_: &Store) -> io::Result<u64> {
     Ok(0)
 }

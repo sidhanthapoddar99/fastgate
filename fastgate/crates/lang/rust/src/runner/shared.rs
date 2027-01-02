@@ -537,8 +537,7 @@ fn manifests(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
 }
 
 fn identity(path: &Path) -> Option<Value> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    let identity = fastgate_base::fs::inspect::Identity::from_path(path, &meta).ok()?;
+    let identity = super::cargo::program::executable_identity(path)?;
     serde_json::to_value(identity).ok()
 }
 

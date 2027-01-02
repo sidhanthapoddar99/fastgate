@@ -7,7 +7,7 @@
 #   tests/                CMakeLists.txt with add_test(); the slow tests carry the label `slow`
 #   tests/data/           files the tests read
 #   README.md             read by no test
-min-version: 0.9.0
+min-version: 0.12.0
 
 gate:
   without: [lint, typecheck]        # nothing lints C++ here; the test build still compiles it

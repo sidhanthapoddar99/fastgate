@@ -347,7 +347,7 @@ fn hold_lane(dir: &Path) -> Option<FileLock> {
 
 /// Holds the profile's folder as a build does, or says that a build has it. The caller saw a lock
 /// file there. One that cannot be opened counts as held.
-fn hold(profile: &Path) -> Option<Vec<FileLock>> {
+pub(super) fn hold(profile: &Path) -> Option<Vec<FileLock>> {
     let lock = |path: PathBuf| FileLock::try_exclusive(regular::open(&path).ok()??).ok();
     if helper_age(profile).is_some() {
         // A final profile lies directly below the helper folder or its target triple.

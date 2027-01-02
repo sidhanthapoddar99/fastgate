@@ -161,7 +161,13 @@ impl Reserved {
         }
         let builds = BuildFolder::Disk("no Cargo build was placed".into());
         let allowance = worker.then(|| allowance(&lease, 0));
-        let width = width.map_or_else(|| lease.threads(), |width| width.min(lease.threads()));
+        let width = match width {
+            Some(width) => width.min(lease.threads()),
+            None if gate_run_began_ms.is_some() && is_gate(&lease) => {
+                growth::stage_width(&lease, limits)?
+            }
+            None => lease.threads(),
+        };
         Ok(Self {
             lease,
             slice,
@@ -209,8 +215,14 @@ impl Reserved {
         let disk = allowance(&self.lease, copies);
         self.allowance = self.allowance.map(|_| disk);
         let capacity = builds::Capacity::alone(disk, self.width);
-        (self.builds, self.claimed) =
-            builds::place(&self.lease, plan, home, loaded, targets, capacity);
+        (self.builds, self.claimed) = builds::place(
+            &self.lease,
+            plan,
+            home,
+            loaded,
+            targets,
+            (capacity, self.limits),
+        );
     }
 
     pub(super) fn build_cache(&self) -> Placement {

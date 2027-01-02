@@ -293,10 +293,7 @@ fn supervise(
         mut warnings,
     } = Machine::open(inputs)?;
     if let (None, Some(live)) = (&report.place, ctx.live) {
-        live.daily(crate::commands::update::daily::start(
-            live.draws(),
-            home.root(),
-        ));
+        crate::commands::update::beside(live, home.root());
     }
     report.place = Some((home.clone(), project.clone()));
     let tests = selection.tests.as_ref().ok();

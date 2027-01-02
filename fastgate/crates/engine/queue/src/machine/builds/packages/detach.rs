@@ -1,7 +1,7 @@
 //! Retire a whole idle checkout before sending a compiler to disk. Only a
 //! cache that can disappear without writing anything may leave this way.
 
-use super::{Entry, FileLock, Pool, Usage, disk, pin, room, sum};
+use super::{Entry, FileLock, Kind, Pool, Usage, disk, pin, room, sum};
 use std::io;
 use std::path::Path;
 
@@ -19,10 +19,11 @@ impl Usage {
         pool: &Pool,
         size: u64,
         growth: u64,
-        output: bool,
+        kind: &Kind,
     ) -> io::Result<Option<Vec<disk::Removal>>> {
+        let output = matches!(kind, Kind::Output { .. });
         if output
-            && (pool.initial == 0
+            && ((pool.initial == 0 && matches!(kind, Kind::Output { notes: None, .. }))
                 || self
                     .used
                     .saturating_add(growth)

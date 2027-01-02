@@ -41,6 +41,11 @@
       "description": "Whether the project's worktrees take turns on Cargo build folders in fastgate's home, so a\nnew worktree compiles no outside crate again: `true`, `false` or `auto`. Normal: `auto`.",
       "$ref": "#/$defs/ShareBuilds"
     },
+    "ram-test-programs": {
+      "type": "boolean",
+      "description": "Allow a Linux checkout to keep test programs in RAM. Tests that find files relative to their\nexecutable can look in the wrong folder. Normal: `false`.",
+      "default": false
+    },
     "profile": {
       "$ref": "#/$defs/ProfileSection",
       "description": "How the tests are compiled, in place of Cargo's own values for the profile.",

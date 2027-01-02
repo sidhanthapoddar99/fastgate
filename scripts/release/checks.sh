@@ -82,13 +82,14 @@ user_scope=(systemd-run --user --scope --quiet --expand-environment=no -p Memory
 # screen and stays in $output. The command leaves a mark once it runs inside the scope, so a scope
 # that never started is told from a test run that failed: exit codes cannot tell systemd-run's
 # failure from the command's. The random tests of the run graph play a third of their seeds unless
-# FG_GRAPH_SEEDS asks for all.
+# FG_GRAPH_SEEDS asks for all. The tests find no CI, because fastgate and Cargo both work another way
+# where it is set, so they run here as they do on a workstation. A test of CI sets it itself.
 output="$scratch/tests.log"
 scoped() {
   local started="$scratch/tests.started" result=0
   rm -f -- "$started"
   ( umask 077 && cd "$APP" && bare NO_COLOR=1 FG_GRAPH_SEEDS=all "${user_scope[@]}" \
-      bash -c ': > "$0" && exec "$@"' "$started" "$@" ) >"$output" 2>&1 || result=$?
+      bash -c 'unset CI; : > "$0" && exec "$@"' "$started" "$@" ) >"$output" 2>&1 || result=$?
   cat -- "$output"
   [[ -e $started ]] \
     || { err "the tests need a user systemd scope, and systemd-run --user could not start one"; exit 3; }
@@ -109,7 +110,9 @@ tests() {
       *) die "$1 is not --only or --skip; $usage" ;;
     esac
   done
-  scoped cargo test --workspace --locked --no-fail-fast -- ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"} \
+  # Cargo keeps no incremental files where CI is set, and a runner never builds twice.
+  scoped cargo --config build.incremental=false test --workspace --locked --no-fail-fast -- \
+    ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"} \
     || result=$?
   grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$output" \
     || { err "the filters matched no passing test, or cargo reported none"; return 1; }

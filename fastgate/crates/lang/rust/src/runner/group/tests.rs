@@ -236,3 +236,17 @@ fn a_broken_test_that_a_guest_does_not_name_never_fails_it() {
     assert!(alone(judge(vec![])).contains("before it reached"));
     assert_eq!(judge(vec![artifact("a-id", "a", &[])]), Outcome::Take);
 }
+
+#[test]
+fn a_pass_names_only_checks_that_added_packages_to_this_call() {
+    let lib = kinds(true, false);
+    let group = group(vec![
+        share("mine", "a", lib.clone(), &[]),
+        share("same", "a", lib.clone(), &[]),
+        share("other", "b", lib, &[]),
+        share("other-tests", "c", kinds(false, true), &[]),
+    ]);
+    let call = call(&group, 0);
+    assert_eq!(call.built_with(&group, true), ["other"]);
+    assert_eq!(call.built_with(&group, false), ["other", "other-tests"]);
+}

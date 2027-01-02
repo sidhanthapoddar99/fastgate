@@ -14,6 +14,7 @@ pub(super) struct Session {
     pub ram: PathBuf,
     pub notes: Option<File>,
     pub output: Option<File>,
+    pub link: Option<outputs::checkout::Link>,
 }
 
 impl Session {
@@ -24,25 +25,8 @@ impl Session {
         } else {
             spill = self.on_disk(words)?;
         }
-        let mut run = Command::new(compiler);
-        run.args(&*words);
         let started = std::time::Instant::now();
-        let status = if self.output.is_some() || self.notes.is_some() {
-            retry(&mut run, || {
-                let _ = fastgate_queue::builds::packages::retry(&self.ram);
-                if let Some(pin) = self.output.take() {
-                    drop(pin);
-                    let out = argument(words, "--out-dir").ok_or(io::ErrorKind::InvalidInput)?;
-                    outputs::retry(Path::new(out))?;
-                }
-                if self.notes.take().is_some() {
-                    spill = self.on_disk(words)?;
-                }
-                fastgate_base::launch::status(Command::new(compiler).args(&*words))
-            })?
-        } else {
-            fastgate_base::launch::status(&mut run)?
-        };
+        let status = self.compile(compiler, words, &mut spill)?;
         let elapsed = started.elapsed();
         let published = match spill.as_ref().map(Spill::finish).transpose() {
             Ok(result) => result.unwrap_or(false),
@@ -58,6 +42,43 @@ impl Session {
             )?;
         }
         Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+    }
+
+    fn compile(
+        &mut self,
+        compiler: &OsStr,
+        words: &mut [OsString],
+        spill: &mut Option<Spill>,
+    ) -> io::Result<ExitStatus> {
+        let mut run = Command::new(compiler);
+        if let Some(link) = &self.link {
+            link.args(words, &mut run);
+        } else {
+            run.args(&*words);
+        }
+        if self.output.is_none() && self.notes.is_none() {
+            return fastgate_base::launch::status(&mut run);
+        }
+        let link = self.link.take();
+        let status = retry(&mut run, link.as_ref(), || {
+            let _ = fastgate_queue::builds::packages::retry(&self.ram);
+            if let Some(pin) = self.output.take() {
+                drop(pin);
+                let out = argument(words, "--out-dir").ok_or(io::ErrorKind::InvalidInput)?;
+                outputs::retry(Path::new(out))?;
+            }
+            if self.notes.take().is_some() {
+                *spill = self.on_disk(words)?;
+            }
+            fastgate_base::launch::status(Command::new(compiler).args(&*words))
+        })?;
+        if status.success()
+            && self.notes.is_some()
+            && let Some(link) = link
+        {
+            link.publish()?;
+        }
+        Ok(status)
     }
 
     fn on_disk(&self, words: &mut [OsString]) -> io::Result<Option<Spill>> {
@@ -84,6 +105,7 @@ impl Session {
 
 fn retry(
     command: &mut Command,
+    link: Option<&outputs::checkout::Link>,
     disk: impl FnOnce() -> io::Result<ExitStatus>,
 ) -> io::Result<ExitStatus> {
     let mut child = fastgate_base::launch::spawn(command.stderr(Stdio::piped()))?;
@@ -91,20 +113,29 @@ fn retry(
     let mut line = Vec::new();
     let mut full = false;
     let mut stderr = io::stderr().lock();
+    let mut forwarded = Ok(());
     loop {
         line.clear();
         if input.by_ref().take(1 << 20).read_until(b'\n', &mut line)? == 0 {
             break;
         }
         full |= std::str::from_utf8(&line).is_ok_and(|text| {
-            text.contains("No space left on device (os error 28)")
-                && (text.starts_with("error") || text.contains(r#""level":"error""#))
+            text.contains(if link.is_some() {
+                "No space left on device"
+            } else {
+                "No space left on device (os error 28)"
+            }) && (text.starts_with("error") || text.contains(r#""level":"error""#))
         });
-        if !full {
-            stderr.write_all(&line)?;
+        if !full && forwarded.is_ok() {
+            // Drain and wait even if publication failed. No compiler may
+            // survive a wrapper error and continue writing to its stage.
+            forwarded = link
+                .map_or(Ok(()), |link| link.forward(&line))
+                .and_then(|()| stderr.write_all(&line));
         }
     }
     let status = child.wait()?;
+    forwarded?;
     if full && !status.success() && status.code().is_some() {
         drop(stderr);
         disk()
@@ -123,12 +154,12 @@ mod tests {
             "-c",
             "echo 'error: No space left on device (os error 28)' >&2; exit 1",
         ]);
-        let status = retry(&mut failed, || {
+        let status = retry(&mut failed, None, || {
             fastgate_base::launch::status(Command::new("sh").args(["-c", "exit 7"]))
         })
         .unwrap();
         assert_eq!(status.code(), Some(7));
-        let status = retry(&mut Command::new("false"), || {
+        let status = retry(&mut Command::new("false"), None, || {
             panic!("retried a real failure")
         })
         .unwrap();

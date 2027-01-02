@@ -217,6 +217,9 @@ pub struct Waiting {
     pub priority: Priority,
     /// Who started the command it belongs to.
     pub started_by: Starter,
+    /// The version of fastgate it runs with. A run of an older fastgate does not say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fastgate: Option<String>,
     pub threads_min: u32,
     pub threads_max: u32,
     pub memory: u64,
@@ -638,6 +641,7 @@ fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
         class: t.who.class,
         priority: t.who.priority,
         started_by: t.who.started_by.clone(),
+        fastgate: t.who.fastgate.clone(),
         threads_min: t.ask.threads_min,
         threads_max: t.ask.threads_max,
         memory: t.ask.memory,
@@ -752,6 +756,7 @@ mod tests {
             class: Class::Suite,
             priority: Priority::Normal,
             started_by: Starter::Person,
+            fastgate: None,
             threads_min: 1,
             threads_max: 1,
             memory: 1,

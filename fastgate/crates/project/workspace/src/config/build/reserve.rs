@@ -67,7 +67,8 @@ impl Reserve {
         self.limits_for(fastgate_base::starter::in_ci())
     }
 
-    fn limits_for(&self, ci: bool) -> fastgate_diag::Result<ReserveLimits> {
+    /// [`Self::limits`] on a machine that is a CI server, or is none.
+    pub fn limits_for(&self, ci: bool) -> fastgate_diag::Result<ReserveLimits> {
         let settings = self.settings_for(ci);
         let parse = |text: &str, unit, key: &str| {
             amount::parse(text, unit).map_err(|why| bad(key, text, &why))

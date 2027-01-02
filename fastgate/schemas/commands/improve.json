@@ -23,7 +23,7 @@
           "items": {
             "$ref": "envelope.json#/$defs/change"
           },
-          "description": "What to change, as the list for a person shows it: the most time first, then the closed ones, then what that list leaves out at first."
+          "description": "What to change, including at most one offline comparison of shared Rust dependency features. Its message names up to three checks to try separately."
         },
         "writes": {
           "type": "array",

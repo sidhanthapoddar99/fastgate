@@ -383,9 +383,11 @@ impl Driver<'_, '_> {
         }
         if !batch.interrupted
             && let Some(cache) = &claimed
-            && let Some(passed) = batch.built_in_ram()
         {
-            batch.warnings.extend(builds::settle(cache, passed));
+            let passed = batch.built_in_ram();
+            batch
+                .warnings
+                .extend(builds::settle(self.lease, cache, passed));
         }
         let outcome = report::render_selection(self, &dir, &mut batch)?;
         Ok(builds::account(
@@ -426,7 +428,14 @@ impl Driver<'_, '_> {
         let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
         let checkout = (self.work.loaded, self.work.checkout);
         let capacity = builds::Capacity::beside(allowance, batch.width);
-        builds::place(self.lease, plan, home, checkout, &left, capacity)
+        builds::place(
+            self.lease,
+            plan,
+            home,
+            checkout,
+            &left,
+            (capacity, self.growth_limits()),
+        )
     }
 
     fn drive(
