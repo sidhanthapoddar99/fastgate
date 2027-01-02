@@ -161,10 +161,11 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
     assert!(!log.contains("jobserver"), "{log}");
 }
 
-/// A run that uses no stored pass looks up none, so nobody asked where the `wrap` leads. The build asks once, and only when it could still get wider. The `wrap` then finds the
-/// variables that it finds for the build, also those that a check inherits.
+/// A run that uses no stored pass looks up none, so nobody asked where the `wrap` leads. The build
+/// asks once when the number of its jobs can change. The `wrap` then finds the variables that it finds
+/// for the build, also those that a check inherits.
 #[test]
-fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
+fn a_build_that_can_change_its_jobs_asks_where_its_wrap_leads() {
     if guard_off() {
         return;
     }
@@ -211,7 +212,8 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
     let told = &target(&doc, "rust.big")["compiler_jobs"];
     let all = (&12.into(), &12.into());
     assert_eq!((&told["start"], &told["most"]), all, "{doc}");
-    assert_eq!(asked(&sample), 0, "it had all its jobs from the start");
+    let why = "a full build asks too, because it gives jobs back when its owner keeps more free";
+    assert_eq!(asked(&sample), 1, "{why}");
 }
 
 /// A job count that the words of `wrap` set is the build's own, so it does not grow. One that is the
