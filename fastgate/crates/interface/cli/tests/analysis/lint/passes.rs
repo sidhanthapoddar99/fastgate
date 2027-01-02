@@ -1,6 +1,5 @@
 //! Ruff, oxlint and oxfmt answered by their last pass. Nobody lists what each may read, so every
-//! file of the checkout counts. Only a check of the whole unit keeps or takes a pass, so each one
-//! here is a full gate.
+//! file of the checkout counts.
 
 use super::{LINTED, RUFF, RUN, code, commit, fs, git, ruff_run_by, write};
 use crate::common::Sample;
@@ -24,6 +23,9 @@ const TYPESCRIPT: &str = "tools:\n  \
 const WEB: &str = "language: typescript\nroot: web\npaths: [web/src/**]\ntypecheck: false\n";
 const NOTES: &str = "paths: [notes.md]\ncustom:\n  \
                      tests: { type: test, run: ['true'], reads: [] }\n";
+
+const GATE: [&str; 1] = ["run"];
+const DELTA: [&str; 3] = ["run", "--delta", "HEAD"];
 
 struct Project(Sample);
 
@@ -61,7 +63,12 @@ impl Project {
     /// The lint rung's units in a full gate, which ends with `exit`, and whether it had a lease.
     #[track_caller]
     fn gate(&self, exit: i32) -> (Vec<Value>, bool) {
-        let (doc, out) = self.0.json(&["run"]);
+        self.lint(&GATE, exit)
+    }
+
+    #[track_caller]
+    fn lint(&self, args: &[&str], exit: i32) -> (Vec<Value>, bool) {
+        let (doc, out) = self.0.json(args);
         assert_eq!(code(&out), exit, "{doc:#}");
         let lint = kind(&doc, "lint");
         let units = lint["targets"].as_array();
@@ -72,7 +79,12 @@ impl Project {
     /// A gate that all three passes answer, or that runs all three.
     #[track_caller]
     fn answers(&self, reused: bool, why: &str) {
-        let (units, leased) = self.gate(0);
+        self.answers_to(&GATE, reused, why);
+    }
+
+    #[track_caller]
+    fn answers_to(&self, args: &[&str], reused: bool, why: &str) {
+        let (units, leased) = self.lint(args, 0);
         assert_eq!(units.len(), 3, "{why}: {units:#?}");
         for unit in &units {
             assert_eq!(!unit["reused"].is_null(), reused, "{why}: {unit:#}");
@@ -121,6 +133,34 @@ fn an_unchanged_gate_with_fast_linters_ends_before_the_queue_until_any_file_chan
         ("web.format", false),
     ];
     project.reuses(&expected, "a package");
+}
+
+/// Each of the three goes over its changed file alone, and still every file counts: a config and an
+/// ignore file above the unit decide which files it leaves out.
+#[test]
+fn fast_linters_over_the_same_changes_end_before_the_queue_until_any_file_changes() {
+    let project = Project::new();
+    let root = project.0.dir.path();
+    write(root, "app/a.py", "a = 2\n");
+    write(root, "web/src/a.ts", "export { }\n");
+    project.answers_to(&DELTA, false, "the first run over the changes");
+    for (file, text) in [
+        ("app/a.py", "a = 3\n"),
+        ("app/b.py", "b = 3\n"),
+        ("gen/list.json", "ignored, and read by a plugin\n"),
+        (".ignore", "c.py\n"),
+        (".prettierignore", "c.ts\n"),
+        (".gitignore", "node_modules/\ngen/\nc.py\n"),
+        ("pyproject.toml", "[tool.ruff]\n"),
+        (".git/info/exclude", "d.py\n"),
+    ] {
+        project.answers_to(&DELTA, true, &format!("before {file}"));
+        write(root, file, text);
+        project.answers_to(&DELTA, false, file);
+    }
+    fs::remove_file(root.join(".ignore")).unwrap();
+    project.answers_to(&DELTA, false, "an ignore file that is gone");
+    project.answers_to(&DELTA, true, "the last files");
 }
 
 /// Ruff also takes a config of the person, which no file of the checkout names. And the person's

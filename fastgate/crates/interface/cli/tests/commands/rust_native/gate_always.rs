@@ -11,6 +11,8 @@ use std::path::PathBuf;
 mod marks;
 
 const GATE: [&str; 2] = ["run", "--json"];
+/// The same over the uncommitted changes.
+const DELTA: [&str; 4] = ["run", "--delta", "HEAD", "--json"];
 const SCAN: &str = "style.scan";
 const PROBE: &str = "style.probe";
 
@@ -103,8 +105,12 @@ impl Always {
 
     /// Asserts that the next gate answers everything from passes.
     fn at_once(&self, why: &str) -> Value {
+        self.answered(&GATE, why)
+    }
+
+    fn answered(&self, args: &[&str], why: &str) -> Value {
         let before = self.runs();
-        let doc = self.gate(0);
+        let doc = self.json(args, 0);
         assert_eq!(self.runs(), before, "{why}: {doc:#}");
         assert!(doc["lease"].is_null(), "{why}: {doc:#}");
         doc
@@ -112,8 +118,12 @@ impl Always {
 
     /// Asserts that the next gate runs both units.
     fn runs_again(&self, why: &str) {
+        self.fresh(&GATE, why);
+    }
+
+    fn fresh(&self, args: &[&str], why: &str) {
         let before = self.runs();
-        let doc = self.gate(0);
+        let doc = self.json(args, 0);
         assert_eq!(self.runs(), before.map(|ran| ran + 1), "{why}: {doc:#}");
         assert!(doc["always_run_reused"].is_null(), "{why}: {doc:#}");
     }
@@ -237,6 +247,66 @@ fn what_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
         always.runs_again(why);
     }
     always.at_once("after the last change");
+}
+
+/// The changes reach the format check, which looks at the changed files alone, and both units that
+/// always run. A file that one of those could read makes them run again, whoever names it.
+#[test]
+fn a_second_run_over_the_same_changes_starts_nothing() {
+    let always = Always::new();
+    let root = always.sample.dir.path();
+    always.write("src/child.rs", "pub fn child() {}\n// one\n");
+    always.write("notes/style.txt", "ok\n\n");
+    always.fresh(&DELTA, "the first run over the changes");
+    let moves: [(&str, &dyn Fn()); 5] = [
+        ("another edit of a changed file", &|| {
+            always.write("src/child.rs", "pub fn child() {}\n// two\n");
+        }),
+        ("an ignored file", &|| {
+            always.write("private/list.txt", "two\n");
+        }),
+        ("a new file that no unit names", &|| {
+            always.write("unread.txt", "text\n");
+        }),
+        ("a mode", &|| {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(root.join("ask.sh"), mode).unwrap();
+        }),
+        ("a file that is gone", &|| {
+            fs::remove_file(root.join("unread.txt")).unwrap();
+        }),
+    ];
+    for (why, change) in moves {
+        let doc = always.answered(&DELTA, &format!("before {why}"));
+        let lint = kind(&doc, "lint");
+        let format = super::unit(&lint["targets"], "app.format");
+        assert!(!format["reused"].is_null(), "{why}: {format:#}");
+        assert!(!doc["always_run_reused"].is_null(), "{why}: {doc:#}");
+        assert!(!doc["narrowed"].is_null(), "{why}: {doc:#}");
+        change();
+        always.fresh(&DELTA, why);
+    }
+    always.answered(&DELTA, "after the last change");
+}
+
+/// rustfmt finds none of its files among the changed ones, which is an answer that the next run
+/// takes too. It hides no source that no tool checks.
+#[test]
+fn a_change_without_a_file_of_the_format_check_starts_nothing_again() {
+    let always = Always::new();
+    always.write("src/table.txt", "one\n");
+    always.write("notes/style.txt", "ok\n\n");
+    always.fresh(&DELTA, "the first run over the changes");
+    always.answered(&DELTA, "the same changes");
+    always.write("src/table.txt", "two\n");
+    always.fresh(&DELTA, "another text");
+    always.answered(&DELTA, "the same changes again");
+    always.write("src/tool.py", "one = 1\n");
+    for _ in 0..2 {
+        let doc = always.json(&DELTA, 3);
+        assert!(doc.to_string().contains("FG9016"), "{doc:#}");
+    }
 }
 
 /// The check that always runs keeps its green pass, and it hides neither a red unit nor a red

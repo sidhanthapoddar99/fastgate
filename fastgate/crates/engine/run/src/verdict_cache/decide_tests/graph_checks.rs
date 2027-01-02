@@ -24,6 +24,7 @@ pub(super) fn check(case: &mut Case) -> BTreeMap<String, Check> {
             every: true,
             ..Opens::default()
         },
+        over: None,
     };
     BTreeMap::from([("t.unit".to_owned(), check)])
 }

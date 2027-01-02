@@ -3,7 +3,7 @@
 use super::ends;
 use super::open::Open;
 use super::retained::Retained;
-use super::reuse::{Ground, Scoped, Settled};
+use super::reuse::{self, Ground, Scoped, Settled};
 use super::schedule::shares::{Need, Shared};
 use super::unnamed::Makers;
 use super::{fault, recipes, schedule};
@@ -88,7 +88,8 @@ pub(in crate::commands::native_check) fn check(
     // Another rung's passes may have answered every unit already. A look that cannot answer every
     // unit would only be made again under the grant.
     let looks = scope.lease.is_none() && !jobs.is_empty();
-    let may = || pick.may_be_answered(loaded) && Results::holds_a_pass(home, project);
+    let may =
+        || Results::holds_a_pass(home, project) && pick.may_be_answered(loaded, (home, project));
     if looks && !may() {
         return Ok(Looked::Left(BTreeSet::new()));
     }
@@ -106,7 +107,9 @@ pub(in crate::commands::native_check) fn check(
         .map(|unit| retained.keep(unit))
         .collect::<Vec<_>>();
     jobs.retain(|job| !given(&answered, job));
-    let report = |mut units: Vec<UnitResult>, skipped: &[String], settled: Settled| {
+    let report = |mut units: Vec<UnitResult>, mut skipped: Vec<String>, settled: Settled| {
+        let none = units.extract_if(.., |unit| reuse::is_untouched(unit));
+        skipped.extend(none.map(|unit| unit.name().to_owned()));
         let place = |unit: &UnitResult| {
             let mut picked = pick.units.iter();
             picked.position(|picked| picked.name == unit.name())
@@ -129,7 +132,7 @@ pub(in crate::commands::native_check) fn check(
             loaded,
             pick,
             &units,
-            skipped,
+            &skipped,
             (&borrowed.credit, &borrowed.unmet_lenders),
         );
         let mut report = lease_report(judged.outcome, scope.lease).diagnostics(settled.warnings);
@@ -148,7 +151,7 @@ pub(in crate::commands::native_check) fn check(
         let settled = settle(answers, Vec::new());
         let carried = passes(&mut retained, &answered);
         let stored = names(&carried);
-        let (outcome, credited) = report(joined([blocked, answered]), &[], settled);
+        let (outcome, credited) = report(joined([blocked, answered]), Vec::new(), settled);
         return Ok(Looked::Done(Box::new(Checked {
             outcome,
             credited,
@@ -273,6 +276,7 @@ pub(in crate::commands::native_check) fn check(
         },
     );
     let (fresh, skipped) = (scheduled.results, scheduled.skipped);
+    let untouched = scheduled.untouched;
     // This comes before the files are known to have held still, because a failure counts all the same.
     let failed = fresh
         .iter()
@@ -283,7 +287,7 @@ pub(in crate::commands::native_check) fn check(
         Some(answers) => answers.ended(&red),
         None => red.clone(),
     };
-    // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
+    // One that nobody looked up contradicts the pass all the same.
     let failed = (&unknown, began);
     let (kept_on, ended) = Ground::failed(loaded, &jobs, observed, scope, repo, failed);
     if ended {
@@ -313,7 +317,13 @@ pub(in crate::commands::native_check) fn check(
         }
         (unit.name().to_owned(), proved)
     });
-    let mut settled = settle(answers, proved.collect());
+    let untouched = jobs.iter().filter(|job| untouched.contains(&job.unit.name));
+    let untouched = untouched.filter_map(|job| {
+        let configs = observed.baseline().configs.get(&job.unit.name)?;
+        let read = fastgate_lint::tools::led_to(job.unit, &loaded.root, configs);
+        Some((job.unit.name.clone(), reuse::untouched(read)))
+    });
+    let mut settled = settle(answers, proved.chain(untouched).collect());
     settled.warnings.extend(kept_on);
     let mut stored = std::mem::take(&mut settled.stored);
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
@@ -326,7 +336,7 @@ pub(in crate::commands::native_check) fn check(
     let carried = passes(&mut retained, &answered);
     stored.extend(names(&carried));
     let units = joined([fresh, blocked, answered]);
-    let (outcome, credited) = report(units, &skipped, settled);
+    let (outcome, credited) = report(units, skipped, settled);
     let unkept = ground.iter().flat_map(|ground| ground.warnings());
     let warnings = scheduled.warnings.into_iter().chain(unkept).chain(lacking);
     Ok(Looked::Done(Box::new(Checked {

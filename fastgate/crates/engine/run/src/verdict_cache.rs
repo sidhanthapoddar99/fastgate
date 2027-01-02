@@ -950,7 +950,7 @@ impl<'a> Run<'a> {
         if let (Some(extra), Some(inputs)) = (&mut extras, &target.compiled_inputs) {
             extra.loaded(&pending.before, &self.loaded.root, &inputs.loaded)?;
         }
-        let some_cases = self.filters.on(&target.name).is_some();
+        let some_cases = self.keeps_to_some(&target.name);
         self.list_read((&target.name, some_cases), &pending.before, extras.as_ref());
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
         // A sampled failure also tells the history which inputs it ran on.
@@ -1018,11 +1018,7 @@ impl<'a> Run<'a> {
                 self.tell_what_it_left(&target.name, &outputs);
             }
             self.stored.insert(target.name.clone());
-            return Ok(match self.scoped.contains_key(&target.name) {
-                _ if some_cases => "a verified pass of the chosen cases alone was stored",
-                true => "a verified pass of that part alone was stored",
-                false => "a verified pass was stored",
-            });
+            return Ok(self.stored_part(&target.name));
         }
         Ok(match target.untested.is_empty() {
             true => self.unproved(target),

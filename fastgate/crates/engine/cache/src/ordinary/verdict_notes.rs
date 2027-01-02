@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -275,6 +276,12 @@ impl Results {
             .facts
     }
 
+    /// When the last decision on `target` in this checkout was written.
+    pub fn decided_at(&self, root: &Path, target: &str) -> Option<SystemTime> {
+        let note = self.note_path(root, target).symlink_metadata();
+        note.ok()?.modified().ok()
+    }
+
     /// What changed since the last decision on `target` in this checkout. `None` when no decision is
     /// on record. `keys` are those of the target's builds, which differ only in their action: the
     /// one nearest to that decision counts, so another build of the same target is no change.
@@ -298,9 +305,11 @@ impl Results {
         keys: &[&VerdictKey],
     ) -> Option<(usize, VerdictDiff)> {
         let written = |(place, root)| {
-            let path = self.note_path(root, target);
-            let at = path.symlink_metadata().ok()?.modified().ok()?;
-            Some((at, place, path))
+            Some((
+                self.decided_at(root, target)?,
+                place,
+                self.note_path(root, target),
+            ))
         };
         let mut notes: Vec<_> = roots.enumerate().filter_map(written).collect();
         notes.sort_unstable();

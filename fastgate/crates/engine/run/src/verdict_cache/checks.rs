@@ -24,6 +24,8 @@ pub struct Check {
     /// The run that a failure is remembered for. Two checks of the same files that differ in what
     /// changes no finding name the same one, so a failure of either ends the passes of both.
     pub failed: fastgate_workspace::config::Run,
+    /// The files that the run keeps the check to, such as those that changed. `None` for all.
+    pub over: Option<BTreeSet<String>>,
 }
 
 /// What one check that ran fresh showed.
@@ -82,7 +84,7 @@ impl<'a> Run<'a> {
         }
         let files = &self.coverage.get(&check.name)?.files;
         let counts = PassCounts {
-            passed: NonZeroUsize::new(files.supplied())?,
+            passed: counted(files),
             skipped: 0,
         };
         Some(VerdictPass::new(self.run_id, counts, named(files)?))
@@ -133,6 +135,11 @@ impl<'a> Run<'a> {
             Err(_) => self.redactor().apply(&path.display().to_string()),
         })
     }
+}
+
+/// What a pass over `files` counts. That none of the files is the check's is one answer too.
+pub(super) fn counted(files: &CheckFiles) -> NonZeroUsize {
+    NonZeroUsize::new(files.supplied()).unwrap_or(NonZeroUsize::MIN)
 }
 
 /// Keep a plain list when every file was checked, including for project-file tools.

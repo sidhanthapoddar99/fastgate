@@ -161,7 +161,7 @@ impl Run<'_> {
             Some(cases) => cases.clone(),
             None => {
                 let files = beside.checked_files(proved);
-                let files = files.filter(|files| files.supplied() == counts.passed.get());
+                let files = files.filter(|files| checks::counted(files) == counts.passed);
                 files.as_ref().and_then(checks::named).ok_or(UNNAMED)?
             }
         };

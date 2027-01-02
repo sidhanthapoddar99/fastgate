@@ -1,9 +1,9 @@
-//! A target that the run narrows: a Rust target to what a change reaches, or any to the cases that
-//! a filter takes.
+//! A target that the run narrows: a Rust target to what a change reaches, any to the cases that a
+//! filter takes, or the check of a tool to the files that changed.
 //!
 //! A pass of the whole target answers it, because that pass covers more than the run asks. Without
-//! one, a pass of exactly this part does. The key of such a pass names the part's packages or the
-//! filter, so it answers neither the whole target nor another part. The key of some packages names
+//! one, a pass of exactly this part does. Such a pass names the part's packages, the filter or the
+//! files, so it answers neither the whole target nor another part. The key of some packages names
 //! no build, because the part's own build and the whole target's each judge the part. Where the whole
 //! target builds with other targets, whose features can differ, each of the two builds has a pass of
 //! its own, as it has for the whole target.
@@ -18,9 +18,13 @@ use crate::language::TestsFrom;
 use fastgate_cache::graph::{self, Built};
 use fastgate_cache::ordinary::VerdictKey;
 use fastgate_workspace::config::{Reuse, RunKind};
+use std::collections::BTreeSet;
 
 /// The most packages that a note names.
 const NAMED: usize = 8;
+
+/// What a reason calls the files that the run keeps a check to.
+const CHANGED: &str = "the changed files";
 
 /// Why a narrowed run of a `reuse: whole` target stores no pass of its part.
 pub(super) const NO_PART: &str = "`reuse` is `whole`, so no part keeps a pass";
@@ -148,14 +152,49 @@ impl Run<'_> {
 
     /// Whether `target` is narrowed in this run and configured to keep passes of the whole only.
     pub(super) fn refuses_part(&self, target: &str) -> bool {
-        let narrowed = self.filters.on(target).is_some() || self.scoped.contains_key(target);
+        let narrowed = self.keeps_to_some(target) || self.scoped.contains_key(target);
         narrowed && self.target_reuse(target) == Reuse::Whole
+    }
+
+    /// The files that the run keeps the check `target` to.
+    fn over(&self, target: &str) -> Option<&BTreeSet<String>> {
+        self.checked.get(target)?.over.as_ref()
+    }
+
+    /// Whether the run keeps `target` to some of its cases, or a check to some of its files.
+    pub(super) fn keeps_to_some(&self, target: &str) -> bool {
+        self.filters.on(target).is_some() || self.over(target).is_some()
+    }
+
+    /// What says which cases or files a pass of `target` is of. Empty for all. The key of a check
+    /// stays that of the whole unit, which holds what each file of it says.
+    pub(super) fn kept_to(&self, target: &str) -> Vec<u8> {
+        match self.over(target) {
+            Some(files) => serde_json::to_vec(files).expect("names are plain text"),
+            None => self.filters.key(target),
+        }
+    }
+
+    /// What a note says of the pass of `target` that was just stored.
+    pub(super) fn stored_part(&self, target: &str) -> &'static str {
+        if self.over(target).is_some() {
+            "a verified pass of the changed files alone was stored"
+        } else if self.filters.on(target).is_some() {
+            "a verified pass of the chosen cases alone was stored"
+        } else if self.scoped.contains_key(target) {
+            "a verified pass of that part alone was stored"
+        } else {
+            "a verified pass was stored"
+        }
     }
 
     /// What the run narrows `target` to, as a note says it. `None` for a whole target.
     pub(super) fn part(&self, target: &str) -> Option<String> {
         if self.filters.on(target).is_some() {
             return Some(CHOSEN.to_owned());
+        }
+        if self.over(target).is_some() {
+            return Some(CHANGED.to_owned());
         }
         let RunKind::Rust(rust) = &self.scoped.get(target)?.kind else {
             return None;

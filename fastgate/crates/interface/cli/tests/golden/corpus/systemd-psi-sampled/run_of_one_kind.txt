@@ -400,10 +400,14 @@ exit: Some(1)
       ],
       "files": 1,
       "checked": 1,
+      "cache": {
+        "state": "fresh",
+        "why": "the matching pass of the changed files was not used: this work failed, and it has no green result since. it failed, so no pass is stored"
+      },
       "proof": {
-        "work": null,
+        "work": "<hex>",
         "build": null,
-        "evidence": null,
+        "evidence": "<hex>",
         "checked": "red",
         "checked_why": null,
         "first_red_ms": null
@@ -493,7 +497,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 22,
+    "git_processes": 27,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -501,13 +505,13 @@ exit: Some(1)
     "worker_processes": 0,
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
-    "input_snapshots": 1,
+    "input_snapshots": 3,
     "files_hashed": <live>,
-    "ignored_inventories": 1,
-    "ignored_walks": 1,
-    "ignored_folder_reads": 1,
+    "ignored_inventories": 3,
+    "ignored_walks": 3,
+    "ignored_folder_reads": 3,
     "ignored_record_reads": 0,
-    "ignored_files_stamped": 1,
+    "ignored_files_stamped": 3,
     "child_processes": <live>,
     "re_execs": 1
   },

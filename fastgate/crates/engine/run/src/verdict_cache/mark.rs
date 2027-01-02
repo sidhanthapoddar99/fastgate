@@ -26,7 +26,7 @@ impl Run<'_> {
     /// runs, and the start of one that runs some cases alone says nothing. A read audit leaves the
     /// store as it is.
     pub fn mark(&mut self, target: &str, mark: Mark) -> bool {
-        let some_cases = self.filters.on(target).is_some() && !self.always_runs(target);
+        let some_cases = self.keeps_to_some(target) && !self.always_runs(target);
         if mark == Mark::Start {
             self.graph_start(target);
         }

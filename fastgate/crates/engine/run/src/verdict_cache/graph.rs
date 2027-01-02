@@ -165,7 +165,7 @@ impl Run<'_> {
             // A run of just part of a target cannot replace a whole pass.
             let replace = always
                 || (pending.choice.matched
-                    && self.filters.on(target).is_none()
+                    && !self.keeps_to_some(target)
                     && !self.scoped.contains_key(target));
             self.ends_at_stop(beside);
             beside.begin(&self.graph_work(target, &pending.choice), replace);
@@ -210,9 +210,10 @@ impl Run<'_> {
     }
 
     /// What this run asks of `target`. Entries that skip a case until a day are in its work. A person
-    /// types a filter, which can hold a secret, so only what stands for it goes into the graph.
+    /// types a filter, which can hold a secret, so only what stands for it goes into the graph, and
+    /// the same for the files that a check is kept to.
     fn asked(&self, target: &str) -> Asked {
-        let filter = self.filters.key(target);
+        let filter = self.kept_to(target);
         let part = match self.scoped.get(target).map(|run| &run.kind) {
             Some(RunKind::Rust(rust)) => Some(&rust.build),
             _ => None,

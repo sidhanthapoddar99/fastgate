@@ -5,8 +5,10 @@ use crate::frame::spec::{self, Failure};
 use crate::selection::asked::Asked;
 use crate::selection::older::Older;
 use crate::selection::unseen::{Seen, Sight};
+use fastgate_cache::ordinary::Results;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
+use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{Loaded, is_config_file};
@@ -384,15 +386,27 @@ impl Pick {
         self
     }
 
-    /// Whether stored passes could answer every unit: each runs whole and may keep a pass.
-    pub(in crate::commands) fn may_be_answered(&self, loaded: &Loaded) -> bool {
+    /// Whether a look at stored passes could answer every unit: each may keep one, and none is kept
+    /// to a file that was edited since this checkout last decided on the unit. No pass of this
+    /// checkout holds such an edit, so the look would only be made again under the grant, where a
+    /// pass from elsewhere still counts.
+    pub(in crate::commands) fn may_be_answered(
+        &self,
+        loaded: &Loaded,
+        (home, project): (&Home, &ProjectId),
+    ) -> bool {
         let keeps = |job: &Job<'_>| {
             let unit = loaded.project.target.get(&job.unit.name);
-            matches!(job.scope, Scope::Full)
-                && fastgate_lint::tools::keeps_pass(job.unit.tool)
+            fastgate_lint::tools::keeps_pass(job.unit.tool)
                 && unit.is_none_or(|unit| unit.value.cache_inputs != CacheInputs::Never)
         };
-        self.no_work(loaded) || self.jobs(loaded).iter().all(keeps)
+        let jobs = self.jobs(loaded);
+        let store = Results::open_read_only(home, project).ok();
+        self.no_work(loaded)
+            || jobs.iter().all(keeps)
+                && !jobs
+                    .iter()
+                    .any(|job| edited(job, &loaded.root, store.as_ref()))
     }
 
     /// Whether a whole run picked no unit of this rung, so only a pass another rung of the gate
@@ -437,6 +451,17 @@ impl Pick {
             .iter()
             .map(move |name| repo.top.join(name).display().to_string())
     }
+}
+
+/// Whether `job` is kept to files and one of them was written after the last decision on its unit in
+/// the checkout at `root`.
+fn edited(job: &Job<'_>, root: &Path, store: Option<&Results>) -> bool {
+    let Scope::Changed(files) = job.scope else {
+        return false;
+    };
+    let decided = store.and_then(|store| store.decided_at(root, &job.unit.name));
+    let written = |file: &String| root.join(file).symlink_metadata().ok()?.modified().ok();
+    decided.is_some_and(|decided| files.iter().filter_map(written).any(|at| at > decided))
 }
 
 fn short_capture_jobs(jobs: &[Job<'_>]) -> bool {

@@ -17,7 +17,11 @@ use std::time::Duration;
 
 pub(in super::super) struct Scheduled {
     pub results: Vec<UnitResult>,
+    /// The checks without a result.
     pub skipped: Vec<String>,
+    /// Those of `skipped` whose tool found none of its files among the changed ones. Any other never
+    /// came to its end.
+    pub untouched: Vec<String>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -45,20 +49,25 @@ pub(super) fn run(
         let job = &jobs[index];
         let result = check(job, share);
         let (retained, outcomes) = &mut *lock(&kept);
-        outcomes[index] = result.map(|unit| retained.keep(unit));
+        outcomes[index] = Some(result.map(|unit| retained.keep(unit)));
     });
     let (_, outcomes) = kept.into_inner().unwrap_or_else(|p| p.into_inner());
     let mut results = Vec::new();
-    let mut skipped = Vec::new();
-    for (job, result) in jobs.iter().zip(outcomes) {
-        match result {
-            Some(result) => results.push(result),
-            None => skipped.push(job.unit.name.clone()),
+    let (mut skipped, mut untouched) = (Vec::new(), Vec::new());
+    for (job, outcome) in jobs.iter().zip(outcomes) {
+        if let Some(Some(result)) = outcome {
+            results.push(result);
+            continue;
+        }
+        skipped.push(job.unit.name.clone());
+        if outcome.is_some() {
+            untouched.push(job.unit.name.clone());
         }
     }
     Scheduled {
         results,
         skipped,
+        untouched,
         warnings,
     }
 }

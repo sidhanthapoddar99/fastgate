@@ -26,6 +26,7 @@ use fastgate_base::RunId;
 use fastgate_cache::ordinary::Results;
 use fastgate_queue::{Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::{Answered, always_runs};
+use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Reuse;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -102,11 +103,11 @@ impl Selected {
     }
 
     /// Whether stored passes could answer every native unit. A command unit may always keep one.
-    fn may_be_answered(&self, inputs: &Inputs) -> bool {
+    fn may_be_answered(&self, inputs: &Inputs, kept: (&Home, &ProjectId)) -> bool {
         let kinds = self.commands.iter().map(|(step, _)| *step);
         let picks = kinds.filter_map(Kind::of_step);
         (picks.filter_map(|kind| self.native(kind)))
-            .all(|pick| pick.may_be_answered(&inputs.checked))
+            .all(|pick| pick.may_be_answered(&inputs.checked, kept))
     }
 
     fn same(&self, other: &Self) -> bool {
@@ -366,7 +367,7 @@ impl Coordinator<'_, '_> {
         }
         let selected = Selected::of(self.inputs, self.asked)?;
         selected
-            .may_be_answered(self.inputs)
+            .may_be_answered(self.inputs, (self.home, self.project))
             .then_some(Some(selected))
     }
 

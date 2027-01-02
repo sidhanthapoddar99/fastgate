@@ -39,7 +39,7 @@ impl Run<'_> {
         let watch = self.made_watch.remove(&target.name);
         if !eligible_for_cause(
             target,
-            self.filters.on(&target.name).is_some(),
+            self.keeps_to_some(&target.name),
             self.scoped.contains_key(&target.name),
         ) {
             return;

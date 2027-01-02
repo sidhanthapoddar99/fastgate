@@ -74,6 +74,8 @@ A check that writes into a shared folder makes every check that reads the folder
 
 A lint, format or type check counts all files that its tool may open: its code, its settings files, and the name of every other file, because an import may lead to a new one. A warning is a finding, so a check that always prints one keeps no pass.
 
+With `--delta`, a format check and a lint by Ruff or Oxlint look at the changed files alone. Such a pass counts the same files, and the names of the changed ones, so it answers the next run over the same changes and no other. A pass of the whole check answers it too.
+
 Shared settings count by value before and after a commit. For example, after `fastgate init`, a second unchanged `fastgate run` can use the first pass. Adding a path to `reads` changes the key at once. A check that reads the YAML itself as an input still counts its contents. Commit changes to `.fastignore` before relying on them. Private overrides under `.fastgate/local/` that change a boundary can still prevent reuse.
 
 ## Files that a test reads and nobody named

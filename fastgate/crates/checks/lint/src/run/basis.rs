@@ -1,6 +1,6 @@
-//! What a pass of a whole unit's check rests on, so a later run can answer an unchanged check
-//! from it. What the tool then says it read is held against this, and a file that is missing here leaves no
-//! pass.
+//! What a pass of a unit's check rests on, so a later run can answer an unchanged check from it.
+//! One of some files alone rests on all of them too. What the tool then says it read is held against
+//! this, and a file that is missing here leaves no pass.
 
 use super::{checked_args, launch};
 use crate::run::{Control, Ctx};

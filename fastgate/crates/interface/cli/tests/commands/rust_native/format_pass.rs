@@ -1,10 +1,11 @@
-//! A rustfmt unit that its last pass answers, and what takes that answer away. Only a check of the
-//! whole unit keeps or takes a pass, so each one here is a full gate.
+//! A rustfmt unit that its last pass answers, and what takes that answer away, for the whole unit
+//! and for the changed files alone.
 
 use super::{fs, git, project, report};
 use crate::common::Sample;
 use crate::common::kinds::kind;
 use serde_json::Value;
+use std::time::SystemTime;
 
 #[test]
 fn rustfmt_names_the_file_it_left_out_even_on_reuse() {
@@ -89,17 +90,163 @@ fn an_edit_that_rustfmt_never_reads_keeps_the_pass() {
     assert!(!unit["reused"].is_null(), "{unit:#}");
 }
 
-/// The key cannot hold `.git/format-fails`. The red check here looks at the changed files alone.
+/// The format unit's row in a run of it over what changed since `base`, which ends with `exit`.
+#[track_caller]
+fn changed(sample: &Sample, base: &str, exit: i32) -> Value {
+    let doc = report(sample, &["run", "app.format", "--delta", base], exit);
+    super::unit(&kind(&doc, "lint")["targets"], "app.format").clone()
+}
+
+/// Whether a stored pass answered the unit.
+fn reused(unit: &Value) -> bool {
+    !unit["reused"].is_null()
+}
+
+/// A red check of the changed files alone, past the pass that would answer it.
+#[track_caller]
+fn red_part(sample: &Sample) {
+    let args = ["run", "app.format", "--delta", "HEAD", "--no-cache"];
+    let doc = report(sample, &args, 1);
+    assert_eq!(doc["targets"][0]["status"], "failed", "{doc:#}");
+}
+
+/// The key cannot hold `.git/format-fails`.
 #[test]
 fn a_finding_in_the_changed_files_takes_the_pass_of_the_whole_unit() {
     let sample = project();
     sample.write("src/child.rs", "pub fn child() {}\n// changed\n");
     settled(&sample, "the first gate");
     fs::write(sample.dir.path().join(".git/format-fails"), "").unwrap();
-    let doc = report(&sample, &["run", "app.format", "--delta", "HEAD"], 1);
-    assert_eq!(doc["targets"][0]["status"], "failed", "{doc:#}");
+    red_part(&sample);
     let unit = format(&sample, 1);
     assert_eq!(unit["status"], "failed", "{unit:#}");
+}
+
+#[test]
+fn a_green_check_of_the_changed_files_does_not_bring_the_whole_units_pass_back() {
+    let sample = project();
+    let fails = sample.dir.path().join(".git/format-fails");
+    sample.write("src/child.rs", "pub fn child() {}\n// changed\n");
+    // The green part that stands now is older than the failure too.
+    changed(&sample, "HEAD", 0);
+    settled(&sample, "the first gate");
+    fs::write(&fails, "").unwrap();
+    red_part(&sample);
+    fs::remove_file(&fails).unwrap();
+    for taken in [false, true] {
+        assert_eq!(reused(&changed(&sample, "HEAD", 0)), taken);
+    }
+    assert!(!reused(&format(&sample, 0)));
+}
+
+/// A whole unit that failed is asked in whole again, and that pass answers for the changed files.
+#[test]
+fn a_finding_in_the_whole_unit_takes_the_pass_of_the_changed_files() {
+    let sample = project();
+    let fails = sample.dir.path().join(".git/format-fails");
+    sample.write("src/child.rs", "pub fn child() {}\n// changed\n");
+    changed(&sample, "HEAD", 0);
+    fs::write(&fails, "").unwrap();
+    assert_eq!(format(&sample, 1)["status"], "failed");
+    fs::remove_file(&fails).unwrap();
+    for taken in [false, true] {
+        assert_eq!(reused(&changed(&sample, "HEAD", 0)), taken);
+    }
+    assert!(reused(&format(&sample, 0)));
+}
+
+#[test]
+fn a_check_of_the_changed_files_is_answered_until_the_unit_or_the_change_differs() {
+    let sample = project();
+    let root = sample.dir.path();
+    sample.write("src/other.rs", "// one\n");
+    sample.write("notes.txt", "one\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "more files"]);
+    let child = root.join("src/child.rs");
+    let other = root.join("src/other.rs");
+    sample.write("src/child.rs", "pub fn child() {}\n// one\n");
+    assert!(!reused(&changed(&sample, "HEAD", 0)), "the first run");
+    let moves: [(&str, &dyn Fn()); 7] = [
+        ("another edit of a changed file", &|| {
+            sample.write("src/child.rs", "pub fn child() {}\n// two\n");
+        }),
+        ("the mode of a changed file", &|| mode(&child, 0o755)),
+        ("one more changed file", &|| {
+            sample.write("notes.txt", "two\n");
+        }),
+        ("a new config", &|| {
+            sample.write("rustfmt.toml", "max_width = 90\n");
+        }),
+        ("a file that is gone", &|| fs::remove_file(&other).unwrap()),
+        ("a file with another name", &|| {
+            fs::rename(&child, root.join("src/renamed.rs")).unwrap();
+        }),
+        ("a change that is taken back", &|| {
+            git(root, &["checkout", "-q", "src/other.rs"]);
+        }),
+    ];
+    for (why, change) in moves {
+        let unit = changed(&sample, "HEAD", 0);
+        assert!(reused(&unit), "before {why}: {unit:#}");
+        change();
+        let unit = changed(&sample, "HEAD", 0);
+        assert!(!reused(&unit), "{why}: {unit:#}");
+    }
+    assert!(reused(&changed(&sample, "HEAD", 0)), "the last change");
+}
+
+fn mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// The fault is in a file that the last commit holds, and no file moves between the runs.
+#[test]
+fn a_pass_of_the_changed_files_answers_neither_the_whole_unit_nor_another_base() {
+    let sample = project();
+    sample.write("src/made/bad.rs", "// formatter-fault\n");
+    git(sample.dir.path(), &["add", "."]);
+    git(sample.dir.path(), &["commit", "-qm", "a fault"]);
+    sample.write("src/child.rs", "pub fn child() {}\n// changed\n");
+    for taken in [false, true] {
+        assert_eq!(reused(&changed(&sample, "HEAD", 0)), taken);
+    }
+    for wider in [changed(&sample, "HEAD~1", 1), format(&sample, 1)] {
+        assert_eq!(wider["findings"][0]["file"], "src/made/bad.rs", "{wider:#}");
+    }
+}
+
+#[test]
+fn a_pass_of_the_whole_unit_answers_for_the_changed_files() {
+    let sample = project();
+    sample.write("src/child.rs", "pub fn child() {}\n// changed\n");
+    settled(&sample, "the first gate");
+    assert!(reused(&changed(&sample, "HEAD", 0)));
+    sample.write("src/child.rs", "pub fn child() {}\n// formatter-fault\n");
+    assert_eq!(changed(&sample, "HEAD", 1)["status"], "failed");
+}
+
+/// No pass of this checkout holds an edit that is newer than its last decision, so such a run does
+/// not pay for a look before the queue.
+#[test]
+fn only_changes_that_a_run_here_may_have_seen_are_looked_up_before_the_queue() {
+    let sample = project();
+    let args = ["run", "--only", "lint", "--delta", "HEAD"];
+    sample.write("src/child.rs", "pub fn child() {}\n// one\n");
+    report(&sample, &args, 0);
+    sample.write("src/child.rs", "pub fn child() {}\n// two\n");
+    // The system's own stamp can be a few milliseconds old, as that of the last decision is.
+    let child = sample.dir.path().join("src/child.rs");
+    let child = fs::File::options().write(true).open(child).unwrap();
+    child.set_modified(SystemTime::now()).unwrap();
+    for looks in [false, true] {
+        let doc = report(&sample, &args, 0);
+        let mut stages = doc["stages"].as_array().unwrap().iter();
+        let looked = stages
+            .any(|stage| stage["process"] == "starter" && stage["name"] == "cache_decide_all");
+        assert_eq!(looked, looks, "{:#}", doc["stages"]);
+    }
 }
 
 #[test]

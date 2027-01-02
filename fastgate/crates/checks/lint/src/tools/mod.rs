@@ -290,7 +290,7 @@ pub(crate) fn tool_configs(unit: &Unit, root: &Path) -> Vec<PathBuf> {
 
 /// The files and places that the unit's `configs` lead its tool to, for a tool that does not say
 /// what it read. A pass is kept only while its key holds each of them.
-pub(crate) fn led_to(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
+pub fn led_to(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
     match unit.tool {
         Tool::Oxlint | Tool::Oxfmt => js::configs::leads::places(root, configs),
         _ => Vec::new(),

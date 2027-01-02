@@ -1,6 +1,7 @@
-//! Answering a check of a whole unit from its last pass, with the store, the second look and the
-//! verification samples that a test target has. Only a run that found nothing at all leaves a
-//! pass, because a person should read a warning again.
+//! Answering a check from its last pass, with the store, the second look and the verification
+//! samples that a test target has. One of the changed files alone has a pass of its own, which
+//! answers only for the same files, and the pass of the whole unit answers it too. Only a run that
+//! found nothing at all leaves a pass, because a person should read a warning again.
 
 use crate::commands::native_check::probe::Observation;
 use crate::commands::open_ends::OpenEnds;
@@ -59,7 +60,7 @@ impl<'a> Scoped<'a> {
     }
 }
 
-/// A check always runs in full.
+/// No check is a Rust target that the run narrows.
 static NARROWED: BTreeMap<String, Run> = BTreeMap::new();
 
 /// What the decisions of one command read: the config, with a run for each check that may keep a
@@ -197,8 +198,7 @@ impl<'a> Ground<'a> {
             exclude: repo.common_dir().ok()?.join("info/exclude"),
             repo: repo.clone(),
         };
-        let whole = |job: &&Job<'_>| matches!(job.scope, Scope::Full);
-        for job in jobs.iter().filter(whole) {
+        for job in jobs {
             if let Some(basis) = ground.basis(job, observed).filter(|_| keyable) {
                 ground.add(job, observed, basis);
             }
@@ -328,7 +328,12 @@ impl<'a> Ground<'a> {
         if basis.reads.builds {
             self.builds.insert(name.clone());
         }
-        let (run, check) = keyed(basis, job.unit.cwd(root), own_files);
+        // The names alone: what each file holds is in the key as for the whole unit.
+        let over = match job.scope {
+            Scope::Full => None,
+            Scope::Changed(files) => Some(files.clone()),
+        };
+        let (run, check) = keyed(basis, job.unit.cwd(root), own_files, over);
         self.loaded.config.runs.insert(name.clone(), run);
         self.checks.insert(name.clone(), check);
     }
@@ -503,7 +508,12 @@ fn environment(loaded: &Loaded, stands: Stands) -> Option<BTreeMap<String, Strin
 }
 
 /// The run that stands for a check in the config, and what its key holds beside that.
-fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Run, Check) {
+fn keyed(
+    basis: Basis,
+    cwd: PathBuf,
+    own_files: Option<HashSet<PathBuf>>,
+    over: Option<BTreeSet<String>>,
+) -> (Run, Check) {
     let Basis {
         words,
         stateless,
@@ -554,6 +564,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
             python: reads.python,
             within: own_files,
         },
+        over,
     };
     (run, check)
 }
@@ -566,6 +577,25 @@ pub(super) fn status(unit: &UnitResult) -> TargetStatus {
         Status::Passed if quiet => TargetStatus::Passed,
         Status::Passed | Status::Failed => TargetStatus::Failed,
     }
+}
+
+/// What a check showed that found none of its files among the changed ones. `read` names what its
+/// configs lead to, because another list of files could hold one.
+pub(super) fn untouched(read: impl IntoIterator<Item = String>) -> Checked {
+    let coverage = Coverage {
+        files: Default::default(),
+        read: read.into_iter().collect(),
+        built: None,
+    };
+    Checked {
+        status: TargetStatus::Passed,
+        coverage: Some(coverage),
+    }
+}
+
+/// Whether `unit` is the answer of a pass that [`untouched`] left.
+pub(super) fn is_untouched(unit: &UnitResult) -> bool {
+    unit.reused_from().is_some() && unit.files() == 0
 }
 
 pub(super) fn checked(unit: &UnitResult) -> Checked {
