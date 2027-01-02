@@ -126,12 +126,7 @@ fn picks<const N: usize>(
         Vec::new()
     };
     let configs = changed_configs(kinds, loaded, repo, changed, &files, target)?;
-    let changes = Changes {
-        paths: changed.paths.clone(),
-        outside: changed.outside.clone(),
-        untracked: changed.untracked.clone(),
-        content_only: changed.content_only.clone(),
-    };
+    let changes = crate::selection::unseen::changes(changed);
     let candidates = crate::selection::unseen::Candidates::new(repo, &changed.links);
     let unverified = crate::selection::inputs::unverified_with_tracked(
         loaded,

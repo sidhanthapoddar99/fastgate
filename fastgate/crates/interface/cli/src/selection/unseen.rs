@@ -9,7 +9,7 @@ use fastgate_cache::ordinary::Results;
 use fastgate_cache::ordinary::counted::Record;
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::{Loaded, Reopens};
-use fastgate_workspace::git::Repo;
+use fastgate_workspace::git::{Changed, Repo};
 use fastgate_workspace::select::{Changes, Pattern, Unseen};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -20,6 +20,16 @@ pub(crate) use told::{Seen, Sight};
 mod built;
 mod not_green;
 mod told;
+
+/// The listed changes against which to check the stored input records.
+pub(crate) fn changes(changed: &Changed) -> Changes {
+    Changes {
+        paths: changed.paths.clone(),
+        outside: changed.outside.clone(),
+        untracked: changed.untracked.clone(),
+        content_only: changed.content_only.clone(),
+    }
+}
 
 /// What Git ignores, listed only when needed.
 pub(crate) struct Candidates<'a> {
