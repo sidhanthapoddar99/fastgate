@@ -204,7 +204,7 @@ pub(in crate::commands::setup) fn memory_share(machine: &Machine) -> Def {
 
 fn recommended_percent(machine: &Machine) -> Option<u64> {
     let total = machine.memory_bytes?;
-    let limits = crate::commands::queue::limits(&Default::default()).ok()?;
+    let limits = crate::commands::queue::limits_on(&Default::default(), machine.ci).ok()?;
     (total.saturating_sub(limits.reserve_bytes(total)) * 100).checked_div(total)
 }
 
