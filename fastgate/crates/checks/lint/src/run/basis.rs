@@ -58,8 +58,8 @@ fn seen(
     } = starts;
     let mut plain = unit.clone();
     plain.incremental = false;
-    let stateless = words(&plain, root, &programs)?;
-    let words = words(unit, root, &programs)?;
+    let stateless = words(&plain, root, &programs, reads.operand.is_some())?;
+    let words = words(unit, root, &programs, reads.operand.is_some())?;
     let mut files: Vec<_> = files.into_iter().map(PathBuf::from).collect();
     let python = tools::environment_of(unit, root, &files);
     let source = |path: &&Path| {
@@ -82,7 +82,12 @@ fn seen(
 
 /// Takes the unit apart by name, so a setting added later does not compile until it counts here or
 /// is left out with its reason.
-fn words(unit: &Unit, root: &Path, programs: &[PathBuf]) -> Option<Vec<String>> {
+fn words(
+    unit: &Unit,
+    root: &Path,
+    programs: &[PathBuf],
+    only_operands: bool,
+) -> Option<Vec<String>> {
     let Unit {
         // A pass answers for each unit that makes the same call.
         name: _,
@@ -122,6 +127,11 @@ fn words(unit: &Unit, root: &Path, programs: &[PathBuf]) -> Option<Vec<String>> 
     // Older checks credited files without keeping what the tool left out.
     if tool.discovery() != Discovery::ProjectFile {
         words.push("file-coverage-v2".to_owned());
+    }
+    // Separate the two proof rules even if a checkout holds only operands.
+    // The older program must not accept a pass from the narrower inventory.
+    if only_operands {
+        words.push("explicit-operands-v1".to_owned());
     }
     // A thread limit changes no finding, so it is in no key.
     for part in [launcher, &argv.head, args, &argv.tail, paths] {

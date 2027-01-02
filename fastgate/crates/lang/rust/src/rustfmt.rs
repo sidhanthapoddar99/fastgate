@@ -14,6 +14,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// The files that go into both the invocation and its pass.
+pub(crate) fn operand(name: &str) -> bool {
+    name.ends_with(".rs")
+}
+
 /// One Rust source in scope and where its edition comes from.
 #[derive(Debug, PartialEq, Eq)]
 struct RustfmtSource {
@@ -45,7 +50,7 @@ pub fn run(
     let all: Vec<_> = paths
         .tree
         .iter()
-        .filter(|name| name.ends_with(".rs"))
+        .filter(|name| operand(name))
         .cloned()
         .collect();
     if !scope.partial() {
@@ -140,7 +145,7 @@ fn sources(
     let mut walk = FormatWalk::new(root, changes);
     let mut editions = BTreeMap::<PathBuf, RustfmtEdition>::new();
     let mut sources = Vec::new();
-    for path in paths.iter().filter(|path| path.ends_with(".rs")) {
+    for path in paths.iter().filter(|path| operand(path)) {
         let source = root.join(path);
         let dir = source.parent().unwrap_or(root);
         let folder = walk.folder(dir, &mut BTreeSet::new())?;

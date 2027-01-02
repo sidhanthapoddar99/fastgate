@@ -111,7 +111,13 @@ impl Run<'_> {
             origin,
         );
         let files = Over::new(self.graph_root(), &ran.files.files);
-        let row = row.with_facts(facts).over(files);
+        let note = self.decisions.get(name).map(|(_, note)| note);
+        let previous = note.and_then(|note| note.previous.as_ref());
+        let row = row.with_facts(facts).over(files).explaining(
+            ran.files.inputs_arc(),
+            previous,
+            &|text| self.redactor().protects(text),
+        );
         let row = match proved {
             Some(proved) => row.with_verdict(self.verdict(target, proved)),
             None => row,

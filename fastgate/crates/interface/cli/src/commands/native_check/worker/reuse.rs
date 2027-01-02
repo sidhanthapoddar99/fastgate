@@ -332,13 +332,10 @@ impl<'a> Ground<'a> {
         let own_files = basis.reads.own_files.then(|| {
             let prefix = Path::new(&self.repo.prefix);
             let files = observed.baseline().units.get(name).into_iter().flatten();
-            let files = files.map(|file| prefix.join(file));
-            let endings = std::mem::take(&mut basis.reads.endings);
-            let counts = |file: &PathBuf| {
-                let ending = file.extension().and_then(|ending| ending.to_str());
-                endings.is_empty() || ending.is_some_and(|ending| endings.contains(&ending))
-            };
-            files.filter(counts).collect()
+            files
+                .filter(|name| basis.reads.operand.is_none_or(|accept| accept(name)))
+                .map(|name| prefix.join(name))
+                .collect()
         });
         if basis.reads.builds {
             self.builds.insert(name.clone());
@@ -578,6 +575,7 @@ fn keyed(
             node: reads.node,
             python: reads.python,
             within: own_files,
+            only_operands: reads.operand.is_some(),
         },
         over,
     };

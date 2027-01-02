@@ -134,7 +134,7 @@ pub(crate) fn reads_project_files(tool: Tool) -> bool {
     matches!(tool, Tool::Mypy | Tool::Ty)
 }
 
-/// The files that a tool opens, for a pass that rests on their content and on every other name.
+/// The files a tool opens and how it discovers them.
 #[derive(Clone, Copy, Default)]
 pub struct PassReads {
     /// Whether every file of the checkout counts by content, because the tool's configs or plugins
@@ -152,9 +152,11 @@ pub struct PassReads {
     pub node: bool,
     /// Whether it reads those of a Python environment.
     pub python: bool,
-    /// Whether only the files that the unit rests on count. With no `endings`, each of them does,
-    /// whatever its kind.
+    /// Whether to use the unit's list of files. With no `operand` filter, each counts.
     pub own_files: bool,
+    /// When the tool discovers no other source by name, the same predicate
+    /// that selects the operands supplied to the command.
+    pub operand: Option<fn(&str) -> bool>,
     /// Whether it is a build, which says what else it read.
     pub builds: bool,
     /// The endings of its source files, by which a build finds more of them.
@@ -166,6 +168,9 @@ pub struct PassReads {
 impl PassReads {
     /// Whether the file at `path` is of a kind that the tool opens.
     pub(crate) fn opens(&self, path: &Path) -> bool {
+        if let Some(operand) = self.operand {
+            return path.to_str().is_some_and(operand);
+        }
         let named = |part: Option<&std::ffi::OsStr>, known: &[&str]| {
             part.is_some_and(|part| known.iter().any(|name| part == *name))
         };

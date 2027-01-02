@@ -1,5 +1,6 @@
 //! The latest cache decision in a checkout. A note cannot authorize reuse.
 
+pub mod changes;
 #[cfg(test)]
 mod changes_tests;
 pub mod compiled;
@@ -32,6 +33,11 @@ pub struct VerdictNote {
     pub why: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
+    #[serde(flatten)]
+    pub details: changes::Changes,
+    /// Last decision's digests for comparison with the graph, never a reuse condition.
+    #[serde(skip)]
+    pub previous: Option<std::sync::Arc<BTreeMap<String, String>>>,
     #[serde(default, skip_serializing_if = "ChangedEnvironment::is_unchanged")]
     pub changed_environment: ChangedEnvironment,
     /// Which folders of `PATH` changed, when that variable did.
@@ -129,6 +135,7 @@ impl<'de> Deserialize<'de> for ChangedEnvironment {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct VerdictDiff {
     pub parts: Vec<String>,
+    pub previous: Option<std::sync::Arc<BTreeMap<String, String>>>,
     pub environment: ChangedEnvironment,
     pub search_path: ChangedFolders,
     pub ignored_pass: Option<ignored::Baseline>,
@@ -193,6 +200,11 @@ impl Retained {
             _ => ChangedFolders::default(),
         };
         VerdictDiff {
+            previous: parts
+                .iter()
+                .any(|s| matches!(s.as_str(), "files" | "tools"))
+                .then(|| self.parts.map(std::sync::Arc::new))
+                .flatten(),
             parts: shown(parts),
             environment,
             search_path,
@@ -413,6 +425,8 @@ mod tests {
                     last_why: String::new(),
                     changed_environment: ChangedEnvironment::Unchanged,
                     changed_search_path: ChangedFolders::default(),
+                    details: Default::default(),
+                    previous: None,
                     compared_with: None,
                     origin: None,
                     unwatched: Vec::new(),
@@ -486,6 +500,8 @@ mod tests {
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Unchanged,
             changed_search_path: ChangedFolders::default(),
+            details: Default::default(),
+            previous: None,
             compared_with: None,
             origin: Some("r1".into()),
             unwatched: Vec::new(),
@@ -509,6 +525,8 @@ mod tests {
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Unknown,
             changed_search_path: ChangedFolders::default(),
+            details: Default::default(),
+            previous: None,
             compared_with: None,
             origin: None,
             unwatched: Vec::new(),
@@ -535,6 +553,8 @@ mod tests {
             last_why: String::new(),
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),
             changed_search_path: ChangedFolders::default(),
+            details: Default::default(),
+            previous: None,
             compared_with: None,
             origin: None,
             unwatched: Vec::new(),

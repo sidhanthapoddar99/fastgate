@@ -47,6 +47,8 @@ fastgate keeps the pass of each test and each check, with everything that it rea
    | a test passed only when it was tried again | repair the flaky test. A pass needs each test green on its first try |
    | it has no `reads` (a `custom`) | name what it opens in `reads`, or write `reads: []` |
    | it sets `reuse: false` | take that out, when files alone decide the result |
+   | `changed: files: src/lib.rs and 2 more` | inspect that file first. The count covers the files that the check counts. Touching a file without changing its contents or executable bit does not add it to this list |
+   | `changed: tools: bash (changed at …/bin/bash)` | the tool changed at the same path. A move shows the old and new paths. External paths are shortened. When only the group appears, fastgate could not verify an individual name |
    | no earlier run in this checkout, and the last one in `x` differs in … | run `fastgate why web.unit` for a check named `web.unit`. It names added or changed ignored inputs when the earlier checkout kept their names. Removed or protected files appear as counts |
 
 3. Run the same once more. A pass must answer now.
@@ -72,7 +74,9 @@ A check that writes into a shared folder makes every check that reads the folder
 - **The variables** that the check sees (`02_config.md` § The variables that a check sees).
 - **The files that count for every check,** such as lockfiles and tool pins: `02_config.md` § What counts for a pass, and `.fastignore`.
 
-A lint, format or type check counts all files that its tool may open: its code, its settings files, and the name of every other file, because an import may lead to a new one. A warning is a finding, so a check that always prints one keeps no pass.
+A lint, format or type check counts the files its tool may open. Most also count other file names because a new file can change which import resolves. A warning is a finding, so a check that always prints one keeps no pass.
+
+For rustfmt, fastgate supplies the source files itself and turns off child traversal. A new note or an ignored build output can leave the format pass in place. A new Rust operand, a nearer rustfmt config, an edition change or a change behind a source link still counts. A linked source, extra declared inputs or an incomplete file list can require the wider check. Clippy counts all files of the packages it builds, so it may still run. The first format check after the change to this rule needs its own pass.
 
 With `--delta`, a format check and a lint by Ruff or Oxlint look at the changed files alone. Such a pass counts the same files, and the names of the changed ones, so it answers the next run over the same changes and no other. A pass of the whole check answers it too.
 

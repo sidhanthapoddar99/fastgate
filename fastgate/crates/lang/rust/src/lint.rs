@@ -182,14 +182,21 @@ impl Language for Rust<'_> {
     }
 
     fn pass_reads(&self, tool: Tool) -> Option<PassReads> {
-        // rustfmt opens the files it is given and its configs alone.
-        let endings: &[&str] = match tool {
-            Tool::Clippy => &[],
-            Tool::Rustfmt => &["rs"],
+        // The invocation fixes skip_children, so rustfmt never discovers
+        // more sources. Clippy may open any file of a package it builds.
+        let operand: Option<fn(&str) -> bool> = match tool {
+            Tool::Rustfmt => Some(crate::rustfmt::operand),
+            Tool::Clippy => None,
             _ => return None,
         };
         Some(PassReads {
-            endings,
+            operand,
+            // rustfmt can resolve a link before it chooses a config.
+            names: if tool == Tool::Rustfmt {
+                &crate::inputs::FORMAT_CONFIGS
+            } else {
+                &[]
+            },
             own_files: true,
             builds: tool == Tool::Clippy,
             sources: &["rs"],

@@ -5,7 +5,7 @@ use fastgate_workspace::check::Unit;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-const CONFIGS: [&str; 2] = [".rustfmt.toml", "rustfmt.toml"];
+pub(crate) const CONFIGS: [&str; 2] = [".rustfmt.toml", "rustfmt.toml"];
 
 pub(crate) fn format_sources<'a>(
     unit: &Unit,
@@ -13,7 +13,7 @@ pub(crate) fn format_sources<'a>(
 ) -> Result<impl Iterator<Item = &'a str>, String> {
     let entries = fastgate_workspace::check::paths::entries(unit)?;
     Ok(files.iter().map(String::as_str).filter(move |file| {
-        file.ends_with(".rs") && entries.iter().any(|entry| entry.matches(unit, file))
+        crate::rustfmt::operand(file) && entries.iter().any(|entry| entry.matches(unit, file))
     }))
 }
 

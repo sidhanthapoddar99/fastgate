@@ -157,17 +157,27 @@ impl Whole {
         if request.around.opens.is_some() {
             kept.refuse(&|_| true)?;
         }
-        let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
-        let mut wanted = wanted(request, listing, (folders, &links), until)?;
-        wanted.stamped.clone_from(&stamped);
-        let one = request.targets.first().filter(|_| {
-            request.around.own && request.targets.len() == 1 && request.around.opens.is_none()
-        });
-        let own = one.map(|name| (request, *name));
-        let ignored = ignored(listing, own, wanted, until)?;
-        let opens = request.around.opens.cloned().map(|opens| {
-            let digest = kept.files.digest_opening(&|_| true, Some(&opens));
+        let only = kept.operands_only(request, derived);
+        let ignored = if only {
+            Arc::default()
+        } else {
+            let folders = super::inside(listing.files().root(), derived.folders)?;
+            let mut wanted = wanted(request, listing, (folders, &links), until)?;
+            wanted.stamped.clone_from(&stamped);
+            let one = request.targets.first().filter(|_| {
+                request.around.own && request.targets.len() == 1 && request.around.opens.is_none()
+            });
+            let own = one.map(|name| (request, *name));
+            ignored(listing, own, wanted, until)?
+        };
+        let opens = request.around.opens.cloned().map(|mut opens| {
+            if only {
+                // Discovery already stamped the relevant configs. Their names
+                // in other directories matter only for the wider search.
+                opens.names = &[];
+            }
+            let digest = kept.tool_digest(&opens, only);
             (opens, digest)
         });
         Ok(Self {
@@ -203,6 +213,17 @@ impl Whole {
     fn opens(&self, path: &Path) -> bool {
         let opens = self.opens.as_ref();
         self.kept.holds(path) && opens.is_none_or(|(opens, _)| opens.holds(path))
+    }
+
+    /// A tool can count additions by name even when it never opens that kind of file.
+    pub(crate) fn counts_change(&self, project: &Path, added: bool) -> bool {
+        let files = &self.kept.files;
+        let path = files.prefix().join(project);
+        let wide = self.opens.as_ref().is_some_and(|(rule, _)| {
+            !self.scoped && (!rule.only_operands || !rule.names.is_empty())
+        });
+        files.file(&path).is_some_and(|f| f.kind == Kind::File)
+            && (self.opens(&path) || (added && wide))
     }
 
     /// An installation inside the checkout may also be the environment

@@ -79,10 +79,15 @@ fn a_folder_with_another_program_in_front_ends_the_pass_and_is_named() {
     search(&mut f, &[&other, system]);
     let note = ran_again(&f);
     assert_eq!(note["changed"], serde_json::json!(["environment", "tools"]));
+    let tool = &note["changed_tool"];
+    assert_eq!(tool["name"], "bash", "{note}");
+    assert_eq!(tool["moved"], true);
+    assert_eq!(tool["before"], "…/bin/bash");
+    assert_eq!(tool["after"], "…/other/bash");
     let named = serde_json::json!({ "added": [other.display().to_string()] });
     assert_eq!(note["changed_search_path"], named, "{note}");
     let says = format!(
-        "(changed: tools; environment variables changed: PATH; in PATH added `{}`)",
+        "; environment variables changed: PATH; in PATH added `{}`)",
         other.display()
     );
     assert!(note["why"].as_str().unwrap().contains(&says), "{note}");
@@ -223,4 +228,25 @@ fn removing_every_folder_stops_before_any_check_runs() {
         "{doc}"
     );
     assert_eq!(f.count(), 0);
+}
+
+#[test]
+fn replacing_a_program_at_the_same_path_names_it_after_a_hit() {
+    let (mut f, beside) = demo();
+    let bin = folder(&beside, "bin");
+    write_bash(&bin);
+    search(&mut f, &[&bin, Path::new(SYSTEM)]);
+    f.prime();
+    write_script(
+        &bin.join("bash"),
+        "#!/bin/sh\n# changed\nexec /usr/bin/bash \"$@\"\n",
+    );
+    let note = ran_again(&f);
+    let tool = &note["changed_tool"];
+    assert_eq!(tool["name"], "bash", "{note}");
+    assert_eq!(tool["before"], tool["after"]);
+    assert!(tool["before"].as_str().unwrap().ends_with("bash"));
+    assert!(!tool.to_string().contains(beside.path().to_str().unwrap()));
+    let out = f.invoke(&["why", CHECK], "one");
+    assert!(stdout(&out).contains("bash"), "{}", stdout(&out));
 }

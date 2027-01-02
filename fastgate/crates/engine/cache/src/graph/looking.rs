@@ -278,7 +278,11 @@ impl Keeper {
     }
 
     /// What `outcome` says under `says`, when this version can read it.
-    fn said<T: DeserializeOwned>(&mut self, outcome: &Outcome, says: Says) -> Answer<Option<T>> {
+    pub(super) fn said<T: DeserializeOwned>(
+        &mut self,
+        outcome: &Outcome,
+        says: Says,
+    ) -> Answer<Option<T>> {
         let bytes = self.bytes(outcome, says)?;
         Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
     }

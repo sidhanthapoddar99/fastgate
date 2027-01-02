@@ -209,6 +209,7 @@ pub struct Over {
     /// Stands for the checkout.
     pub(super) checkout: Print,
     pub(super) files: Arc<Files>,
+    pub(super) compare: Option<super::changes::Compare>,
 }
 
 impl Over {
@@ -218,6 +219,7 @@ impl Over {
         Self {
             checkout: checkout(real.as_deref().unwrap_or(root)),
             files: Arc::clone(files),
+            compare: None,
         }
     }
 
@@ -253,6 +255,7 @@ pub struct Row {
     pub(super) parts: BTreeMap<String, String>,
     pub(super) origin: Origin,
     pub(super) facts: Facts,
+    pub(super) tools: super::changes::Tools,
     pub(super) verdict: Option<Verdict>,
     pub(super) scripts: Option<[u8; 32]>,
     pub(super) held: Option<Held>,
@@ -302,6 +305,7 @@ impl Row {
             parts,
             origin,
             facts: Facts::default(),
+            tools: Default::default(),
             verdict: None,
             scripts: None,
             held: None,

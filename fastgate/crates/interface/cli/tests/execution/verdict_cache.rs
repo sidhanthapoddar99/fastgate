@@ -37,6 +37,7 @@ mod memory_cap;
 mod mise_variables;
 mod moved;
 mod moving_names;
+mod named_changes;
 mod narrowed;
 mod observed;
 #[cfg(unix)]
