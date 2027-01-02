@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.3
 
 - Rustfmt keeps its pass when you add an unrelated note or an ignored build output. It needs a new pass the first time you run this version.
 - When a check runs again, the run and `fastgate why` can name the first changed file and how many others changed, or show which tool moved or changed in place. The JSON adds optional `cache.changed_files` and `cache.changed_tool` fields.
