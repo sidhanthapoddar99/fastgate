@@ -44,9 +44,7 @@ fn compare(loaded: &Loaded, group: &RustGroup, messages: &mut Vec<String>) -> Op
     });
     let root = &loaded.root;
     // A first batch may already fill the finding. Keep Cargo calls bounded for large workspaces.
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
+    let workers = fastgate_base::threads::own_or_one().min(8);
     let mut batch = LIMIT - messages.len();
     loop {
         let next: Vec<_> = checks.by_ref().take(batch).collect();
