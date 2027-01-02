@@ -42,7 +42,7 @@ custom:
         }
     }
 
-    fn measure(&self, selected: &[String], legacy: bool) {
+    fn measure(&self, selected: &[String], legacy: bool, peak: u64, threads: u32) {
         let picked = crate::runview::named(&self.loaded, selected).unwrap();
         let (run, checkout) = (RunId::generate(), Checkout::new(&self.loaded.root));
         let work = rung::work(&self.loaded, &self.project, &picked, &run, &checkout);
@@ -52,7 +52,7 @@ custom:
         }
         let old = key(&work, &request).unwrap().for_target(&request.target);
         let history = self.queue.size_from_history(&mut request, &old).unwrap();
-        history.record_whole(used(4 * GIB), Some(8)).unwrap();
+        history.record_whole(used(peak), Some(threads)).unwrap();
     }
 
     fn start(
@@ -89,9 +89,10 @@ fn a_service_run_knows_the_width_of_the_same_tests_under_another_command() {
     let selected = ["api.unit".into()];
     for legacy in [true, false] {
         let fixture = Fixture::new();
-        fixture.measure(&selected, legacy);
+        fixture.measure(&selected, legacy, 4 * GIB, 8);
         let (growth, current) = fixture.start(&selected, Cap::default());
         assert_eq!(growth.proven, Some((8, 4 * GIB)), "legacy {legacy}");
+        assert_eq!(growth.measured, 5 * GIB / 8);
         let cap = Cap {
             threads: Some(3),
             ..Cap::default()
@@ -103,14 +104,28 @@ fn a_service_run_knows_the_width_of_the_same_tests_under_another_command() {
 }
 
 #[test]
-fn a_run_with_reuse_takes_only_the_padded_rate_of_the_same_selection() {
+fn a_run_with_reuse_keeps_a_higher_padded_rate_without_the_full_width() {
     let selected = ["api.unit".into(), "api.other".into()];
     let fixture = Fixture::new();
-    fixture.measure(&selected, true);
+    fixture.measure(&selected, true, 24 * GIB, 8);
     let (growth, _) = fixture.start(&selected, Cap::default());
     assert_eq!(growth.proven, None);
-    assert_eq!(growth.measured, 5 * GIB / 8);
+    assert_eq!(growth.measured, 30 * GIB / 8);
     assert_eq!(fixture.start(&selected[..1], Cap::default()).0.measured, 0);
+}
+
+/// Light tests can hide a few large workers in the average of a whole run.
+#[test]
+fn a_heavy_part_never_starts_cheaper_than_its_cold_price_after_reuse() {
+    let selected = ["api.unit".into(), "api.other".into()];
+    let mut fixture = Fixture::new();
+    fixture.queue.probe = Probe::Fixed(Machine::fixed(28, 64 * GIB, 64 * GIB));
+    let (cold, _) = fixture.start(&selected, Cap::default());
+    fixture.measure(&selected, true, 11 * GIB, 28);
+    let (part, _) = fixture.start(&selected, Cap::default());
+    assert_eq!(part.proven, None);
+    assert_eq!(part.measured, cold.per_thread);
+    assert_eq!(16 * GIB / part.measured, 8);
 }
 
 #[test]

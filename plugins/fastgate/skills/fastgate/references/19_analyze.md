@@ -163,12 +163,12 @@ A failing run can say `api.unit: login passed before on the same recorded inputs
 When a long check gets few threads, look for `few_threads` in `fastgate improve --json`. In `fastgate improve` the entry names one run so you can inspect it.
 
 ```text
-   1m10s  the queue counted only 1 thread for run 6fc6a981e8d6 from 15s
-          The run gave back 3 threads. At 1m25s, other runs held 5 threads and all other work used 5 cores. Check whether more jobs were ready.
+   1m10s  the queue counted only 6 threads for run 6fc6a981e8d6 from 15s
+          Each extra thread came with 4.0 GiB more memory for checks. At 15s, other runs held 18 threads and all other work used 4.6 cores. Check whether more jobs were ready.
           see more: fastgate analyze run 6fc6a981e8d6
 ```
 
-The time covers a small grant that lasted at least a minute. The queue can say that its memory estimate held ready work back when it checked for spare cores and memory throughout that time. Otherwise it can show a return of threads or the extra memory that came with more threads. In that case the CPU numbers are a reading at one end of the interval. They cannot prove that cores stayed idle or that the tool could use more. Read the named run to see which check ran then. A tool can keep the jobs it started with even after the queue counts fewer threads.
+The time covers a small grant that lasted at least a minute. The queue can say that its memory estimate held ready work back when it checked for spare cores and memory throughout that time. Otherwise it can show the extra memory that came with more threads. In that case the CPU numbers are a reading at one end of the interval. They cannot prove that cores stayed idle or that the tool could use more. Read the named run to see which check ran then. A run that only gave threads back and took them again gets no finding. A single test may have needed just one thread.
 
 ## What the tests themselves cost
 

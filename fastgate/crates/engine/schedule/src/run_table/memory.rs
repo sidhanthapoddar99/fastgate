@@ -29,9 +29,9 @@ impl Table {
     pub fn needs_sample(&self) -> bool {
         !self.cases.is_empty()
             && (self.sample.is_some()
-                || self.waiting.values().any(|(_, next, each)| {
-                    matches!(next, Next::Case { failed: false, .. })
-                        && self.allowance.width(self.slots, *each) < self.slots
+                || self.waiting.values().any(|wait| {
+                    matches!(wait.next, Next::Case { failed: false, .. })
+                        && self.allowance.width(self.slots, wait.each) < self.slots
                 }))
     }
 
@@ -79,6 +79,17 @@ impl Table {
             proven,
             limit,
         });
+        // A previous stage can already have every thread. Wake the queue
+        // when the cases cannot fill them on the memory that came with it.
+        if held.slots < self.slots
+            && self.ordinary(held)
+            && !self.waiting.is_empty()
+            && self
+                .case_demand(held)
+                .is_some_and(|need| need.short(self.slots, self.allowance.memory))
+        {
+            return Some(self.slots);
+        }
         self.sampled_width()
     }
 
@@ -97,8 +108,8 @@ impl Table {
         let each = self
             .waiting
             .values()
-            .filter(|(_, next, each)| self.measured(held, *next, *each) == Some(true))
-            .map(|(_, _, each)| *each)
+            .filter(|wait| self.measured(held, wait.next, wait.each) == Some(true))
+            .map(|wait| wait.each)
             .max()?;
         // All current charges stay in the table. Offer as many whole new
         // cases as fit. Only one additional slot may depend on measured use.
@@ -150,7 +161,9 @@ impl Table {
 pub struct Demand {
     pub threads: u32,
     pub runner: u64,
-    /// Additional memory per compiler. Cases are priced as one wave.
+    /// Cases already running, covered by `runner` even when a loan helped them start.
+    pub active: u32,
+    /// Additional memory per new case or compiler.
     pub each: u64,
 }
 
@@ -161,18 +174,28 @@ impl Demand {
             return 0;
         };
         let jobs = free.checked_div(self.each).unwrap_or(u64::MAX);
-        self.threads.min(u32::try_from(jobs).unwrap_or(u32::MAX))
+        self.threads.min(
+            self.active
+                .saturating_add(u32::try_from(jobs).unwrap_or(u32::MAX)),
+        )
+    }
+
+    /// Can a larger limit let another job use one of these threads?
+    pub fn short(&self, threads: u32, memory: u64) -> bool {
+        threads.min(self.threads) > self.active.max(self.fits(memory))
     }
 
     pub fn bytes(&self, threads: u32) -> u64 {
+        let extra = threads.saturating_sub(self.active);
         self.runner
-            .saturating_add(self.each.saturating_mul(threads.into()))
+            .saturating_add(self.each.saturating_mul(extra.into()))
     }
 
     pub fn funded(threads: u32) -> Self {
         Self {
             threads,
             runner: 0,
+            active: 0,
             each: 0,
         }
     }
@@ -188,48 +211,69 @@ impl Table {
         let other = self.held(true).bytes.saturating_sub(room.bytes);
         Some(Demand {
             threads: jobs.width,
+            active: 0,
             each: jobs.each,
             runner: base.max(other.max(self.allowance.charge(jobs.beside))),
         })
     }
 
-    /// Use room already paid for first. Once it is full, ask for a whole
-    /// new case and the same margin on live use as the launch decision.
+    /// A single target can have a whole queue of cases behind its first
+    /// request. Count them once, without changing its place in line.
     pub fn demand(&self) -> Option<Demand> {
         if let Some(compiler) = self.compiler_demand() {
             return Some(compiler);
         }
-        if let Some(width) = self.sampled_width() {
-            return Some(Demand::funded(width));
-        }
-        let sample = self.sample?;
         let held = self.held(true);
-        if !self.ordinary(held) || self.keeper().is_some() || self.cases.is_empty() {
+        if !self.ordinary(held) || self.cases.is_empty() {
             return None;
         }
-        let each = self
+        self.case_demand(held)
+    }
+
+    fn case_demand(&self, held: Room) -> Option<Demand> {
+        let sample = self.sample?;
+        if self.keeper().is_some() {
+            return None;
+        }
+        let (ready, each) = self
             .waiting
             .values()
-            .filter_map(|(_, next, each)| {
-                matches!(next, Next::Case { failed: false, .. }).then_some(*each)
-            })
-            .max();
-        let busy = Demand::funded(self.slots);
-        let Some(each) = each else { return Some(busy) };
-        if held.slots != self.slots || self.lent > 0 {
-            return Some(busy);
+            .filter(|wait| matches!(wait.next, Next::Case { failed: false, .. }))
+            .fold((0u32, 0u64), |(count, price), wait| {
+                (count.saturating_add(wait.ready), price.max(wait.each))
+            });
+        if ready == 0 {
+            return Some(Demand::funded(self.slots));
         }
+        let active = held.slots;
+        let total = active.saturating_add(ready);
         let measured = sample.used.saturating_add(sample.used / 4);
-        // Before a case has completed it can still grow to its full charge.
-        let base = if sample.completed {
-            measured
-        } else {
-            measured.max(held.bytes)
-        };
+        // With headroom for a light case, fill paid slots and allow at most
+        // one more on measured use. No need to promise a whole cold wave.
+        if measured < held.bytes {
+            if let Some(width) = self.sampled_width() {
+                return Some(Demand::funded(width.min(total)));
+            }
+            if sample.completed && measured.saturating_add(each) <= self.allowance.memory {
+                return Some(Demand::funded(self.slots));
+            }
+        }
+        // A heavy wave gets the full cost of every ready launch. Only one
+        // new launch may rely on an earlier case using less than its charge.
+        let light = measured < held.bytes;
         Some(Demand {
-            threads: self.slots.saturating_add(1),
-            runner: base.saturating_add(each),
-            each: 0,
+            active,
+            threads: if light {
+                active.saturating_add(1)
+            } else {
+                total
+            },
+            runner: if sample.completed {
+                measured
+            } else {
+                measured.max(held.bytes)
+            },
+            each,
         })
     }
 }

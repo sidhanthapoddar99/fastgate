@@ -176,8 +176,21 @@ impl Turns {
         next: Next,
         (each, job): (u64, Option<u64>),
     ) -> Result<Option<Grant>, String> {
+        self.launch_ready((member, place), next, (each, job), 1)
+    }
+
+    /// One launch and how many cases this member could start, including it.
+    /// A wait still holds a single place in line.
+    pub fn launch_ready(
+        &self,
+        (member, place): (&str, u32),
+        next: Next,
+        (each, job): (u64, Option<u64>),
+        ready: u32,
+    ) -> Result<Option<Grant>, String> {
         let ask = Ask::Case {
             place,
+            ready,
             next,
             each,
             job,

@@ -584,6 +584,7 @@ fn a_service_wave_keeps_its_grant_when_the_next_jobs_already_fit() {
     let need = crate::run_table::Demand {
         threads: 4,
         runner: 14 * GIB,
+        active: 0,
         each: 0,
     };
     let raised = live_growth(&m, &all, (&own, 10 * GIB), &[], 28, 3 * GIB, Some(need));
@@ -592,4 +593,29 @@ fn a_service_wave_keeps_its_grant_when_the_next_jobs_already_fit() {
         (4, 17 * GIB),
         "only the measured wave plus the service"
     );
+}
+
+#[test]
+fn memory_can_catch_up_to_a_full_cpu_grant_paid_at_the_compiler_rate() {
+    let m = Machine::fixed(32, 128 * GIB, 100 * GIB);
+    let mut ticket = growing("cases", (1, 28), 1);
+    ticket.ask.service_bytes = 3 * GIB;
+    let growth = ticket.ask.grow.as_mut().unwrap();
+    growth.base = 3 * GIB;
+    growth.per_thread = 4 * GIB;
+    growth.most = 100 * GIB;
+    ticket.ask = ticket.ask.granted(33 * GIB);
+    ticket.ask.allow_samples(33 * GIB);
+    let mut own = live(ticket, 28);
+    own.lease.grant.memory = 33 * GIB;
+    // Twenty 1.5 GiB cases and their quarter margin, plus eight more.
+    let need = crate::run_table::Demand {
+        threads: 28,
+        runner: 75 * GIB / 2,
+        active: 20,
+        each: 3 * GIB / 2,
+    };
+    let all = std::slice::from_ref(&own);
+    let offer = live_growth(&m, all, (&own, 30 * GIB), &[], 28, 3 * GIB, Some(need));
+    assert_eq!(offer, (28, 105 * GIB / 2));
 }

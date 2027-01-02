@@ -159,12 +159,15 @@ impl CapacityEvents {
     ) -> std::result::Result<u32, E> {
         self.pending.store(false, Ordering::Release);
         let usual = self.usual();
-        let width = match self.borrows() || now.width >= usual {
-            true => now.width,
-            false => self
-                .within_usual(lease, now, runs, work)
-                .unwrap_or(now.width),
-        };
+        // At the CPU limit a later stage may still need memory to fill
+        // the threads it has. A loan never permits another CPU here.
+        let mut ask = now;
+        if self.borrows() || now.width >= usual {
+            ask.wanted = ask.wanted.min(now.width);
+        }
+        let width = self
+            .within_usual(lease, ask, runs, work)
+            .unwrap_or(now.width);
         if !self.lends() && !self.flexible && width <= usual && !self.borrows() {
             return Ok(width);
         }

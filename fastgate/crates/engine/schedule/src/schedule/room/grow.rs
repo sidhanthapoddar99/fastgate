@@ -205,17 +205,14 @@ pub fn live_growth(
             .min(own.lease.width_limit(memory.saturating_sub(external)))
             .max(current)
     };
+    let runner = held.saturating_sub(external);
     let on_hand = sampled.map_or_else(
         || funded(held),
-        |need| {
-            width
-                .min(need.fits(held.saturating_sub(external)))
-                .max(current)
-        },
+        |need| width.min(need.fits(runner)).max(current),
     );
     // A ready wave paid for in full needs no new reservation, even when
     // a departing peer leaves more memory than the cold estimate asked for.
-    if sampled.is_some_and(|need| on_hand >= width.min(need.threads)) {
+    if sampled.is_some_and(|need| !need.short(width, runner)) {
         return (on_hand, held);
     }
     let Some((waiter, growth)) = starting_now(own, bounds) else {
@@ -227,10 +224,15 @@ pub fn live_growth(
     let memory = room.grown(&waiter.ticket, width, bound, 0).max(held);
     if let Some(need) = sampled {
         let next = need.fits(memory.saturating_sub(external)).min(width);
-        if next <= on_hand {
+        // The CPU grant can already cover this wave. Compare with the
+        // jobs its old memory paid for, keeping every thread it has.
+        if !need.short(next, runner) {
             return (on_hand, held);
         }
-        return (next, external.saturating_add(need.bytes(next)).max(held));
+        return (
+            next.max(current),
+            external.saturating_add(need.bytes(next)).max(held),
+        );
     }
     let next = funded(memory);
     let needed = growth

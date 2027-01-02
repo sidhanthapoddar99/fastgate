@@ -80,7 +80,11 @@ impl Rows<'_> {
 
     pub(super) fn resize(&mut self, width: u32) {
         for build in &mut self.compilers {
-            build.resize(&mut self.table, width);
+            // A reduction must take effect before we tell the queue. An
+            // increase can wait until the next dispatch has taken its share.
+            if !self.refill || build.jobs > width {
+                build.resize(&mut self.table, width);
+            }
         }
     }
 

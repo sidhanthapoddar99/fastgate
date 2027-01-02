@@ -64,8 +64,8 @@ fn measured(widths: &Widths) -> Option<Stretch> {
     })
 }
 
-/// Check only intervals that ended with a wider grant. A truncated history still has the full
-/// intervals before the first missing change. Never extend its last grant to the end of the run.
+/// Only consider growth that came with more memory. The run can return idle threads itself, and
+/// taking them back says nothing about demand before that. Truncation leaves earlier pairs intact.
 fn changes(widths: &Widths) -> Option<Stretch> {
     let entries = &widths.entries;
     let mut peak = None;
@@ -80,12 +80,13 @@ fn changes(widths: &Widths) -> Option<Stretch> {
         {
             return None;
         }
+        let each = memory_growth(entries[..i].last(), now, next)?;
         let most = *peak.get_or_insert_with(|| peak_grant(entries));
         let reading = |w: Width| quiet(w, now.threads, most);
         let (when, granted, used) = [next, now].into_iter().find_map(reading)?;
-        let cause = changed(entries[..i].last(), now, next)?;
         let why = format!(
-            "{cause} At {}, other runs held {} threads and all other work used {} cores. Check whether more jobs were ready.",
+            "Each extra thread came with {} more memory for checks. At {}, other runs held {} threads and all other work used {} cores. Check whether more jobs were ready.",
+            bytes(each),
             duration(when),
             threads(granted),
             threads(used)
@@ -131,15 +132,14 @@ fn quiet(at: Width, width: u32, peak: u32) -> Option<(u64, f64, f64)> {
     (own * 4.0 <= grants && light && room).then_some((at.at_ms, granted.number(), used))
 }
 
-/// What changed in the grant itself. A larger memory grant does not prove physical memory ran out.
-fn changed(before: Option<&Width>, now: Width, next: Width) -> Option<String> {
-    if let Some(previous) = before
-        && matches!(previous.kind, Kind::Started | Kind::Changed)
-        && now.kind == Kind::Changed
-        && previous.threads > now.threads
-    {
-        let fewer = count((previous.threads - now.threads) as usize, "thread");
-        return Some(format!("The run gave back {fewer}."));
+/// Memory added per thread, excluding an interval that began by returning threads.
+fn memory_growth(before: Option<&Width>, now: Width, next: Width) -> Option<u64> {
+    if now.kind == Kind::Changed {
+        let previous = before?;
+        if !matches!(previous.kind, Kind::Started | Kind::Changed) || previous.threads > now.threads
+        {
+            return None;
+        }
     }
     let added = match (now.runner_memory_bytes, next.runner_memory_bytes) {
         (Some(from), Some(to)) => to.checked_sub(from)?,
@@ -147,10 +147,5 @@ fn changed(before: Option<&Width>, now: Width, next: Width) -> Option<String> {
         _ => return None,
     };
     let each = added / u64::from(next.threads - now.threads);
-    (each > 0).then(|| {
-        format!(
-            "Each extra thread came with {} more memory for checks.",
-            bytes(each)
-        )
-    })
+    (each > 0).then_some(each)
 }

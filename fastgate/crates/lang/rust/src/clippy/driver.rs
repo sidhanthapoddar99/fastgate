@@ -157,10 +157,7 @@ pub(super) fn dispatch() -> Option<ExitCode> {
         .env(WRAPPER, &link);
     if let Some(pipe) = std::env::var_os(CLIPPY_JOBS_ENV) {
         command.env_remove(CLIPPY_JOBS_ENV);
-        if crate::jobserver::exec::cargo_pipe(&mut command, Path::new(&pipe)).is_none() {
-            eprintln!("error: Cargo could not open its jobserver");
-            return Some(ExitCode::FAILURE);
-        }
+        crate::jobserver::exec::cargo_pipe(&mut command, Path::new(&pipe));
     }
     let why = crate::toolchain::become_it(&mut command);
     eprintln!("error: Cargo could not start: {why}");

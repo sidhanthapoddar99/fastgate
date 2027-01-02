@@ -1,6 +1,6 @@
 //! The launches of a run: its cases, their lists and what runs beside them, each on one slot.
 
-use super::{Answer, Busy, Lack, More, Next, Room, Table, Takes};
+use super::{Answer, Busy, Lack, More, Next, Room, Table, Takes, Waiting};
 use std::cmp::Reverse;
 
 /// A whole core, in the unit of [`Busy`].
@@ -17,6 +17,7 @@ impl Table {
         member: &str,
         (place, next): (u32, Next),
         (each, job): (u64, Option<u64>),
+        ready: u32,
     ) -> Result<Answer, String> {
         if next != Next::Doctest && self.allowance.charge(each) > self.allowance.memory {
             let each = each >> 20;
@@ -56,16 +57,23 @@ impl Table {
         };
         let bytes = charge(each);
         let turn = self.turn_of(member, place, next);
-        let first = !self.waiting.iter().any(|(place, (member, next, each))| {
-            let earlier = self.turn_of(member, *place, *next) > turn;
-            earlier
-                && fits(*next, *each, charge(*each))
-                && !(beyond && self.sits_out(member, *next))
+        let first = !self.waiting.iter().any(|(place, wait)| {
+            self.turn_of(&wait.member, *place, wait.next) > turn
+                && fits(wait.next, wait.each, charge(wait.each))
+                && !(beyond && self.sits_out(&wait.member, wait.next))
         });
         if self.keeper().is_some() || !first || !fits(next, each, bytes) {
             // Only a case can ask for a loan or hold a place in line.
             if next != Next::Doctest {
-                self.waiting.insert(place, (member.to_owned(), next, each));
+                self.waiting.insert(
+                    place,
+                    Waiting {
+                        member: member.to_owned(),
+                        next,
+                        each,
+                        ready: ready.max(1),
+                    },
+                );
             }
             return Ok(Answer::Wait(if slots == 0 && !beyond {
                 Lack::Threads
@@ -199,20 +207,16 @@ impl Table {
     /// own memory, and on `idle` cores what the next case lacks that waits for nothing else.
     pub(super) fn borrows(&self, idle: bool) -> Answer {
         let held = self.held(true);
-        let first = |(place, (member, next, _)): &(&u32, &(String, Next, u64))| {
-            self.turn_of(member, **place, *next)
-        };
+        let first =
+            |(place, wait): &(&u32, &Waiting)| self.turn_of(&wait.member, **place, wait.next);
         let starts = idle && self.keeper().is_none() && self.lacks_jobs() == 0;
-        let could =
-            |(_, (member, next, _)): &(&u32, &(String, Next, u64))| !self.sits_out(member, *next);
+        let could = |(_, wait): &(&u32, &Waiting)| !self.sits_out(&wait.member, wait.next);
         let waits = self.waiting.iter().filter(|waits| starts && could(waits));
         let waits = waits.max_by_key(first);
-        let next = waits.map_or(0, |(_, (member, next, each))| {
-            match held.slots < self.slots {
-                true => self.allowance.charge(*each),
-                false if self.may_go_beyond(member, *next, held) => *each,
-                false => 0,
-            }
+        let next = waits.map_or(0, |(_, wait)| match held.slots < self.slots {
+            true => self.allowance.charge(wait.each),
+            false if self.may_go_beyond(&wait.member, wait.next, held) => wait.each,
+            false => 0,
         });
         // A measured wave may hold more nominal charges than the grant. It
         // needs no loan for those bytes and must not raise the kernel limit.
@@ -277,7 +281,7 @@ impl Table {
         if self
             .waiting
             .get(&place)
-            .is_some_and(|(who, ..)| who == member)
+            .is_some_and(|wait| wait.member == member)
         {
             self.waiting.remove(&place);
         }

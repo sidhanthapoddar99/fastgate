@@ -59,8 +59,9 @@ impl Key {
         format!("{target}:{}", self.0)
     }
 
-    /// Stop at the first usable measurement or memory stop. A full run before
-    /// reuse may include tests we won't run now. Only its padded rate applies.
+    /// Stop at the first usable measurement or memory stop. Light tests in a
+    /// full run can hide expensive workers left after reuse, so its average
+    /// can raise the cold price of those workers but cannot lower it.
     fn learn(
         &self,
         queue: &Queue,
@@ -88,6 +89,7 @@ impl Key {
             if growth.proven.is_some() {
                 if !exact {
                     growth.proven = None;
+                    growth.measured = growth.measured.max(growth.per_thread);
                 }
                 return Ok(true);
             }

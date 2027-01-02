@@ -177,6 +177,8 @@ struct Rows<'a> {
     waiting: Vec<usize>,
     running: Vec<usize>,
     compilers: Vec<jobs::Build>,
+    /// A check in line gets first use of room that just came free.
+    refill: bool,
     job_bytes: Option<u64>,
 }
 
@@ -201,6 +203,7 @@ impl<'a> Rows<'a> {
             waiting,
             running: Vec::new(),
             compilers: Vec::new(),
+            refill: false,
             job_bytes,
         }
     }
@@ -210,7 +213,12 @@ impl<'a> Rows<'a> {
         if !self.running.is_empty() && !self.shared.apart {
             return None;
         }
-        let next = self.on_threads().or_else(|| self.build())?;
+        let Some(next) = self.on_threads().or_else(|| self.build()) else {
+            if std::mem::take(&mut self.refill) {
+                self.resize(self.shared.threads);
+            }
+            return None;
+        };
         self.waiting.retain(|unit| *unit != next.0);
         self.running.push(next.0);
         Some(next)
@@ -349,6 +357,7 @@ impl<'a> Rows<'a> {
             .map_or(Demand::funded(wanted), |each| Demand {
                 threads: wanted,
                 runner: LARGE_CRATE_BYTES,
+                active: 0,
                 each,
             });
         let mut settled = None;
@@ -364,7 +373,6 @@ impl<'a> Rows<'a> {
             return;
         };
         let memory = lease.runner_memory();
-        self.shared.threads = next;
         self.shared.memory = memory;
         if memory > before {
             self.table = self.table.raised(allowance(memory, self.job_bytes));
@@ -374,17 +382,17 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// Returns any threads borrowed from the reserve once all units have finished, keeping
-    /// usual-budget growth for later gate steps.
+    /// Once the last tool ends, finish any return that was waiting on its
+    /// in-flight jobs. A run can owe a peer threads even without reserve loans.
     fn finish(&mut self, lease: &Lease, events: &CapacityEvents) {
-        if !events.lends() || !events.borrows() {
+        if !events.borrows() {
             return;
         }
         let usual = events.usual();
         let kept = self.shared.threads.min(usual);
         let now = Use {
             width: kept,
-            wanted: kept.max(lease.granted_threads().min(usual)),
+            wanted: kept,
         };
         let _ = events.adjust(lease, now, |width| {
             self.set_width(width);
@@ -417,6 +425,9 @@ impl<'a> Rows<'a> {
     fn set_width(&mut self, slots: u32) {
         if let Ok((table, _)) = self.table.next("", Ask::Width { slots: Some(slots) }) {
             self.table = table;
+            self.shared.threads = slots;
+            self.refill =
+                self.shared.apart && !self.compilers.is_empty() && !self.waiting.is_empty();
             self.resize(slots);
         }
     }

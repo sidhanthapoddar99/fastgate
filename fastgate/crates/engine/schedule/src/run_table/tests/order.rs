@@ -206,6 +206,7 @@ fn a_launch_that_does_not_fit_now_holds_back_nobody() {
     let mut table = table(2 * CASE, 2);
     assert!(starts(&mut table, "a", case(0)));
     let doctests = Ask::Case {
+        ready: 1,
         next: ANY,
         place: 0,
         each: JOB,
@@ -264,6 +265,7 @@ fn a_target_that_can_start_nothing_holds_nobody_back() {
 #[test]
 fn a_launch_that_only_a_suite_keeps_waiting_holds_back_no_smaller_one() {
     let doctest = Ask::Case {
+        ready: 1,
         next: ANY,
         place: 0,
         each: JOB,
@@ -351,6 +353,7 @@ fn a_place_belongs_to_one_piece_of_work_and_a_build_has_a_job() {
 #[test]
 fn a_compiler_job_goes_first_where_it_fits() {
     let either = Ask::Case {
+        ready: 1,
         next: ANY,
         place: 0,
         each: CASE,
@@ -422,6 +425,7 @@ fn doctests_wait_for_no_slot_and_no_memory_that_a_suite_holds() {
 
 fn next_case(place: u32, failed: bool, takes: Takes) -> Ask<'static> {
     Ask::Case {
+        ready: 1,
         place,
         next: Next::Case { failed, takes },
         each: CASE,
@@ -432,6 +436,7 @@ fn next_case(place: u32, failed: bool, takes: Takes) -> Ask<'static> {
 #[test]
 fn idle_targets_get_their_turn_in_case_order() {
     let listing = |place| Ask::Case {
+        ready: 1,
         place,
         next: Next::Listing,
         each: CASE,

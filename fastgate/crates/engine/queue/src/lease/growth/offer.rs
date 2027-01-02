@@ -94,7 +94,11 @@ impl CapacityEvents {
             ceiling
         };
         let sampled = sampled.map(|mut next| {
-            next.threads = own.lease.recorded_limit(held).min(next.threads);
+            next.threads = own
+                .lease
+                .recorded_limit(held)
+                .min(next.threads)
+                .min(ceiling);
             next
         });
         if raises {

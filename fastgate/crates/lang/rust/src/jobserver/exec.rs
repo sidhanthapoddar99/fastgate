@@ -133,11 +133,12 @@ fn flags(
     Some((name, with_pipe(&flags, pipe)))
 }
 
-/// Pass the jobserver through the last launcher, immediately before Cargo.
-pub(crate) fn cargo_pipe(command: &mut Command, pipe: &Path) -> Option<()> {
-    let (key, value) = flags(Tool::Cargo, |name| std::env::var_os(name), || open(pipe))?;
+/// Pass the jobserver through Clippy's last launcher. If the pipe is gone, mask inherited
+/// jobservers so Cargo keeps the start count already set in CARGO_BUILD_JOBS.
+pub(crate) fn cargo_pipe(command: &mut Command, pipe: &Path) {
+    let (key, value) = flags(Tool::Cargo, |name| std::env::var_os(name), || open(pipe))
+        .unwrap_or_else(|| (FLAGS[0], String::new()));
     command.env(key, value);
-    Some(())
 }
 
 pub(super) fn prepare(words: &mut impl Iterator<Item = OsString>) -> Option<Command> {

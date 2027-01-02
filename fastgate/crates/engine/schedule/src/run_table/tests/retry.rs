@@ -72,6 +72,7 @@ fn an_extra_failure_stops_further_extras_even_on_a_fresh_idle_reading() {
     assert!(!starts(&mut table, "a", case(1)));
     granted(&mut table, "a", CASE_ENDED);
     let retry = Ask::Case {
+        ready: 1,
         next: Next::Case {
             failed: true,
             takes: Takes::Unknown,

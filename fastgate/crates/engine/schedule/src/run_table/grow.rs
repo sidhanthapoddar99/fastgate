@@ -28,7 +28,7 @@ impl Table {
             lacks.min(jobs_on(bytes, jobs.each))
         } else {
             let wanted = self.compiles(jobs.width.min(self.slots), (jobs.each, jobs.beside));
-            let waits = self.waiting.values().map(|(.., each)| *each).max();
+            let waits = self.waiting.values().map(|wait| wait.each).max();
             let first = self.waiting.len().min(self.free(true).slots as usize) as u64;
             let first = first.saturating_mul(self.allowance.charge(waits.unwrap_or(0)));
             let fits = jobs_on(bytes.saturating_sub(first), jobs.each);

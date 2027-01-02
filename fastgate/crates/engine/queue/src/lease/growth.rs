@@ -328,7 +328,26 @@ impl CapacityEvents {
         self.pending.store(false, Ordering::Release);
         let few_before = self.kept_on_few.swap(false, Ordering::AcqRel);
         let ceiling = wanted.min(self.ceiling);
-        if width >= ceiling || self.registration != lease.registration() {
+        let plan = lease.record.ticket.ask.grow;
+        let samples = plan.is_some_and(|g| g.start_cost > 0);
+        let blocked = |need: fastgate_schedule::run_table::Demand| {
+            need.active > 0 && need.short(ceiling, lease.runner_memory())
+        };
+        if width >= ceiling {
+            let lend::Work::Tests(table) = &work else {
+                return Ok(width);
+            };
+            if !samples || !self.more_memory || plan.is_none_or(|g| g.live.is_none()) {
+                return Ok(width);
+            }
+            // Most full runs need no admission lock. Only a blocked wave
+            // warrants a look, and its reading is rechecked under the lock.
+            let (need, _) = table.demand(true, false);
+            if !need.is_some_and(blocked) {
+                return Ok(width);
+            }
+        }
+        if self.registration != lease.registration() {
             return Ok(width);
         }
         let mut raises = lock(&lease.raises);
@@ -340,6 +359,7 @@ impl CapacityEvents {
         if record.registered != Some(registration.seq)
             || record.stage != Stage::Running
             || record.remaining_threads.is_some()
+            || width >= ceiling && record.charged_width(lease.granted_threads()) != width
         {
             return Ok(width);
         }
@@ -348,8 +368,6 @@ impl CapacityEvents {
         let held = lease.runner_memory();
         let known = raises.awaited.is_none() && !raises.refused;
         let grows = self.more_memory && record.raises() && known;
-        let plan = lease.record.ticket.ask.grow;
-        let samples = plan.is_some_and(|g| g.start_cost > 0);
         let (sampled, full) = match work {
             lend::Work::Tests(table) => {
                 let waits = self.checks_wait.load(Ordering::Acquire);
@@ -358,6 +376,10 @@ impl CapacityEvents {
             lend::Work::Checks(funded) => (samples.then_some(funded), None),
             lend::Work::Fixed => (None, None),
         };
+        let memory_only = grows && sampled.is_some_and(blocked);
+        if width >= ceiling && !memory_only {
+            return Ok(width);
+        }
         let offer = self.offer(
             store,
             &admission,
@@ -367,7 +389,9 @@ impl CapacityEvents {
             full,
         );
         let spare = offer.and_then(|offer| offer.spare);
-        let Some(offer) = offer.filter(|offer| offer.width > width) else {
+        let Some(offer) = offer.filter(|offer| {
+            offer.width > width || memory_only && offer.memory.saturating_sub(ext) > held
+        }) else {
             let found = spare.map(|spare| (spare, width));
             self.note_spare((lease, &admission), &mut record, found, few_before)?;
             return Ok(width);
