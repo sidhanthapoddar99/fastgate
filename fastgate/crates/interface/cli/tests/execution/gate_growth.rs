@@ -1,6 +1,7 @@
 //! A gate that started narrow takes the cores and memory that come free while its tests run,
 //! after any run that already waits for room.
 
+mod recovery;
 mod small;
 
 use crate::common::busy::{Running, piped, until_beside, until_beside_all};
@@ -33,8 +34,7 @@ fn parallel_project(machine: &str) -> Sample {
     sample
 }
 
-fn rust_project(machine: &str) -> Sample {
-    let sample = Sample::new();
+fn rust_cases(sample: &Sample) {
     let root = sample.dir.path();
     let source = format!(
         r#"
@@ -57,6 +57,12 @@ fn hold(name: &str) {{
         "[package]\nname = 'grows'\nversion = '0.1.0'\nedition = '2024'\n",
     );
     fixture::lock(root, "grows");
+}
+
+fn rust_project(machine: &str) -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    rust_cases(&sample);
     let ignored = "/*-started\n/go\n/peer-*\n/target\n";
     sample.config(&[
         (
