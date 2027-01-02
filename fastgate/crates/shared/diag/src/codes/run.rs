@@ -176,11 +176,11 @@ a case fastgate cannot place, so no verdict built on the report can be trusted."
 pub const NO_GUARD: Code = Code {
     id: "FG6031",
     exit: ExitClass::CouldNotRun,
-    title: "the memory guard is required but cannot start here",
-    explain: "fastgate runs every target's children in a systemd user scope of their own, with swap off \
-and memory read from its cgroup, so a build cannot exhaust the machine. Here no user \
-systemd runs, or its `busctl` is not on PATH, so no target ran. On a machine with no user systemd, such as a CI container, set \
-`FASTGATE_GUARD=off`; children then run with no guard, and the output says so.",
+    title: "the memory guard does not run here",
+    explain: "By default fastgate stops before any target runs if the memory guard cannot start. \
+On Linux the guard needs a user systemd manager and `busctl` on PATH. In a CI container without \
+user systemd, set `FASTGATE_GUARD=off` only if the children cannot swap. When fastgate verifies \
+that, it warns and runs them without the guard or peak memory measurements. Otherwise it stops.",
     next: Some("fastgate help run"),
 };
 

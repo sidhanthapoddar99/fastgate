@@ -143,6 +143,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_guard_title_also_fits_a_deliberate_opt_out() {
+        let off = off_warning("no swap");
+        let missing = unavailable("no user systemd");
+        assert_eq!(off.severity, fastgate_diag::Severity::Warning);
+        assert_eq!(missing.severity, fastgate_diag::Severity::Error);
+        assert_eq!(off.code.id, "FG6031");
+        assert_eq!(off.code, missing.code);
+        assert_eq!(off.code.title, "the memory guard does not run here");
+    }
+
+    #[test]
     fn the_guard_is_required_unless_turned_off_by_name() {
         assert_eq!(Guard::parse(None).ok(), Some(Guard::Required));
         assert_eq!(Guard::parse(Some("")).ok(), Some(Guard::Required));

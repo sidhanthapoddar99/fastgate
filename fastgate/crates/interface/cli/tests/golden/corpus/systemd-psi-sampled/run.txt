@@ -1305,7 +1305,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run app.pass --no-cach
 exit: Some(0)
 --- stdout
 fastgate run: 1 check · about 1 case · about <dur>
-warning FG6031  3e9afa9d  the memory guard is required but cannot start here
+warning FG6031  3e9afa9d  the memory guard does not run here
   FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: <host swap proof>
   next: fastgate help run
 to ignore a warning, ask the user first, then run: fastgate improve set <ID> ignored --reason "…"
@@ -1441,7 +1441,7 @@ exit: Some(0)
       "code": "FG6031",
       "severity": "warning",
       "exit_class": "could-not-run",
-      "title": "the memory guard is required but cannot start here",
+      "title": "the memory guard does not run here",
       "cause": "FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: <host swap proof>",
       "location": null,
       "next": "fastgate help run",
@@ -1559,7 +1559,7 @@ exit: Some(0)
       "id": "3e9afa9d",
       "code": "FG6031",
       "level": "warning",
-      "subject": "the memory guard is required but cannot start here",
+      "subject": "the memory guard does not run here",
       "cost": null,
       "ignored_at": null,
       "cause": "FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: <host swap proof>",

@@ -4,6 +4,8 @@
 
 - Rustfmt keeps its pass when you add an unrelated note or an ignored build output. It needs a new pass the first time you run this version.
 - When a check runs again, the run and `fastgate why` can name the first changed file and how many others changed, or show which tool moved or changed in place. The JSON adds optional `cache.changed_files` and `cache.changed_tool` fields.
+- FG6031 now says “the memory guard does not run here”. With `FASTGATE_GUARD=off` and swap disabled, the warning no longer suggests the guard had to start.
+- On a fresh CI machine, `fastgate run` omits the line about unread vulnerability lists when the project has no `vulnerabilities` section. The JSON verdict remains `unknown`. Old lists still get a warning.
 
 ## 0.12.2
 

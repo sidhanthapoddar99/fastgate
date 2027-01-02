@@ -6,7 +6,9 @@ use fastgate_diag::{
     Code, Diagnostic,
     codes::home::{VULNERABILITIES_UNKNOWN, VULNERABLE},
 };
-use fastgate_vulnerabilities::{About, Detail, Finding, Kind, Refreshed, Report, Severity, Table};
+use fastgate_vulnerabilities::{
+    About, Detail, Finding, Kind, Refreshed, Report, Severity, Table, Unknown,
+};
 use std::fmt::Write as _;
 
 /// The IDs named on one line before the rest is only counted.
@@ -111,7 +113,7 @@ pub(super) fn report(report: &Report, all: bool, now: u64) -> String {
 
 /// The one line at the end of a run and a gate, or nothing. A manifest without a lockfile, and a
 /// machine that checks nothing, are in it only for a project whose gate they stop.
-pub(super) fn line(report: &Report) -> Option<String> {
+pub(super) fn line(report: &Report, unconfigured_ci: bool) -> Option<String> {
     let mut said = Vec::new();
     let mut listed = report.open().next().is_some();
     if listed {
@@ -121,10 +123,7 @@ pub(super) fn line(report: &Report) -> Option<String> {
         said.push(loose);
         listed = true;
     }
-    let stops = report.fail_on.is_some();
-    let mut unknown = (report.unknown.iter()).filter(|unknown| {
-        stops || !matches!(unknown.about, About::Off | About::Manifest | About::Finding)
-    });
+    let mut unknown = visible_unknowns(report, unconfigured_ci);
     if let Some(first) = unknown.next() {
         let place = first.path.as_ref().map(|path| format!("{path}: "));
         let place = place.unwrap_or_default();
@@ -146,6 +145,25 @@ pub(super) fn line(report: &Report) -> Option<String> {
     };
     let line = format!("vulnerabilities: {}{list}", said.join("; "));
     Some(crate::runview::verdict::single_line(&line))
+}
+
+fn visible_unknowns(report: &Report, unconfigured_ci: bool) -> impl Iterator<Item = &Unknown> {
+    let stops = report.fail_on.is_some();
+    // A fresh CI job never refreshes lists on its own. Keep stale lists
+    // and failed refreshes visible, even without a project policy.
+    let fresh = unconfigured_ci
+        && report
+            .lists
+            .iter()
+            .all(|list| list.refreshed_ms.is_none() && list.error.is_none());
+    report.unknown.iter().filter(move |unknown| {
+        stops
+            || match unknown.about {
+                About::Off | About::Manifest | About::Finding => false,
+                About::List => !fresh,
+                About::Everything | About::Lockfile => true,
+            }
+    })
 }
 
 fn loose(report: &Report) -> Option<String> {
@@ -362,4 +380,26 @@ pub(super) fn shown(found: &[Detail]) -> String {
         let _ = writeln!(out, "    {}", page(&one.id));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_vulnerabilities::{Checked, Language, ListState, Policy};
+
+    #[test]
+    fn a_fresh_ci_job_still_reports_an_old_list_or_a_failed_refresh() {
+        let mut checked = Checked::default();
+        checked.lists.push((Language::Rust, ListState::default()));
+        let summary = |checked: &Checked| {
+            let now = 9 * 24 * 60 * 60 * 1000;
+            line(&Report::new(checked.clone(), &Policy::default(), now), true)
+        };
+        assert_eq!(summary(&checked), None);
+        checked.lists[0].1.error = Some("unavailable".into());
+        assert!(summary(&checked).unwrap().contains("unavailable"));
+        checked.lists[0].1.error = None;
+        checked.lists[0].1.refreshed_ms = Some(0);
+        assert!(summary(&checked).unwrap().contains("9 days old"));
+    }
 }

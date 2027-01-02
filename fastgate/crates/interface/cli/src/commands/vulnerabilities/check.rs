@@ -23,6 +23,8 @@ pub(crate) struct Project {
     /// The ID a run or a gate already worked out, so the check asks git nothing more.
     known: Option<String>,
     rules: Vulnerabilities,
+    /// An explicit section counts even if all its values equal the defaults.
+    unconfigured_ci: bool,
 }
 
 /// What a run and a gate say of the check.
@@ -44,6 +46,8 @@ impl Project {
             id: loaded.config.project_id.clone(),
             known: known.map(|id| id.as_str().to_owned()),
             rules: loaded.config.vulnerabilities.clone(),
+            unconfigured_ci: loaded.tree.entry(&["vulnerabilities"]).is_none()
+                && fastgate_base::starter::in_ci(),
         }
     }
 
@@ -112,7 +116,7 @@ impl Project {
                 "`fastgate vulnerabilities` says more".to_owned(),
             )
         });
-        let line = text::line(&report);
+        let line = text::line(&report, self.unconfigured_ci);
         let counts: serde_json::Map<String, Value> = (report.counts().into_iter())
             .map(|(severity, n)| (text::word(severity).to_owned(), json!(n)))
             .collect();
