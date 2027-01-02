@@ -92,6 +92,9 @@ impl Run<'_> {
             TargetStatus::Failed => "it failed, so no pass is stored",
             TargetStatus::NotRun => "it did not run to its end, so no pass is stored",
             TargetStatus::NoTests => "it has no test to run, so no pass is stored",
+            TargetStatus::Passed if self.coverage.get(&target.name).is_some_and(|c| c.findings) => {
+                "it passed and will run to show its findings again, so no pass is stored"
+            }
             TargetStatus::Passed if self.checked.contains_key(&target.name) => {
                 "its report does not name the files that it covered, so no pass is stored"
             }

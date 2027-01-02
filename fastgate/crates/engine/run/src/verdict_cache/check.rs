@@ -65,6 +65,9 @@ impl Run<'_> {
         let done = self.take_back(&target.name, why);
         let (said, why) = told(&done, unchanged);
         let found = match target.status {
+            TargetStatus::Passed if self.coverage.get(&target.name).is_some_and(|c| c.findings) => {
+                "it passed with findings"
+            }
             TargetStatus::Passed => "other cases ran",
             _ => "it failed",
         };

@@ -63,6 +63,7 @@ pub(super) fn ran(
 
 pub(super) fn covered(files: &[&str]) -> Option<Coverage> {
     Some(Coverage {
+        findings: false,
         files: fastgate_cache::graph::CheckFiles {
             covered: files.iter().map(|file| (*file).to_owned()).collect(),
             ..Default::default()

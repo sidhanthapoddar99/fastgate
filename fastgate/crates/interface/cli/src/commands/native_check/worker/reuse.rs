@@ -571,11 +571,10 @@ fn keyed(
 
 /// What a fresh check showed. One with a finding of any level proves no pass.
 pub(super) fn status(unit: &UnitResult) -> TargetStatus {
-    let quiet = unit.findings().is_empty() && unit.problems().is_empty();
     match unit.status() {
         Status::NotRun => TargetStatus::NotRun,
-        Status::Passed if quiet => TargetStatus::Passed,
-        Status::Passed | Status::Failed => TargetStatus::Failed,
+        Status::Passed => TargetStatus::Passed,
+        Status::Failed => TargetStatus::Failed,
     }
 }
 
@@ -583,6 +582,7 @@ pub(super) fn status(unit: &UnitResult) -> TargetStatus {
 /// configs lead to, because another list of files could hold one.
 pub(super) fn untouched(read: impl IntoIterator<Item = String>) -> Checked {
     let coverage = Coverage {
+        findings: false,
         files: Default::default(),
         read: read.into_iter().collect(),
         built: None,
@@ -598,11 +598,16 @@ pub(super) fn is_untouched(unit: &UnitResult) -> bool {
     unit.reused_from().is_some() && unit.files() == 0
 }
 
+pub(super) fn has_findings(unit: &UnitResult) -> bool {
+    !unit.findings().is_empty() || !unit.problems().is_empty()
+}
+
 pub(super) fn checked(unit: &UnitResult) -> Checked {
     let status = status(unit);
     // A tool that broke off covered nothing, whatever it had found by then.
     let ended = status != TargetStatus::NotRun && unit.files() > 0;
     let coverage = ended.then(|| Coverage {
+        findings: has_findings(unit),
         files: fastgate_cache::graph::CheckFiles {
             covered: unit.covered_paths().clone(),
             left_out: unit.left_out().clone(),

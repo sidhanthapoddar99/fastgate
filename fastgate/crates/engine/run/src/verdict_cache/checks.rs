@@ -38,6 +38,8 @@ pub struct Checked {
 
 /// The files that a check covered, and every one that its tool says it read.
 pub struct Coverage {
+    /// Findings must appear on the next run too. A stored pass carries only file coverage.
+    pub findings: bool,
     pub files: CheckFiles,
     pub read: BTreeSet<String>,
     /// What its build read, for a tool that is a build. Its result gets a stamp for each of these
@@ -82,7 +84,11 @@ impl<'a> Run<'a> {
         if check.status != TargetStatus::Passed {
             return None;
         }
-        let files = &self.coverage.get(&check.name)?.files;
+        let over = self.coverage.get(&check.name)?;
+        if over.findings {
+            return None;
+        }
+        let files = &over.files;
         let counts = PassCounts {
             passed: counted(files),
             skipped: 0,

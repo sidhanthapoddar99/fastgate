@@ -65,7 +65,19 @@ fn a_check_that_found_anything_leaves_no_pass() {
     project.write(".git/note", "");
     for _ in 0..2 {
         let doc = project.fresh("py", "a person reads the note again");
-        assert_eq!(doc["targets"][0]["findings"][0]["level"], "note", "{doc}");
+        let row = &doc["targets"][0];
+        assert_eq!(row["findings"][0]["level"], "note", "{doc}");
+        assert_eq!(row["status"], "passed");
+        let why = row["cache"]["why"].as_str().unwrap();
+        assert!(!why.contains("failed"), "{why}");
+        assert!(why.contains("show its findings again"), "{why}");
+        assert!(
+            row["proof"]["checked_why"]
+                .as_str()
+                .unwrap()
+                .contains("show its findings again"),
+            "{row}"
+        );
     }
     project.write(".git/fail", "");
     for _ in 0..2 {
@@ -187,5 +199,22 @@ fn a_gate_answers_its_typecheck_and_covers_the_changed_files_with_it() {
         ALL.map(|unit| project.checks(unit)),
         ran.map(|n| n + 1),
         "{text}"
+    );
+}
+
+#[test]
+fn a_fresh_note_cannot_leave_a_quiet_pass_that_hides_it() {
+    let project = Project::new();
+    project.fresh("py", "no findings yet");
+    project.reused("py", "the quiet pass");
+    project.write(".git/note", "");
+    let (doc, exit) = document(&project.run(&["run", "py", "--no-cache", "--json"]));
+    assert_eq!(exit, 0, "{doc}");
+    let next = project.fresh("py", "the note must still be shown");
+    let row = &next["targets"][0];
+    assert_eq!(row["findings"][0]["level"], "note");
+    assert!(
+        !row["cache"]["why"].as_str().unwrap().contains("failed"),
+        "{row}"
     );
 }
