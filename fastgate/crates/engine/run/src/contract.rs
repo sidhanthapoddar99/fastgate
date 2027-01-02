@@ -307,6 +307,8 @@ pub struct Built {
     /// How the runner built the tests it ran, when it can build them more than one way, such as
     /// Rust's `group` or `alone` features. `None` when it built nothing or has one way.
     pub mode: Option<&'static str>,
+    /// Checks whose packages this build included beyond the target's own.
+    pub built_with: Vec<String>,
     /// Present when the target used a build another target of the run made (read back from its
     /// shared record or followed live), with the compiler answer that builder recorded.
     pub shared: Option<SharedBuild>,

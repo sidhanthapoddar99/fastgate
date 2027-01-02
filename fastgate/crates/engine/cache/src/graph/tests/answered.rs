@@ -18,6 +18,7 @@ impl Case {
         let verdict = Verdict {
             counts,
             cases: Some(self.store().verdict_cases(["a", "b"])),
+            built_with: Vec::new(),
             left_over: Vec::new(),
         };
         self.row(text, End::Green).with_verdict(verdict)

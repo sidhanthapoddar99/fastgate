@@ -27,6 +27,7 @@ impl Case {
                 skipped: 0,
             },
             cases: None,
+            built_with: Vec::new(),
             left_over: Vec::new(),
         };
         Row::from_parts(

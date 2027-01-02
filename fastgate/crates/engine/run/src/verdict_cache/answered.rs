@@ -428,6 +428,7 @@ mod tests {
             },
             skipped: 1,
             note: VerdictNote {
+                built_with: vec!["other.unit".into()],
                 state: VerdictState::Reused,
                 why: "it matches".into(),
                 changed: Vec::new(),
@@ -471,6 +472,7 @@ mod tests {
         let mut read: Answered = serde_json::from_str(&written).unwrap();
         read.keep_within(written.len());
         assert_eq!(read.passes["b"].pass.passed, 3);
+        assert_eq!(read.passes["b"].noted().built_with, ["other.unit"]);
         assert_eq!(read.passes["b"].noted().told, whole.passes["b"].told);
         assert_eq!(read.left(&names), [""; 0]);
         read.keep_within(written.len() * 2 / 3);

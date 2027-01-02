@@ -139,6 +139,7 @@ impl Case {
                 skipped: 1,
             },
             cases: Some(self.fixture.store.verdict_cases(["a", "b"])),
+            built_with: Vec::new(),
             left_over: Vec::new(),
         })
     }

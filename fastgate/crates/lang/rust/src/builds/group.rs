@@ -42,6 +42,7 @@ use guests::Declared;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod differences;
 mod guests;
 
 /// `loaded` with the config a run with `selection` uses: each selected Rust target that builds with

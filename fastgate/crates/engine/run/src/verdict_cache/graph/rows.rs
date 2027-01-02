@@ -186,6 +186,7 @@ impl Run<'_> {
         let filter = self.filters.on(name);
         let left_over = filter.map(|filter| places(filter, &target.unmatched));
         Verdict {
+            built_with: target.built_with.clone(),
             counts: proved.pass.counts,
             cases: (!self.coverage.contains_key(name)).then(|| proved.pass.cases.clone()),
             left_over: left_over.unwrap_or_default(),

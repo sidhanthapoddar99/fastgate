@@ -41,13 +41,13 @@ pub(super) fn build(
     let (metadata, deadline) = (planned.metadata, planned.deadline);
     let planned_call = {
         let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
-        call::of(ctx, metadata, group).map(|call| {
+        call::of(ctx, metadata, group).map(|(call, narrowed)| {
             let words = command(settings, &call);
             let dirs = crate::stale_guard::output_dirs(ctx, settings, metadata);
-            (call, words, dirs)
+            (call, narrowed, words, dirs)
         })
     };
-    let Some((call, words, (mut target_dir, build_dir))) = planned_call else {
+    let Some((call, narrowed, words, (mut target_dir, build_dir))) = planned_call else {
         ctx.launcher
             .note("fastgate: no build of the group is sure to have every test of this target");
         return Ok(None);
@@ -156,6 +156,7 @@ pub(super) fn build(
                 Some(_) if !group.is_shared() => cargo::WHOLE,
                 _ => cargo::GROUP,
             }),
+            built_with: call.built_with(group, narrowed),
             shared: shared_out.shared_build,
             rebuilt,
             stale_guard: shared_out.made.stale_guard,
