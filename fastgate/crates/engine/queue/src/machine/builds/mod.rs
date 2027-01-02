@@ -11,7 +11,7 @@ pub mod packages;
 mod reclaim;
 mod tree;
 
-pub use budget::{Budget, Holding, Inventory, PlacementSummary};
+pub use budget::{Budget, Holding, Inventory, PlacementSummary, Usage, UsagePart};
 pub use packages::Stage;
 pub use reclaim::{alarm, clear_home, clear_idle};
 
@@ -564,19 +564,38 @@ const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Sum the last recorded sizes. A live view never walks compiler files,
 /// takes the catalogue lock or counts a reservation as occupied RAM.
-pub fn retained_bytes(store: &Store) -> io::Result<u64> {
-    recorded_sizes(store, None).map(|(total, _)| total)
+pub fn usage(store: &Store) -> io::Result<Usage> {
+    recorded(store, None).map(|(usage, _)| usage)
+}
+
+#[cfg(test)]
+fn retained_bytes(store: &Store) -> io::Result<u64> {
+    usage(store).map(|usage| usage.total.occupied_bytes)
+}
+
+impl Usage {
+    fn record(&mut self, bytes: u64, growth: u64) -> io::Result<()> {
+        for part in [&mut self.total, &mut self.rust] {
+            part.occupied_bytes = sum(part.occupied_bytes, bytes)?;
+            part.reserved_growth_bytes = sum(part.reserved_growth_bytes, growth)?;
+        }
+        Ok(())
+    }
 }
 
 /// Read the current cache total and the checkout's previous successful
 /// footprint in one pass. Existing files already count in host availability.
 pub fn recorded_sizes(store: &Store, checkout: Option<&Path>) -> io::Result<(u64, Option<u64>)> {
+    recorded(store, checkout).map(|(usage, previous)| (usage.total.occupied_bytes, previous))
+}
+
+fn recorded(store: &Store, checkout: Option<&Path>) -> io::Result<(Usage, Option<u64>)> {
     let root = disk::path(store);
     if !disk::exists(&root)? {
-        return Ok((0, None));
+        return Ok((Usage::default(), None));
     }
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
-    let mut bytes = 0;
+    let mut usage = Usage::default();
     let mut previous = None;
     for item in root.read_dir()? {
         let path = match item {
@@ -587,13 +606,16 @@ pub fn recorded_sizes(store: &Store, checkout: Option<&Path>) -> io::Result<(u64
         if !journal::pending(&path)
             && let Ok(entry) = disk::entry(&path, boot)
         {
-            bytes = sum(bytes, entry.idle.unwrap_or(entry.retained))?;
+            match entry.idle {
+                Some(bytes) => usage.record(bytes, 0)?,
+                None => usage.record(entry.retained, entry.growth)?,
+            }
             if checkout == Some(entry.checkout.as_path()) {
                 previous = entry.measured.map(|m| m.retained);
             }
         }
     }
-    Ok((bytes, previous))
+    Ok((usage, previous))
 }
 
 pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
@@ -617,17 +639,17 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
         return Ok(view);
     }
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
-    let mut outstanding = 0_u64;
     for item in root.read_dir()? {
         let path = item?.path();
         if let Some(size) = journal::retiring(&path, boot) {
-            view.occupied_bytes = sum(view.occupied_bytes, size)?;
+            view.usage.total.occupied_bytes = sum(view.usage.total.occupied_bytes, size)?;
             continue;
         }
         let mut entry = match disk::entry(&path, boot) {
             Ok(entry) => entry,
             Err(_) => {
-                view.occupied_bytes = sum(view.occupied_bytes, disk::quarantined(&path)?)?;
+                view.usage.total.occupied_bytes =
+                    sum(view.usage.total.occupied_bytes, disk::quarantined(&path)?)?;
                 continue;
             }
         };
@@ -636,8 +658,7 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
             State::Active(_) => (entry.retained, entry.growth),
             State::Idle(actual) => (actual, 0),
         };
-        outstanding = sum(outstanding, reserved_growth_bytes)?;
-        view.occupied_bytes = sum(view.occupied_bytes, retained_bytes)?;
+        view.usage.record(retained_bytes, reserved_growth_bytes)?;
         view.checkouts.push(Holding {
             checkout: entry.checkout,
             retained_bytes,
@@ -656,7 +677,9 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     }
     view.checkouts
         .sort_unstable_by(|a, b| a.checkout.cmp(&b.checkout));
-    view.tmpfs_free_bytes = view.tmpfs_free_bytes.saturating_sub(outstanding);
+    view.tmpfs_free_bytes = view
+        .tmpfs_free_bytes
+        .saturating_sub(view.usage.total.reserved_growth_bytes);
     Ok(view)
 }
 
@@ -828,6 +851,11 @@ mod tests {
         fs::create_dir(&other).expect("second checkout");
         let beside = claim(&store, budget, 512 * MIB, &other, None);
         assert!(beside.is_ok(), "the rest of the budget serves another run");
+        let seen = usage(&store).unwrap();
+        assert_eq!(seen.total.occupied_bytes, 4 * MIB);
+        assert_eq!(seen.total.reserved_growth_bytes, EDIT + 512 * MIB);
+        assert_eq!(seen.total, seen.rust);
+        assert_eq!(seen.recipes, UsagePart::default());
     }
 
     #[test]
@@ -915,7 +943,7 @@ mod tests {
             (next.as_path(), 4096)
         );
         assert_eq!((idle.retained_bytes, idle.reserved_growth_bytes), (4096, 0));
-        assert_eq!(view.occupied_bytes, 4096);
+        assert_eq!(view.usage.total.occupied_bytes, 4096);
         assert!(admitted.dir.is_dir());
     }
 
@@ -953,7 +981,10 @@ mod tests {
         drop(pin);
 
         let view = inventory(Some(&store)).expect("read-only inventory");
-        assert!(view.occupied_bytes >= 8192, "unproven stage is charged");
+        assert!(
+            view.usage.total.occupied_bytes >= 8192,
+            "unproven stage is charged"
+        );
         assert!(tombstone.is_dir());
         let next = fixture_cache(&store, &fresh);
         assert!(next.directory().is_dir(), "an unrelated checkout can build");

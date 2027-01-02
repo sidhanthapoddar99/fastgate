@@ -282,7 +282,11 @@ fn files(page: &mut Page, told: &Told, kept: &Kept) {
         (None, None) if told.kind == Kind::Export => {}
         (None, None) => {
             page.line("");
-            page.line("Its report and log are no longer kept.");
+            page.line(if kept.older {
+                crate::runview::retained::OLDER
+            } else {
+                "Its report and log are no longer kept."
+            });
         }
         (report, log) => {
             page.part("Its files");

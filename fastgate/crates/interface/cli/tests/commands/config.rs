@@ -171,7 +171,7 @@ fn config_show_names_the_source_of_every_value_in_every_layer() {
     ];
     let (doc, out) = p.json(&["config", "show", "--json", "--case-limit", "5s"], &env);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(doc["schema_version"], 2);
     let values = doc["values"].as_array().expect("values");
     let by_key = |k: &str| {
         let row = values.iter().find(|v| v["key"] == k);

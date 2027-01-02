@@ -154,7 +154,7 @@ fn a_gate_builds_its_tests_in_ram() {
     let tests = &kind(&doc, "tests");
     assert_eq!(placements(tests), [("ram", ""); 2], "{doc:#}");
     assert!(
-        tests["ram_builds"]["units_in_ram"].as_u64() > Some(0),
+        tests["ram_cache"]["rust"]["units_in_ram"].as_u64() > Some(0),
         "{doc:#}"
     );
     assert!(root.join("target/debug/build").is_dir());
@@ -240,8 +240,8 @@ fn missing_crate_incremental_folders_report_disk_then_next_edit_reports_ram() {
         "unexpected reason: {reason} in {second:#}"
     );
     assert!(
-        second["ram_builds"]["units"].as_u64() > Some(0)
-            && second["ram_builds"]["units_in_ram"].as_u64() == Some(0),
+        second["ram_cache"]["rust"]["units"].as_u64() > Some(0)
+            && second["ram_cache"]["rust"]["units_in_ram"].as_u64() == Some(0),
         "{second:#}"
     );
 
@@ -255,7 +255,7 @@ fn missing_crate_incremental_folders_report_disk_then_next_edit_reports_ram() {
     assert_eq!(exit, 0, "{third:#}");
     assert_eq!(placements(&third)[0].0, "ram", "{third:#}");
     assert!(
-        third["ram_builds"]["units_in_ram"].as_u64() > Some(0),
+        third["ram_cache"]["rust"]["units_in_ram"].as_u64() > Some(0),
         "{third:#}"
     );
 }
@@ -307,7 +307,7 @@ fn a_known_crate_with_another_feature_goes_to_ram_although_it_is_a_new_unit() {
     let (doc, exit) = beta_with(&sample, "2");
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(placements(&doc)[0].0, "ram", "{doc:#}");
-    let in_ram = &doc["ram_builds"]["units_in_ram"];
+    let in_ram = &doc["ram_cache"]["rust"]["units_in_ram"];
     assert_eq!(in_ram, 1, "`beta` itself was never built: {doc:#}");
     assert_eq!(of_dep(), known, "`dep` wrote its notes to the disk");
 }
@@ -321,7 +321,7 @@ fn a_new_unit_that_did_not_compile_at_first_still_goes_to_ram() {
     assert_ne!(exit, 0, "{broken:#}");
     let (doc, exit) = beta_with(&sample, "2");
     assert_eq!(exit, 0, "{doc:#}");
-    assert_eq!(doc["ram_builds"]["units_in_ram"], 1, "{doc:#}");
+    assert_eq!(doc["ram_cache"]["rust"]["units_in_ram"], 1, "{doc:#}");
 }
 
 #[test]

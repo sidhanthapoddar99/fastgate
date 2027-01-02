@@ -2,6 +2,12 @@
 
 Parse `--json` instead of the text, because the text is for people and may change.
 
+**Check `schema_version` before reading a command document.** Version 2 removes `merge.gate` and `plan.rung`. Run events stay at version 1. The final event’s `report` uses command version 2.
+
+- In `fastgate doctor --json` and `fastgate run --json`, `ram_cache` replaces `ram_builds`. For example, read `.ram_cache.rust.units_in_ram` in a run. The run’s `recipes` array holds step records.
+- In `fastgate status --machine --json`, `.status.machine.ram_cache.occupied_bytes` replaces `.status.machine.ram_build_bytes`. The same cache object appears at `.ram_cache` in `fastgate queue --json`. Each total already includes `rust` and `recipes`. Future writes have their own `reserved_growth_bytes`. An absent measurement is unknown.
+- After an upgrade, `fastgate last` can say that an older fastgate made the latest run. Run the check again for a current report. `last --failed` skips older reports. Analysis and report drafts cannot use their details. Existing passes remain reusable. Failure output from either version still counts in `improve`.
+
 When `fastgate run --json` finds no configured tests, `no_work` is `no_tests`. A target that listed zero tests has `untested: []` and zero selected cases. A nonempty `untested` lists packages built for a change that reached no tests. Neither stores a pass.
 
 In `fastgate status --machine --json`, read the version from `.status.fastgate`. History and command records also use `fastgate`. Machine samples use `fastgate_cpu` and `fastgate_memory`. Update readers together with the CLI. These fields have no aliases.

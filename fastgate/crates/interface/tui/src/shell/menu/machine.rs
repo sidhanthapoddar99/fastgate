@@ -63,7 +63,11 @@ pub(super) fn lines(cx: &Cx<'_>, width: u16, tall: bool) -> Vec<Shown> {
 }
 
 fn clear_button(cx: &Cx<'_>, width: u16) -> Option<Shown> {
-    let bytes = cx.machine().ok()?.ram_build_bytes.filter(|b| *b > 0)?;
+    let cache = cx.machine().ok()?.ram_cache?;
+    let bytes = cache.total.occupied_bytes;
+    if bytes == 0 && cache.total.reserved_growth_bytes == 0 {
+        return None;
+    }
     let gib = bytes as f64 / f64::from(1u32 << 30);
     // Leave a space between the button and its value in a narrow menu.
     let value = if gib < 0.1 {
@@ -91,8 +95,8 @@ fn clear_button(cx: &Cx<'_>, width: u16) -> Option<Shown> {
         line,
         clear: true,
         says: Some(format!(
-            "The RAM cache holds {}. Click to clear idle entries.",
-            fastgate_base::format::bytes(bytes)
+            "{}. Click to clear idle entries.",
+            cache.describe()
         )),
     })
 }

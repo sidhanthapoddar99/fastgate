@@ -20,6 +20,37 @@ impl Budget {
     }
 }
 
+/// Files already held and room reserved for future writes are disjoint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UsagePart {
+    pub occupied_bytes: u64,
+    pub reserved_growth_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Usage {
+    pub effective_bytes: Option<u64>,
+    #[serde(flatten)]
+    pub total: UsagePart,
+    pub rust: UsagePart,
+    pub recipes: UsagePart,
+}
+
+impl Usage {
+    /// The same breakdown in queue, status and the Machine menu.
+    pub fn describe(&self) -> String {
+        use fastgate_base::format::bytes;
+        let limit = self.effective_bytes.map_or_else(|| "unknown".into(), bytes);
+        format!(
+            "RAM cache {} of {limit} · {} reserved · Rust {} · recipes {}",
+            bytes(self.total.occupied_bytes),
+            bytes(self.total.reserved_growth_bytes),
+            bytes(self.rust.occupied_bytes),
+            bytes(self.recipes.occupied_bytes)
+        )
+    }
+}
+
 /// A verified checkout's retained bytes and any extra room held for an active writer.
 #[derive(Debug, serde::Serialize)]
 pub struct Holding {
@@ -35,7 +66,7 @@ pub struct Holding {
 /// Read-only inventory for doctor and its budget proposal.
 #[derive(Debug, Default)]
 pub struct Inventory {
-    pub occupied_bytes: u64,
+    pub usage: Usage,
     pub checkouts: Vec<Holding>,
     pub tmpfs_total_bytes: u64,
     pub mount: &'static str,

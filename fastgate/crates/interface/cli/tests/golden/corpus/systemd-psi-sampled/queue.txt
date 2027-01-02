@@ -9,13 +9,14 @@ memory of all runs: 128.0 GiB maximum, 0 B allowed now, <bytes> in use
 
 nothing runs or waits
 Reserve  CPU from settings file, memory from settings file
+RAM cache 0 B of 0 B · 0 B reserved · Rust 0 B · recipes 0 B
 --- stderr
 
 $ fastgate queue --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue",
   "ok": true,
   "exit_code": 0,
@@ -24,6 +25,19 @@ exit: Some(0)
     "memory": "0%",
     "memory_floor": "1MiB",
     "source": "CPU from settings file, memory from settings file"
+  },
+  "ram_cache": {
+    "effective_bytes": 0,
+    "occupied_bytes": 0,
+    "reserved_growth_bytes": 0,
+    "rust": {
+      "occupied_bytes": 0,
+      "reserved_growth_bytes": 0
+    },
+    "recipes": {
+      "occupied_bytes": 0,
+      "reserved_growth_bytes": 0
+    }
   },
   "queue": {
     "containment": "systemd",
@@ -74,7 +88,7 @@ $ fastgate queue why absent --json
 exit: Some(2)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue why",
   "ok": false,
   "exit_code": 2,
@@ -106,7 +120,7 @@ $ fastgate queue cancel absent --json
 exit: Some(2)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue cancel",
   "ok": false,
   "exit_code": 2,
@@ -145,6 +159,7 @@ running (1):
 waiting (1):
   1. next  <project-name>-<hex>  .<project-name>  exec (edit)  waited <dur> for threads, started by <starter>: it needs 2 threads and 0 are free
 Reserve  CPU from settings file, memory from settings file
+RAM cache 0 B of 0 B · 0 B reserved · Rust 0 B · recipes 0 B
 next: fastgate queue why
 --- stderr
 
@@ -152,7 +167,7 @@ $ fastgate queue --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue",
   "ok": true,
   "exit_code": 0,
@@ -161,6 +176,19 @@ exit: Some(0)
     "memory": "0%",
     "memory_floor": "1MiB",
     "source": "CPU from settings file, memory from settings file"
+  },
+  "ram_cache": {
+    "effective_bytes": 0,
+    "occupied_bytes": 0,
+    "reserved_growth_bytes": 0,
+    "rust": {
+      "occupied_bytes": 0,
+      "reserved_growth_bytes": 0
+    },
+    "recipes": {
+      "occupied_bytes": 0,
+      "reserved_growth_bytes": 0
+    }
   },
   "queue": {
     "containment": "systemd",
@@ -278,7 +306,7 @@ $ fastgate queue why next --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue why",
   "ok": true,
   "exit_code": 0,
@@ -332,7 +360,7 @@ $ fastgate queue why full --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue why",
   "ok": true,
   "exit_code": 0,
@@ -394,7 +422,7 @@ $ fastgate queue cancel full --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue cancel",
   "ok": true,
   "exit_code": 0,
@@ -442,7 +470,7 @@ $ fastgate queue cancel --project fixture --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue cancel",
   "ok": true,
   "exit_code": 0,
@@ -465,13 +493,14 @@ memory of all runs: 128.0 GiB maximum, 0 B allowed now, <bytes> in use
 
 nothing runs or waits
 Reserve  CPU from settings file, memory from settings file
+RAM cache 0 B of 0 B · 0 B reserved · Rust 0 B · recipes 0 B
 --- stderr
 
 $ fastgate queue --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "queue",
   "ok": true,
   "exit_code": 0,
@@ -480,6 +509,19 @@ exit: Some(0)
     "memory": "0%",
     "memory_floor": "1MiB",
     "source": "CPU from settings file, memory from settings file"
+  },
+  "ram_cache": {
+    "effective_bytes": 0,
+    "occupied_bytes": 0,
+    "reserved_growth_bytes": 0,
+    "rust": {
+      "occupied_bytes": 0,
+      "reserved_growth_bytes": 0
+    },
+    "recipes": {
+      "occupied_bytes": 0,
+      "reserved_growth_bytes": 0
+    }
   },
   "queue": {
     "containment": "systemd",

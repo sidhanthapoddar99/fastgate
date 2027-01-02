@@ -295,3 +295,43 @@ fn record(
     )
     .unwrap();
 }
+
+/// A previous report identifies the run, but its details belong to a different schema.
+#[test]
+fn the_last_run_of_an_older_fastgate_needs_a_new_report() {
+    let sample = Sample::with_config(&[(
+        "boundaries/api.yaml",
+        "paths: ['**']\ncustom:\n  unit: { type: test, run: ['false'], reads: [] }\n",
+    )]);
+    let failed = || {
+        let (doc, out) = sample.json(&["run", "api.unit"]);
+        assert_eq!(code(&out), 1, "{doc}");
+        doc
+    };
+    let before = failed();
+    let old = failed();
+    let id = old["short_id"].as_str().unwrap();
+    let path = old["log"]["report"].as_str().unwrap();
+    let header = serde_json::json!({
+        "schema_version": 1, "run_id": old["run_id"], "short_id": id,
+        "root": old["root"], "command": "run", "exit_code": 1,
+    });
+    fs::write(path, header.to_string()).unwrap();
+    let (doc, out) = sample.json(&["last"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert!(doc["last"].is_null());
+    conforms(&sample, &["last"], &doc);
+    let (failed, _) = sample.json(&["last", "--failed"]);
+    assert_eq!(report(&failed)["run_id"], before["run_id"]);
+    for args in [
+        &["last"][..],
+        &["analyze", "run", id],
+        &[
+            "report", "draft", "--title", "t", "--what", "w", "--run", id,
+        ],
+    ] {
+        let out = sample.run(args);
+        assert_eq!(code(&out), 0, "{}", stderr(&out));
+        assert!(stdout(&out).contains("older fastgate"), "{}", stdout(&out));
+    }
+}

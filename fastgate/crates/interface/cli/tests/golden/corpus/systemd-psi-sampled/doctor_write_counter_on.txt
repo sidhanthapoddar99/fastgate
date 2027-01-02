@@ -5,6 +5,8 @@ Write accounting: io.stat
 Reserve  CPU from default, memory from default
 RAM cache: disk
   0 B occupied
+  Rust 0 B occupied · 0 B growth reserved
+  recipes 0 B occupied · 0 B growth reserved
 provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation
 Disk space for known output locations
   <free> free of <size> · floor 0 B · <project>
@@ -33,7 +35,7 @@ $ fastgate doctor --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "doctor",
   "ok": true,
   "exit_code": 0,
@@ -49,13 +51,22 @@ exit: Some(0)
     "memory_floor": "1.5GiB",
     "source": "CPU from default, memory from default"
   },
-  "ram_builds": {
+  "ram_cache": {
     "shutdown_unit": null,
     "mode": "disk",
     "configured_bytes": null,
     "effective_bytes": 0,
     "budget_source": null,
     "occupied_bytes": 0,
+    "reserved_growth_bytes": 0,
+    "rust": {
+      "occupied_bytes": 0,
+      "reserved_growth_bytes": 0
+    },
+    "recipes": {
+      "occupied_bytes": 0,
+      "reserved_growth_bytes": 0
+    },
     "checkouts": [],
     "retained_per_checkout_bytes": null,
     "active_grant_bytes": null,

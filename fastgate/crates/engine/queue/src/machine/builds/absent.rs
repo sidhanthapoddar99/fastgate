@@ -4,7 +4,7 @@
 #[path = "budget.rs"]
 mod budget;
 
-pub use budget::{Budget, Holding, Inventory, PlacementSummary};
+pub use budget::{Budget, Holding, Inventory, PlacementSummary, Usage, UsagePart};
 
 use crate::store::Store;
 use std::io;
@@ -16,8 +16,11 @@ pub fn recorded_sizes(_: &Store, _: Option<&std::path::Path>) -> io::Result<(u64
     Ok((0, None))
 }
 
-pub fn retained_bytes(_: &Store) -> io::Result<u64> {
-    Ok(0)
+pub fn usage(_: &Store) -> io::Result<Usage> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        NOT_OFFERED.unwrap_or_default(),
+    ))
 }
 
 /// No RAM cache is offered here, so there is nothing to take stock of.

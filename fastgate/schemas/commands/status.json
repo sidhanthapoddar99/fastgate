@@ -118,7 +118,7 @@
         "placement": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "placement_reason": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "peak_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-        "ram_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}], "description": "What its compilers wrote to the RAM build cache. writes does not hold it. Null when nobody measured it."},
+        "ram_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}], "description": "What its compilers wrote to the RAM cache. writes does not hold it. Null when nobody measured it."},
         "ram_skipped": {"type": "string", "description": "Why its Cargo build kept its files out of RAM. Absent for a build in RAM, and for a target that Cargo does not build."},
         "average_bytes": {"type": "integer", "minimum": 0, "description": "The memory it held on average while it ran. Absent when it was not measured."},
         "log": {"oneOf": [{"type": "string"}, {"type": "null"}]},
@@ -469,7 +469,7 @@
         "saved_unknown": {"type": "integer", "minimum": 0},
         "write_bytes": {"type": "integer", "minimum": 0},
         "write_unknown": {"type": "integer", "minimum": 0},
-        "ram_bytes": {"type": "integer", "minimum": 0, "description": "What its compilers wrote to the RAM build cache. write_bytes does not hold it."},
+        "ram_bytes": {"type": "integer", "minimum": 0, "description": "What its compilers wrote to the RAM cache. write_bytes does not hold it."},
         "ram_unknown": {"type": "integer", "minimum": 0},
         "saved_bytes": {"type": "integer", "minimum": 0, "description": "What its reused passes would have written, to the SSD and to RAM. An estimate."},
         "saved_bytes_unknown": {"type": "integer", "minimum": 0},
@@ -979,7 +979,7 @@
         "load1": {
           "type": "number"
         },
-        "ram_build_bytes": { "type": "integer", "minimum": 1 },
+        "ram_cache": {"$ref": "envelope.json#/$defs/ram_cache"},
         "memory_total": {
           "type": "integer",
           "minimum": 0
@@ -2535,7 +2535,7 @@
             "load1": {
               "type": "number"
             },
-            "ram_build_bytes": { "type": "integer", "minimum": 1 },
+            "ram_cache": {"$ref": "envelope.json#/$defs/ram_cache"},
             "memory_total": {
               "type": "integer",
               "minimum": 0

@@ -46,8 +46,13 @@ fn account_keeps_ram_when_nothing_compiled_or_all_in_ram() {
         let out = apply_account(ram_outcome(None), 0, summary.clone(), Some(&ram));
         assert_eq!(target_placement(&out, 0), (Some("ram"), None));
         let (_, fields, _) = out.parts();
-        assert_eq!(fields["ram_builds"]["units"], summary.units);
-        assert_eq!(fields["ram_builds"]["units_in_ram"], summary.units_in_ram);
+        assert!(fields.get("ram_builds").is_none());
+        assert_eq!(fields["ram_cache"]["recipes"], json!([]));
+        assert_eq!(fields["ram_cache"]["rust"]["units"], summary.units);
+        assert_eq!(
+            fields["ram_cache"]["rust"]["units_in_ram"],
+            summary.units_in_ram
+        );
     }
 }
 

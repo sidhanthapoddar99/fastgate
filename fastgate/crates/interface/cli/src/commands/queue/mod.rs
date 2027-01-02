@@ -89,7 +89,13 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 /// For a command that only reads: the user's queue with the home's global config's limits, or
 /// `None` with the limits alone when there is no queue yet, and the warnings. Nothing is created.
-type Observed = (Option<Queue>, Limits, Vec<Diagnostic>, serde_json::Value);
+type Observed = (
+    Option<Queue>,
+    Limits,
+    Vec<Diagnostic>,
+    serde_json::Value,
+    fastgate_workspace::config::global::RamSection,
+);
 fn observe() -> Result<Observed, Failure> {
     let located = fastgate_store::locate()?;
     let home = Home::existing(&located)?;
@@ -102,6 +108,7 @@ fn observe() -> Result<Observed, Failure> {
         limits,
         global.warnings,
         crate::runview::output::reserve(&global.global.reserve),
+        global.global.ram,
     ))
 }
 

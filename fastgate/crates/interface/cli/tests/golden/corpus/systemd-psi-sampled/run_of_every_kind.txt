@@ -14,7 +14,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-cache --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,
@@ -309,7 +309,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,
@@ -607,7 +607,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-cache --json
 exit: Some(1)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": false,
   "exit_code": 1,
@@ -692,7 +692,7 @@ exit: Some(1)
     "line": null
   },
   "inspect": {
-    "schema_version": 1,
+    "schema_version": 2,
     "command": "inspect",
     "ok": true,
     "exit_code": 0,
@@ -999,7 +999,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 PATH=<home>/plain-tools fastgate run --json
 exit: Some(3)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": false,
   "exit_code": 3,

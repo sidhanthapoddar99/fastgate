@@ -17,7 +17,7 @@ $ fastgate explain FG1002 --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "explain",
   "ok": true,
   "exit_code": 0,
@@ -52,7 +52,7 @@ $ fastgate explain FG8003 --json
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "explain",
   "ok": true,
   "exit_code": 0,
@@ -315,7 +315,7 @@ $ fastgate explain FG0000 --json
 exit: Some(2)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "explain",
   "ok": false,
   "exit_code": 2,

@@ -63,7 +63,10 @@ fn clear_cache_asks_once_and_only_when_the_machine_holds_builds() {
     let fastgate_status::Part::Read(machine) = &mut doc.machine else {
         panic!("missing machine")
     };
-    machine.ram_build_bytes = Some(2 << 30);
+    let usage = machine.ram_cache.get_or_insert_default();
+    usage.effective_bytes = Some(8 << 30);
+    usage.total.occupied_bytes = 2 << 30;
+    usage.rust.occupied_bytes = 2 << 30;
     let mut s = Stage::new(doc);
     let button = entry(&mut s, "Clear RAM");
     assert!(

@@ -6,7 +6,7 @@ use super::{gh, redact};
 use crate::commands::named_run;
 use crate::fault::{Found, Kind};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
-use crate::runview::retained::{History, Saved};
+use crate::runview::retained::{History, Lookup, OLDER, Saved};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes, codes::cli as cli_code};
 use fastgate_store::{Area, ProjectId};
@@ -101,6 +101,12 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let title = title.transpose()?;
     let what = m.get_one::<String>("what").map_or("", String::as_str);
     let mut checkout = Checkout::read(m)?;
+    if checkout.older && (m.contains_id("run") || m.contains_id(FAULT)) {
+        return Ok(Outcome::new()
+            .text(format!("{OLDER}\n"))
+            .field("older_report", true)
+            .next("fastgate run"));
+    }
     let found = match super::fault_of(m, FAULT) {
         Some(kind) => Some(checkout.fault(kind, m.contains_id("run"))?),
         None => None,
@@ -122,8 +128,12 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
         gh::Reach::LoggedIn => gh::similar(&codes),
         gh::Reach::LoggedOut | gh::Reach::Missing => Vec::new(),
     };
+    let mut message = summary(&path, text.len(), &redactions, reach, &similar);
+    if checkout.older {
+        let _ = writeln!(message, "{OLDER}");
+    }
     Ok(Outcome::new()
-        .text(summary(&path, text.len(), &redactions, reach, &similar))
+        .text(message)
         .field("path", &path)
         .field("bytes", text.len())
         .field("redactions", &redactions)
@@ -168,6 +178,7 @@ fn one_line<'a>(m: &'a ArgMatches, name: &str) -> Result<&'a str, Failure> {
 struct Checkout {
     loaded: Result<Loaded, Failure>,
     saved: Option<Saved>,
+    older: bool,
     root: Option<PathBuf>,
     projects: Vec<String>,
 }
@@ -181,7 +192,7 @@ impl Checkout {
         let loaded = crate::selection::load(m);
         let saved = match (&loaded, id) {
             (Ok(loaded), _) => run_of(loaded, id)?,
-            (Err(_), None) => None,
+            (Err(_), None) => Lookup::Missing,
             (Err(_), Some(_)) => return Err(loaded.err().unwrap_or(Failure(Vec::new()))),
         };
         let (root, projects) = match &loaded {
@@ -193,7 +204,11 @@ impl Checkout {
         };
         Ok(Self {
             loaded,
-            saved,
+            older: matches!(saved, Lookup::Older),
+            saved: match saved {
+                Lookup::Current(report) => Some(report),
+                _ => None,
+            },
             root,
             projects,
         })
@@ -261,7 +276,7 @@ fn working_folder() -> (Option<PathBuf>, Vec<String>) {
     }
 }
 
-fn run_of(loaded: &Loaded, id: Option<&String>) -> Result<Option<Saved>, Failure> {
+fn run_of(loaded: &Loaded, id: Option<&String>) -> Result<Lookup, Failure> {
     let history = History::of(loaded)?;
     let Some(id) = id else {
         return history.last(false);
@@ -272,8 +287,8 @@ fn run_of(loaded: &Loaded, id: Option<&String>) -> Result<Option<Saved>, Failure
         |run| std::iter::once(run.id).chain(run.short_id).collect(),
     );
     match history.by_id(&ids)? {
-        Some(saved) => Ok(Some(saved)),
-        None => Err(Diagnostic::error(
+        found @ (Lookup::Current(_) | Lookup::Older) => Ok(found),
+        Lookup::Missing => Err(Diagnostic::error(
             &cli_code::REPORT_NO_RUN,
             format!("this checkout kept no run {id}, so the report was not written"),
         )

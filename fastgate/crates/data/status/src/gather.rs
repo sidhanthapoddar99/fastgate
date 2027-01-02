@@ -174,6 +174,7 @@ fn one_left(before: &Part<crate::doc::QueueView>, now: &Part<crate::doc::QueueVi
 struct Slow {
     at: Instant,
     limits: Result<Limits, String>,
+    ram: Option<fastgate_workspace::config::global::RamSection>,
     retention: Option<RetentionSection>,
     vulnerabilities: Result<GlobalVulnerabilitiesSection, String>,
     config: Part<ConfigView>,
@@ -279,8 +280,11 @@ impl Gatherer {
         self.refresh_slow(now, at_ms);
         self.refresh_store(now, at_ms);
         let look = self.look(now, at_ms);
-        let machine =
-            Part::from_result(read::machine::read(look.busy_threads, look.ram_build_bytes));
+        let machine = Part::from_result(read::machine::read(
+            look.busy_threads,
+            look.ram_cache,
+            self.slow.as_ref().and_then(|s| s.ram.as_ref()),
+        ));
         let home = self.setup.home.as_deref().ok();
         let folders = [
             ("home", home),
@@ -414,7 +418,7 @@ impl Gatherer {
                     .look(&dir, &limits, &mut self.window, &usual, at_ms)
             }
             (Err(why), _) | (_, Err(why)) => read::queue::Look {
-                ram_build_bytes: None,
+                ram_cache: None,
                 queue: Part::Unknown { why: why.clone() },
                 share: Part::Unknown { why },
                 busy_threads: self.window.machine().map_err(|d| d.cause.clone()),
@@ -483,6 +487,7 @@ impl Gatherer {
             },
         };
         self.slow = Some(Slow {
+            ram: global.as_ref().ok().map(|g| g.global.ram.clone()),
             retention: global.ok().map(|g| g.global.retention),
             at: now,
             limits,

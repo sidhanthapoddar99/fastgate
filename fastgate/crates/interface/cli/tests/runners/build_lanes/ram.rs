@@ -271,7 +271,7 @@ fn pressure_saves_the_current_session_before_a_worktree_returns() {
     let report = build(&lab, &b);
     assert_eq!(report.exit, 0, "{report:?}");
     assert!(
-        report.doc["ram_builds"]["save_bytes"].as_u64() > Some(0),
+        report.doc["ram_cache"]["rust"]["save_bytes"].as_u64() > Some(0),
         "{report:?}"
     );
     for path in &newest {
@@ -290,7 +290,7 @@ fn measure_notes(lab: &Lab, tree: &Path) {
     Lab::give(tree, 3, 3);
     let first = build(lab, tree);
     first.went(0, "ram", "build lane 1");
-    assert_eq!(first.doc["ram_builds"]["output_admitted_bytes"], 0);
+    assert_eq!(first.doc["ram_cache"]["rust"]["output_admitted_bytes"], 0);
 }
 
 #[test]
@@ -355,8 +355,8 @@ fn private_trial_keeps_outputs_on_disk_and_times_each_rustc() {
         .env("FG_TEST_RAM_OUTPUTS", "never");
     let report = build_with(cmd, &tree);
     report.went(0, "ram", "build lane 1");
-    assert_eq!(report.doc["ram_builds"]["output_admitted_bytes"], 0);
-    assert_eq!(report.doc["ram_builds"]["output_spilled_bytes"], 0);
+    assert_eq!(report.doc["ram_cache"]["rust"]["output_admitted_bytes"], 0);
+    assert_eq!(report.doc["ram_cache"]["rust"]["output_spilled_bytes"], 0);
     let path = ram(&lab, &tree).parent().unwrap().join("owner-v3.json");
     let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let pool = &record["packages"];

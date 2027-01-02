@@ -113,7 +113,7 @@ fn first_claim_uses_the_slot_before_any_files_are_unlinked() {
     assert_eq!(used.live(), CONTROL + UNIT * 3 / 2);
     assert_eq!(used.used, used.live() + OLD);
     let report = inventory(Some(&pair.current.store)).unwrap();
-    assert_eq!(report.occupied_bytes, OLD);
+    assert_eq!(report.usage.total.occupied_bytes, OLD);
     assert_eq!(report.checkouts.len(), 1);
     assert!(pair.current.placement_report().0.is_empty());
     pair.finish(|| drop(resume));

@@ -12,10 +12,8 @@ pub(crate) use bounded::Bounded;
 use bounded::Counted;
 pub(crate) use bounded::read_at_most;
 
-/// The version of the document shape. From the first published release, fields are only ever
-/// added, and a removal or a renamed field raises it; before it, nothing has been published that a
-/// client could depend on, so the shape may still change under 1.
-pub(crate) const SCHEMA_VERSION: u32 = 1;
+/// Raise this when a command removes or renames a field. Events have their own version.
+pub(crate) const SCHEMA_VERSION: u32 = 2;
 
 /// Room for the results and times of about 45,000 cases.
 pub(crate) const JOB_REPORT_LIMIT: usize = 16 << 20;

@@ -11,7 +11,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache --write-cap 10737
 exit: Some(0)
 --- stdout
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "run",
   "ok": true,
   "exit_code": 0,

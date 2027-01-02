@@ -154,7 +154,7 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         .text(text)
         .field("io", &report)
         .field("reserve", &budget.reserve)
-        .field("ram_builds", &budget)
+        .field("ram_cache", &budget)
         .field("disk", &disk)
         .field("isolation", &isolation)
         .field("warnings", &open)

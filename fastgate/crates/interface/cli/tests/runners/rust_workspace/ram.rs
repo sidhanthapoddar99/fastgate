@@ -35,7 +35,7 @@ fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
     ram_budget(&sample, "2GiB");
     let (doctor, out) = sample.json(&["doctor"]);
     assert_eq!(code(&out), 0, "{doctor}");
-    let budget = doctor["ram_builds"]["effective_bytes"]
+    let budget = doctor["ram_cache"]["effective_bytes"]
         .as_u64()
         .expect("RAM budget");
     let runtime = sample.runtime();
@@ -47,8 +47,11 @@ fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
     edit(&sample);
     let (doctor, out) = sample.json(&["doctor"]);
     assert_eq!(code(&out), 0, "{doctor}");
-    let ram = &doctor["ram_builds"];
+    let ram = &doctor["ram_cache"];
     assert_eq!(ram["effective_bytes"], budget);
+    assert_eq!(ram["occupied_bytes"], ram["rust"]["occupied_bytes"]);
+    assert_eq!(ram["reserved_growth_bytes"], 0);
+    assert_eq!(ram["recipes"]["occupied_bytes"], 0);
     let holding = &ram["checkouts"][0];
     assert_eq!(
         holding["checkout"],
@@ -72,10 +75,18 @@ fn live_size_and_expiry(sample: &Sample) {
     assert_eq!(code(&out), 0, "{status}");
     // The live view uses the last compiler measurements. Doctor also
     // measures filesystem overhead after the writer leaves.
-    let bytes = status["status"]["machine"]["ram_build_bytes"]
+    let bytes = status["status"]["machine"]["ram_cache"]["occupied_bytes"]
         .as_u64()
         .unwrap();
     assert!(bytes > 0, "{status}");
+    let machine = &status["status"]["machine"];
+    assert!(machine.get("ram_build_bytes").is_none());
+    let (queue, out) = sample.json(&["queue"]);
+    assert_eq!(code(&out), 0, "{queue}");
+    assert_eq!(queue["ram_cache"], machine["ram_cache"]);
+    assert_eq!(queue["ram_cache"]["effective_bytes"], 2_u64 << 30);
+    assert_eq!(queue["ram_cache"]["rust"]["occupied_bytes"], bytes);
+    common::conforms(sample, &["queue"], &queue);
     common::conforms(sample, &["status"], &status);
     // A fixture has no user manager. A later command must read a changed
     // policy before applying the old deadline.
@@ -84,7 +95,7 @@ fn live_size_and_expiry(sample: &Sample) {
         write(sample.home.path(), "fastgate/fastgate.yaml", &config);
         let (doc, out) = sample.json(&["doctor"]);
         assert_eq!(code(&out), 0, "{doc}");
-        doc["ram_builds"]["checkouts"].clone()
+        doc["ram_cache"]["checkouts"].clone()
     };
     let held = observe("never");
     assert!(held[0]["idle_ms"].is_number(), "{held}");
@@ -254,7 +265,7 @@ fn clear_ram_frees_idle_builds_while_another_checkout_compiles() {
 fn only_busy_remains(idle: &Sample, busy: &Sample) {
     let (doc, out) = idle.json(&["doctor"]);
     assert_eq!(code(&out), 0, "{doc}");
-    let left = doc["ram_builds"]["checkouts"].as_array().unwrap();
+    let left = doc["ram_cache"]["checkouts"].as_array().unwrap();
     assert_eq!(left.len(), 1, "{doc}");
     assert_eq!(left[0]["checkout"], busy.dir.path().to_str().unwrap());
 }

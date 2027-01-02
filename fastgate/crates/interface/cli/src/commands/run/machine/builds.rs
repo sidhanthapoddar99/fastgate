@@ -355,21 +355,24 @@ fn apply_account(
     folder: Option<&BuildFolder>,
 ) -> Outcome {
     let value = serde_json::json!({
-        "save_bytes": save_bytes,
-        "notes": summary.notes,
-        "output_admitted_bytes": summary.admitted,
-        "output_spilled_bytes": summary.spilled,
-        "units": summary.units,
-        "units_in_ram": summary.units_in_ram,
+        "rust": {
+            "save_bytes": save_bytes,
+            "notes": summary.notes,
+            "output_admitted_bytes": summary.admitted,
+            "output_spilled_bytes": summary.spilled,
+            "units": summary.units,
+            "units_in_ram": summary.units_in_ram,
+        },
+        "recipes": [],
     });
     if let Some(output) = outcome.supervised_output()
         && let Some(doc) = &mut output.run_document
     {
-        doc["ram_builds"] = value;
+        doc["ram_cache"] = value;
         account_targets(doc.get_mut("targets"), &summary, folder);
     } else {
         account_targets(outcome.field_mut("targets"), &summary, folder);
-        outcome = outcome.field("ram_builds", value);
+        outcome = outcome.field("ram_cache", value);
     }
     outcome
 }

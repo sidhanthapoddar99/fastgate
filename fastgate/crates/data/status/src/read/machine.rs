@@ -8,10 +8,18 @@ use fastgate_queue::machine;
 /// a note saying why; only a machine whose memory cannot be read is unknown as a whole.
 pub(crate) fn read(
     busy: Result<f64, String>,
-    ram_build_bytes: Option<u64>,
+    mut ram_cache: Option<fastgate_queue::builds::Usage>,
+    ram: Option<&fastgate_workspace::config::global::RamSection>,
 ) -> Result<Machine, String> {
     let probe = machine::probe().map_err(|d| d.cause.clone())?;
     let mut notes = Vec::new();
+    if let (Some(usage), Some(ram)) = (&mut ram_cache, ram) {
+        usage.effective_bytes = ram
+            .budget_bytes(|| Ok(probe.memory_total))
+            .inspect_err(|e| notes.push(e.cause.clone()))
+            .ok()
+            .map(Option::unwrap_or_default);
+    }
     let busy_threads = busy
         .inspect_err(|why| notes.push(format!("CPU busy: {why}")))
         .ok();
@@ -29,7 +37,7 @@ pub(crate) fn read(
         threads: probe.threads,
         busy_threads,
         load1: probe.load1,
-        ram_build_bytes,
+        ram_cache,
         memory_total: probe.memory_total,
         memory_available: probe.memory_available,
         swap_total,

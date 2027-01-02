@@ -25,6 +25,9 @@ pub(super) struct Report {
     pub effective_bytes: Option<u64>,
     pub budget_source: Option<&'static str>,
     pub occupied_bytes: Option<u64>,
+    pub reserved_growth_bytes: Option<u64>,
+    pub rust: Option<builds::UsagePart>,
+    pub recipes: Option<builds::UsagePart>,
     pub checkouts: Vec<Holding>,
     pub retained_per_checkout_bytes: Option<u64>,
     pub active_grant_bytes: Option<u64>,
@@ -60,6 +63,9 @@ impl Report {
             effective_bytes: None,
             budget_source: None,
             occupied_bytes: None,
+            reserved_growth_bytes: None,
+            rust: None,
+            recipes: None,
             checkouts: Vec::new(),
             retained_per_checkout_bytes: None,
             active_grant_bytes: None,
@@ -110,7 +116,10 @@ impl Report {
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
         self.note = disk_advice(budget.bytes(), inventory.tmpfs_total_bytes, inventory.mount);
-        self.occupied_bytes = Some(inventory.occupied_bytes);
+        self.occupied_bytes = Some(inventory.usage.total.occupied_bytes);
+        self.reserved_growth_bytes = Some(inventory.usage.total.reserved_growth_bytes);
+        self.rust = Some(inventory.usage.rust);
+        self.recipes = Some(inventory.usage.recipes);
         self.checkouts = std::mem::take(&mut inventory.checkouts);
         let after = global
             .ram
@@ -135,7 +144,7 @@ impl Report {
             ));
         }
         let reused = if source == "recent guarded runs" {
-            inventory.occupied_bytes
+            inventory.usage.total.occupied_bytes
         } else {
             0
         };
@@ -188,6 +197,16 @@ impl Report {
         }
         if let Some(used) = self.occupied_bytes {
             let _ = writeln!(text, "  {} occupied", bytes(used));
+        }
+        if let (Some(rust), Some(recipes)) = (self.rust, self.recipes) {
+            for (name, part) in [("Rust", rust), ("recipes", recipes)] {
+                let _ = writeln!(
+                    text,
+                    "  {name} {} occupied · {} growth reserved",
+                    bytes(part.occupied_bytes),
+                    bytes(part.reserved_growth_bytes)
+                );
+            }
         }
         for holder in &self.checkouts {
             use fastgate_base::format::duration;
@@ -334,7 +353,13 @@ mod tests {
     #[test]
     fn live_room_and_measured_retention_limit_the_proposed_checkout_count() {
         let mut view = Inventory {
-            occupied_bytes: GIB,
+            usage: builds::Usage {
+                total: builds::UsagePart {
+                    occupied_bytes: GIB,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
             tmpfs_free_bytes: 10 * GIB,
             ..Inventory::default()
         };
