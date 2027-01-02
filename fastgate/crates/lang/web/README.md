@@ -37,7 +37,7 @@ fastgate reuses a pass per target: the target's pass answers while nothing chang
 |---|---|
 | Vitest, Jest and Bun | the target's pass |
 | pytest | the target's pass |
-| Rust | the target's pass. `gate` and `run --changed` run only the packages that an edit reaches |
+| Rust | the target's pass. `run --delta` runs only the packages that an edit reaches |
 | Go | the target's pass, and Go's saved result of each unchanged package. fastgate drops that result where the tests can read a file that Go does not see |
 | CTest (C and C++) | the target's pass, and the build: only what changed is compiled |
 | .NET | the target's pass, and the build: only what changed is compiled |

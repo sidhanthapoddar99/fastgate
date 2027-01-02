@@ -34,8 +34,8 @@ fn a_gate_without_native_checks_passes_on_its_tests_and_names_the_missing_rungs(
     conforms(&sample, &["run"], &doc);
     assert_eq!(statuses(&doc), ["no_work", "no_work", "passed", "passed"]);
     assert_eq!(without_unit(&doc), ["lint", "types"]);
-    for rung in 0..2 {
-        let details = &kind(&doc, KINDS[rung]);
+    for name in &KINDS[..2] {
+        let details = &kind(&doc, name);
         assert!(
             details["left_out"].is_null(),
             "nobody wrote so: {details:#}"
@@ -69,8 +69,8 @@ fn a_rung_left_out_on_purpose_passes_and_the_verdict_says_so() {
     conforms(&sample, &["run"], &doc);
     assert_eq!(statuses(&doc), ["no_work", "no_work", "passed", "passed"]);
     assert_eq!(without_unit(&doc), ["lint", "types"]);
-    for rung in 0..2 {
-        let details = &kind(&doc, KINDS[rung]);
+    for name in &KINDS[..2] {
+        let details = &kind(&doc, name);
         assert_eq!(details["left_out"], true, "{details}");
         assert!(
             details["diagnostics"].as_array().is_none_or(Vec::is_empty),

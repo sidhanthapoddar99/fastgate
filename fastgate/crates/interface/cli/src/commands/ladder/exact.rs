@@ -275,7 +275,7 @@ pub(super) fn local_changes(args: &ArgMatches, loaded: &Loaded) -> Option<Diagno
     Some(Diagnostic::warning(
         &LOCAL_CHANGES_GATE,
         format!(
-            "this machine's local config changes {}, which {commit} does not hold, so a fresh checkout of it would gate differently",
+            "this machine's local config changes {}, which {commit} does not hold, so a fresh checkout of it would be checked differently",
             named.join(", ")
         ),
     ))

@@ -39,7 +39,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
          not be read, or a manifest has none. It never means that nothing is there.",
     ),
     (
-        "Gate",
+        "Run",
         "warns: no finding makes it red. A project sets a severity with fail-on, and then a \
          finding from it on makes a whole run red, and anything unknown stops it.",
     ),

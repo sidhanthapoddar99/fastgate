@@ -393,6 +393,6 @@ pub const LOCAL_CHANGES_GATE: Code = Code {
     id: "FG2058",
     exit: ExitClass::Usage,
     title: "a local file changes what a run of a commit checks",
-    explain: "A warning. `fastgate run --exact`, and so `fastgate merge`, checks that a checkout is exactly one commit and that the commit holds the config of the run. The files in `.fastgate/local/` are this checkout's own settings and are not in the commit, but one of them defines or changes the boundaries, tests or gate settings named here, so a run in a fresh checkout of the commit would differ. The run goes on and its pass counts. Move the change into the committed config, or leave it out of the local file before you merge.",
+    explain: "A warning. `fastgate run --exact`, and so `fastgate merge`, checks that a checkout is exactly one commit and that the commit holds the config of the run. The files in `.fastgate/local/` are this checkout's own settings and are not in the commit, but one of them defines or changes the boundaries, checks or settings named here, so a run in a fresh checkout of the commit would differ. The run goes on and its pass counts. Move the change into the committed config, or leave it out of the local file before you merge.",
     next: Some("fastgate config show"),
 };

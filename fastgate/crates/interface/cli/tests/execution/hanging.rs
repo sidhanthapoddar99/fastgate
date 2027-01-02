@@ -144,7 +144,7 @@ fn a_test_that_hangs_is_named_by_the_run_the_queue_and_the_report_of_a_stopped_r
         let named = progress(&ended[1].0).len();
         let own = progress(whole);
         assert!(own.len() <= named, "{own:#?}");
-        let begins = "fastgate run: 2 checks with tests · ";
+        let begins = "fastgate run: lint, types, tests and checks · 2 checks with tests · ";
         assert!(own[0].starts_with(begins), "{own:#?}");
     }
 }

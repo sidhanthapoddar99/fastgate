@@ -1,6 +1,8 @@
 //! A gate that started narrow takes the cores and memory that come free while its tests run,
 //! after any run that already waits for room.
 
+mod small;
+
 use crate::common::busy::{Running, piped, until_beside, until_beside_all};
 use crate::common::kinds::kind;
 use crate::common::{Sample, assert_json_exit, commit, document, fixture, guard_off};
@@ -578,7 +580,8 @@ fn a_gate_lint_and_typecheck_grow_in_cores_and_memory() {
         sample
             .kept_command()
             .args(["run", "--json"])
-            .envs([cold, each]),
+            // A smaller outer cgroup would leave less than 16 GiB for the four typecheck units.
+            .envs([cold, each, crate::common::FIXED_QUEUE]),
     );
     until_beside(&mut gate, "first lint unit runs on one thread", || {
         prefixed_started_count(root, "lint") == 1

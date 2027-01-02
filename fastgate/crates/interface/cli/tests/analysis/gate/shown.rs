@@ -14,7 +14,7 @@ use std::fs;
 fn paused() -> Sample {
     let sample = fixture();
     let root = sample.dir.path();
-    for name in ["run", "types"] {
+    for name in ["lint", "types"] {
         fifo(&root.join(format!(".git/{name}.release")));
     }
     let waits = "touch .git/lint.ready; cat .git/lint.release";

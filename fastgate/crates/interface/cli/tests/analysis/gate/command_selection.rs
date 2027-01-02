@@ -194,7 +194,7 @@ fn a_command_on_each_lint_rung_is_never_both_run_and_left_out() {
         sample.write(&format!("app/{file}"), "ok\n");
     }
     commit(root, "a lint and a format command");
-    let doc = gate(&sample, &[], 0);
+    let doc = gate(&sample, &["--only", "lint"], 0);
     let ran = commands(&doc, 0);
     assert_eq!(ran, ["layout.ok", "style.ok"], "{doc:#}");
     let left = doc["left_out"].to_string();

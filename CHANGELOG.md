@@ -20,12 +20,14 @@
 - **A narrowed run says what it left out**, in its last line, such as `not checked: every check but api.unit`, and in `narrowed` of `--json`. So nobody takes it for a full pass.
 - **`--json` has one shape for every run.** `targets` lists every check with its `kind`, lint and type checks too, and `kinds` says what each kind came to. The `rungs` of a gate and the `units` of `lint` and `typecheck` are gone, and a finding of a linter stands in `failures` like a failed test.
 - `--headless`, `--events`, `--agent`, `--log`, `--why` and `--max-output` work for every run. `--write-cap` counts the writes of tests alone, and a run that checks more refuses it.
+- **A full run waits while another run uses its checkout,** and says so. `gate` exited 3 there (FG8011), so two agents in one checkout got in each other's way.
 - `--worktree <name>` takes the place of `gate --git`. It works on every command, and finds a worktree by its branch or its folder.
 - `fastgate run` takes checks with `when: change` too. The value means the same as `always` now.
+- `fastgate merge --json` holds the run that checked the merged commit under `run`, and that stage is called `run` too. Both were called `gate`.
 - Earlier runs of `gate`, `lint` and `typecheck` stay in the history under the names that they had.
 - **fastgate says at the end of a run when the problem was its own,** and whether that was reported already: a crash, a stop for memory while the computer had room, a wait beside nobody, few threads, its own slow steps, or a slower run after an update. `ask-to-report: false` turns the line off. Nothing goes out without a yes.
 - `fastgate queue why` and the page Now name who holds the memory, how much a waiting run can use again and what keeps a smaller start back. The same numbers are in `--json`.
-- **On Linux, a run without a database uses all its threads for Rust tests** when the measured memory allows it, also when it checks everything. `fastgate gate` counted 1.5 GiB for each test. The next run of the same checks starts as wide as the last one got.
+- **A run that checks everything uses all its threads for Rust tests,** as a run of the tests alone does. `fastgate gate` counted 1.5 GiB for each test, so it left threads idle, and with little memory it refused tests that `fastgate run` passed.
 - **In CI, fastgate uses all threads and all memory by default,** but for 1.5 GiB that stay available. What you set yourself still counts.
 - **A changed reserve counts at once,** for the queue and for the runs that go on. Work that has begun keeps its memory limit.
 - Settings and `fastgate setup` offer the whole computer, for threads, for memory and for Rust builds in RAM. The bar shows the recommended maximum and the real one. `fastgate doctor` says when the memory disk is smaller than what you set, and how to enlarge it.

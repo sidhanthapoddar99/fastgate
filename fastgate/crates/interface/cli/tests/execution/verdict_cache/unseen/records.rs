@@ -2,7 +2,7 @@
 //! record that is lost must have its target looked up, and never leave it out.
 
 use super::super::whole::{CHECK, Project};
-use super::{changed, command_of, library_of, planned};
+use super::{changed, command_of, library_of, nothing, planned};
 use crate::common::{commit, document, git, target};
 use crate::execution::run::after_a_wait;
 use serde_json::Value;
@@ -62,8 +62,7 @@ fn a_damaged_record_selects_its_target() {
             fs::write(record, damage).expect("damaged");
         }
         finds_the_edit(&project, "B");
-        let (report, exit) = changed(&project);
-        assert_eq!(exit, 3, "the new record is whole: {report}");
+        nothing(changed(&project), "the new record is whole");
     }
 }
 
@@ -79,8 +78,7 @@ fn a_damaged_record_costs_one_look_and_no_run() {
     let (report, exit) = changed(&project);
     assert_eq!((exit, project.ran()), (0, before), "{report}");
     assert!(!target(&report, CHECK)["reused"].is_null(), "{report}");
-    let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "the look left a whole record: {report}");
+    nothing(changed(&project), "the look left a whole record");
     finds_the_edit(&project, "B");
 }
 
@@ -101,8 +99,7 @@ fn a_pass_with_no_record_is_looked_up_once() {
     let (report, exit) = changed(&project);
     assert_eq!((exit, project.ran()), (0, before), "{report}");
     assert!(!target(&report, CHECK)["reused"].is_null(), "{report}");
-    let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "the look left a record: {report}");
+    nothing(changed(&project), "the look left a record");
     older();
     finds_the_edit(&project, "B");
 }
@@ -122,7 +119,7 @@ fn a_record_beside_a_later_pass_of_an_older_version_hides_no_edit() {
         fs::write(record, text).expect("the record of before");
     }
     // The stale record matches "A", but `--changed` must still select the target instead of
-    // exiting 3; in decide mode the graph still holds Run 1's valid green for "A", whereas an
+    // saying that nothing changed; in decide mode the graph still holds Run 1's valid green for "A", whereas an
     // untested edit ("C") runs fresh in both modes.
     project.write(OPENED, "A");
     let (report, exit) = changed(&project);
@@ -130,8 +127,7 @@ fn a_record_beside_a_later_pass_of_an_older_version_hides_no_edit() {
         exit, 0,
         "the stale record must not skip the target: {report}"
     );
-    let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "the new record is whole: {report}");
+    nothing(changed(&project), "the new record is whole");
     finds_the_edit(&project, "C");
 }
 
@@ -162,12 +158,8 @@ fn changed_in(project: &Project, tree: &Path) -> (Value, i32) {
 fn finds_the_edit_in(project: &Project, tree: &Path) {
     let run = || changed_in(project, tree);
     let before = project.ran();
-    let (report, exit) = run();
-    assert_eq!(
-        (exit, project.ran()),
-        (3, before),
-        "nothing changed: {report}"
-    );
+    nothing(run(), "nothing changed");
+    assert_eq!(project.ran(), before);
     fs::write(tree.join(OPENED), "B").expect("the edit");
     let (report, _) = run();
     assert_eq!(project.ran(), before + 1, "{report}");
@@ -179,10 +171,9 @@ fn a_reused_pass_leaves_a_record_in_the_checkout_that_reuses_it() {
     let project = lane();
     project.fresh_once("the first run");
     let (_beside, tree) = worktree(&project, &[(OPENED, "A")]);
-    let (report, exit) = changed_in(&project, &tree);
-    assert_eq!(
-        exit, 3,
-        "nothing passed here yet, and nothing changed: {report}"
+    nothing(
+        changed_in(&project, &tree),
+        "nothing passed here yet, and nothing changed",
     );
     let before = project.ran();
     let report = project.run_in(&tree);
@@ -218,11 +209,9 @@ fn an_edit_to_an_ignored_file_that_only_a_wildcard_reaches_selects_the_target() 
     project.write("note", "echo run >> 'GIT/ran'\n");
     commit(project.root(), "a lane with an ignored file");
     project.fresh_once("the first run");
-    let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "nothing changed: {report}");
+    nothing(changed(&project), "nothing changed");
     project.write("notes/made/a.txt", "A");
-    let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "the same content: {report}");
+    nothing(changed(&project), "the same content");
     project.write("notes/made/a.txt", "B");
     let before = project.ran();
     let (report, exit) = changed(&project);
@@ -240,8 +229,7 @@ fn an_install_selects_its_targets_only_when_it_changed_something() {
     project.write(mark, "one");
     project.fresh_once("the first run");
     project.write(mark, "one");
-    let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "the same packages: {report}");
+    nothing(changed(&project), "the same packages");
     project.write(mark, "two");
     let before = project.ran();
     let (report, exit) = changed(&project);
@@ -294,8 +282,7 @@ fn a_package_that_is_new_gone_or_updated_selects_its_targets() {
         let before = project.ran();
         let (report, _) = changed(&project);
         assert_eq!(project.ran(), before, "{home}: installed again: {report}");
-        let (report, exit) = changed(&project);
-        assert_eq!(exit, 3, "{home}: once more: {report}");
+        nothing(changed(&project), &format!("{home}: once more"));
         install("two", "1.0");
         finds("a new package");
         remove("one", "1.0");
@@ -462,8 +449,7 @@ fn a_run_keeps_its_selection_while_its_targets_pass() {
     let before = project.ran();
     let (report, exit) = changed(&project);
     assert_eq!((exit, project.ran()), (0, before + 3), "{report}");
-    let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "every record is of the new pass: {report}");
+    nothing(changed(&project), "every record is of the new pass");
 }
 
 /// The starter answers `a` from its pass and leaves a whole record, before a worker runs `b`.

@@ -57,8 +57,8 @@ pub const FOREIGN_CHECKOUT: Code = Code {
     explain: "A git hook sets `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` for the repository that runs \
 it. fastgate honours them when they name the checkout that holds the project, because a commit hook's \
 own index holds what is being committed. This one names another checkout, or a place fastgate cannot \
-tie to this one, so the changes would come from another tree, and a missed target is the one failure a \
-gate must never have. Run fastgate from the checkout the variables name, or unset them.",
+tie to this one, so the changes would come from another tree, and a missed check is the one failure a \
+run must never have. Run fastgate from the checkout the variables name, or unset them.",
     next: Some("printenv GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE"),
 };
 
@@ -122,7 +122,7 @@ pub const MERGE_CONFLICT: Code = Code {
     title: "the branch conflicts with the branch it would land on",
     explain: "`fastgate merge` finds the merged tree with `git merge-tree`, which touches no checkout. \
 The branch and the receiving branch changed the same lines, or one removed a file the other changed, so \
-there is no merged tree to gate. Nothing was written. Merge the receiving branch into the branch in its \
+there is no merged tree to check. Nothing was written. Merge the receiving branch into the branch in its \
 own checkout, settle the conflicting paths the message lists, commit, and run `fastgate merge` again.",
     next: Some("git status"),
 };
@@ -131,7 +131,7 @@ pub const MERGE_CHECKOUT_DIRTY: Code = Code {
     id: "FG3021",
     exit: ExitClass::Failed,
     title: "a checkout the merge writes to has uncommitted files",
-    explain: "`fastgate merge` moves the branch's checkout to the merged commit and gates that commit \
+    explain: "`fastgate merge` moves the branch's checkout to the merged commit and checks that commit \
 alone, so the branch's checkout must hold no uncommitted or untracked file. It also fast-forwards a \
 checkout that holds the receiving branch, which must hold no uncommitted change, because the branch would \
 then move under it. The message lists the files. Commit them, move them out, or remove them, then run \
@@ -143,7 +143,7 @@ pub const MERGE_NO_CHECKOUT: Code = Code {
     id: "FG3022",
     exit: ExitClass::Usage,
     title: "no worktree holds the branch to land",
-    explain: "`fastgate merge` builds and gates the merged tree in the checkout that already holds the \
+    explain: "`fastgate merge` builds and checks the merged tree in the checkout that already holds the \
 branch, because its builds are warm there, and a new checkout would build from nothing for minutes. No \
 worktree of this repository has the branch checked out. Check it out in a worktree, such as with \
 `git worktree add <folder> <branch>`, and run `fastgate merge` again.",

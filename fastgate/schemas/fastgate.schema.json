@@ -21,7 +21,7 @@
     },
     "gate": {
       "$ref": "#/$defs/Gate",
-      "description": "What `fastgate gate` leaves out on purpose."
+      "description": "The kinds of check that `fastgate run` leaves out on purpose."
     },
     "merge": {
       "$ref": "#/$defs/MergeSection",
@@ -49,7 +49,7 @@
       "items": {
         "$ref": "#/$defs/Strict"
       },
-      "description": "Warnings that make the gate red. Normal: none.",
+      "description": "Warnings that make a run red. Normal: none.",
       "default": []
     }
   },
@@ -232,11 +232,11 @@
           "items": {
             "$ref": "#/$defs/GateRung"
           },
-          "description": "The kinds of check that this project has none of, on purpose: `lint`, `typecheck`. Without\nit, the gate goes on too, and names the code that no tool looked at. Normal: none.",
+          "description": "The kinds of check that this project has none of, on purpose: `lint`, `typecheck`. Without\nit, a run goes on too, and names the code that no tool looked at. Normal: none.",
           "default": []
         }
       },
-      "description": "What `fastgate gate` leaves out on purpose."
+      "description": "The kinds of check that `fastgate run` leaves out on purpose."
     },
     "GateRung": {
       "oneOf": [
@@ -251,7 +251,7 @@
           "description": "Typecheck units."
         }
       ],
-      "description": "A gate rung that a project's config can leave empty."
+      "description": "A kind of check that a project's config can leave empty."
     },
     "MergeSection": {
       "type": "object",
@@ -275,7 +275,7 @@
               "boolean"
             ]
           },
-          "description": "The project's version command, as a program and its arguments. It runs in the merged\ncheckout before the gate, and what it changes is committed on the branch. `{base}` becomes\nthe old tip of the branch that receives the merge. fastgate never sets a version itself."
+          "description": "The project's version command, as a program and its arguments. It runs in the merged\ncheckout before the checks, and what it changes is committed on the branch. `{base}` becomes\nthe old tip of the branch that receives the merge. fastgate never sets a version itself."
         },
         "after": {
           "type": "array",
@@ -297,7 +297,7 @@
       "properties": {
         "fail-on": {
           "$ref": "#/$defs/FailOn",
-          "description": "The least severity that makes a gate red. A gate then also stops at anything that could\nnot be checked, such as a list this machine never read. Without it a finding only warns.",
+          "description": "The least severity that makes a run red. A run then also stops at anything that could\nnot be checked, such as a list this machine never read. Without it a finding only warns.",
           "default": "none"
         },
         "exclude": {
@@ -313,7 +313,7 @@
         },
         "development": {
           "type": "boolean",
-          "description": "Whether a finding that only development needs can make a gate red. It is shown either way.",
+          "description": "Whether a finding that only development needs can make a run red. It is shown either way.",
           "default": true
         },
         "accept": {
@@ -324,14 +324,14 @@
           "description": "Findings the project accepts until a day it names."
         }
       },
-      "description": "`vulnerabilities` of a project. Only the files the project commits set it, so everybody's\ngate gives the same answer."
+      "description": "`vulnerabilities` of a project. Only the files the project commits set it, so everybody's\nrun gives the same answer."
     },
     "FailOn": {
       "oneOf": [
         {
           "type": "string",
           "const": "none",
-          "description": "No finding makes a gate red."
+          "description": "No finding makes a run red."
         },
         {
           "type": "string",
@@ -354,7 +354,7 @@
           "description": "Only critical ones."
         }
       ],
-      "description": "The least severity that makes a gate red."
+      "description": "The least severity that makes a run red."
     },
     "AcceptDef": {
       "type": "object",
@@ -397,7 +397,7 @@
         "reason",
         "until"
       ],
-      "description": "`vulnerabilities.accept`: one advisory that never makes a gate red until a day the project\nnames. It stays visible, with the reason and the day."
+      "description": "`vulnerabilities.accept`: one advisory that never makes a run red until a day the project\nnames. It stays visible, with the reason and the day."
     },
     "EndDate": {
       "type": "string",
@@ -434,17 +434,17 @@
           "items": {
             "$ref": "#/$defs/AcceptSecret"
           },
-          "description": "Findings to show with a reason without failing the gate."
+          "description": "Findings to show with a reason without failing the run."
         }
       },
-      "description": "What the gate does about leaked keys."
+      "description": "What a run does about leaked keys."
     },
     "Level": {
       "oneOf": [
         {
           "type": "string",
           "const": "off",
-          "description": "Leave the check out of the gate. A check by hand still runs as a hint."
+          "description": "Leave the check out of every run. A check by hand still runs as a hint."
         },
         {
           "type": "string",
@@ -454,7 +454,7 @@
         {
           "type": "string",
           "const": "fail",
-          "description": "Show the finding and fail the gate. Stop the gate if the check could not finish."
+          "description": "Show the finding and fail the run. Stop it if the check could not finish."
         }
       ],
       "description": "What happens when the check finds something."
@@ -505,7 +505,7 @@
           "description": "A changed file that belongs to no boundary, of any kind but a document. It goes into a\nboundary or into `.fastignore`."
         }
       ],
-      "description": "A warning that `strict` turns into a fault of the gate."
+      "description": "A warning that `strict` turns into a fault of the run."
     }
   }
 }

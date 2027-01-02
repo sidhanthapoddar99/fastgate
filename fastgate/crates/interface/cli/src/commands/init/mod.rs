@@ -146,11 +146,7 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     for cmd in missing_cargo_locks(&root, &found) {
         out = out.next(cmd);
     }
-    Ok(out.next(if tests {
-        "fastgate run"
-    } else {
-        "fastgate run"
-    }))
+    Ok(out.next("fastgate run"))
 }
 
 /// Returns `cargo generate-lockfile` commands for Rust workspaces discovered by `init` that lack a

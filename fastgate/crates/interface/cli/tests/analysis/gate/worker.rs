@@ -8,10 +8,13 @@ use fastgate_schedule::{Class, Priority};
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::DirBuilderExt,
+    os::unix::{fs::DirBuilderExt, process::ExitStatusExt},
     path::Path,
     process::{Command, Output},
 };
+
+/// What a run says that needs the checkout alone while another one uses it.
+pub(super) const WAITS: &str = "another run uses this checkout";
 
 fn gate_command(sample: &Sample) -> Command {
     let mut command = sample.command();
@@ -196,8 +199,9 @@ fn subcommand(call: &str) -> &str {
     ""
 }
 
+/// It waits without a selection, which an edit would make old, and a stop ends the wait.
 #[test]
-fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
+fn a_second_gate_waits_for_the_first_before_it_runs_any_git_selection() {
     if guard_off() {
         return;
     }
@@ -211,12 +215,14 @@ fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
         |child| {
             for mode in ["--delta=HEAD", "--all"] {
                 let calls = tempfile::tempdir().unwrap();
-                let second = sample
-                    .command()
+                let told = calls.path().join("told");
+                let mut second = sample.command();
+                second
                     .args(["run", mode, "--json"])
                     .env("PATH", recording_git(calls.path()))
-                    .output()
-                    .unwrap();
+                    .stderr(fs::File::create(&told).unwrap());
+                let waits = || fs::read_to_string(&told).unwrap().contains(WAITS);
+                let second = interrupt::interrupt_when(&mut second, waits);
                 seconds.push((mode, second, git_calls(calls.path())));
             }
             fs::write(root.join(".git/native.release"), []).unwrap();
@@ -235,14 +241,8 @@ fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
                 .any(|call| call != IGNORE_CONFIG && SELECTING.contains(&subcommand(call))),
             "{mode}: a selection ran before the lock: {calls:#?}"
         );
-        let doc: Value = serde_json::from_slice(&second.stdout).unwrap();
-        assert_eq!(code(&second), 3, "{doc}");
-        assert!(
-            doc.to_string().contains("another run uses this checkout"),
-            "{doc}"
-        );
-        assert_eq!(statuses(&doc), ["not_run"; 4], "{doc}");
-        assert!(doc["base"].is_null(), "{mode}: no base was resolved: {doc}");
+        // It has started nothing yet, so the signal itself ends it.
+        assert_eq!(second.status.signal(), Some(2), "{mode}: {second:?}");
     }
 }
 

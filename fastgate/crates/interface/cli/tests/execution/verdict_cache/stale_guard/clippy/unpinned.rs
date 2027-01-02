@@ -122,10 +122,7 @@ fn no_pass_answers_after_an_update_of_the_toolchain_it_came_from() {
     };
     assert_eq!(machine.ran(), named(&["lint", "format"]));
     for (program, lose) in [
-        (
-            "clippy-driver",
-            &["run", "--only", "lint", "--delta", "HEAD"][..],
-        ),
+        ("clippy-driver", &["lint"][..]),
         ("rustfmt", &["format"]),
         ("rustc", &["lint", "format"]),
     ] {

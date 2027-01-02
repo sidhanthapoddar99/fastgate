@@ -237,7 +237,7 @@ fn missing_crate_incremental_folders_report_disk_then_next_edit_reports_ram() {
         "unexpected reason: {reason} in {second:#}"
     );
     assert!(
-        second["ram_builds"]["targets"].as_u64() > Some(0)
+        second["ram_builds"]["units"].as_u64() > Some(0)
             && second["ram_builds"]["units_in_ram"].as_u64() == Some(0),
         "{second:#}"
     );

@@ -10,9 +10,9 @@ use std::fs;
 const ENV: [(&str, &str); 1] = [LIGHT_JOBS];
 
 #[test]
-fn an_unresolved_ref_exits_3_before_any_rung() {
+fn an_unresolved_ref_exits_2_before_any_rung() {
     let sample = fixture();
-    let doc = gate(&sample, &["--delta", "no-such-ref"], 3);
+    let doc = gate(&sample, &["--delta", "no-such-ref"], 2);
     assert_eq!(statuses(&doc), ["not_run"; 4], "{doc}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG3002", "{doc}");
 }

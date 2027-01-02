@@ -380,11 +380,11 @@ fn the_shells_compiler_counts_when_the_project_passes_its_variable() {
     }
 }
 
-/// An agent reads the end of a gate, so the verdict line itself names both compilers.
+/// An agent reads no JSON, so the text names both compilers too.
 #[test]
-fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
+fn a_run_names_the_compiler_it_set_aside_in_its_text() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    // A busy machine could otherwise leave the gate too little memory for one Rust case.
+    // With limits, the run goes the way of a whole one.
     let limits = ["--max-threads", "2", "--max-memory", "6GiB"];
     let gate = [&["run", "--only", "tests"][..], &limits].concat();
     let mut env = shell(rustup.path(), "other").to_vec();
@@ -395,11 +395,8 @@ fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
     env.extend([common::LIGHT_JOBS, ("CARGO_BUILD_JOBS", "2")]);
     let out = sample.run_in(sample.dir.path(), &gate, &env);
     let text = common::stdout(&out);
-    let verdict = text
-        .lines()
-        .find(|line| line.starts_with("fastgate run: green"));
-    let wanted = format!("pinned Rust 1.100.1, not {OTHER}");
-    assert!(verdict.unwrap().contains(&wanted), "{text}");
+    let wanted = format!("pins, ran in place of {OTHER}");
+    assert!(text.contains(&wanted), "{text}");
 }
 
 /// Removes the pinned toolchain from `rustup`, whose other one stays.

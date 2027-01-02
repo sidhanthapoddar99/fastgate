@@ -1,7 +1,10 @@
 //! `--exact <commit>`: the gate checks a checkout only while it is exactly that commit.
 
+use super::worker::WAITS;
 use super::{APP, PASSES, app_with, fixture, gate, guard_off, statuses};
-use crate::common::{commit, git_command};
+use crate::common::busy::{piped, until_output};
+use crate::common::{assert_json_exit, commit, git_command};
+use fastgate_store::checkout_lock::{self, Use};
 use std::fs;
 use std::path::Path;
 
@@ -90,8 +93,8 @@ fn a_check_that_leaves_a_tracked_file_changed_is_no_exact_pass() {
     assert_eq!(doc["exact"], head(root), "{doc:#}");
 }
 
-/// The supervisor checks the commit only once it holds the checkout's lock, so a checkout another
-/// gate is using is refused for that, not judged by a tree the other gate may still change.
+/// The supervisor checks the commit only once it holds the checkout's lock, so what another run
+/// changes before it ends counts.
 #[test]
 fn the_commit_is_checked_under_the_checkout_lock() {
     if guard_off() {
@@ -100,9 +103,15 @@ fn the_commit_is_checked_under_the_checkout_lock() {
     let sample = fixture();
     let root = sample.dir.path();
     let first = head(root);
-    let _held = fastgate_store::checkout_lock::exclusive(&root.join(".git")).unwrap();
+    let held = checkout_lock::take(&root.join(".git"), Use::Shared, || ()).expect("the checkout");
+    let mut second = piped(sample.command().args(["run", "--json", "--exact", &first]));
+    let mut said = second.stderr.take().unwrap();
+    until_output(&mut second, &mut said, "the wait", |said| {
+        String::from_utf8_lossy(said).contains(WAITS)
+    });
     fs::write(root.join("app/new.py"), "value = 2\n").unwrap();
-    let doc = gate(&sample, &["--exact", &first], 3);
+    drop(held);
+    let doc = assert_json_exit(&second.wait_with_output().unwrap(), 3);
     let cause = refused(&doc);
-    assert!(cause.contains("another run uses this checkout"), "{doc:#}");
+    assert!(cause.contains("uncommitted or untracked files"), "{doc:#}");
 }

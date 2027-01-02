@@ -211,11 +211,12 @@ fn a_path_outside_the_project_root_adds_no_targets() {
 }
 
 #[test]
-fn the_full_run_is_every_default_target() {
+fn the_full_run_is_every_target_but_the_asked_ones() {
     let c = harbor_like().compile();
     let p = full(&c).unwrap();
     assert_eq!(p.outcome, Outcome::FullRun);
-    assert_eq!(run(&p), ["api", "ctl", "service", "store", "tools", "web"]);
+    let all = ["api", "ctl", "service", "store", "tools", "web"];
+    assert_eq!(run(&p), [&all[..], &["web-frontend"]].concat());
 }
 
 #[test]
@@ -273,18 +274,16 @@ fn overlapping_boundaries_select_both_owners() {
 }
 
 #[test]
-fn only_a_full_run_needs_a_default_target() {
+fn only_a_full_run_needs_a_target_that_runs_unasked() {
     let c = M::new()
         .boundary("web-files", &["web/**"], &["web"])
         .boundary("empty-files", &["x/**"], &[])
-        .target_with("web", SelectionKind::Affected, &[])
+        .target_with("web", SelectionKind::OptIn, &[])
         .compile();
     for paths in [&["mystery.txt"][..], &["x/a"][..]] {
         assert!(select(&c, &changes(paths)).unwrap().run.is_empty());
     }
     assert_eq!(full(&c).unwrap_err().code.id, "FG4020");
-    // A change that reaches the affected target still plans it.
-    assert_eq!(run(&plan(&c, &["web/a.ts"])), ["web"]);
 }
 
 #[test]

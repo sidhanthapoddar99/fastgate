@@ -182,21 +182,20 @@ fn project() -> Sample {
 pub(super) fn asked(sample: &Sample, args: &[&str]) -> Value {
     let mut command = sample.kept_command();
     let (doc, exit) = document(&command.args(args).arg("--json").output().unwrap());
-    let idle = doc["targets"].as_array().is_some_and(Vec::is_empty);
-    assert!(exit == 0 || exit == 3 && idle, "{doc}");
+    assert_eq!(exit, 0, "{doc}");
     doc
 }
 
 /// The targets of `names` that ran, and did not answer with an old pass.
 fn ran(sample: &Sample, names: &[&str]) -> BTreeSet<String> {
-    let doc = asked(sample, &[&["run", "--only", "tests"], names].concat());
+    let doc = asked(sample, &[&["run"], names].concat());
     let rows = doc["targets"].as_array().unwrap().iter();
     let ran = rows.filter(|row| row["cache"]["state"] != "reused");
     ran.map(|row| row["name"].as_str().unwrap().to_owned())
         .collect()
 }
 
-/// The targets of both rungs that the change of `path` selects.
+/// The targets of both kinds that the change of `path` selects.
 fn selected(sample: &Sample, path: &str) -> BTreeSet<String> {
     // A recipe names what it reads as the config does.
     let because = |reason: &Value| {
@@ -340,7 +339,7 @@ fn a_recipe_input_selects_and_keys_its_consumer() {
         let at = dir.join(path);
         let kept = fs::read(&at).unwrap();
         fs::write(&at, [&kept[..], b"\n# two\n"].concat()).unwrap();
-        let got = picked(&sample, &["test"], &|_| true);
+        let got = picked(&sample, &["tests"], &|_| true);
         assert_eq!(got, names(&["app.t"]), "{path}");
         assert_eq!(ran(&sample, &["app.t"]), names(&["app.t"]), "{path}");
         fs::write(&at, kept).unwrap();

@@ -197,7 +197,7 @@ fn looks_for_no_pass_that_it_only_keeps(always: &Always) {
         rows.filter(|row| row["process"] == process).count()
     };
     assert_eq!(looks("starter"), 0, "{doc:#}");
-    assert_eq!(looks("coordinator"), 2, "{doc:#}");
+    assert_eq!(looks("worker"), 1, "{doc:#}");
     // The warning is for a unit that keeps its passes, which this one does not.
     let said = doc.to_string();
     assert!(!said.contains("computes a program name"), "{doc:#}");

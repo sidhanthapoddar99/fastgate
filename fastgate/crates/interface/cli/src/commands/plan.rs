@@ -149,9 +149,11 @@ impl Kinds {
 
     /// Says that there is nothing to check, because an empty plan alone would read as a pass.
     fn nothing_to_check(&self) -> String {
-        let of = match self.only {
-            true => format!(" of its {}", listed(&self.words())),
-            false => String::new(),
+        let words = self.words();
+        let of = match (self.only, words.len()) {
+            (true, 1) => format!(" of the kind {}", listed(&words)),
+            (true, _) => format!(" of the kinds {}", listed(&words)),
+            (false, _) => String::new(),
         };
         format!("nothing to check: the project has no check{of} that a change can select\n")
     }

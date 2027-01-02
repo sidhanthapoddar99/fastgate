@@ -330,7 +330,7 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
         &sample,
         "SELECT command || '|' || exit || '|' || ifnull(parts_reason, 'whole') FROM command_run",
     );
-    assert_eq!(commands, ["gate|0|whole", "gate|0|whole"]);
+    assert_eq!(commands, ["run|0|whole", "run|0|whole"]);
     assert_eq!(
         rows(
             &sample,
@@ -348,7 +348,7 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
             &sample,
             "SELECT DISTINCT args || '|' || (grant_bytes > 0 AND grant_threads > 0) FROM command_run"
         ),
-        [r#"["--all","--no-cache","--json","--json"]|1"#],
+        [r#"["--no-cache","--json","--json"]|1"#],
         "as they were given, and the fixture adds one of its own"
     );
     let timed = "SELECT kind FROM command_target WHERE start_ns IS NULL OR end_ns < start_ns";

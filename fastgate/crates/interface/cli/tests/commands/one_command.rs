@@ -1,7 +1,11 @@
 //! `fastgate run` checks every kind, each flag narrows it, and a narrowed run says what it left
 //! out. The commands that went into it check nothing and name the new call.
 
-use crate::common::{LIGHT_JOBS, Sample, code, commit, conforms, guard_off, stderr, stdout};
+use crate::common::busy::{piped, until_output};
+use crate::common::{
+    LIGHT_JOBS, Sample, assert_json_exit, code, commit, conforms, guard_off, stderr, stdout,
+};
+use fastgate_store::checkout_lock::{self, Use};
 use serde_json::{Value, json};
 
 const WORDS: [&str; 4] = ["lint", "types", "tests", "checks"];
@@ -49,6 +53,26 @@ fn run(sample: &Sample, args: &[&str], exit: i32) -> (Value, String) {
 fn names<'d>(doc: &'d Value, rows: &str) -> Vec<&'d str> {
     let rows = doc[rows].as_array().into_iter().flatten();
     rows.filter_map(|row| row["name"].as_str()).collect()
+}
+
+/// Two agents can work in one checkout. The second run takes the files as the first one left them.
+#[test]
+fn a_run_of_every_kind_waits_for_the_other_run_in_its_checkout() {
+    if guard_off() {
+        return;
+    }
+    let sample = project();
+    let git = sample.dir.path().join(".git");
+    let first = checkout_lock::take(&git, Use::Shared, || ()).expect("the checkout");
+    let mut second = piped(sample.command().args(["run", "--json"]));
+    let mut said = second.stderr.take().unwrap();
+    until_output(&mut second, &mut said, "the wait", |said| {
+        String::from_utf8_lossy(said).contains("another run uses this checkout")
+    });
+    sample.write("api/style", "bad\n");
+    drop(first);
+    let doc = assert_json_exit(&second.wait_with_output().unwrap(), 1);
+    assert_eq!(doc["failures"][0]["target"], "api.style", "{doc:#}");
 }
 
 #[test]
@@ -215,7 +239,7 @@ fn inside_another_run_one_kind_works_and_several_are_refused() {
     let kept = tempfile::tempdir().unwrap();
     let report = kept.path().join("report");
     let inside = |args: &str| -> Value {
-        let script = format!("\"$0\" run --json {args} > \"$1\" || true");
+        let script = format!("timeout 60 \"$0\" run --json {args} > \"$1\" || true");
         let out = sample
             .kept_command()
             .args(["queue", "exec", "--threads", "2", "--memory", "1GiB", "--"])
@@ -233,10 +257,17 @@ fn inside_another_run_one_kind_works_and_several_are_refused() {
         assert_eq!(names(&doc, "kinds"), [word], "{doc:#}");
         assert_eq!(names(&doc, "targets"), [name], "{doc:#}");
     }
-    let doc = inside("--only lint,types");
-    assert_eq!(doc["exit_code"], 3, "{doc:#}");
-    let said = doc["diagnostics"][0].to_string();
-    assert!(said.contains("inside another run of fastgate"), "{said}");
+    let refused = || {
+        let doc = inside("--only lint,types");
+        assert_eq!(doc["exit_code"], 3, "{doc:#}");
+        let said = doc["diagnostics"][0].to_string();
+        assert!(said.contains("inside another run of fastgate"), "{said}");
+    };
+    refused();
+    // The run around it can use the checkout, and a wait for that one would never end.
+    let git = sample.dir.path().join(".git");
+    let _around = checkout_lock::take(&git, Use::Shared, || ()).expect("the checkout");
+    refused();
 }
 
 /// A CI file that still has an old command must go red, and its error must say what to type.

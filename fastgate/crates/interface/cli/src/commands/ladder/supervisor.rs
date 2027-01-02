@@ -18,17 +18,16 @@ use crate::selection::{
     step::{Step, listed},
 };
 use clap::ArgMatches;
-use fastgate_base::{RunId, sync::lock};
+use fastgate_base::{RunId, env::LEASE_ENV, sync::lock};
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::{self, Guard};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::Waited;
 use fastgate_schedule::{Cap, Class};
-use fastgate_store::checkout_lock;
+use fastgate_store::checkout_lock::{self, Hold, Use};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
-use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -61,11 +60,11 @@ pub(super) fn run(
         return work(ctx, (args, asked), worker, (selection, ground), report);
     }
     report.root = Some(loaded.root.clone());
-    // Lock before any Git selection: a second run that needs this checkout alone is refused before
-    // it selects, and the worker runs the selection made under this lock.
+    // Lock before any Git selection, because the files can change while this waits for another run.
+    // The worker runs the selection made under this lock.
     let (_checkout, waited) = hold(&repo, asked, args)?;
     if waited {
-        loaded = load(args, report)?;
+        loaded = run::session_environment::load(args)?;
     }
     let earlier = Earlier::default();
     let mut round = selected(ctx, (args, asked), (loaded, repo), earlier, report)?;
@@ -78,7 +77,7 @@ pub(super) fn run(
             live.again(&earlier.why);
         }
         report.begin_again();
-        let loaded = load(args, report)?;
+        let loaded = run::session_environment::load(args)?;
         let repo = Repo::open_kept(&loaded.root)?;
         round = selected(ctx, (args, asked), (loaded, repo), earlier, report)?;
     }
@@ -87,37 +86,20 @@ pub(super) fn run(
 /// The checkout for a run of several kinds alone, so that all of them check the same files, and
 /// beside other runs for a run of one. Also whether it had to wait for that, in which the files can
 /// have changed.
-fn hold(repo: &Repo, asked: &Asked, args: &ArgMatches) -> Result<(Box<dyn Any>, bool), Failure> {
-    if asked.steps.len() > 1 {
-        let alone = checkout_lock::exclusive(&repo.git_dir).map_err(checkout_in_use)?;
-        return Ok((Box::new(alone), false));
+fn hold(repo: &Repo, asked: &Asked, args: &ArgMatches) -> Result<(Hold, bool), Failure> {
+    let how = match asked.steps.len() {
+        1 => Use::Shared,
+        _ => Use::Alone,
+    };
+    // A run that started this one can share the checkout, and would wait for this one in turn.
+    let inside = how == Use::Alone && std::env::var_os(LEASE_ENV).is_some();
+    if inside && checkout_lock::exclusive(&repo.git_dir).is_err() {
+        within::allowed(asked)?;
     }
     let mut waited = false;
     let again = || asked.typed(&run::rerun_of(args));
-    let shared = run::share_checkout(&repo.git_dir, || waited = true, again)?;
-    Ok((Box::new(shared), waited))
-}
-
-/// Why the run may not have the checkout for itself.
-fn checkout_in_use(why: std::io::Error) -> Failure {
-    let busy = why.kind() == std::io::ErrorKind::WouldBlock;
-    if !busy {
-        return fault(format!("the run could not lock the checkout ({why})"));
-    }
-    Diagnostic::error(
-        &fastgate_diag::codes::queue::COMMAND_NOT_RUN,
-        "another run uses this checkout, and a run of several kinds of checks needs it alone, so \
-         that all of them check the same files",
-    )
-    .note("run it once the other one ended, or run one kind, such as `fastgate run --only tests`")
-    .next("fastgate queue")
-    .into()
-}
-
-/// Reads the config again. A run without one ends as any other command does then.
-fn load(args: &ArgMatches, report: &mut Report) -> Result<Loaded, Failure> {
-    let loaded = run::session_environment::load(args);
-    loaded.inspect_err(|why| report.unread_config = Some(why.exit_code()))
+    let hold = run::take_checkout(&repo.git_dir, how, || waited = true, again)?;
+    Ok((hold, waited))
 }
 
 /// How a run ended that selected its work once.

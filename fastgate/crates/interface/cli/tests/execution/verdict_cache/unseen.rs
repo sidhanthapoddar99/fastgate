@@ -58,6 +58,13 @@ fn changed(project: &Project) -> (Value, i32) {
     document(&out.expect("the binary runs"))
 }
 
+/// Checks that the change reached nothing: the run started nothing, passed and said so.
+#[track_caller]
+fn nothing((report, exit): (Value, i32), why: &str) {
+    assert_eq!(exit, 0, "{why}: {report}");
+    assert_eq!(report["no_work"], "nothing_changed", "{why}: {report}");
+}
+
 /// Every note the runs kept in the home, by name, as a prune of the notes removes them.
 fn forget_notes(folder: &Path) {
     for entry in fs::read_dir(folder).expect("a folder").flatten() {
@@ -75,8 +82,7 @@ fn forget_notes(folder: &Path) {
 fn an_edit_to_an_ignored_file_the_pass_counts_selects_the_target() {
     let project = lane();
     project.fresh_once("the first run");
-    let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "nothing changed: {report}");
+    nothing(changed(&project), "nothing changed");
     for (path, text) in [
         ("data/dist/named.json", "B"),
         ("data/fixture.log", "B"),
@@ -87,8 +93,10 @@ fn an_edit_to_an_ignored_file_the_pass_counts_selects_the_target() {
         let (report, exit) = changed(&project);
         assert_eq!(exit, 0, "{path}: {report}");
         assert_eq!(project.ran(), before + 1, "{path}: {report}");
-        let (report, exit) = changed(&project);
-        assert_eq!(exit, 3, "{path} is as the new pass counts it: {report}");
+        nothing(
+            changed(&project),
+            &format!("{path} is as the new pass counts it"),
+        );
     }
 }
 

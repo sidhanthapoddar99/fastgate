@@ -200,7 +200,7 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
     let mut outcome = Outcome::new()
         .text(text)
         .field("merge", report)
-        .field("gate", driver.gate)
+        .field("run", driver.gate)
         .field("progress", driver.said)
         .field(
             "stopped_at",
@@ -301,7 +301,7 @@ impl Driver for Terminal {
             ));
         }
         if let Some(doubt) = &gated.doubt {
-            self.say(&format!("the gate's pass does not count: {doubt}"));
+            self.say(&format!("the run's pass does not count: {doubt}"));
         }
         self.gate = gated.document;
         gated.verdict

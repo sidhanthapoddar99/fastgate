@@ -208,9 +208,9 @@ fn a_waiting_typecheck_uses_updated_ignored_source_and_never_reuses_it_for_old_c
 #[test]
 fn an_untracked_source_or_tsconfig_that_comes_while_a_typecheck_waits_is_checked() {
     let args = ["run", "ts.typecheck", "--json"];
-    for (file, text) in [
-        ("web/untracked.ts", "export const u = 1;\n"),
-        ("web/tsconfig.json", "{\"strict\": true}\n"),
+    for (file, text, later) in [
+        ("web/untracked.ts", "export const u = 1;\n", "export {};\n"),
+        ("web/tsconfig.json", "{\"strict\": true}\n", "{}\n"),
     ] {
         let project = Project::new();
         project.write("web/a.ts", "export const a = 2;\n");
@@ -222,7 +222,7 @@ fn an_untracked_source_or_tsconfig_that_comes_while_a_typecheck_waits_is_checked
         let checked = project.checks("ts");
         let (again, _) = project.check("ts");
         assert_eq!(project.checks("ts"), checked, "{file}: {doc}\n{again}");
-        project.write(file, "export {};\n");
+        project.write(file, later);
         project.check("ts");
         assert_eq!(project.checks("ts"), checked + 1, "{file} is an input");
     }

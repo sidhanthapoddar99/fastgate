@@ -11,9 +11,8 @@ mod toolchain;
 mod unpinned;
 
 use super::{commit_workspace, write_with_restored_mtime};
-use crate::commands::schemas::{bundled, check, validator};
 use crate::common::cargo::write_workspace;
-use crate::common::{self, Sample, host_rustup_home};
+use crate::common::{self, Sample, conforms, host_rustup_home};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
@@ -133,7 +132,7 @@ fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean(
 
     let (rc1, r1) = run_native_json(&sample, &["run", "sources.lint", "--delta", "HEAD~1"]);
     assert_eq!(rc1, 0, "clean lint run 1 failed: {r1}");
-    check(&validator(&bundled("lint.json")), &r1, "lint.json clean");
+    conforms(&sample, &["run"], &r1);
     assert!(r1["targets"][0].get("stale_build_guard").is_none(), "{r1}");
 
     // Unchanged rerun must trust recorded check units with zero retries.
@@ -152,11 +151,7 @@ fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean(
         rc3, 1,
         "restored-mtime Clippy warning must fail lint, not pass stale: {r3}"
     );
-    check(
-        &validator(&bundled("lint.json")),
-        &r3,
-        "lint.json with guard",
-    );
+    conforms(&sample, &["run"], &r3);
     let guard = &r3["targets"][0]["stale_build_guard"];
     assert_eq!(guard["retried"], Value::Bool(true), "{r3}");
     assert!(guard["total_units"].as_u64().unwrap_or(0) >= 1, "{r3}");
@@ -184,11 +179,7 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
 
     let (rc1, r1) = run_native_json(&sample, &args);
     assert_eq!(rc1, 0, "clean typecheck run 1 failed: {r1}");
-    check(
-        &validator(&bundled("typecheck.json")),
-        &r1,
-        "typecheck.json clean",
-    );
+    conforms(&sample, &["run"], &r1);
     assert!(r1["targets"][0].get("stale_build_guard").is_none(), "{r1}");
 
     // Same-length type change (`i32` -> `u32`) in dependency with mtime restored breaks `leaf`.
@@ -199,11 +190,7 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
         rc2, 1,
         "restored-mtime type error in dep must fail typecheck: {r2}"
     );
-    check(
-        &validator(&bundled("typecheck.json")),
-        &r2,
-        "typecheck.json with guard",
-    );
+    conforms(&sample, &["run"], &r2);
     let guard = &r2["targets"][0]["stale_build_guard"];
     assert_eq!(guard["retried"], Value::Bool(true), "{r2}");
     assert!(
@@ -222,7 +209,7 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
     let (rc4, text) = run_native_text(&sample, &args);
     assert_eq!(rc4, 1, "{text}");
     assert!(
-        text.contains("stale-build guard:"),
+        text.contains("stale-build guard (sources.typecheck):"),
         "plain text output should mention stale-build guard:\n{text}"
     );
 }

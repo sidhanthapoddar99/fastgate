@@ -96,7 +96,7 @@ fn a_gate_runs_a_test_whose_files_another_rung_wrote_after_its_answer() {
     let (first, rest) = tool.split_once('\n').unwrap();
     fs::write(root.join("app/ruff"), format!("{first}{writes}{rest}")).unwrap();
     commit(root, "an ignored input of the test rung");
-    let tests = |report: &serde_json::Value| kind(&report, "tests").clone();
+    let tests = |report: &serde_json::Value| kind(report, "tests");
     gate(&sample, &[], 0);
     let report = gate(&sample, &[], 0);
     assert_reused(&tests(&report), &["app.tests"]);

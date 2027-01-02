@@ -30,10 +30,10 @@ After at least five seconds of measured waiting, the result of `fastgate run` an
 
 ### Who holds memory
 
-Run `fastgate queue why gate` with the waiting run’s ID, or select it on Now. Here the tests can start because the services already have their 4 GiB.
+Run `fastgate queue why 1a2d3c41fa6-129781-0` with the waiting run’s ID, or select it on Now. Here the tests can start because the services already have their 4 GiB.
 
 ```text
-run gate can start at its next check
+run 1a2d3c41fa6-129781-0 can start at its next check
 
   Needs at least   7.8 GiB   3.8 GiB for its tests, 4.0 GiB for its services
   Would like      10.4 GiB   6.4 GiB for its tests, 4.0 GiB for its services

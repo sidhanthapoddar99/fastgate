@@ -527,7 +527,8 @@ fn the_first_pass_of_a_part_in_a_checkout_hides_no_edit_to_the_rest() {
         let first = project.run_in(&tree, &CHANGED, (0, &["alpha"]));
         assert_eq!(target(&first, CHECK)["rust_build"], "alone", "{first}");
         commit(&tree, "the edit");
-        project.run_in(&tree, &CHANGED, (3, &[]));
+        let none = project.run_in(&tree, &CHANGED, (0, &[]));
+        assert_eq!(none["no_work"], "nothing_changed", "{none}");
         fs::write(tree.join(own), "B").expect("the edit");
         project.run_in(&tree, &CHANGED, (0, &["alpha", "beta"]));
     }

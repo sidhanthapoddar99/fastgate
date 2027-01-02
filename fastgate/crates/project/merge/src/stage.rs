@@ -17,8 +17,8 @@ pub enum Stage {
     Place,
     /// Run the project's version command and commit what it changes.
     Version,
-    /// Gate the exact commit that would land.
-    Gate,
+    /// Check the exact commit that would land, in full.
+    Run,
     /// Move the receiving branch by compare and swap.
     Land,
     /// Run the project's after-merge command.
@@ -37,8 +37,8 @@ impl Stage {
             Self::Merge if dry_run => Self::Done,
             Self::Merge => Self::Place,
             Self::Place => Self::Version,
-            Self::Version => Self::Gate,
-            Self::Gate => Self::Land,
+            Self::Version => Self::Run,
+            Self::Run => Self::Land,
             Self::Land => Self::After,
             Self::After | Self::Done => Self::Done,
         }
@@ -52,7 +52,7 @@ impl Stage {
             Self::Merge => "merge",
             Self::Place => "place",
             Self::Version => "version",
-            Self::Gate => "gate",
+            Self::Run => "run",
             Self::Land => "land",
             Self::After => "after",
             Self::Done => "done",
@@ -77,7 +77,7 @@ mod tests {
         assert_eq!(
             walk(false),
             [
-                Resolve, Lease, Merge, Place, Version, Gate, Land, After, Done
+                Resolve, Lease, Merge, Place, Version, Run, Land, After, Done
             ]
         );
     }
@@ -94,8 +94,8 @@ mod tests {
             (Lease, Merge),
             (Merge, Place),
             (Place, Version),
-            (Version, Gate),
-            (Gate, Land),
+            (Version, Run),
+            (Run, Land),
             (Land, After),
             (After, Done),
             (Done, Done),

@@ -125,7 +125,7 @@ The kinds run in this order under one share of the machine. Lint and type checks
 
 While a `tsc` check waits for its turn, a change to an ignored file that `tsc` does not read, such as a test's JSON log, does not stop it. While `tsc` runs, that holds only in Cargo's build folder: a write to any other ignored folder ends the check with FG9013, which names the file. An ignored file that `tsc` reads always counts.
 
-**One full run for one checkout.** While another run holds the checkout, a run of several kinds exits 3 at once with FG8011. Wait for the other one, or use another worktree: `fastgate run --worktree slot-3`. Runs of tests alone share a checkout.
+**One full run for one checkout.** While another run uses the checkout, a run of several kinds says so and waits for it to end. Then it reads the files as they are and reuses what the other one passed. Ctrl-C ends the wait. To go on at once, use another worktree: `fastgate run --worktree slot-3`. Runs of one kind, such as the tests alone, share a checkout.
 
 Before asking for a share of the machine, a run of several kinds looks up the saved passes of custom commands together. For example, a formatter and a layout check share one file list and one fresh list to confirm it. If a command must run, the worker confirms the other command passes together after admission. A tool or command that runs invalidates that confirmation for later kinds. The worker then looks again at the files, including ignored inputs.
 

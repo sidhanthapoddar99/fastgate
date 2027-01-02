@@ -39,7 +39,7 @@ pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
 pub(super) use machine::{cap_clear, fault, sweep_after_worker, worker_unit};
 pub(crate) mod per_file;
-pub(super) use checkout::share as share_checkout;
+pub(super) use checkout::take as take_checkout;
 pub(super) use machine::forecast::{Raise, Stopped, gate_disk_jobs, record_disk, used_all};
 pub(super) use machine::last_round::Confirmation;
 pub(crate) use reuse::Stands;

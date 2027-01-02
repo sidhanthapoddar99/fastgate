@@ -30,7 +30,7 @@ fn a_warm_gate_keeps_declared_tmpdir_headroom_and_reports_the_peak_or_a_missing_
 }
 
 fn tmpdir_usage(report: &Value, grant: u64) {
-    let usage = &kind(&report, "tests")["tmpfs"];
+    let usage = &kind(report, "tests")["tmpfs"];
     assert_eq!(usage["tmpdir_peak_bytes"], 88 << 20, "{report:#}");
     let limit = TempLimits::for_memory(grant).tmpdir;
     assert!(limit > 88 << 20, "{report:#}");

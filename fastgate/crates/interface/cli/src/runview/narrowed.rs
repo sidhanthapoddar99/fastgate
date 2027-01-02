@@ -44,7 +44,8 @@ impl Narrowed {
         ];
         let by: Vec<String> = flags
             .into_iter()
-            .filter_map(|(narrows, name)| narrows.then(|| name.to_owned()))
+            .filter(|(narrows, _)| *narrows)
+            .map(|(_, name)| name.to_owned())
             .collect();
         if by.is_empty() {
             return None;

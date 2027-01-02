@@ -2,6 +2,7 @@
 //! part's pass counts that Git never lists selects the group.
 
 use super::super::whole::{CHECK, Project};
+use super::nothing;
 use crate::common::{commit, document, fixture};
 use serde_json::Value;
 
@@ -113,8 +114,8 @@ fn a_named_target_is_selected_for_what_its_part_counts() {
     for name in [CHECK, PART] {
         let project = parts(APP);
         let args = ["run", "--json", name, "--changed", "HEAD"];
-        let (report, exit) = ask(&project, &args);
-        assert_eq!((exit, project.ran()), (3, 1), "nothing changed: {report}");
+        nothing(ask(&project, &args), "nothing changed");
+        assert_eq!(project.ran(), 1);
         project.write(OPENED, "B");
         let (report, exit) = ask(&project, &args);
         assert_eq!((exit, project.ran()), (0, 2), "{name}: {report}");
@@ -123,6 +124,6 @@ fn a_named_target_is_selected_for_what_its_part_counts() {
     let project = parts(APP);
     project.write(OPENED, "B");
     let args = ["run", "--json", IDLE, "--changed", "HEAD"];
-    let (report, exit) = ask(&project, &args);
-    assert_eq!((exit, project.ran()), (3, 1), "not asked for: {report}");
+    nothing(ask(&project, &args), "not asked for");
+    assert_eq!(project.ran(), 1);
 }

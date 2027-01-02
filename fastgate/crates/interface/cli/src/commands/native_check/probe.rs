@@ -7,7 +7,7 @@ use fastgate_lint::inputs::{
     receipt::{FileReceipt, FileReceipts},
     snapshot::Snapshot,
 };
-use fastgate_lint::run::{CommandBaseline, PublicationInputs};
+use fastgate_lint::run::{CommandBaseline, Loose, PublicationInputs};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::cell::OnceCell;
@@ -72,12 +72,22 @@ impl Observation {
         Ok(())
     }
 
-    /// What the units rest on, as it was before they ran, and what they proved.
-    pub(super) fn finish(self) -> Result<(CommandBaseline, FileReceipt), Failure> {
+    /// What the units rest on, as it was before they ran, and what they proved. `read` says which
+    /// files they read, for those that a tool finds by itself.
+    pub(super) fn finish(
+        self,
+        (loaded, pick): (&Loaded, &Pick),
+        read: impl Fn(&str) -> bool,
+    ) -> Result<(CommandBaseline, FileReceipt), Failure> {
         let receipts = self.receipts.finish();
         let live = receipts.map_err(|_| drift("native input receipts could not be completed"))?;
-        let after = self.again.into_inner().map(|after| after.baseline);
-        Ok((after.unwrap_or(self.before), live))
+        let (baseline, found) = match self.again.into_inner() {
+            Some(after) => (after.baseline, after.loose),
+            None => (self.before, self.before_loose),
+        };
+        let loose = Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration);
+        let loose = loose.with_cached(&found);
+        Ok((baseline.without_unread(&loose, &found, read), live))
     }
 
     /// The files that the recipes behind `unit` made.
@@ -115,8 +125,7 @@ fn look(
         let exclude = repo.common_dir()?.join("info/exclude");
         names.insert(exclude.display().to_string());
         // The units' looks are independent, so they share the threads of the machine.
-        let mut loose_ctx =
-            fastgate_lint::run::Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration);
+        let mut loose_ctx = Loose::of(loaded, &pick.files, &pick.tracked, &pick.configuration);
         if let Some(prior) = prior_loose {
             loose_ctx = loose_ctx.with_cached(prior);
         }

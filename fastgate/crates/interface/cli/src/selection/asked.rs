@@ -180,7 +180,7 @@ impl Asked {
             return Ok(name);
         }
         refused(format!(
-            "`{name}` is one of the {}, and `--only {}` leaves it out",
+            "`{name}` belongs to `{}`, and `--only {}` leaves it out",
             step.word(),
             joined(wanted)
         ))

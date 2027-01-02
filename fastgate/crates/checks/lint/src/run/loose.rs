@@ -180,63 +180,21 @@ fn first_non_loose_set_diff<'a>(
         .map(String::as_str)
 }
 
-fn first_map_set_diff(
-    a: &BTreeMap<String, BTreeSet<String>>,
-    b: &BTreeMap<String, BTreeSet<String>>,
-) -> Option<String> {
-    for (unit, set_a) in a {
-        let Some(set_b) = b.get(unit) else {
-            return Some(format!("config of `{unit}`"));
-        };
-        if let Some(path) = set_a.symmetric_difference(set_b).next() {
-            return Some(format!("`{path}`"));
-        }
-    }
-    b.keys()
-        .find(|unit| !a.contains_key(*unit))
-        .map(|unit| format!("config of `{unit}`"))
-}
-
 impl CommandBaseline {
-    /// The first non-loose file or config that differs between `self` and `other`, or `None` when
-    /// both agree on every non-loose input.
-    pub fn first_non_loose_diff(&self, other: &Self, loose: &Loose<'_>) -> Option<String> {
-        if self.configs != other.configs {
-            return first_map_set_diff(&self.configs, &other.configs)
-                .or_else(|| Some("unit configuration".to_owned()));
+    /// The same without the loose files among `found`, except those that `read` names. Nobody rests
+    /// on a file that a tool could find by itself and that it did not read.
+    pub fn without_unread(
+        mut self,
+        loose: &Loose<'_>,
+        found: &HashSet<String>,
+        read: impl Fn(&str) -> bool,
+    ) -> Self {
+        if !found.is_empty() {
+            self.identities = self.identities.only(|path| {
+                let counts = !found.contains(path) || read(path);
+                counts || !loose.is_loose(path, Some(&self), None)
+            });
         }
-        if self.units.len() != other.units.len() {
-            return Some("selected units".to_owned());
-        }
-        for (name, before) in &self.units {
-            let Some(after) = other.units.get(name) else {
-                return Some(format!("unit `{name}`"));
-            };
-            if let Some(path) = first_non_loose_set_diff(
-                before,
-                after,
-                |p| loose.is_loose(p, Some(self), None),
-                |p| loose.is_loose(p, Some(other), None),
-            ) {
-                return Some(format!("`{path}`"));
-            }
-        }
-        if let Some(path) = other
-            .identities
-            .changed_since(&self.identities)
-            .into_iter()
-            .find(|p| !loose.is_loose(p, Some(other), None))
-        {
-            return Some(format!("`{path}`"));
-        }
-        if let Some(path) = self
-            .identities
-            .changed_since(&other.identities)
-            .into_iter()
-            .find(|p| !loose.is_loose(p, Some(self), None))
-        {
-            return Some(format!("`{path}`"));
-        }
-        None
+        self
     }
 }

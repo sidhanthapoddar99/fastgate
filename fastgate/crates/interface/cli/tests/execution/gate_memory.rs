@@ -227,7 +227,8 @@ fn a_gate_that_asks_once_more_says_why_and_counts_what_had_passed() {
         .filter_map(|line| line.strip_prefix("fastgate run: "))
         .collect();
     assert_eq!(said.len(), 3, "{text}");
-    assert!(said[0].starts_with("2 checks with tests · "), "{text}");
+    let begins = "lint, types, tests and checks · 2 checks with tests · ";
+    assert!(said[0].starts_with(begins), "{text}");
     let again = "the run was stopped at its memory limit of 768.0 MiB, so it asked once more, \
                  for at least 1.5 GiB";
     assert_eq!(said[1], again, "{text}");

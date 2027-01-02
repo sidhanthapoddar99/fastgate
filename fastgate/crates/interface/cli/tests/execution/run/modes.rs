@@ -7,14 +7,13 @@ use crate::common::{Sample, code, stderr, stdout};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// The path the last line names, `log: <path>`.
+/// The path that the line `log: <path>` at the end names. Only what was not checked stands below it.
 fn named_log(out: &std::process::Output) -> PathBuf {
     let text = stdout(out);
-    let last = text.lines().last().unwrap_or_default();
-    PathBuf::from(
-        last.strip_prefix("log: ")
-            .unwrap_or_else(|| panic!("the last line names no log:\n{text}")),
-    )
+    let mut ends = text.lines().rev();
+    let last = ends.find(|line| !line.starts_with("not checked: "));
+    let log = last.and_then(|line| line.strip_prefix("log: "));
+    PathBuf::from(log.unwrap_or_else(|| panic!("the end names no log:\n{text}")))
 }
 
 fn report_beside(log: &Path) -> Value {
@@ -33,8 +32,8 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
         .filter(|line| !line.starts_with("vulnerabilities: unknown, the project is not in a git"))
         .collect();
     assert!(
-        lines.len() <= 3,
-        "a green run prints at most 3 lines:\n{text}"
+        lines.len() <= 4,
+        "a green run prints at most 4 lines:\n{text}"
     );
     assert!(
         lines

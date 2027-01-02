@@ -1,7 +1,7 @@
 //! `plan`, `why`, native checks, custom checks, and the gate under `decide`.
 
 use super::whole::{CHECK, CUSTOM, Project};
-use crate::common::kinds::{kind, kinds};
+use crate::common::kinds::kind;
 use crate::common::{Sample, assert_json_exit, commit, stdout};
 use serde_json::Value;
 use std::fs;
@@ -177,37 +177,19 @@ fn reuse_whole_narrowed_check_answers_from_graph_with_a_filter() {
     assert_reused(&narrowed, &["all.unit"]);
 }
 
-fn assert_gate_all_reused(gate: &Value, expected_min: usize) {
+fn assert_gate_all_reused(gate: &Value, expected: usize) {
     assert!(
         gate["lease"].is_null(),
         "whole gate must reuse from graph alone without taking a lease: {gate:#}"
     );
-    let mut reused_checks = 0usize;
-    for rung in kinds(&gate) {
-        let details = &rung;
-        let rows = details["targets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain(details["targets"].as_array().into_iter().flatten())
-            .chain(
-                details["commands"]["targets"]
-                    .as_array()
-                    .into_iter()
-                    .flatten(),
-            );
-        for row in rows {
-            assert_eq!(
-                row["cache"]["state"], "reused",
-                "gate rung must reuse from graph alone: {rung:#}"
-            );
-            reused_checks += 1;
-        }
+    let rows = gate["targets"].as_array().expect("the targets");
+    for row in rows {
+        assert_eq!(
+            row["cache"]["state"], "reused",
+            "each check must answer from the graph alone: {row:#}"
+        );
     }
-    assert!(
-        reused_checks >= expected_min,
-        "expected >={expected_min} native + custom checks reused, got {reused_checks}: {gate:#}"
-    );
+    assert_eq!(rows.len(), expected, "{gate:#}");
 }
 
 #[test]

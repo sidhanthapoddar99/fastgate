@@ -354,8 +354,9 @@ fn cases_that_leave_a_core_idle_start_on_borrowed_memory() {
     }
 }
 
-/// The test worker of a gate is killed while its cases hold 15 of the 21 GiB that all runs share, some
-/// of them as a loan. The gate goes on with its next rung, and another run has room for its 8 GiB.
+/// The test worker of a run of every kind is killed while its cases hold 15.5 of the 21 GiB that all
+/// runs share, some of them as a loan. The run goes on with the next kind, and another run has room
+/// for its 8 GiB.
 #[test]
 fn a_gate_takes_back_what_a_killed_test_worker_borrowed() {
     if crate::common::guard_off() {
@@ -375,9 +376,9 @@ fn a_gate_takes_back_what_a_killed_test_worker_borrowed() {
     let first = machine.holds("first", "1");
     let mut started = machine.start(&["run", "--no-cache", "--json"]);
     assert_eq!(
-        machine.at_once(&mut started, &tests, 10),
-        10,
-        "1.5 GiB for each"
+        machine.at_once(&mut started, &tests, 14),
+        14,
+        "as many as in a run of the tests alone"
     );
     let case = std::fs::read_to_string(machine.sign("t1.on")).unwrap();
     let worker = test_worker(case.parse().unwrap());

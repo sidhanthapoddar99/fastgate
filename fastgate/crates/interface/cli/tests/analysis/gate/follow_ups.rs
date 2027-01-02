@@ -110,7 +110,7 @@ fn a_gate_with_no_commit_says_to_commit_first() {
     let sample = fixture();
     crate::common::git(sample.dir.path(), &["update-ref", "-d", "HEAD"]);
     let (doc, out) = sample.json_env(&["run", "--delta", "HEAD"], &[LIGHT_JOBS]);
-    assert_eq!(code(&out), 3, "{doc:#}");
+    assert_eq!(code(&out), 2, "{doc:#}");
     let said = &doc["diagnostics"][0];
     assert!(
         said["cause"].as_str().unwrap().contains("Commit first"),

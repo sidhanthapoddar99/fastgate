@@ -174,7 +174,7 @@ fn a_look_that_ends_at_the_last_rung_records_no_run() {
 fn a_unit_drawn_for_a_sample_by_the_gates_look_runs_fresh_after_the_wait() {
     let config = config_with_test_apart();
     let style = vec![note("style", "lint")];
-    let native = |doc: &Value| kind(&doc, "lint")["targets"][0]["cache"]["state"].clone();
+    let native = |doc: &Value| kind(doc, "lint")["targets"][0]["cache"]["state"].clone();
     let commands = |doc: &Value| command(doc, (0, "style"))["cache"]["state"].clone();
     let cases: [(Config, &str, State); 2] = [
         (config.clone(), "src/child.rs", native),

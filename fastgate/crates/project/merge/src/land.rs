@@ -76,7 +76,7 @@ impl Landing<'_> {
             Stage::Merge => self.merge().map_err(refused),
             Stage::Place => self.place(stage),
             Stage::Version => self.version().map_err(refused),
-            Stage::Gate => self.gate(),
+            Stage::Run => self.gate(),
             Stage::Land => self.land(stage),
             Stage::After => {
                 match self.after() {
@@ -362,7 +362,7 @@ impl Landing<'_> {
     fn gate(&mut self) -> Result<(), Stop> {
         let checkout = self.found().checkout.clone();
         let candidate = self.candidate().to_owned();
-        let stage = Stage::Gate;
+        let stage = Stage::Run;
         // The gate takes the checkout's lock itself.
         self.held = None;
         match self.driver.gate(&checkout, &candidate) {

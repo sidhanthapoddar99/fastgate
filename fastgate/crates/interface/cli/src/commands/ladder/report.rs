@@ -71,9 +71,6 @@ pub(super) struct Report {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) goes_on: bool,
     failure: Option<u8>,
-    /// The exit code of a config that did not load.
-    #[serde(skip)]
-    pub(super) unread_config: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
     insight_memory: Vec<fastgate_analytics::insights::MemorySample>,
@@ -158,7 +155,6 @@ impl Report {
             rungs: Rungs::none_ran(),
             goes_on: false,
             failure: None,
-            unread_config: None,
             diagnostics: Vec::new(),
             insight_memory: Vec::new(),
             leaf_insight_memory: Vec::new(),
@@ -237,7 +233,9 @@ impl Report {
     }
 
     pub(super) fn refused(mut self, error: Failure) -> Self {
-        self.failure = Some(self.unread_config.unwrap_or(3));
+        // A config or a word that means nothing is the caller's to repair. Else the checks could
+        // not run, whatever the error says of them.
+        self.failure = Some(if error.exit_code() == 2 { 2 } else { 3 });
         // The checks of a different tree answer nothing about the one asked for.
         self.packages = None;
         self.secrets = None;
@@ -279,7 +277,11 @@ impl Report {
     fn ladder_exit(&self) -> u8 {
         if let Some(exit) = self.failure {
             // A later refusal cannot erase a verified red rung and allow a replay.
-            return if exit == 3 && self.is_red() { 1 } else { exit };
+            return if matches!(exit, 2 | 3) && self.is_red() {
+                1
+            } else {
+                exit
+            };
         }
         let ended =
             |with: Status| (self.asked().iter()).any(|step| self.rungs[*step].status == with);
@@ -431,7 +433,9 @@ impl Report {
         }
         let exit = self.exit();
         let doc = self.document(exit);
-        let said = rows(&doc, "diagnostics").filter_map(|diag| diag["rendered"].as_str());
+        // The JSON document holds them all.
+        let said = (!ctx.json).then(|| rows(&doc, "diagnostics"));
+        let said = (said.into_iter().flatten()).filter_map(|diag| diag["rendered"].as_str());
         let said: String = said.collect();
         Outcome::supervised(Printed {
             run_document: Some(doc),

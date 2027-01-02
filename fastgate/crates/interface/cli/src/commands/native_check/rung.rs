@@ -68,7 +68,12 @@ pub(in crate::commands) fn borrowed_rung(
         } = *checked;
         (outcome, credited, Some((fresh, answered, stored)))
     };
-    let (rests_on, mut live) = observed.finish()?;
+    let units = || (proved.iter()).flat_map(|(fresh, answered, _)| fresh.iter().chain(answered));
+    let read = |path: &str| {
+        units()
+            .any(|unit| unit.covered_paths().contains(path) || unit.input_witness().contains(path))
+    };
+    let (rests_on, mut live) = observed.finish((loaded, pick), read)?;
     verify_receipt(&mut live, loaded, false)?;
     if let Some(clippy) = clippy {
         if let Some(proved) = proved.filter(|_| pick.kind == Kind::Lint) {

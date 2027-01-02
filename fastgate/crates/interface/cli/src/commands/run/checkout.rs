@@ -1,12 +1,12 @@
-//! Standalone runs share the checkout while a gate holds it exclusively.
+//! A run of one kind of check shares the checkout, and one of several has it alone.
 
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_store::checkout_lock::{self, Hold, Unlockable};
+use fastgate_store::checkout_lock::{self, Hold, Unlockable, Use};
 use std::io::{self, Write};
 
-/// Shares the checkout's lock for a standalone run. `None` means the project is not in a Git
+/// Shares the checkout's lock for a run of the tests alone. `None` means the project is not in a Git
 /// checkout, so there is nothing to share. `again` gives the command that asks for the same work.
 pub(in crate::commands::run) fn hold(
     checkout: &Checkout,
@@ -15,22 +15,29 @@ pub(in crate::commands::run) fn hold(
     let Ok(repo) = checkout.repo() else {
         return Ok(None);
     };
-    share(&repo.git_dir, || (), again).map(Some)
+    take(&repo.git_dir, Use::Shared, || (), again).map(Some)
 }
 
-/// Shares the lock of the checkout whose Git folder is `git_dir`. `waits` is called when another
-/// run holds it alone.
-pub(in crate::commands) fn share(
+/// Takes the lock of the checkout whose Git folder is `git_dir`. `waits` is called when another run
+/// is in the way.
+pub(in crate::commands) fn take(
     git_dir: &std::path::Path,
+    how: Use,
     waits: impl FnOnce(),
     again: impl FnOnce() -> String,
 ) -> Result<Hold, Failure> {
-    checkout_lock::share(git_dir, || {
+    let why = match how {
+        Use::Shared => "another run has this checkout for itself",
+        Use::Alone => {
+            "another run uses this checkout, and all checks of this one must see the same files"
+        }
+    };
+    checkout_lock::take(git_dir, how, || {
         waits();
         // A progress line on stderr, as a queue wait prints, so a `--json` document stays whole.
         let _ = writeln!(
             io::stderr().lock(),
-            "fastgate: another run holds this checkout; waiting for it to end"
+            "fastgate: {why}; waiting for it to end, see `fastgate queue`"
         );
     })
     .map_err(|why| unlockable(why, again))

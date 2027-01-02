@@ -347,7 +347,12 @@ fn result(doc: &Value, max: usize, kept: Option<&str>, limits: RunLimits) -> Str
     lines.extend(kinds::beside(doc));
     let before = lines.len();
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
-    let fixed = 1 + before + usize::from(next.is_some()) + usize::from(kept.is_some());
+    let ends = [
+        next.is_some(),
+        kept.is_some(),
+        kinds::narrowed(doc).is_some(),
+    ];
+    let fixed = 1 + before + ends.into_iter().filter(|stands| *stands).count();
     lines.extend(failure_lines(doc, max.saturating_sub(fixed)));
     lines.extend(next);
     lines.extend(kept.map(|log| format!("log: {log}")));

@@ -42,7 +42,7 @@ fn a_check_looks_twice_and_one_that_a_pass_answers_once() {
         project.write("web/a.ts", &format!("// {}\n", words.len()));
         [(); 2].map(|()| {
             let _ = fs::remove_file(calls.path().join("git.calls"));
-            let (doc, exit) = document(&project.run(&words));
+            let (doc, exit) = document(&project.run(words));
             assert_eq!(exit, 0, "{doc}");
             looks(calls.path()).len()
         })

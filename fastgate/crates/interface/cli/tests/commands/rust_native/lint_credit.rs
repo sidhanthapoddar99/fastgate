@@ -218,7 +218,7 @@ fn typecheck_is_answered_by_the_lint_that_does_it() {
     let doc = report(&sample, &["run", "app", "--only", "lint"], 0);
     assert_eq!(doc["targets"].as_array().unwrap().len(), 2, "{doc:#}");
     sample.write("src/lib.rs", &format!("{LIB}// bad-type\n"));
-    lint(&["run", "app"], 1);
+    lint(&["run", "app", "--only", "types"], 1);
     report(&sample, &["run", "web"], 2);
 }
 

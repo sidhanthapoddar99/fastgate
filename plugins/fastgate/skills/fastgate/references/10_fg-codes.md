@@ -68,7 +68,6 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG8006 | 2 | a `fastgate queue exec` inside a run asks for more threads than the run holds | Ask for a range, such as `--threads 1-4` |
 | FG8011 | 3 | every test needs an explicit request | Keep a default group. A run with no tests at all can pass, but it cannot silently leave out every configured test |
 | FG8011 | 3 | a worker report could not be relayed | Run the named check alone, for example `fastgate run api.unit`, then read `fastgate last`. A partial or second document cannot prove a pass |
-| FG8011 | 3 | the run could not lock the checkout | Another run works here. Wait for it to end, or use another worktree |
 | FG8011 | 3 | `the admission deadline expired` | The `limit` ended while the run still waited. Run again when `fastgate queue` shows room |
 | FG8011 | 3 | `stopped at its memory limit` | With exit 1, fix the test that it names first. Otherwise do what the note says (`06_queue-and-status.md` § Threads and memory) |
 | FG8024, FG8027, FG8038, FG8039 | 3, 1 or a warning | memory | the same section. FG8038 alone needs nothing: the command ran once more by itself. Otherwise, most often: run the same command again |

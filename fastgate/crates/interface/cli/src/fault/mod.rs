@@ -109,7 +109,7 @@ impl Found {
 
 /// What a command measured of itself by the time its costs are known.
 pub(crate) struct Measured<'a> {
-    /// `run` or `gate`.
+    /// Its name, such as `run`.
     pub command: &'a str,
     /// The queue's looks while it waited, by ticket.
     pub waits: &'a Value,

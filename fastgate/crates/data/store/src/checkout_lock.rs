@@ -1,4 +1,5 @@
-//! The checkout lock in a Git folder: standalone runs share it, and a gate holds it exclusively.
+//! The checkout lock in a Git folder: runs of one kind of check share it, and a run of several holds
+//! it alone.
 
 #[cfg(target_os = "linux")]
 mod enclosing;
@@ -17,13 +18,13 @@ pub fn path(git_dir: &Path) -> PathBuf {
     git_dir.join(LOCK)
 }
 
-/// The checkout lock a gate takes. Returns `WouldBlock` when another process holds it.
+/// The checkout lock, held alone. Returns `WouldBlock` when another process holds it.
 pub fn exclusive(git_dir: &Path) -> io::Result<FileLock> {
     open_lock(&git_dir.join(LOCK), true, false)
 }
 
-/// The checkout lock, held alone, for a command that changes the checkout's files. When a run or a
-/// gate uses the checkout, `waiting` is called once and this waits for them to end.
+/// The checkout lock, held alone, for a command that changes the checkout's files. When a run uses
+/// the checkout, `waiting` is called once and this waits for it to end.
 pub fn exclusive_waiting(git_dir: &Path, waiting: impl FnOnce()) -> io::Result<FileLock> {
     let path = path(git_dir);
     match open_lock(&path, true, false) {
@@ -35,9 +36,9 @@ pub fn exclusive_waiting(git_dir: &Path, waiting: impl FnOnce()) -> io::Result<F
     }
 }
 
-/// A standalone run's share of the checkout.
+/// A run's hold of the checkout.
 pub enum Hold {
-    Shared {
+    Taken {
         _lock: FileLock,
     },
     /// A process this run runs inside holds the checkout exclusively.
@@ -54,17 +55,26 @@ pub struct Unlockable {
     pub passing: bool,
 }
 
-/// Shares the checkout with other standalone runs. When a gate holds it, and no process this one
-/// runs inside is that holder, `waiting` is called once and the share waits for the gate to end.
-pub fn share(git_dir: &Path, waiting: impl FnOnce()) -> Result<Hold, Unlockable> {
-    let path = git_dir.join(LOCK);
+/// How a run wants the checkout.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    /// Beside other runs that share it.
+    Shared,
+    /// Without another run, whose tests could write the files that this one checks.
+    Alone,
+}
+
+/// Takes the checkout for a run. When another run is in the way, and no process this one runs inside
+/// holds the checkout alone, `waiting` is called once and this waits for the other run to end.
+pub fn take(git_dir: &Path, how: Use, waiting: impl FnOnce()) -> Result<Hold, Unlockable> {
+    let (path, alone) = (git_dir.join(LOCK), how == Use::Alone);
     let unlockable = |error| Unlockable {
         path: path.clone(),
         error,
         passing: false,
     };
-    match open_lock(&path, false, false) {
-        Ok(lock) => return Ok(Hold::Shared { _lock: lock }),
+    match open_lock(&path, alone, false) {
+        Ok(lock) => return Ok(Hold::Taken { _lock: lock }),
         Err(why) if why.kind() == io::ErrorKind::WouldBlock => {}
         Err(why) => return Err(unlockable(why)),
     }
@@ -76,8 +86,8 @@ pub fn share(git_dir: &Path, waiting: impl FnOnce()) -> Result<Hold, Unlockable>
         return Ok(Hold::Enclosed);
     }
     waiting();
-    open_lock(&path, false, true)
-        .map(|lock| Hold::Shared { _lock: lock })
+    open_lock(&path, alone, true)
+        .map(|lock| Hold::Taken { _lock: lock })
         .map_err(unlockable)
 }
 

@@ -30,7 +30,7 @@ fn the_merge_gates_the_project_it_was_started_on() {
     let (doc, out) = diverged.sample.json_env(&args, &[LIGHT_JOBS]);
     assert_eq!(code(&out), 1, "the nested project's gate is red: {doc:#}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG3026", "{doc:#}");
-    let gated = doc["gate"]["root"].as_str().unwrap_or_default();
+    let gated = doc["run"]["root"].as_str().unwrap_or_default();
     assert!(gated.ends_with("slot-1/tools/sub"), "{doc:#}");
     assert_eq!(tip(root, "main"), base, "main did not move");
 }

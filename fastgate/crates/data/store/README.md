@@ -15,8 +15,8 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 | `first_use` | `scan`, `Scan`, `allowed`, `unknown_state`: whether a home with no `VERSION` is new, or holds state in an unknown format |
 | `run_graphs` | `Place`, `Kept`, `all`, `aside`, `ASIDE`: the folder of a project's run graph, named by the Git common folder and the project's path in it, and the note in it that says whose it is and when a run used it last |
 | `logs` | `MAX_AGE`, the 30 days that logs stay, `destination`, `Activity`, `new_file`, `TextLog`, `wrote`, `wrote_folder`: the managed log area, its retention lock, the stamp beside it that lets a writer skip the prune for an hour while under 16 MiB was written, and a text log bounded in size that still drains its producer |
-| `logs::started` | `Started`, `newest`, `any_runs`, `reported`: what a run or a gate leaves at its start, which says of a killed run that it began, and of a project that a run is alive |
-| `checkout_lock` | `exclusive`, `share`, `Hold`, `Unlockable`: the lock in a Git folder that a gate holds alone and standalone runs share. On Linux a run inside the lock's holder does not wait for it |
+| `logs::started` | `Started`, `newest`, `any_runs`, `reported`: what a run leaves at its start, which says of a killed run that it began, and of a project that a run is alive |
+| `checkout_lock` | `exclusive`, `take`, `Use`, `Hold`, `Unlockable`: the lock in a Git folder that runs of one kind of check share and a run of several holds alone. On Linux a run inside the lock's holder does not wait for it |
 | `fault` | `wrong_kind`: the diagnostic for a home entry of the wrong kind |
 
 ## Depends on

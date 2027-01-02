@@ -112,11 +112,11 @@ fn a_gate_has_an_id_and_its_log_folder_names_it_too() {
     assert_eq!(last["last"]["report"]["short_id"], gate["short_id"]);
     assert_eq!(last["last"]["report"]["fastgate"], gate["fastgate"]);
     assert!(gate["fastgate"].is_string(), "{gate}");
-    // The report's folder has a name of its own, which finds the same command.
+    // The report's folder has the same name.
     let report = last["last"]["report_path"].as_str().expect("a path");
     let folder = Path::new(report).parent().and_then(Path::file_name);
     let folder = folder.expect("a folder").to_str().expect("a name");
-    assert_ne!(run["id"], folder);
+    assert_eq!(run["id"], folder);
     let found = fastgate_analytics::commands::find(&sample.history(), folder).expect("a read");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].short_id.as_deref(), gate["short_id"].as_str());

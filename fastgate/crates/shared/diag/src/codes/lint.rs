@@ -180,7 +180,7 @@ reported first.",
 pub const WAIVER_MATCHES_NOTHING: Code = Code {
     id: "FG9020",
     exit: ExitClass::CouldNotRun,
-    title: "a gate.without-paths glob matches no tracked file",
+    title: "an `except` glob of a lint or type check matches no tracked file",
     explain: "An `except` glob below `lint` or `typecheck` in a boundary says that the changed \
 sources it matches need no such check, but no file Git tracks matches it, so it is stale or \
 misspelled. Fix the glob, or remove it. A glob that matches no file of one change is normal and \

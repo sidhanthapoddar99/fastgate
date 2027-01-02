@@ -91,7 +91,7 @@ fn a_red_run_on_a_terminal_marks_the_failed_target_and_names_the_next_step() {
     }
 }
 
-/// A gate shows its tests as a run does, and then prints the report of every rung.
+/// A run of every kind shows its tests as they run, and then says what each kind came to.
 #[test]
 fn a_gate_on_a_terminal_shows_its_targets_before_its_report() {
     if crate::common::guard_off() {
@@ -107,9 +107,9 @@ fn a_gate_on_a_terminal_shows_its_targets_before_its_report() {
     let colour = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
     let (code, shown) = on_a_terminal(&s, &["run"], &colour, Some(100));
     assert_eq!(code, Some(0), "{shown}");
-    let selected = shown.find("the whole project");
+    let selected = shown.find("every test");
     let running = shown.find("0/1 check").expect("the board");
     assert!(selected.is_some_and(|at| at < running), "{shown:?}");
-    let report = shown.rfind("test: passed").expect("the report");
+    let report = shown.rfind("passed (").expect("what the tests came to");
     assert!(running < report, "{shown:?}");
 }

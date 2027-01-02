@@ -242,12 +242,9 @@ fn the_follow_up_for_a_project_below_the_git_root_climbs_out_for_an_outside_path
 fn a_kind_of_check_that_the_project_does_not_have_leaves_nothing_to_check() {
     let s = project();
     write(s.dir.path(), "lib/a.rs");
-    for (word, kind) in [
-        ("lint", "lint"),
-        ("types", "type check"),
-        ("checks", "command of the type `check`"),
-    ] {
-        let none = format!("nothing to check: the project has no {kind} that a change can select");
+    for word in ["lint", "types", "checks"] {
+        let of = format!("the project has no check of the kind {word}");
+        let none = format!("nothing to check: {of} that a change can select");
         for more in [&[][..], &["--changed", "main"], &["--explain", "lib/a.rs"]] {
             let args = [&["plan", "--only", word], more].concat();
             let out = s.run(&args);
@@ -400,7 +397,11 @@ fn a_run_keeps_its_targets_while_each_proves_its_resource() {
     let (exit, doc) = run();
     assert_eq!((exit, names(&doc, "targets").len()), (0, 3), "{doc}");
     let (exit, doc) = run();
-    assert_eq!(exit, 3, "each resource is proven: {doc}");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(
+        doc["no_work"], "nothing_changed",
+        "each resource is proven: {doc}"
+    );
 }
 
 #[test]

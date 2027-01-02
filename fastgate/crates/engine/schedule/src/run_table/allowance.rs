@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct Allowance {
     pub memory: u64,
-    /// The most a test process is charged, whatever its language's size for one. A gate has none:
-    /// it runs no more processes than its memory holds at their full size. A plain run charges a
+    /// The most a test process is charged, whatever its language's size for one. A run charges a
     /// process at most its thread's part of the memory, so its memory never leaves a thread idle
-    /// while nothing builds, and its hard limit holds processes that grow past that.
+    /// while nothing builds, and its hard limit holds processes that grow past that. One whose
+    /// services have memory of their own has none: it runs no more processes than its memory holds
+    /// at their full size.
     pub most: Option<u64>,
 }
 

@@ -182,9 +182,9 @@ fn check_followers_keep_their_reader_trigger_on_the_original_plan() {
 }
 
 #[test]
-fn only_a_full_check_needs_a_default_unit_in_the_rung() {
+fn only_a_full_check_needs_a_unit_of_the_rung_that_runs_unasked() {
     let c = web("src/**")
-        .unit("style", Rung::Lint, SelectionKind::Affected, &["web-files"])
+        .unit("style", Rung::Lint, SelectionKind::OptIn, &["web-files"])
         .compile();
     let fault = for_rung(&c, full(&c).unwrap(), Rung::Lint).expect_err("no default lint unit");
     assert_eq!(fault.code.id, "FG4020");

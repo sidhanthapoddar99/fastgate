@@ -210,12 +210,11 @@ pub(super) fn stamped(since: Duration, text: &str) -> String {
 pub(crate) fn report_text(doc: &Value) -> String {
     let mut out = String::from("--- report ---\n");
     let v = &doc["verdict"];
-    out.push_str(&format!(
-        "verdict: {} {} · {}\n",
-        v["state"].as_str().unwrap_or("could_not_run"),
-        v["reason"].as_str().unwrap_or_default(),
-        super::agent::busy_text(doc),
-    ));
+    let state = v["state"].as_str().unwrap_or("could_not_run");
+    let why = v["reason"].as_str().filter(|why| !why.is_empty());
+    let why = why.map(|why| format!(" {why}")).unwrap_or_default();
+    let busy = super::agent::busy_text(doc);
+    out.push_str(&format!("verdict: {state}{why} · {busy}\n"));
     if let Some(wait) = crate::runview::costs::queue_wait_line(doc) {
         out.push_str(&wait);
         out.push('\n');

@@ -18,7 +18,7 @@ fn summary(report: &Report) -> String {
     let mut out = match (report.findings.len(), &report.unknown, others) {
         (0, Some(_), _) => String::new(),
         (0, None, 0) if !skipped_files(report) => "No leaked key in your change.".to_owned(),
-        (0, None, _) => "No finding counts against the gate.".to_owned(),
+        (0, None, _) => "No finding counts against a run.".to_owned(),
         (n, _, _) => format!("{}.", count(n, "possible leaked key")),
     };
     if let Some(unknown) = &report.unknown {

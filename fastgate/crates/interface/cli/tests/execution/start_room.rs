@@ -293,7 +293,7 @@ fn a_run_inside_another_starts_no_command_when_a_disk_of_its_own_is_full() {
          env: {{ CARGO_TARGET_DIR: {second:?} }}\n"
     );
     s.config(&[("boundaries/all.yaml", &all)]);
-    let inner = "printf '1048576 %s' \"$2\" > left; exec \"$1\" run --json";
+    let inner = "printf '1048576 %s' \"$2\" > left; exec \"$1\" run --only tests --json";
     let mut outer = s.command();
     outer
         .args(["queue", "exec", "--memory", "512MiB", "--"])

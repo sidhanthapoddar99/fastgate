@@ -18,6 +18,7 @@ custom:
   types: { type: typecheck, run: ['true'], reads: [] }
   last: { type: check, run: [sh, note, last], reads: [] }
   beside: { type: test, when: asked, run: ['true'], reads: [] }
+  later: { type: test, when: asked, run: [sh, note, later], reads: [] }
 ";
 /// The checks that have a pass at the start.
 const PASSED: [&str; 4] = ["run", "app.t", "app.style", "app.types"];
@@ -85,7 +86,7 @@ fn ran(project: &Project) -> String {
 #[test]
 fn a_gate_starts_a_test_that_turned_red_while_it_waited() {
     let project = project();
-    let (doc, exit) = red_beside(&project, &[&["run", "--only", "tests"]]);
+    let (doc, exit) = red_beside(&project, &[&["run"]]);
     assert_eq!(exit, 1, "{doc:#}");
     assert_eq!(kind(&doc, "tests")["status"], "failed", "{doc:#}");
     assert_eq!(ran(&project), "t\nt\nt\n", "{doc:#}");
@@ -96,7 +97,7 @@ fn a_gate_starts_a_test_that_turned_red_while_it_waited() {
 fn a_gate_starts_a_test_whose_ignored_file_changed_while_it_waited() {
     let project = project();
     let busy = Busy::holding(&project.sample, "1", &[crate::common::FIXED_QUEUE]);
-    let mut gate = fastgate(&project, &["run", "--only", "tests"]);
+    let mut gate = fastgate(&project, &["run"]);
     let (gate, _) = busy.waiting_for(&mut gate);
     project.write("made/here.txt", "two\n");
     busy.free();
@@ -119,7 +120,7 @@ fn a_gate_starts_a_test_whose_variables_of_mise_changed_while_it_waited() {
     let (doc, exit) = document(&asks(&PASSED).output().unwrap());
     assert_eq!(exit, 0, "{doc:#}");
     let busy = Busy::holding(&project.sample, "1", &[crate::common::FIXED_QUEUE]);
-    let (gate, _) = busy.waiting_for(&mut asks(&["run", "--only", "tests"]));
+    let (gate, _) = busy.waiting_for(&mut asks(&["run"]));
     tools.sets("{\"FLAVOUR\": \"two\"}");
     busy.free();
     let (doc, exit) = document(&gate.wait_with_output().unwrap());
@@ -131,9 +132,9 @@ fn a_gate_starts_a_test_whose_variables_of_mise_changed_while_it_waited() {
 /// one target left its worker runs it itself, and with two it has workers for them.
 #[test]
 fn a_run_reuses_no_pass_that_ended_while_it_waited() {
-    for left in [&["app.last"][..], &["app.last", "app.beside"]] {
+    for left in [&["app.later"][..], &["app.later", "app.beside"]] {
         let project = project();
-        let words = [&["run", "--only", "tests"], left].concat();
+        let words = [&["run"], left].concat();
         let all = [&["run", "app.t"], left].concat();
         let (doc, exit) = red_beside(&project, &[&words, &all]);
         for name in left {
