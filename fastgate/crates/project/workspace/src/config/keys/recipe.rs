@@ -22,6 +22,8 @@ pub struct BlockDef {
     pub reads: Option<Vec<Sourced<String>>>,
     /// Globs of the files it makes, from the project's main folder.
     pub writes: Vec<Sourced<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ram_folder: Option<Sourced<String>>,
     /// The packages whose code it builds, with all that they use.
     pub packages: Vec<Sourced<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -92,6 +92,10 @@ impl Plan<'_> {
         machine.register_scratch(scratch.path())?;
         let (job, leaf) = self.role.assigned().unzip();
         let run = Started {
+            retryable: self
+                .role
+                .plan()
+                .is_some_and(|p| p.retryable() && !p.of_gate()),
             work: machine::Work {
                 run_id,
                 ..self.work

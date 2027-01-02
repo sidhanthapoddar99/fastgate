@@ -119,6 +119,10 @@
       "description": "Files that the commands make. Only without `blocks`. Normal: none.",
       "default": []
     },
+    "ram-folder": {
+      "description": "Allow the RAM cache to supply a disposable folder for this step. Only on a single block.\nKeep files for other checks outside this directory. Normal: none.",
+      "$ref": "#/$defs/RamFolder"
+    },
     "packages": {
       "type": "array",
       "items": {
@@ -191,6 +195,10 @@
           },
           "description": "Files that the commands make, from the project's main folder. Without it the block runs every\ntime. Normal: none.",
           "default": []
+        },
+        "ram-folder": {
+          "description": "Allow the RAM cache to supply a disposable folder for this step. Only on a single block.\nKeep files for other checks outside this directory. Normal: none.",
+          "$ref": "#/$defs/RamFolder"
         },
         "packages": {
           "type": "array",
@@ -362,6 +370,24 @@
         "run"
       ],
       "description": "A command with its options."
+    },
+    "RamFolder": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "variable": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The name in this block's env that points to a private build directory inside the checkout."
+        }
+      },
+      "required": [
+        "variable"
+      ],
+      "description": "A disposable working folder for one recipe block."
     },
     "Language": {
       "oneOf": [

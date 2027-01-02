@@ -24,6 +24,8 @@ pub struct Block {
     /// what its commands open beside the files that they name.
     pub has_reads: bool,
     pub writes: Vec<Pattern>,
+    /// Name of a block-local variable that may hold a disposable directory.
+    pub ram_folder: Option<String>,
     pub packages: Vec<String>,
     pub language: Option<Language>,
     pub platform: Option<String>,

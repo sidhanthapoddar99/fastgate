@@ -267,6 +267,11 @@ impl Driver<'_, '_> {
     ) -> T {
         let reused = |args| crate::selection::reuses_nothing(args, &self.work.loaded.config);
         work(&Kitchen {
+            retryable: self
+                .ctx
+                .run_worker
+                .as_ref()
+                .is_some_and(|p| p.retryable() && !p.of_gate()),
             loaded: self.work.loaded,
             home: self.home,
             project: self.work.project,

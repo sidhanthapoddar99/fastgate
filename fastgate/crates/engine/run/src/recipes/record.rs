@@ -33,6 +33,8 @@ pub(super) struct Record {
     /// Highest mean core use with these settings, rounded up. Never part of its key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) threads: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) folder: Option<super::folder::Measurement>,
     /// The grant under which it ran.
     pub(super) grant: Option<String>,
     /// How its last run failed. Then nothing of it is kept.
@@ -101,6 +103,7 @@ impl MadeDiff {
 
 /// What a run of a block starts with.
 pub(super) struct Open {
+    pub(super) folder: Option<super::folder::Measurement>,
     /// The values of a run before that is gone and never cleaned up.
     pub(super) left: Option<BTreeMap<String, String>>,
     pub(super) given: Result<BTreeMap<String, String>, String>,
@@ -211,6 +214,7 @@ impl Blocks<'_> {
     pub(super) fn begin(&self, name: &str, folder: &Path, moment: &Moment) -> Open {
         let block = self.block(name);
         let record = self.record(name, moment);
+        let measured = record.as_ref().and_then(|r| r.folder.clone());
         let left = record.and_then(|record| record.open.clone());
         self.forget(name);
         let given = crate::requested::values(&block.request, folder);
@@ -223,7 +227,11 @@ impl Blocks<'_> {
             },
             moment,
         );
-        Open { left, given }
+        Open {
+            left,
+            given,
+            folder: measured,
+        }
     }
 
     /// The files that the block makes, with their content as it is now.

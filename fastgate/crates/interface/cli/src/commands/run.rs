@@ -37,6 +37,7 @@ mod reuse;
 pub(super) use machine::WidthWatch;
 pub(crate) use machine::again::keyed_leaf;
 pub(super) use machine::again::refusal;
+pub(super) use machine::builds::recipe_budget;
 pub(crate) use machine::lease_unit;
 pub(super) use machine::{cap_clear, fault, sweep_after_worker, worker_unit};
 pub(crate) mod per_file;
@@ -615,6 +616,7 @@ pub(super) fn worst(report: &Report) -> Exit {
 
 /// What a run that has started holds.
 struct Started<'a> {
+    retryable: bool,
     work: machine::Work<'a>,
     home: &'a Home,
     run_dir: &'a Folder,
@@ -919,6 +921,7 @@ impl Started<'_> {
         let work = &self.work;
         let redactor = session::run_redactor(&work.loaded.config, work.filter);
         let kitchen = super::recipes::Kitchen {
+            retryable: self.retryable && auditing.is_none(),
             loaded: work.loaded,
             home: self.home,
             project: work.project,

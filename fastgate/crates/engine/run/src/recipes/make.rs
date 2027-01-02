@@ -39,6 +39,7 @@ pub fn ready(
 
 /// What the blocks run in.
 pub struct Making<'a> {
+    pub folders: Option<&'a dyn super::folder::Folders>,
     pub session: &'a Session,
     pub check: WorkCheck<'a>,
     /// Still verifies the lease, but a request to stop the work allows cleanup.
@@ -282,6 +283,7 @@ impl Blocks<'_> {
             Some(why) => Err(why),
         };
         let mut report = StepReport {
+            ram_cache: ended.folder,
             name: name.clone(),
             passed: made.is_ok(),
             started_ms: Some(ended.started_ms),
@@ -293,7 +295,19 @@ impl Blocks<'_> {
         };
         match made {
             Ok(made) => {
-                report.unkept = self.good(&name, before, prior, (made, moment), ended.threads)
+                report.unkept = self.good(
+                    &name,
+                    before,
+                    prior,
+                    (made, moment),
+                    (
+                        ended.threads,
+                        report
+                            .ram_cache
+                            .as_ref()
+                            .and_then(|r| r.measurement.clone()),
+                    ),
+                )
             }
             Err(why) => {
                 let why = why.map(|why| making.redactor.apply(&why));
@@ -319,7 +333,7 @@ impl Blocks<'_> {
         before: Result<Arc<Evidence>, String>,
         prior: Option<Arc<Record>>,
         (made, moment): (Files, &Moment),
-        threads: Option<usize>,
+        (threads, folder): (Option<usize>, Option<super::folder::Measurement>),
     ) -> Option<String> {
         let last_diff = prior
             .as_ref()
@@ -327,6 +341,7 @@ impl Blocks<'_> {
         let mut record = Record {
             made,
             threads,
+            folder,
             last_diff,
             grant: self.grant.clone(),
             ..Record::default()

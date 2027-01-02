@@ -25,6 +25,7 @@ const LAST_LINES: Duration = Duration::from_secs(5);
 /// How a block's commands ended.
 pub(super) struct Ended {
     /// `None` after a good end. Then the reason, or `Some(None)` when its log says it.
+    pub(super) folder: Option<super::folder::Report>,
     pub(super) why: Option<Option<String>>,
     pub(super) started_ms: u64,
     pub(super) wall: Duration,
@@ -69,8 +70,11 @@ impl<'a> Runner<'a> {
         let started = Instant::now();
         let file = format!("recipe.{name}.log");
         let log = self.making.dir.path().join(&file);
+        let mut folder = None;
         let why = match self.making.dir.new_file(&file) {
-            Ok(writer) => self.with_folder(name, block, (&open, &writer)).err(),
+            Ok(writer) => self
+                .with_folder(name, block, (&open, &writer), &mut folder)
+                .err(),
             Err(why) => Some(Some(format!("its log could not be made: {why}"))),
         };
         // Compare the same intervals. Setup and retirement add no command CPU time.
@@ -80,6 +84,7 @@ impl<'a> Runner<'a> {
             .filter(|(cpu, wall)| !cpu.is_zero() && !wall.is_zero())
             .map(|(cpu, wall)| cpu.as_nanos().div_ceil(wall.as_nanos()) as usize);
         Ended {
+            folder,
             why,
             started_ms,
             threads,
@@ -94,6 +99,7 @@ impl<'a> Runner<'a> {
         name: &str,
         block: &Block,
         (open, log): (&Open, &File),
+        report: &mut Option<super::folder::Report>,
     ) -> Result<(), Bad> {
         let folder = self.making.dir.claim_child(&format!("recipe.{name}.files"));
         let folder = folder.map_err(|why| Some(format!("its folder could not be made: {why}")))?;
@@ -101,9 +107,48 @@ impl<'a> Runner<'a> {
             log,
             folder: folder.path(),
         };
-        let ended = self.all(block, open, place);
+        let ended = match block.ram_folder.as_deref() {
+            Some(variable) => self.in_cache((name, variable), block, open, place, report),
+            None => self.all(block, open, place),
+        };
         let _ = std::fs::remove_dir_all(folder.path());
         ended
+    }
+
+    fn in_cache(
+        &self,
+        (name, variable): (&str, &str),
+        block: &Block,
+        open: &Open,
+        place: Place<'_>,
+        report: &mut Option<super::folder::Report>,
+    ) -> Result<(), Bad> {
+        let relative = block.ram_directory(self.blocks.root).map_err(Some)?;
+        let cache =
+            super::folder::Place::new(name, relative, open.folder.clone(), self.making.folders);
+        let mut bound;
+        let block = if let Some(dir) = cache.directory() {
+            let value = dir
+                .to_str()
+                .ok_or_else(|| Some("the RAM path is not text".into()))?;
+            bound = block.clone();
+            bound.env.insert(variable.into(), value.into());
+            &bound
+        } else {
+            block
+        };
+        let result = self.all(block, open, place);
+        let usage = cache.finish(result.is_ok());
+        let over = usage
+            .files
+            .as_ref()
+            .is_some_and(|files| files.occupied_bytes > files.capacity_bytes);
+        *report = Some(usage);
+        result?;
+        if over {
+            return Err(Some("the recipe exceeded its RAM cache reservation".into()));
+        }
+        Ok(())
     }
 
     /// Cleans up what a run before left, runs the commands, and cleans up again.

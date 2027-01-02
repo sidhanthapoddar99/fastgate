@@ -26,7 +26,22 @@
                 "notes": { "type": "array", "items": { "type": "string" } }
               }
             },
-            "recipes": {"type": "array", "items": {"type": "object"}, "description": "One entry per recipe step that requested a folder."}
+            "recipes": {
+              "type": "array",
+              "description": "One entry per recipe step that requested a folder.",
+              "items": {
+                "type": "object",
+                "required": ["name", "placement", "reason"],
+                "properties": {
+                  "name": {"type": "string"},
+                  "placement": {"enum": ["ram", "disk"]},
+                  "reason": {"type": ["string", "null"]},
+                  "capacity_bytes": {"type": "integer", "minimum": 0},
+                  "occupied_bytes": {"type": "integer", "minimum": 0},
+                  "write_bytes": {"type": "integer", "minimum": 0, "description": "Allocated bytes of new or changed files still present at the end of the step, counting hard links once."}
+                }
+              }
+            }
           }
         },
         "wide_selection": { "type": "string" },

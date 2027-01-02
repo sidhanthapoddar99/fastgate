@@ -12,6 +12,7 @@ mod environment;
 mod evidence;
 mod failed;
 mod files;
+pub mod folder;
 mod looked;
 mod make;
 mod moment;

@@ -226,6 +226,20 @@ The first Rust test build runs on disk to measure its memory use. `fastgate run`
 
 When a checkout uses its own build folder, a Rust library can be a link to the file in RAM. To include test programs, set `ram-test-programs: true` in `.fastgate/languages/rust.yaml`. Leave it off if tests find files relative to their executable or run where the RAM directory is invisible. Cargo keeps its usual paths. The cache saves the last build to disk when it frees the space, so several edits can share one disk write. After a restart Cargo rebuilds any missing files.
 
+A recipe block can share this limit. If its tool takes a scratch directory from an environment variable, name that variable in the block. For example, a script that reads `BUILD_ROOT` could use the following recipe.
+
+```yaml
+env:
+  BUILD_ROOT: "{project}/target/generator"
+ram-folder:
+  variable: BUILD_ROOT
+run: [sh, scripts/generate.sh]
+reads: [data/**, scripts/generate.sh]
+writes: [generated/tables/**]
+```
+
+The first build measures the folder on disk. Later runs can reuse a private RAM folder, which may disappear at any time between runs. Keep published files outside it. The script must be able to start with an empty folder. The RAM cache supplies no compiler wrapper and copies no recipe files back to disk. A run stopped for memory can retry once on disk.
+
 By default a checkout gives its RAM back four hours after it last used the RAM cache. Set `empty-after: never` to keep it warm longer. A run waiting for memory can still reclaim idle entries. On Linux the systemd user manager wakes fastgate to clear them. Without it the next fastgate command does the work.
 
 `fastgate doctor` shows the idle time and countdown for each checkout. To free the space now, choose **Clear RAM cache** (shortened to **Clear RAM** or **Clear**) under **Machine** in the live view and confirm, or run `fastgate cache clear-ram`. Both leave busy entries alone. As at shutdown, fastgate saves changed compiler files when the latest builds of a package's unsaved units took at least a minute of compiler time in total. Repeated edits to one unit count only its most recent build.

@@ -168,6 +168,8 @@ If fastgate warns about an old settings file beside `fastgate.yaml`, keep that f
 
 `~/.fastgate/languages/rust.yaml` takes `target-dir` and `share-builds`, and no other language has a file there.
 
+A step may declare `ram-folder: { variable: BUILD_ROOT }` when its `env` sets `BUILD_ROOT` to a disposable build directory. See `21_recipes.md` for the full example. It shares the machine’s RAM cache limit.
+
 ## What counts for a pass, and `.fastignore`
 
 A check counts the files of its boundary, those of the boundaries in `uses`, its `reads`, the settings that it uses, the tools, and what its recipes and services count. An edit to one of them runs it again. An edit elsewhere does not. `04_reuse.md` has the details and says why a check runs every time.

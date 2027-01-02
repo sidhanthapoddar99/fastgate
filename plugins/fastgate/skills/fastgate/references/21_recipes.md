@@ -57,6 +57,7 @@ For example, on eight threads, `words` can start with four while `wasm` waits. I
 | `run` | one command, or a list |
 | `reads` | files that the commands open and don't name, docs too: § What you have to name in `reads` |
 | `writes` | files that the commands make |
+| `ram-folder` | disposable working directory for this block, off by default. See below |
 | `depends-on` | blocks of the same file that run first |
 | `language` | of the code that it builds or runs. fastgate then finds that code itself: a script and its imports, or the `packages` |
 | `packages` | Rust, Go: these packages, and everything that they use |
@@ -70,6 +71,29 @@ For example, on eight threads, `words` can start with four while `wasm` waits. I
 | `reuse` | `false` runs it every time |
 
 At the top, `language`, `platform`, `args`, `env`, `limit` and `root` hold for all blocks. Every option once: `templates/complete/recipes/comprehensive.yaml`.
+
+## A disposable build folder in the RAM cache
+
+Use this when a tool already takes a working directory through an environment variable and can recreate everything in it. The tool must make the same published files with an empty directory or a warm one. The first build measures the original directory and the run’s memory peak on disk. Later eligible Linux runs can give the block a private RAM directory for both `run` and `cleanup`.
+
+```yaml
+# .fastgate/recipes/generate.yaml
+env:
+  BUILD_ROOT: "{project}/target/generator"
+blocks:
+  tables:
+    ram-folder:
+      variable: BUILD_ROOT
+    run: [sh, scripts/generate.sh]
+    reads: [scripts/generate.sh, data/**]
+    writes: [generated/tables/**]
+```
+
+The script reads `$BUILD_ROOT` for scratch and publishes tables to `generated/tables`. Keep the original folder inside the checkout, free of links and separate from every block’s published files. A relative value starts at the block’s `root`. Prefer `{project}/...` when blocks start in different places. Never export the variable. Never put the only copy of an output there. A cleared or lost RAM folder starts empty. The SSD working files are left as they were.
+
+The machine owner sets `ram.budget`. The queue reserves growth under the same RAM cache limit as Rust. Low memory, unsupported machines and commands without a retry use disk. If a folder exceeds its reservation or a run using it stops for memory, fastgate can repeat once with folders on disk (FG8038). A normal command failure still fails. No compiler wrapper is required.
+
+Read `ram_cache.recipes` in `fastgate run --json` for placement and the reason for a disk build. A kept block runs no command and asks for no space. Deleting a published file forces regeneration.
 
 ## When a block runs again
 

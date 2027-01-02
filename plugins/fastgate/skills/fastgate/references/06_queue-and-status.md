@@ -178,6 +178,10 @@ The RAM cache limit applies across checkouts. The queue counts retained files an
 
 Set `ram.budget` to `0GiB` to turn it off. On the next command, fastgate releases idle cache entries last claimed by this home. Other homes keep their builds and the shared shutdown saver stays on while any build needs saving. All worktrees share the budget. Each keeps its own compiler files.
 
+### Which recipe folders can use it
+
+A recipe block can offer a private directory with `ram-folder.variable`. See `21_recipes.md` for the conditions. The owner’s limit and idle timer apply to Rust and recipes together. Clearing the cache discards these working directories. `fastgate cache clear-ram --json` reports `freed_bytes`, including `rust` and `recipes`.
+
 ### Which Rust builds can use it
 
 Every build folder inside the checkout, also one that the project names itself:

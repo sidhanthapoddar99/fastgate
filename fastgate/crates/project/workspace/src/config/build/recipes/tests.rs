@@ -241,3 +241,55 @@ fn who_names_a_file_of_a_recipe_waits_for_that_recipe() {
         }
     }
 }
+
+#[test]
+fn ram_folder_is_private_to_one_block_and_outside_all_published_outputs() {
+    let step = |path: &str, more: &str| {
+        block(
+            "a",
+            &format!("env: {{ BUILD: '{path}' }}, ram-folder: {{ variable: BUILD }}{more}"),
+        )
+    };
+    let valid = step("{project}/target/scratch", "");
+    let a = recipes(&valid);
+    assert_eq!(a.blocks["r.a"].ram_folder.as_deref(), Some("BUILD"));
+    for (body, why) in [
+        (step("../outside", ""), "inside the checkout"),
+        (step("/tmp/other", ""), "inside the checkout"),
+        (step("out/a", ""), "published"),
+        (step("out", ""), "published"),
+        (step("work", ", export: [BUILD]"), "cannot export"),
+        (step("work", ", args: { BUILD: x }"), "alone"),
+        (block("a", "ram-folder: { variable: BUILD }"), "env"),
+        (
+            format!(
+                "{valid}{}",
+                block(
+                    "b",
+                    "env: { WORK: target/scratch/sub }, ram-folder: { variable: WORK }"
+                )
+            ),
+            "overlap",
+        ),
+    ] {
+        let errors = loaded(&body, "").expect_err("bad folder");
+        assert!(
+            errors.iter().any(|d| d.cause.contains(why)),
+            "{body}: {errors:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_made_since_configuration_cannot_redirect_a_recipe_folder() {
+    let config = recipes(&block(
+        "a",
+        "env: { WORK: 'target/scratch' }, ram-folder: { variable: WORK }",
+    ));
+    let block = &config.blocks["r.a"];
+    let root = tempfile::tempdir().unwrap();
+    assert!(block.ram_directory(root.path()).is_ok());
+    std::os::unix::fs::symlink(root.path(), root.path().join("target")).unwrap();
+    assert!(block.ram_directory(root.path()).is_err());
+}

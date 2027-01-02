@@ -281,6 +281,9 @@ fn overlapping(s: &Shown<'_>) -> overlap::Found {
 pub(crate) fn step(st: &fastgate_run::session::StepReport) -> Value {
     let mut doc = json!({"name": st.name, "passed": st.passed, "started_ms": st.started_ms,
             "wall_ms": ms(st.wall), "log": st.log});
+    if let Some(cache) = &st.ram_cache {
+        doc["ram_cache"] = json!(cache);
+    }
     if let Some(room) = &st.start_wait {
         doc["start_wait"] = json!(room);
     }

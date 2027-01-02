@@ -175,6 +175,7 @@ impl Blocks<'_> {
                 code: evidence.code.clone(),
                 made,
                 threads: record.threads,
+                folder: record.folder.clone(),
                 grant: self.grant.clone(),
                 last_diff: record.last_diff.clone(),
                 ..Record::default()

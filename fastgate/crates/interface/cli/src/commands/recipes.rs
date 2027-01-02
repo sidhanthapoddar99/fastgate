@@ -1,6 +1,8 @@
 //! Makes what the recipes behind some targets must make again, inside the grant that the targets
 //! run under.
 
+mod folders;
+
 use super::run::{fault, run_dir, worker_unit};
 use crate::frame::spec::Failure;
 use fastgate_base::RunId;
@@ -18,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the blocks run, and for which run.
 pub(in crate::commands) struct Kitchen<'a> {
+    pub(in crate::commands) retryable: bool,
     pub(in crate::commands) loaded: &'a Loaded,
     pub(in crate::commands) home: &'a Home,
     pub(in crate::commands) project: &'a ProjectId,
@@ -212,6 +215,9 @@ impl Kitchen<'_> {
         let dir = self.dir.or(own.as_ref()).expect("one of the two");
         let check = self.lease.work_check_telling(|| (self.stopped)(), |_| {});
         let making = Making {
+            folders: self
+                .retryable
+                .then_some(self as &dyn fastgate_run::recipes::folder::Folders),
             session: &session,
             check: &check,
             cleanup_check: &self.lease.work_check(),
