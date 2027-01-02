@@ -231,6 +231,52 @@
     }
   },
   "$defs": {
+    "reserve_settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu", "memory", "memory_floor"],
+      "description": "Configured reserve for this invocation. A null memory amount uses the automatic reserve.",
+      "properties": {
+        "source": {"type":"string"},
+        "cpu": { "type": "string" },
+        "memory": { "type": ["string", "null"] },
+        "memory_floor": { "type": "string" }
+      }
+    },
+    "memory_detail": {
+      "type": "object",
+      "description": "Machine memory accounting for this ticket. All memory fields are bytes. The minimum and preferred totals each include services.",
+      "required": ["minimum", "preferred", "minimum_runner", "preferred_runner", "services", "reusable", "limit", "per_thread", "budget", "available", "floor", "holders"],
+      "properties": {
+        "minimum": {"type": "integer", "minimum": 0},
+        "preferred": {"type": "integer", "minimum": 0},
+        "minimum_runner": {"type": "integer", "minimum": 0},
+        "preferred_runner": {"type": "integer", "minimum": 0},
+        "services": {"type": "integer", "minimum": 0},
+        "reusable": {"type": "integer", "minimum": 0},
+        "limit": {"type": "string", "description": "What sets the minimum starting grant."},
+        "per_thread": {"type": ["integer", "null"], "minimum": 0},
+        "budget": {"type": "boolean", "description": "True for the full queue budget. False for the live machine floor."},
+        "available": {"type": "integer", "minimum": 0},
+        "floor": {"type": "integer", "minimum": 0},
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "promised", "used", "counted", "reusable", "left_ms"],
+            "properties": {
+              "kind": {"enum": ["run", "build", "service", "offered", "outside"]},
+              "name": {"type": "string"},
+              "promised": {"type": "integer", "minimum": 0},
+              "used": {"type": ["integer", "null"], "minimum": 0},
+              "counted": {"type": "integer", "minimum": 0, "description": "Contribution to the wait. Sum across holders to get the outstanding charge."},
+              "reusable": {"type": "integer", "minimum": 0},
+              "left_ms": {"type": ["integer", "null"], "minimum": 0, "description": "Estimated time left. Null for kept services and when no estimate exists."}
+            }
+          }
+        }
+      }
+    },
     "fault_kind": {
       "enum": ["internal-error", "stopped-with-room", "waits-alone", "few-threads", "slow-itself", "slower-with-update"],
       "description": "`internal-error`: fastgate crashed or hit an internal error. `stopped-with-room`: fastgate's own memory limit stopped the tests while the computer had room for more. `waits-alone`: it waited a minute or more for memory or threads while no other run was live. `few-threads`: for a minute or more, and for most of the time its tests ran, it kept a run on a quarter or less of the threads the run may have, while work waited for one and the cores and memory for more were free. `slow-itself`: its own work took more than 30 s and more than a quarter of the whole time. `slower-with-update`: tests on the same files take at least half as long again, and 10 s longer, as with the version before."
@@ -367,8 +413,8 @@
       "required": ["maximum", "allowed_now", "busy", "used"],
       "additionalProperties": false,
       "properties": {
-        "maximum": { "type": "integer", "minimum": 0, "description": "The most threads it may ever get." },
-        "allowed_now": { "type": "integer", "minimum": 0, "description": "The threads it may use at this moment. fastgate changes the number while the run goes on." },
+        "maximum": { "type": "integer", "minimum": 0, "description": "For one run, its maximum. For all runs, the current machine thread budget." },
+        "allowed_now": { "type": "integer", "minimum": 0, "description": "The current run limit. Across all runs this sums their limits, which can exceed the budget when runs share idle threads." },
         "busy": { "type": ["number", "null"], "minimum": 0, "description": "The threads that work at this moment. Null when nobody measured it, as in the first seconds of a run." },
         "used": { "type": ["number", "null"], "minimum": 0, "description": "The busy threads as a part of the allowed ones over the whole run so far, where 1 is all of them. Null when it is not known." },
         "held_back_by": { "enum": ["memory", "other-runs", "own-tests"], "description": "Why it has no more threads now. Absent when nothing holds it back, when nobody knows why, and for all runs together." }

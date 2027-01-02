@@ -248,3 +248,26 @@ fn the_wait_in_line_is_no_part_of_how_a_run_compares() {
     assert!(said.contains("1m 30s  waited 1m 00s of that"), "{said}");
     assert!(said.contains("the rest is as long as usual"), "{said}");
 }
+
+#[test]
+fn memory_holders_in_the_waiting_detail() {
+    let doc = with(|q| {
+        let w = &mut q.waiting[0];
+        w.memory_detail=Some(serde_json::from_value(serde_json::json!({
+            "minimum":12u64<<30,"preferred":12u64<<30,"minimum_runner":12u64<<30,
+            "preferred_runner":12u64<<30,"services":0,"reusable":0,
+            "available": 24u64<<30, "floor": 1536u64<<20,
+            "budget":true,"limit":"fixed request","per_thread":null,
+            "holders":q.running.iter().map(|r|serde_json::json!({
+                "kind":"run","name":r.target,"promised":r.memory,"used":r.memory_now,
+                "counted":r.memory,"reusable":0,"left_ms":r.usual_ms.and_then(|n|n.checked_sub(r.running_ms))
+            })).collect::<Vec<_>>()
+        })).unwrap());
+    });
+    let screen = Stage::new(doc).screen(160, 48);
+    assert!(
+        screen.contains("It is 3.9 GiB short.") && screen.contains("11.2 GiB in use"),
+        "{screen}"
+    );
+    crate::testing::committed("memory-holders", &[("Budget wait".into(), screen)]);
+}

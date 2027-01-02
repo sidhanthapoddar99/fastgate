@@ -192,3 +192,50 @@ fn queue_why_tracks_a_granted_launch_waiting_for_resources() {
         "running"
     );
 }
+
+#[test]
+fn queue_why_names_the_run_and_accounts_for_the_whole_memory_wait() {
+    let s = sample();
+    let env = [(fastgate_queue::TEST_MACHINE_ENV, "cpu=4 memory=1GiB")];
+    let args = |run| {
+        [
+            "queue",
+            "exec",
+            "--edit",
+            "--run",
+            run,
+            "--threads",
+            "1",
+            "--memory",
+            "768MiB",
+            "--",
+        ]
+    };
+    let hold = held::hold_script();
+    let first = [&args("first")[..], &["/bin/bash", "-c", &hold]].concat();
+    let mut full = Bg::held(&s, &first, &env);
+    let second = [&args("next")[..], &["true"]].concat();
+    let mut next = Bg::spawn(&s, &second, &env, Stdio::null(), None);
+    crate::common::busy::until_beside_all(
+        &mut [&mut full.child, &mut next.child],
+        "a memory waiter",
+        || s.queue_entries("tickets").count() == 1,
+    );
+    let why = ["queue", "why", "next"];
+    let (doc, out) = s.json_env(&why, &env);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    conforms(&s, &["queue", "why"], &doc);
+    let w = &doc["why"][0]["waiting"];
+    let h = &w["memory_detail"]["holders"][0];
+    assert_eq!(w["reason"]["kind"], "floor", "{doc}");
+    assert_eq!(h["kind"], "run");
+    assert_eq!(h["promised"], 768 << 20);
+    assert_eq!(h["counted"], w["reason"]["charged"]);
+    let text = stdout(&s.run_env(&why, &env));
+    assert!(
+        text.contains("first") && text.contains("its size is fixed") && text.contains("short."),
+        "{text}"
+    );
+    drop(full);
+    assert_eq!(next.ends(), Some(0));
+}

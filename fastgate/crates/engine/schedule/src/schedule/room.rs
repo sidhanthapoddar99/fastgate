@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 mod few;
 mod grow;
-pub(super) use grow::minimum;
+pub(super) use grow::{minimum, reducible};
 mod held_back;
 mod lend;
 mod shares;

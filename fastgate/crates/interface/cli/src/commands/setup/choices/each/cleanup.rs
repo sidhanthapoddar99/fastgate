@@ -219,6 +219,7 @@ fn stays(days: u32, most: u32, then: &str) -> Sketch {
 
 fn meter(filled: u32, whole: u32, filled_is: String, rest_is: &str) -> Sketch {
     Sketch::Meter(Meter {
+        marks: None,
         filled: u64::from(filled),
         taken: 0,
         whole: u64::from(whole),

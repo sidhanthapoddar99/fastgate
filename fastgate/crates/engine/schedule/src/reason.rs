@@ -201,7 +201,7 @@ fn memory_text(r: &Reason, services: u64) -> String {
                 format!("job {}", bytes(*need))
             };
             format!(
-                "waiting for memory: need {wanted}, available {available}, reserve {} ({job}, still promised to others {}, effective floor {})",
+                "waiting for memory: need {wanted}, available {available}, reserve {} ({job}, still promised {}, effective floor {})",
                 bytes(*reserve),
                 bytes(*charged),
                 bytes(*floor),

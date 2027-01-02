@@ -595,8 +595,13 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     } else {
         root.parent().unwrap_or(&root)
     };
+    let (tmpfs_free_bytes, tmpfs_total_bytes) = disk::tmpfs_space(parent)?;
     let mut view = Inventory {
-        tmpfs_free_bytes: disk::free_tmpfs(parent)?,
+        mount: fastgate_base::fs::memory::mount()
+            .to_str()
+            .expect("fixed mount name"),
+        tmpfs_total_bytes,
+        tmpfs_free_bytes,
         ..Inventory::default()
     };
     let Some(store) = store else { return Ok(view) };
@@ -653,7 +658,11 @@ pub fn memory_room(
     limits: fastgate_schedule::Limits,
     machine: &fastgate_schedule::model::Machine,
 ) -> fastgate_diag::Result<u64> {
-    let scan = store.map(Store::scan).transpose()?.unwrap_or_default();
+    let mut scan = store.map(Store::scan).transpose()?.unwrap_or_default();
+    if let Some(store) = store {
+        let current = store.current_limits()?.unwrap_or(limits);
+        store.apply_reserve(&mut scan, machine, current)?;
+    }
     if !scan.damaged.is_empty() {
         return Ok(0);
     }

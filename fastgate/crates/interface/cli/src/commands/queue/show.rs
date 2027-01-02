@@ -15,24 +15,43 @@ use std::fmt::Write;
 mod uses;
 
 /// The queue as it stands; the machine alone when there is no queue yet.
-fn snapshot(explain: bool) -> Result<(Snapshot, Vec<Diagnostic>), Failure> {
-    let (queue, limits, warnings) = observe()?;
+fn snapshot(explain: bool) -> Result<(Snapshot, Vec<Diagnostic>, serde_json::Value), Failure> {
+    let (queue, limits, warnings, reserve) = observe()?;
     let snap = match queue {
         Some(q) if explain => q.explain()?,
         Some(q) => q.snapshot()?,
         None => Snapshot::idle(&limits)?,
     };
-    Ok((snap, warnings))
+    Ok((snap, warnings, reserve))
 }
 
 pub(crate) fn list() -> Result<Outcome, Failure> {
-    let (snap, mut diagnostics) = snapshot(false)?;
+    let (snap, mut diagnostics, reserve) = snapshot(false)?;
     diagnostics.extend(snap.damaged.iter().map(|x| damaged(&x.run, &x.why)));
-    let mut out = Outcome::new().text(text(&snap)).diagnostics(diagnostics);
+    let mut shown = text(&snap);
+    let _ = writeln!(
+        shown,
+        "Reserve  {}",
+        reserve["source"].as_str().unwrap_or_default()
+    );
+    let mut out = Outcome::new()
+        .text(shown)
+        .field("reserve", reserve)
+        .diagnostics(diagnostics);
     if !snap.waiting.is_empty() {
         out = out.next("fastgate queue why");
     }
-    Ok(out.field("queue", &snap))
+    Ok(queue_field(out, &snap))
+}
+
+fn queue_field(out: Outcome, snap: &Snapshot) -> Outcome {
+    let mut out = out.field("queue", snap);
+    if snap.measured_busy.is_none()
+        && let Some(queue) = out.field_mut("queue")
+    {
+        queue["machine"]["busy_threads"] = serde_json::Value::Null;
+    }
+    out
 }
 
 /// How `fastgate queue` names the backend a new run would use.
@@ -53,10 +72,10 @@ fn text(s: &Snapshot) -> String {
     let m = &s.machine;
     let b = &s.budget;
     let mut out = format!(
-        "machine: {} threads, {:.1} busy; {} ({} available)\n\
+        "machine: {} threads, {}; {} ({} available)\n\
          budget: {} threads and {}; the reserve keeps {} threads and {} free; floor {}\n",
         m.threads,
-        m.busy_threads,
+        uses::busy(s.measured_busy),
         bytes(m.memory_total),
         bytes(m.memory_available),
         b.threads,
@@ -215,7 +234,7 @@ struct Why<'a> {
 }
 
 pub(crate) fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (snap, mut warnings) = snapshot(true)?;
+    let (snap, mut warnings, _) = snapshot(true)?;
     let wanted = match m.get_one::<String>("run") {
         Some(r) => Some(RunId::new(r)?),
         None => None,
@@ -308,6 +327,33 @@ fn damaged(run: &str, reason: &str) -> Diagnostic {
     )
 }
 
+fn memory_why(w: &Why, wait: &Waiting, detail: &fastgate_schedule::schedule::MemoryWait) -> String {
+    let mut out = if let Some(reason) = &wait.reason {
+        let free = match reason {
+            fastgate_schedule::schedule::Reason::Memory { free, .. } => Some(*free),
+            _ => None,
+        };
+        format!(
+            "run {} waits for memory at place {}. {}\n\n",
+            w.run,
+            wait.place,
+            detail.sentence(free)
+        )
+    } else {
+        format!("run {} can start at its next check\n\n", w.run)
+    };
+    for line in detail.lines() {
+        let _ = writeln!(out, "{line}");
+    }
+    for run in &w.ahead {
+        let _ = writeln!(out, "Ahead in queue  {run}");
+    }
+    if let Some(ms) = wait.estimate_ms {
+        let _ = writeln!(out, "Earliest start in about {}", duration(ms));
+    }
+    out
+}
+
 fn why_text(w: &Why) -> String {
     if let Some(r) = w.running {
         if r.cleanup_pending {
@@ -355,6 +401,9 @@ fn why_text(w: &Why) -> String {
     let Some(wait) = w.waiting else {
         return String::new();
     };
+    if let Some(detail) = &wait.memory_detail {
+        return memory_why(w, wait, detail);
+    }
     let mut out = format!("run {} waits", w.run);
     if wait.place > 0 {
         let _ = write!(out, " at place {}", wait.place);
@@ -386,6 +435,44 @@ mod tests {
     use fastgate_base::starter::Starter;
     use fastgate_schedule::model::Start;
     use fastgate_schedule::{Class, Priority};
+
+    #[test]
+    fn overlapping_run_limits_do_not_raise_the_machine_budget() {
+        let machine = fastgate_schedule::model::Machine::fixed(32, 64 << 30, 64 << 30);
+        let mut budget = fastgate_schedule::Limits::test_defaults()
+            .budget(&machine)
+            .unwrap();
+        budget.threads = 32;
+        for (widths, total) in [(&[32, 15][..], 47), (&[15, 8, 8, 9, 1][..], 41)] {
+            let rows: Vec<_> = widths
+                .iter()
+                .map(|&threads| Running {
+                    threads,
+                    ..running(0)
+                })
+                .collect();
+            let (all, _) = fastgate_queue::view::of_all(&budget, &rows);
+            assert_eq!((all.maximum, all.allowed_now), (32, total));
+            let words = uses::threads(&all);
+            assert!(
+                words.contains(&format!("32 budget, {total} in run limits, busy unknown")),
+                "{words}"
+            );
+            assert!(words.contains(&format!("{} above the budget", total - 32)));
+        }
+    }
+
+    #[test]
+    fn the_machine_in_text_and_json_needs_a_real_reading() {
+        let mut snap = Snapshot::idle(&fastgate_schedule::Limits::test_defaults()).unwrap();
+        snap.measured_busy = None;
+        assert!(text(&snap).contains("threads, busy unknown;"));
+        let mut out = queue_field(Outcome::new(), &snap);
+        assert_eq!(
+            out.field_mut("queue").unwrap()["machine"].get("busy_threads"),
+            Some(&serde_json::Value::Null)
+        );
+    }
 
     fn running(running_ms: u64) -> Running {
         Running {
@@ -434,6 +521,7 @@ mod tests {
 
     fn waiting(waited_ms: u64, estimate_ms: Option<u64>) -> Waiting {
         Waiting {
+            memory_detail: None,
             pid: 0,
             run: RunId::new("run-b").expect("id"),
             project: "p".into(),

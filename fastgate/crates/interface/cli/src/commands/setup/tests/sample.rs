@@ -13,9 +13,11 @@ const STORY: Machine = Machine {
     ram_gib: Some(8),
     ram_most_gib: Some(16),
     threads: Some(32),
+    disk: Some((32 << 30, "/dev/shm")),
     room_gib: Some(32),
-    memory_gib: Some(64),
+    memory_bytes: Some(64 << 30),
     used_gib: Some(20),
+    ci: false,
     reserve_cpu: None,
 };
 
@@ -41,7 +43,7 @@ fn sketch(sketch: &Sketch) -> Value {
         Sketch::Lines(lines) => json!({ "lines": lines }),
         Sketch::Chart(lanes) => json!({ "chart": lanes.iter().map(lane).collect::<Vec<_>>() }),
         Sketch::Meter(m) => json!({ "meter": {
-            "filled": m.filled, "taken": m.taken, "whole": m.whole,
+            "marks":m.marks,"filled": m.filled, "taken": m.taken, "whole": m.whole,
             "filled_is": m.filled_is, "taken_is": m.taken_is, "rest_is": m.rest_is,
         } }),
     }

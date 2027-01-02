@@ -23,6 +23,14 @@
 - `--worktree <name>` takes the place of `gate --git`. It works on every command, and finds a worktree by its branch or its folder.
 - `fastgate run` takes checks with `when: change` too. The value means the same as `always` now.
 - Earlier runs of `gate`, `lint` and `typecheck` stay in the history under the names that they had.
+- **fastgate says at the end of a run when the problem was its own,** and whether that was reported already: a crash, a stop for memory while the computer had room, a wait beside nobody, few threads, its own slow steps, or a slower run after an update. `ask-to-report: false` turns the line off. Nothing goes out without a yes.
+- `fastgate queue why` and the page Now name who holds the memory, how much a waiting run can use again and what keeps a smaller start back. The same numbers are in `--json`.
+- **On Linux, a run without a database uses all its threads for Rust tests** when the measured memory allows it, also when it checks everything. `fastgate gate` counted 1.5 GiB for each test. The next run of the same checks starts as wide as the last one got.
+- **In CI, fastgate uses all threads and all memory by default,** but for 1.5 GiB that stay available. What you set yourself still counts.
+- **A changed reserve counts at once,** for the queue and for the runs that go on. Work that has begun keeps its memory limit.
+- Settings and `fastgate setup` offer the whole computer, for threads, for memory and for Rust builds in RAM. The bar shows the recommended maximum and the real one. `fastgate doctor` says when the memory disk is smaller than what you set, and how to enlarge it.
+- `fastgate queue` keeps the thread budget and the sum of all run limits apart. Runs can share idle threads, so the sum can be larger, and the queue says by how much.
+- After a pause `fastgate queue` says `busy unknown` until it has measured, and `null` in `--json`. It said 0.0 busy.
 
 ## 0.11.0
 

@@ -87,17 +87,7 @@
             "memory_floor_bytes": { "type": ["integer", "null"], "minimum": 0 }
           }
         },
-        "reserve": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["cpu", "memory", "memory_floor"],
-          "description": "Configured reserve for this invocation. A null memory amount uses the automatic reserve.",
-          "properties": {
-            "cpu": { "type": "string" },
-            "memory": { "type": ["string", "null"] },
-            "memory_floor": { "type": "string" }
-          }
-        },
+        "reserve": {"$ref":"envelope.json#/$defs/reserve_settings"},
         "queue": {
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."

@@ -221,3 +221,22 @@ fn the_change_of_the_limits_is_the_runners_alone() {
     let widths: Vec<u32> = ran.iter().map(|(width, _)| *width).collect();
     assert_eq!(widths, [24, 12, 6, 3, 1, 1]);
 }
+
+#[test]
+fn a_grant_alone_never_teaches_the_next_wave_and_a_stop_forgets_it() {
+    let work = Workload::new();
+    work.history()
+        .record_whole(measured(GIB), Some(12))
+        .unwrap();
+    assert_eq!(work.history().case_width(), None);
+    let mut sample = measured(2 * GIB);
+    sample.0.cases = Some(9);
+    work.history().record_whole(sample, Some(12)).unwrap();
+    assert_eq!(work.history().case_width(), Some((9, 2 * GIB)));
+    work.history().stopped(3 * GIB, false, None).unwrap();
+    assert_eq!(work.history().case_width(), None);
+    work.history()
+        .record_whole(measured(GIB), Some(12))
+        .unwrap();
+    assert_eq!(work.history().case_width(), None);
+}

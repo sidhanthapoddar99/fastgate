@@ -75,7 +75,8 @@ pub(super) fn run(
         let events = lease.capacity_events(&limits, true, move || {
             let _ = wake.send(Event::Capacity);
         })?;
-        (events.lends() || rows.shared.threads < events.ceiling()).then_some((lease, events))
+        (events.watches_width() || rows.shared.threads < events.ceiling())
+            .then_some((lease, events))
     });
     if let Some((lease, events)) = &watch {
         rows.grow(lease, events);
@@ -126,7 +127,7 @@ pub(super) fn run(
                 Event::Capacity => {
                     if let Some((lease, events)) = &watch {
                         rows.grow(lease, events);
-                        if !events.lends() && rows.shared.threads >= events.ceiling() {
+                        if !events.watches_width() && rows.shared.threads >= events.ceiling() {
                             watch = None;
                         }
                     }

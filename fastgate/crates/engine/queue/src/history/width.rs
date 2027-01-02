@@ -63,6 +63,18 @@ impl TooWide {
 }
 
 impl WorkloadHistory {
+    /// The last observed wave of a complete run, with its whole-scope peak.
+    /// A stop clears the associated thread count, including in older histories.
+    pub fn case_width(&self) -> Option<(u32, u64)> {
+        if self.peaks.stopped_at.is_some() {
+            return None;
+        }
+        self.peaks.runs.iter().rev().find_map(|run| {
+            let cases = run.cases?.min(run.threads?);
+            (cases > 0).then_some((cases, run.measured.peak))
+        })
+    }
+
     /// Use the widest recent run to avoid charging fixed costs once per thread.
     pub fn service_width(&self, growth: &mut fastgate_schedule::model::Growth) {
         if self.peaks.stopped_at.is_some() {

@@ -106,7 +106,9 @@ pub fn of_all(budget: &Budget, runs: &[Running]) -> (ThreadUse, MemoryUse) {
         .map(|run| run.spent)
         .try_fold(Spent::default(), |all, spent| Some(all.and(spent?)));
     let threads = ThreadUse {
-        maximum: budget.threads.max(allowed_now),
+        // Idle threads can be shared without lowering the first run's limit.
+        // Adding those limits must never manufacture a larger budget.
+        maximum: budget.threads,
         allowed_now,
         // An empty float sum is -0.0, which a document would write as "-0.0".
         busy: busy.map(|busy| hundredths(busy) + 0.0),

@@ -381,6 +381,20 @@ pub(crate) fn rust_scope_digest(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SharedRecipe([u8; 32]);
 
+// The queue rechecks these two live settings. They can change between
+// launching two workers without changing what either worker must execute.
+fn fixed_limits(limits: &Limits) -> impl std::fmt::Debug {
+    let Limits {
+        reserve_cpu: _,
+        reserve_memory: _,
+        memory_floor,
+        disk_floor,
+        starve_after,
+        lends,
+    } = *limits;
+    (memory_floor, disk_floor, starve_after, lends)
+}
+
 impl SharedRecipe {
     pub(crate) fn new(loaded: &Loaded, limits: &Limits) -> Self {
         let fastgate_workspace::config::Config {
@@ -432,7 +446,7 @@ impl SharedRecipe {
                     &loaded.root,
                     &loaded.file,
                     (!loaded.project.resource.is_empty()).then(|| loaded.container_memory()),
-                    limits,
+                    fixed_limits(limits),
                     project_id,
                     strip_session_env,
                     strict_env,
@@ -557,7 +571,7 @@ impl Recipe {
                 &loaded.tree,
                 &loaded.config,
                 (!loaded.project.resource.is_empty()).then(|| loaded.container_memory()),
-                limits,
+                fixed_limits(limits),
                 rust_scopes,
             )
         );
@@ -752,6 +766,18 @@ mod tests {
             RustScope::Packages(vec!["crate-a".into()]),
         )]);
         let base = Recipe::for_job(&base_loaded, &limits, &target_a, &scopes_a1);
+        let mut edited = limits;
+        edited.reserve_cpu = fastgate_base::amount::Amount::Count(0);
+        edited.reserve_memory = Some(fastgate_base::amount::Amount::Count(0));
+        assert_eq!(
+            Recipe::for_job(&base_loaded, &edited, &target_a, &scopes_a1),
+            base
+        );
+        edited.memory_floor = fastgate_base::amount::Amount::Count(0);
+        assert_ne!(
+            Recipe::for_job(&base_loaded, &edited, &target_a, &scopes_a1),
+            base
+        );
         assert_eq!(
             base,
             SharedRecipe::new(&base_loaded, &limits).for_job(&base_loaded, &target_a, &scopes_a1)

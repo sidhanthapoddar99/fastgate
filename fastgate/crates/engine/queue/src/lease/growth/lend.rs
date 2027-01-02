@@ -35,11 +35,18 @@ struct Fit {
 }
 
 enum Why {
+    Home {
+        original: u32,
+    },
     /// It is alone. Above `usual` it borrows, and it still does while it holds more than its width.
-    Alone { usual: u32 },
+    Alone {
+        usual: u32,
+    },
     /// It borrowed and others came. It is down once it holds no more than its width and nobody
     /// waits for room it could take, and from then on it grows and waits as every other run does.
-    Returns { waited_for: bool },
+    Returns {
+        waited_for: bool,
+    },
     /// It holds nothing of the reserve.
     Usual,
 }
@@ -132,13 +139,15 @@ impl CapacityEvents {
         table: Option<&Turns>,
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
     ) -> std::result::Result<u32, E> {
-        let width = match self.borrows() || now.width >= self.usual {
+        self.pending.store(false, Ordering::Release);
+        let usual = self.usual();
+        let width = match self.borrows() || now.width >= usual {
             true => now.width,
             false => self
                 .within_usual(lease, now, runs, table)
                 .unwrap_or(now.width),
         };
-        if !self.lends() {
+        if !self.lends() && width <= usual && !self.borrows() {
             return Ok(width);
         }
         let now = Use { width, ..now };
@@ -198,7 +207,7 @@ impl CapacityEvents {
         let initially_alone = alone(&scan, own);
         // It took its usual part already. Only a run that gave threads back takes them again below,
         // so the machine is not measured twice.
-        if !borrowed && !initially_alone && own.remaining_threads.is_none() {
+        if self.lends() && !borrowed && !initially_alone && own.remaining_threads.is_none() {
             return Some(Fit {
                 width: now.width,
                 why: Why::Usual,
@@ -216,6 +225,24 @@ impl CapacityEvents {
         // A loan brings no memory of its own.
         let ceiling = now.wanted.min(self.ceiling).min(lease.width_limit());
         let usual = own.lease.ticket.policy.budget(&machine).threads;
+        if !self.lends() {
+            // Use the same return path as loans. Keep charging work still running,
+            // and require a fresh queue offer before restoring released slots.
+            let mut width = now.width.min(usual);
+            if width < usual && now.wanted > width && scan.tickets.is_empty() {
+                width = regrown(&machine, &leases, own, ceiling)
+                    .min(usual)
+                    .min(now.wanted)
+                    .max(width);
+            }
+            return Some(Fit {
+                width,
+                why: Why::Home {
+                    original: lease.granted_threads(),
+                },
+                saw,
+            });
+        }
         if alone {
             let lent = schedule::lent_width(&machine, &leases, &own, ceiling);
             return Some(Fit {
@@ -267,6 +294,7 @@ impl Fit {
     /// Whether the run, which holds `held` threads, still has to give some back.
     fn borrows(&self, held: u32) -> bool {
         match self.why {
+            Why::Home { original } => held > self.width || self.width < original,
             Why::Alone { usual } => self.width > usual || held > self.width,
             Why::Returns { waited_for } => waited_for || held > self.width,
             Why::Usual => false,

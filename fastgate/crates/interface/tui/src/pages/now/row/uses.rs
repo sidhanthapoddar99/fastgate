@@ -107,10 +107,15 @@ fn thread_words(it: &ThreadUse) -> Vec<Phrase> {
     };
     let busy = it.busy.map(|n| format!("{} busy", fmt::threads(n)));
     let used = it.used.map(|part| format!("{:.0}% used", part * 100.0));
+    let (now, most) = if it.allowed_now > it.maximum {
+        ("in run limits", "budget")
+    } else {
+        ("allowed now", "maximum")
+    };
     vec![
         known(busy, "busy unknown"),
-        (Role::Text, format!("{} allowed now", it.allowed_now)),
-        (Role::Text, format!("{} maximum", it.maximum)),
+        (Role::Text, format!("{} {now}", it.allowed_now)),
+        (Role::Text, format!("{} {most}", it.maximum)),
         known(used, "used unknown"),
     ]
 }

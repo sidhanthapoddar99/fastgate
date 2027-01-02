@@ -62,6 +62,7 @@ pub(super) struct Offer {
 /// What this machine can offer and what it has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Machine {
+    pub(super) ci: bool,
     /// Whether old Rust builds can be cleaned here: Linux and macOS.
     pub(super) cleans_builds: bool,
     /// Whether Rust builds can keep files in memory here: Linux.
@@ -73,10 +74,11 @@ pub(super) struct Machine {
     pub(super) ram_most_gib: Option<u64>,
     /// The threads tests may run on, when they could be counted.
     pub(super) threads: Option<u64>,
+    pub(super) disk: Option<(u64, &'static str)>,
     /// The memory disk's free room in whole GiB, when it could be read.
     pub(super) room_gib: Option<u64>,
-    /// All the machine's memory in whole GiB, when it could be read.
-    pub(super) memory_gib: Option<u64>,
+    /// All the machine's memory in bytes, when it could be read.
+    pub(super) memory_bytes: Option<u64>,
     /// The memory in use now in whole GiB, when it could be read.
     pub(super) used_gib: Option<u64>,
     /// `reserve.cpu` as the home's file holds it now; `None` for fastgate's default.
@@ -88,6 +90,7 @@ pub(super) fn defs(machine: &Machine) -> Vec<Def> {
     let mut defs = vec![
         each::theme(),
         each::reserve(machine),
+        each::memory_share(machine),
         each::idle_cores(machine),
         each::priority(),
         each::insights(),
@@ -134,15 +137,29 @@ impl Def {
             .iter()
             .position(|o| o.row.is_some())
             .unwrap_or(self.options.len());
+        let mut sketch = (self.own)(now, machine);
+        if let Some(Sketch::Meter(m)) = &mut sketch
+            && m.marks.is_none()
+            && let Some(Sketch::Meter(normal)) = &self.options[self.recommended].sketch
+        {
+            m.marks.clone_from(&normal.marks);
+        }
+        let warning = match (&self.spot, &sketch) {
+            (Spot::Home("ram.budget"), _) => each::advice(now, machine),
+            (_, Some(Sketch::Meter(m))) if m.marks.as_ref().is_some_and(|(n, _)| m.filled > *n) => {
+                Some("Other programs may slow down.".to_owned())
+            }
+            _ => None,
+        };
         self.options.insert(
             at,
             Offer {
                 label: format!("{} (set now)", (self.names)(now, machine)),
                 value: Some(now.clone()),
-                says: "What your settings hold now.".to_owned(),
-                sketch: (self.own)(now, machine),
+                warns: warning.is_some(),
+                says: warning.unwrap_or_else(|| "What your settings hold now.".to_owned()),
+                sketch,
                 row: None,
-                warns: false,
             },
         );
         at
