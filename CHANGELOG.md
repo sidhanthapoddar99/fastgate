@@ -21,6 +21,7 @@
 - **`--json` has one shape for every run.** `targets` lists every check with its `kind`, lint and type checks too, and `kinds` says what each kind came to. The `rungs` of a gate and the `units` of `lint` and `typecheck` are gone, and a finding of a linter stands in `failures` like a failed test.
 - `--headless`, `--events`, `--agent`, `--log`, `--why` and `--max-output` work for every run. `--write-cap` counts the writes of tests alone, and a run that checks more refuses it.
 - **A full run waits while another run uses its checkout,** and says so. `gate` exited 3 there (FG8011), so two agents in one checkout got in each other's way.
+- A bare `fastgate run` inside another run or inside `fastgate queue exec` is refused (FG8011), as `fastgate gate` was. Write `fastgate run --only tests` there, which is what a bare run did until now.
 - `--worktree <name>` takes the place of `gate --git`. It works on every command, and finds a worktree by its branch or its folder.
 - `fastgate run` takes checks with `when: change` too. The value means the same as `always` now.
 - `fastgate merge --json` holds the run that checked the merged commit under `run`, and that stage is called `run` too. Both were called `gate`.
