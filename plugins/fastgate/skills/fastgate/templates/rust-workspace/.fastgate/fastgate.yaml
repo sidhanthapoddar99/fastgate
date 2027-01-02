@@ -8,4 +8,4 @@
 #   crates/cli/           the binary; tests/e2e.rs is slow and its tests carry #[ignore]
 #   tools/bench/          a workspace of its own, with its own Cargo.lock
 #   docs/, README.md      read by no test. A crate's README counts, see .fastignore
-min-version: 0.9.0
+min-version: 0.12.0

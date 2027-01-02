@@ -13,4 +13,4 @@
 #   docs/, README.md           read by no test
 # From the templates of this skill come .fastgate/scripts/pg.sh and compose.test.yaml. PostgreSQL
 # and Redis need Docker.
-min-version: 0.9.0
+min-version: 0.12.0

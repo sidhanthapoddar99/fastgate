@@ -9,4 +9,4 @@
 #   tests/data/          files the tests read
 #   docs/, README.md     read by no test
 # Run `uv sync` first: fastgate installs nothing, and finds the tools in .venv.
-min-version: 0.9.0
+min-version: 0.12.0

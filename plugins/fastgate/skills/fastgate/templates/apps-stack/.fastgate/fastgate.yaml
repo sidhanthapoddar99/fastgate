@@ -23,7 +23,7 @@
 #   fastgate run repo.history                     leaked keys in all of Git history, on request
 #   fastgate run api.bandit                       risky patterns
 #   fastgate run repo.clones                      copied code
-min-version: 0.9.0
+min-version: 0.12.0
 
 # Start with a hint until every machine that runs fastgate here has Betterleaks 2.
 secrets: { level: hint }

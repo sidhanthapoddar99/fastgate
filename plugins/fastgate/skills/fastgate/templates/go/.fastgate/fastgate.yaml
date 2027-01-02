@@ -8,7 +8,7 @@
 #   testdata/          files that api's store tests read
 #   README.md          read by no test
 # fastgate has no lint for Go of its own yet, so `go vet` is a `custom` check.
-min-version: 0.9.0
+min-version: 0.12.0
 
 gate:
   without: [typecheck]              # `go vet` and `go test` compile every package

@@ -8,4 +8,4 @@
 #   docs/, README.md     read by no test
 # Run `uv sync --all-packages` first: fastgate installs nothing, and finds the .venv of the main
 # folder from each member's folder up. Give each new member a boundary of its own.
-min-version: 0.9.0
+min-version: 0.12.0

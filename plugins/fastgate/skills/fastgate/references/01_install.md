@@ -58,7 +58,7 @@ Projects that manage tools with mise can pin a release in `mise.toml` via its `g
 
 Update a mise-managed copy with `mise upgrade`; `fastgate update` refuses to replace it.
 
-`min-version` in `.fastgate/fastgate.yaml` names the oldest release that may read the config. An older fastgate exits 2 with FG2035 and names the version to install. Raise it when the config uses a key of a newer release. There is no upper limit.
+`min-version` in `.fastgate/fastgate.yaml` names the oldest release that may read the config. An older fastgate exits 2 with FG2035 and names the version to install. Raise it when the config uses a key of a newer release, and to at least 0.12.0 when CI or a script counts on `fastgate run` checking everything, because it took the tests alone before. There is no upper limit.
 
 To hold one exact version, let the project's check script check it, because a newer fastgate can select or judge differently:
 
