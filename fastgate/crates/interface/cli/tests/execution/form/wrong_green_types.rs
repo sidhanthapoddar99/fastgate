@@ -112,6 +112,27 @@ fn a_file_without_a_boundary_starts_the_type_check_that_takes_it() {
     );
 }
 
+/// With no test selection to carry the earlier failure, even an all-reused
+/// gate must report its type check before it can forget the failure.
+#[test]
+fn a_gate_of_types_alone_keeps_an_older_failure_until_the_pass_is_reported() {
+    let project = web("test: false");
+    let words = ["run", "--only", "types", "--delta", "HEAD"];
+    assert_eq!(rung(&project, &["run"], "types"), "passed");
+    project.write("shared/data.json", "{}\n");
+    assert_eq!(rung(&project, &words, "types"), "failed");
+    project.commit("the bad edit");
+    assert_eq!(rung(&project, &words, "types"), "failed");
+    project.write("shared/data.json", "{\"a\": 1}\n");
+    project.commit("restore the original input");
+    let (report, exit) = project.ask(&words);
+    assert_eq!(exit, 0, "{report}");
+    let types = crate::common::kinds::kind(&report, "types");
+    assert_eq!(types["status"], "passed", "{report}");
+    assert!(types["targets"][0]["reused"].is_object(), "{report}");
+    assert_eq!(rung(&project, &words, "types"), "no_work");
+}
+
 /// A machine that never ran the check has no list of what it read.
 #[test]
 fn the_reads_of_a_boundary_start_its_type_check_on_a_new_machine() {
