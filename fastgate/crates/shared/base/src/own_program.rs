@@ -84,7 +84,7 @@ fn placed(read: PathBuf, marks: bool) -> Own {
 /// What changes when another file takes a path's place or the file there is written: its device,
 /// its inode and the time of its last change. One `stat`, following a link as starting the
 /// program does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stamp {
     id: crate::fs::file::FileId,
     changed: (i64, i64),

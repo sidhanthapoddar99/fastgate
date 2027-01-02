@@ -12,7 +12,7 @@ After at least five seconds of measured waiting, the result of `fastgate run` an
 
 | Command | Shows |
 |---|---|
-| `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |
+| `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script. A run of an older fastgate than this one has its version beside it |
 | `fastgate queue why <run>` | what a waiting run waits for, and behind which runs |
 | `fastgate status --machine` | the queue, the load on CPU, memory and disks, recent runs, and what fastgate can use on this machine |
 

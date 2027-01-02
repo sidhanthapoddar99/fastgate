@@ -150,6 +150,11 @@ pub(super) fn not_asked(document: &Value) -> Option<&str> {
     document["only_when_asked"]["line"].as_str()
 }
 
+/// The gate's line about a newer fastgate than this one that is installed.
+pub(super) fn newer_fastgate(document: &Value) -> Option<&str> {
+    document["newer_fastgate"]["line"].as_str()
+}
+
 /// The gate's line about the code that no tool looked at.
 pub(super) fn no_tool(document: &Value) -> Option<&str> {
     document["without_tool"]["line"].as_str()

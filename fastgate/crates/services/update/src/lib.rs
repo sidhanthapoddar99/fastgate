@@ -6,16 +6,19 @@ mod checked;
 mod fetch;
 mod find;
 mod install;
+mod installed;
 mod look;
 mod manager;
 mod placed;
+mod record;
 mod source;
 #[cfg(all(test, unix))]
 mod testing;
 
 pub use checked::Checked;
-pub use find::{Release, newer};
+pub use find::Release;
 pub use install::{install, sweep_aside};
+pub use installed::Installed;
 pub use look::Look;
 pub use manager::Manager;
 pub use placed::{Placed, placed, version_of};

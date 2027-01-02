@@ -211,6 +211,7 @@ fn web() -> Waiting {
         class: "suite".into(),
         priority: "normal".into(),
         started_by: starter("slot-2"),
+        fastgate: Some("0.1.230".into()),
         threads_min: 4,
         threads_max: 8,
         memory: 12 * GIB,

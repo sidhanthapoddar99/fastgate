@@ -9,7 +9,8 @@ use crate::pages::now::say;
 use crate::pages::{Detail, Room};
 use crate::say::{fitting, starter};
 use crate::theme::Role;
-use crate::widgets::{label, told_in};
+use crate::widgets::{label, told_in, wrapped};
+use fastgate_base::version::older_run;
 use fastgate_status::wait::for_what;
 use fastgate_status::{QueueView, Running, Waiting};
 use ratatui::text::Line;
@@ -81,8 +82,12 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
     }
     lines.truncate(rows);
     let by = starter::by(&w.started_by).map(|by| format!("started {by}"));
-    if let Some(by) = by.filter(|_| lines.len() < rows) {
-        lines.insert(0, Line::from(t.span(Role::Dim, by)));
+    let older = older_run(w.fastgate.as_deref(), &cx.doc.fastgate);
+    let by = by.into_iter().chain(older).collect::<Vec<_>>().join(", ");
+    if !by.is_empty() {
+        let by = wrapped(t, Role::Dim, &by, room.width).into_iter();
+        let free = rows.saturating_sub(lines.len());
+        lines.splice(0..0, by.take(free));
     }
     let what = format!("{} {}", say::waiting(cx, w), standing(w));
     lines.splice(0..0, crate::widgets::details::lead(t, &what, room.width));

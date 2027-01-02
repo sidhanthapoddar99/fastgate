@@ -415,7 +415,7 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
                 s.loaded,
                 Some(s.project),
             ));
-            live.daily(super::update::daily::start(live.draws(), s.home.root()));
+            super::update::beside(live, s.home.root());
         }
         show_run(ctx, s, true);
     }
