@@ -1,15 +1,14 @@
 //! What one command cost, taken from the report it settles, so the kept numbers and the printed
-//! ones cannot disagree. One command is one row: a gate and the targets it ran are not counted
-//! apart.
+//! ones cannot disagree. One command is one row, whatever kinds of check it took.
 
 mod asked;
 mod builds;
 mod failures;
+mod kinds;
 mod proofs;
 mod run_end;
 #[cfg(test)]
 pub(crate) use run_end::tests::sample_unopened_command as sample_command;
-mod rungs;
 mod saved;
 mod targets;
 #[cfg(test)]
@@ -20,10 +19,8 @@ mod why_ran;
 pub(crate) use asked::own_args;
 pub(crate) use proofs::{Leaf, leaves};
 pub(crate) use run_end::{
-    chain_line, line as run_end_line, notice_lines as run_notice_lines, queue_wait_line,
-    threads_text,
+    chain_line, notice_lines as run_notice_lines, queue_wait_line, threads_text,
 };
-pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
 
 use super::listed::{Cases, Ended};
@@ -254,12 +251,6 @@ impl Stages {
         }
     }
 
-    /// As these, but missing a worker's stages for `why`.
-    pub(crate) fn without(mut self, why: Option<&'static str>) -> Self {
-        self.lost = self.lost.or(why);
-        self
-    }
-
     fn spans<'a>(&'a self, target: Option<&'a str>) -> Vec<Span<'a>> {
         self.trace
             .stages
@@ -301,37 +292,31 @@ impl Stages {
 /// The exit code of a command that was stopped from outside.
 const STOPPED: u8 = 130;
 
-/// What `name` cost, or `None` when it had nothing to do, such as a run no change called for.
-pub(crate) fn of(
-    name: &str,
+/// What the run cost, or `None` when it had nothing to do, such as one no change called for.
+fn of(
     mut origin: Origin,
     doc: &Value,
-    rungs: &[Rung<'_>],
     (stages, whole, exit): (&Stages, Duration, u8),
 ) -> Option<Costs> {
     let parts = stages.parts(whole);
-    let tests = rungs::tests(rungs).unwrap_or(doc);
-    let mut targets = targets::run(tests, stages);
-    targets.extend(rungs::run(rungs, stages));
+    let mut targets = targets::run(doc, stages);
+    targets.extend(kinds::beside(doc).map(|kind| kind.cost(stages)));
     // A worker that is stopped sends no report, so what comes after the wait is not "finishing".
     let silent = exit == STOPPED && targets.is_empty() && origin.grant_bytes.is_some();
-    let cut = exit == STOPPED && rows(tests, "targets").any(targets::cut_short);
+    let cut = exit == STOPPED && kinds::tests(doc).any(targets::cut_short);
     if silent {
         targets.extend(targets::stopped(&origin.picked, parts.as_ref().ok()));
     }
-    let reused = targets::reused(tests);
+    let reused = targets::reused(doc);
     if exit == 0 && targets.is_empty() && reused.is_empty() {
         return None;
     }
     let whole_ms = i64::try_from(whole.as_millis()).unwrap_or(i64::MAX);
     let now_ms = i64::try_from(fastgate_base::time::now_ms()).unwrap_or(i64::MAX);
-    let id = tests["run_id"]
-        .as_str()
-        .or_else(|| doc["lease"].as_str())
-        .map_or_else(
-            || fastgate_base::RunId::generate().to_string(),
-            str::to_owned,
-        );
+    let id = doc["run_id"].as_str().map_or_else(
+        || fastgate_base::RunId::generate().to_string(),
+        str::to_owned,
+    );
     let (wait_reason, wait_kind) = asked::wait(doc);
     let uncommitted = origin.saved.known();
     let started_ms = now_ms.saturating_sub(whole_ms);
@@ -339,9 +324,9 @@ pub(crate) fn of(
         shared_folder_wait: stages.spent(LANE_WAIT),
         // Worked out from the store as the command is written.
         changed: None,
-        steps: proofs::steps((tests, rungs), started_ms),
-        proofs: proofs::all((tests, rungs), &origin, started_ms),
-        builds: builds::used(tests, started_ms),
+        steps: proofs::steps(doc, started_ms),
+        proofs: proofs::all(doc, &origin, started_ms),
+        builds: builds::used(doc, started_ms),
     };
     let whole_boot_ms = u64::try_from(whole.as_millis()).unwrap_or(u64::MAX);
     let began_ms = fastgate_base::time::boot_ms().saturating_sub(whole_boot_ms);
@@ -367,7 +352,7 @@ pub(crate) fn of(
             started_ms,
             saved_ms: uncommitted.saved_ms,
             uncommitted: uncommitted.files,
-            command: name.to_owned(),
+            command: "run".to_owned(),
             args: origin.args.clone(),
             started_by: Starter::of_this_process().clone(),
             worktree: super::canonical_worktree(&origin.root)
@@ -387,21 +372,21 @@ pub(crate) fn of(
             },
             wait_reason,
             wait_kind,
-            edited: asked::edited(doc, tests),
+            edited: asked::edited(doc),
             grant_bytes: origin.grant_bytes,
             grant_threads: origin.grant_threads,
             widths: origin.widths.take().map(|widths| widths.since(began_ms)),
-            failures: failures::all(name, doc, tests, rungs, exit),
+            failures: failures::all(doc, exit),
             targets,
             reused,
-            units: units::all(rungs),
+            units: units::all(doc),
             graph: None,
         },
         origin,
     };
     costs.command.short_id = Some(costs.command.made_short_id());
     costs.faults = fault::measured(&fault::Measured {
-        command: name,
+        command: "run",
         waits: &doc["admission_waits"],
         widths: costs.command.widths.as_ref(),
         most_threads: costs.origin.threads_maximum,
@@ -423,5 +408,5 @@ pub(crate) fn of_run(
 ) -> Option<Costs> {
     let whole = Duration::from_millis(elapsed_ms);
     let stages = Stages::new(trace, fastgate_base::trace::elapsed_ms(), whole);
-    of("run", origin, doc, &[], (&stages, whole, exit))
+    of(origin, doc, (&stages, whole, exit))
 }

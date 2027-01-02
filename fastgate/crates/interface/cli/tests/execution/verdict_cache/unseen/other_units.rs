@@ -55,7 +55,7 @@ fn project() -> Sample {
 fn started(sample: &Sample, args: &[&str]) -> (Vec<String>, i32) {
     let command = sample
         .kept_command()
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .args(args)
         .output();
     let (report, exit) = document(&command.expect("the binary runs"));

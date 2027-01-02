@@ -15,7 +15,7 @@ fn oversized_event_retains_the_refused_verdict() {
     let stream = Stream::start(Mode::Events, 30);
     stream.live.plan(Plan {
         limits: Default::default(),
-        command: "run",
+        kinds: None,
         targets: Vec::new(),
         header: "nothing".into(),
         log: Some(Ok(LogPlace::named(&log))),
@@ -63,7 +63,7 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
         let stream = Stream::start(mode, 30);
         stream.live.plan(Plan {
             limits: Default::default(),
-            command: "run",
+            kinds: None,
             targets: Vec::new(),
             header: "nothing".into(),
             log: Some(Ok(LogPlace::named(&log))),
@@ -111,7 +111,7 @@ fn the_settled_report_keeps_the_starters_core_limit() {
         let stream = Stream::start(Mode::Agent, 30);
         stream.live.plan(Plan {
             limits,
-            command: "run",
+            kinds: None,
             targets: Vec::new(),
             header: "nothing".into(),
             log: Some(Ok(LogPlace::named(&log))),
@@ -406,7 +406,7 @@ fn a_command_that_begins_again_says_why_and_goes_on_with_its_time() {
     let plan = || {
         live.plan(Plan {
             limits: Default::default(),
-            command: "gate",
+            kinds: None,
             targets: vec![test("early"), test("work")],
             header: "all".into(),
             log: None,

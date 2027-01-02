@@ -194,9 +194,8 @@ impl Ask {
     fn asked(self) -> Option<Asked> {
         match self {
             Self::Memory => Some(Asked::Memory),
-            Self::SoftLine => Some(Asked::MemorySoft),
             Self::WriteCap => Some(Asked::WriteCap),
-            Self::Swap | Self::Cpu => None,
+            Self::SoftLine | Self::Swap | Self::Cpu => None,
         }
     }
 

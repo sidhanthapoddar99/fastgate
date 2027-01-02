@@ -55,7 +55,7 @@ pub struct ProjectFile {
     /// Cross-language typecheck defaults (`parallel`).
     #[serde(default)]
     pub typecheck: CategorySection,
-    /// The rungs `fastgate gate` leaves out on purpose.
+    /// The kinds of check that `fastgate run` leaves out on purpose.
     #[serde(default)]
     pub gate: super::gate::GateSection,
     /// Where `fastgate merge` lands branches, and the project's commands around it.

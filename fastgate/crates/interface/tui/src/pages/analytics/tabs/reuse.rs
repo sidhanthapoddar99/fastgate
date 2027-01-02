@@ -105,9 +105,9 @@ fn chosen(reuse: &Reuse) -> Group {
                 format!("{}, {took}", runs(chosen.repeated.runs)),
             )
         }),
-        (reuse.gates_unstated > 0).then(|| {
-            let gates = fmt::count(reuse.gates_unstated as u64, "gate", "gates");
-            Fact::new("Not in it", format!("the lint and types of {gates}"))
+        (reuse.runs_unstated > 0).then(|| {
+            let runs = fmt::count(reuse.runs_unstated as u64, "run", "runs");
+            Fact::new("Not in it", format!("the lint and types of {runs}"))
         }),
     ]
     .into_iter()

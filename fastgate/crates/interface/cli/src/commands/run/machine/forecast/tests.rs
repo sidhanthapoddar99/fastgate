@@ -120,7 +120,7 @@ fn key_of(targets: &[&str], cap: Cap, one: &str) -> String {
     let picked = crate::runview::named(&loaded, &names).unwrap();
     let project = ProjectId::explicit("fixture").unwrap();
     let (run, checkout) = (RunId::generate(), Checkout::new(&loaded.root));
-    let work = crate::commands::run::gate::work(&loaded, &project, &picked, &run, &checkout);
+    let work = crate::commands::run::rung::work(&loaded, &project, &picked, &run, &checkout);
     let mut request = super::super::request(&queue(dir.path()), &work).unwrap();
     request.checkout_cap = cap;
     key(&work, &request).unwrap()

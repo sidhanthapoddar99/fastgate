@@ -1,3 +1,4 @@
+use crate::common::kinds::{kind, since};
 use crate::common::{LIGHT_JOBS, Sample, code, commit, conforms, git, guard_off};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
@@ -10,7 +11,6 @@ mod coverage;
 mod delta;
 mod exact;
 mod follow_ups;
-mod git_target;
 mod ground;
 mod inspect;
 pub(crate) mod merge;
@@ -110,7 +110,7 @@ fn gate(sample: &Sample, args: &[&str], expected: i32) -> Value {
 }
 
 fn gate_with_env(sample: &Sample, args: &[&str], expected: i32, env: &[(&str, &str)]) -> Value {
-    let mut words = vec!["gate"];
+    let mut words = vec!["run"];
     words.extend_from_slice(args);
     let defaults = [LIGHT_JOBS];
     let (doc, out) = sample.json_env(&words, &[&defaults, env].concat());
@@ -121,7 +121,7 @@ fn gate_with_env(sample: &Sample, args: &[&str], expected: i32, env: &[(&str, &s
 }
 
 fn statuses(doc: &Value) -> Vec<&str> {
-    doc["rungs"]
+    doc["kinds"]
         .as_array()
         .unwrap()
         .iter()
@@ -140,8 +140,8 @@ fn lint_failure_stops_before_typecheck() {
     }
     let sample = fixture();
     fs::write(sample.dir.path().join("app/lint.py"), "value = 'bad'\n").unwrap();
-    let doc = gate(&sample, &["--all"], 1);
-    assert_eq!(statuses(&doc), ["failed", "not-run", "not-run", "not-run"]);
+    let doc = gate(&sample, &[], 1);
+    assert_eq!(statuses(&doc), ["failed", "not_run", "not_run", "not_run"]);
     assert!(!sample.dir.path().join(".git/tsc.checks").exists());
 }
 
@@ -165,13 +165,10 @@ fn no_fail_fast_runs_every_check_of_every_step_after_a_failure() {
         ".fastgate/boundaries/later.yaml",
         "paths: [verdict.txt]\ncustom:\n  also: { type: test, run: ['false'], reads: [] }\n",
     );
-    let doc = gate(
-        &sample,
-        &["--all", "--no-fail-fast", "--max-threads", "1"],
-        1,
-    );
+    let doc = gate(&sample, &["--no-fail-fast", "--max-threads", "1"], 1);
     assert_eq!(statuses(&doc), ["failed", "failed", "failed", "passed"]);
-    let tests = doc["rungs"][2]["details"]["targets"].as_array().unwrap();
+    let tests = kind(&doc, "tests");
+    let tests = tests["targets"].as_array().unwrap();
     let states: Vec<_> = tests.iter().map(|test| &test["status"]).collect();
     assert_eq!(states, ["failed", "failed"], "{doc:#}");
 }
@@ -184,16 +181,16 @@ fn a_missing_tool_allows_later_rungs_and_never_certifies_green() {
     let sample = fixture();
     let root = sample.dir.path();
     fs::remove_file(root.join("app/ruff")).unwrap();
-    let doc = gate(&sample, &["--all"], 3);
+    let doc = gate(&sample, &[], 3);
     assert_eq!(
         statuses(&doc),
-        ["could-not-run", "passed", "passed", "passed"]
+        ["could_not_run", "passed", "passed", "passed"]
     );
     fs::write(root.join("app/a.ts"), "// broken\n").unwrap();
-    let doc = gate(&sample, &["--all"], 1);
+    let doc = gate(&sample, &[], 1);
     assert_eq!(
         statuses(&doc),
-        ["could-not-run", "failed", "not-run", "not-run"]
+        ["could_not_run", "failed", "not_run", "not_run"]
     );
 }
 
@@ -205,12 +202,12 @@ fn a_test_failure_blocks_check_but_overlapping_boundaries_pass() {
     let sample = fixture();
     let root = sample.dir.path();
     fs::write(root.join("verdict.txt"), "fail\n").unwrap();
-    let doc = gate(&sample, &["--all"], 1);
-    assert_eq!(statuses(&doc), ["passed", "passed", "failed", "not-run"]);
+    let doc = gate(&sample, &[], 1);
+    assert_eq!(statuses(&doc), ["passed", "passed", "failed", "not_run"]);
     fs::write(root.join("verdict.txt"), "pass\n").unwrap();
     let overlap = "paths: [app/a.ts]\ncustom:\n  ok: { type: test, run: ['true'] }\n";
     sample.write(".fastgate/boundaries/overlap.yaml", overlap);
-    let doc = gate(&sample, &["--all"], 0);
+    let doc = gate(&sample, &[], 0);
     assert_eq!(statuses(&doc), ["passed"; 4]);
 }
 
@@ -223,19 +220,18 @@ fn delta_reaches_a_committed_failure_outside_the_working_diff() {
     let root = sample.dir.path();
     fs::write(root.join("verdict.txt"), "fail\n").unwrap();
     git(root, &["commit", "-qam", "break the test in a commit"]);
-    let changed = gate(&sample, &["--changed"], 0);
+    let changed = gate(&sample, &["--delta", "HEAD"], 0);
     assert_eq!(
         statuses(&changed),
-        ["no-work", "no-work", "no-work", "passed"]
+        ["no_work", "no_work", "no_work", "passed"]
     );
     let delta = gate(&sample, &["--delta", "HEAD~1"], 1);
-    assert_eq!(delta["command"], "gate");
-    assert_eq!(delta["mode"], "delta");
+    assert_eq!(delta["command"], "run");
     assert!(delta["base"].is_string(), "{delta}");
     assert_ne!(delta["base"], changed["base"]);
-    assert_eq!(delta["base_ref"], "HEAD~1");
-    assert_eq!(delta["rungs"][2]["status"], "failed");
-    conforms(&sample, &["gate"], &delta);
+    assert!(since(&delta, "HEAD~1"), "{delta}");
+    assert_eq!(kind(&delta, "tests")["status"], "failed");
+    conforms(&sample, &["run"], &delta);
 }
 
 /// Agents gate a tree, commit exactly that tree and gate again. The commit changes no counted
@@ -247,16 +243,17 @@ fn a_gate_reuses_the_passes_of_the_gate_before_the_commit_of_the_same_tree() {
     }
     let sample = fixture();
     let states = |doc: &Value| -> Vec<String> {
-        let targets = doc["rungs"][2]["details"]["targets"].as_array().unwrap();
+        let tests = kind(doc, "tests");
+        let targets = tests["targets"].as_array().unwrap();
         let state = |target: &Value| target["cache"]["state"].as_str().unwrap().to_owned();
         targets.iter().map(state).collect()
     };
-    gate(&sample, &["--all"], 0);
+    gate(&sample, &[], 0);
     let edited = app_with(PASSES).replace("app/**]", "app/**, manuals/**]");
     sample.write(APP, &edited);
-    let draft = gate(&sample, &["--all"], 0);
+    let draft = gate(&sample, &[], 0);
     assert_eq!(states(&draft), ["fresh"], "{draft}");
     commit(sample.dir.path(), "exactly the gated tree");
-    let committed = gate(&sample, &["--all"], 0);
+    let committed = gate(&sample, &[], 0);
     assert_eq!(states(&committed), ["reused"], "{committed}");
 }

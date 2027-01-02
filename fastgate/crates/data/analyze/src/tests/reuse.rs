@@ -187,7 +187,7 @@ fn the_units_of_a_gate_count_and_a_gate_that_names_none_is_counted_apart() {
         (Some(secs(640)), 1),
         "nobody measures a unit's"
     );
-    assert_eq!(all.gates_unstated, 1);
+    assert_eq!(all.runs_unstated, 1);
     let rows: Vec<_> = (all.targets.iter())
         .map(|t| (t.kind.as_str(), t.target.as_str(), t.reused, t.ran.times))
         .collect();
@@ -199,7 +199,7 @@ fn the_units_of_a_gate_count_and_a_gate_that_names_none_is_counted_apart() {
     assert_eq!(rows, of_two_kinds);
     let named = answer(&runs, Some("api"), 10);
     assert_eq!(
-        (named.reused, named.ran.times, named.gates_unstated),
+        (named.reused, named.ran.times, named.runs_unstated),
         (0, 4, 0)
     );
 }

@@ -9,7 +9,7 @@ use crate::common::commit;
 const SOURCES: &str = "echo made >> 'GIT/made'\nmkdir -p made\n. seed/part.sh\n";
 
 fn gated(project: &Project, what: &str, want: (usize, usize, i32)) {
-    let (got, report) = asked(project, &["gate"], &[]);
+    let (got, report) = asked(project, &["run", "--delta", "HEAD"], &[]);
     assert_eq!(got, want, "{what}: {report:#}");
 }
 
@@ -22,7 +22,7 @@ fn a_gate_of_the_changes_asks_for_what_waits_for_a_changed_input_of_a_recipe() {
         commit(project.root(), "a script behind the script");
         gated(&project, "nothing changed", (0, 0, 0));
         if made_before {
-            let (got, report) = asked(&project, &["run"], &BOTH);
+            let (got, report) = asked(&project, &["run", "--only", "tests"], &BOTH);
             assert_eq!(got, (1, 0, 0), "{report:#}");
             gated(&project, "nothing changed since", (0, 0, 0));
         }

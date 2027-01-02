@@ -62,7 +62,7 @@ fn rust_discovery_and_cases_get_a_separate_memory_limit_from_cargo_jobs() {
     )
     .unwrap();
 
-    let doc = gate(&sample, &["--test-target", "core.a-wide"], "3500MiB");
+    let doc = gate(&sample, &["core.a-wide"], "3500MiB");
     let read = |name: &str| fs::read_to_string(root.join(".git").join(name)).unwrap();
     assert_eq!(
         (read("case-threads"), read("compiler-jobs")),
@@ -83,7 +83,7 @@ fn a_native_rust_leaf_with_less_than_one_case_of_memory_refuses_to_run() {
         r#"fn main() { std::fs::write(".git/started-cargo", []).unwrap(); }"#,
     )
     .unwrap();
-    let out = gate_output(&sample, &["--test-target", "core.a-wide"], "1400MiB");
+    let out = gate_output(&sample, &["core.a-wide"], "1400MiB");
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 3, "{doc:#}");
     assert!(
@@ -107,7 +107,7 @@ fn a_native_rust_leaf_with_less_than_one_compiler_job_of_memory_refuses_to_build
         r#"fn main() { std::fs::write(".git/started-cargo", []).unwrap(); }"#,
     )
     .unwrap();
-    let out = gate_output(&sample, &["--test-target", "core.a-wide"], "1800MiB");
+    let out = gate_output(&sample, &["core.a-wide"], "1800MiB");
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 3, "{doc:#}");
     assert!(!root.join(".git/started-cargo").exists());
@@ -143,12 +143,12 @@ fn case() {
     let root = sample.dir.path();
     write_workspace(root, &[("later", "", later.as_str())]);
     generate_lockfile(root);
-    gate(&sample, &["--test-all"], "3500MiB");
+    gate(&sample, &["--only", "tests"], "3500MiB");
     assert!(root.join(".git/two-at-once").exists());
 }
 
 fn suite(sample: &Sample) -> Value {
-    gate(sample, &["--test-all"], "4GiB")
+    gate(sample, &["--only", "tests"], "4GiB")
 }
 
 fn gate(sample: &Sample, selection: &[&str], memory: &str) -> Value {
@@ -163,7 +163,9 @@ fn gate_output(sample: &Sample, selection: &[&str], memory: &str) -> Output {
     let (mut command, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
     command
         .args([
-            "gate",
+            "run",
+            "--delta",
+            "HEAD",
             "--max-threads",
             "4",
             "--max-memory",

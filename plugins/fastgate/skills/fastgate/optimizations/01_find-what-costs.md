@@ -13,7 +13,7 @@ Measure before you change the config, because the slowest check is often not the
 fastgate run                          # until it is green
 fastgate run                          # nothing changed: what ran again?
 echo "" >> services/orders/src/lib.rs # one small edit
-fastgate run --changed HEAD           # what ran, and how long
+fastgate run --delta HEAD             # what ran, and how long
 git checkout services/orders/src/lib.rs
 ```
 

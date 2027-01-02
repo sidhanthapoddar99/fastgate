@@ -108,7 +108,7 @@ fn a_change_of_a_file_that_a_target_writes_selects_the_target() {
     let before = project.ran();
     let mut command = project.sample.kept_command();
     let out = command
-        .args(["run", "--changed", "HEAD", "--json"])
+        .args(["run", "--only", "tests", "--changed", "HEAD", "--json"])
         .output();
     let (report, exit) = document(&out.expect("the binary runs"));
     assert_eq!((exit, project.ran()), (0, before + 1), "{report}");

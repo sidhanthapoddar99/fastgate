@@ -2,6 +2,7 @@
 
 use super::{LIB, NO_FORMAT, TYPES, UNIT, app, fs, git, project, report, set_app};
 use crate::common::Sample;
+use crate::common::kinds::kinds;
 use serde_json::Value;
 
 /// Clippy is the only native checker. `lib` follows the default crate root, the mock compiler
@@ -26,8 +27,10 @@ fn edit(sample: &Sample, files: &[(&str, &str)]) {
     }
 }
 
-fn native_rungs(doc: &Value) -> &[Value] {
-    &doc["rungs"].as_array().unwrap()[..2]
+fn native_rungs(doc: &Value) -> Vec<Value> {
+    let mut both = kinds(doc);
+    both.truncate(2);
+    both
 }
 
 #[test]
@@ -38,10 +41,10 @@ fn a_rust_file_embedded_as_text_stays_uncovered() {
         &[("src/sample.rs", "fn sample() {}\n")],
     );
     edit(&sample, &[("src/sample.rs", "fn broken( {\n")]);
-    let doc = report(&sample, &["gate", "--changed"], 3);
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 3);
     for rung in native_rungs(&doc) {
-        assert_eq!(rung["status"], "could-not-run", "{rung}");
-        let diagnostics = rung["details"]["diagnostics"].to_string();
+        assert_eq!(rung["status"], "could_not_run", "{rung}");
+        let diagnostics = rung["diagnostics"].to_string();
         assert!(diagnostics.contains("src/sample.rs"), "{rung}");
     }
 }
@@ -57,7 +60,7 @@ fn an_attributed_module_stays_covered() {
         &sample,
         &[("src/api.rs", "pub fn api() { /* changed */ }\n")],
     );
-    let doc = report(&sample, &["gate", "--changed"], 0);
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 0);
     for rung in native_rungs(&doc) {
         assert_eq!(rung["status"], "passed", "{rung}");
     }
@@ -84,7 +87,7 @@ fn a_path_module_and_its_sibling_child_stay_covered() {
             ),
         ],
     );
-    let doc = report(&sample, &["gate", "--changed"], 0);
+    let doc = report(&sample, &["run", "--delta", "HEAD"], 0);
     for rung in native_rungs(&doc) {
         assert_eq!(rung["status"], "passed", "{rung}");
     }

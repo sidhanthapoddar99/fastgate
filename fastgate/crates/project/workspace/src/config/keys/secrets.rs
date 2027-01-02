@@ -6,7 +6,7 @@ use crate::config::de::Sourced;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// What the gate does about leaked keys.
+/// What a run does about leaked keys.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -18,7 +18,7 @@ pub struct SecretsSection {
     /// Paths to leave out of the check, as globs from the project root.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<Sourced<String>>,
-    /// Findings to show with a reason without failing the gate.
+    /// Findings to show with a reason without failing the run.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub accept: Vec<AcceptSecret>,
 }
@@ -28,12 +28,12 @@ pub struct SecretsSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
-    /// Leave the check out of the gate. A check by hand still runs as a hint.
+    /// Leave the check out of every run. A check by hand still runs as a hint.
     #[default]
     Off,
     /// Show the finding.
     Hint,
-    /// Show the finding and fail the gate. Stop the gate if the check could not finish.
+    /// Show the finding and fail the run. Stop it if the check could not finish.
     Fail,
 }
 

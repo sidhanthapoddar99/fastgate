@@ -75,8 +75,8 @@ fn that_ran(page: &mut Page, story: &Story) {
 
 fn units(page: &mut Page, story: &Story) {
     let columns = [
-        Column::Words("unit"),
-        Column::Words("rung"),
+        Column::Words("check"),
+        Column::Words("kind"),
         Column::Words("result"),
         Column::Number("time"),
         Column::Words(""),
@@ -101,7 +101,7 @@ fn units(page: &mut Page, story: &Story) {
         ]
     };
     let rows: Vec<_> = story.units.iter().map(row).collect();
-    page.table("The units of its other rungs", &columns, &rows);
+    page.table("Its lint, type and own checks", &columns, &rows);
 }
 
 fn reused(page: &mut Page, story: &Story) {

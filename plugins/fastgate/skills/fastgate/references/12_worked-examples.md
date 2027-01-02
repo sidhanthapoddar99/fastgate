@@ -6,7 +6,7 @@ Open this page when a project needs more than one template shows. Each section i
 - § Generated code that the tests read
 - § Databases
 - § Compose, and tests that start their own containers
-- § Your own commands in the gate
+- § Your own commands
 
 ## A monorepo of three languages
 
@@ -244,7 +244,7 @@ Traps:
 - Without `-p "{STACK}"` two worktrees share one stack, and one run ends it under the other.
 - The tests of `kafka` start their container themselves, so fastgate sees no image. `container-images` names it, and the pass ends when another image stands behind the name.
 
-## Your own commands in the gate
+## Your own commands
 
 A TypeScript project with ESLint in place of Oxlint, shell scripts, and a check of the licences.
 
@@ -288,6 +288,6 @@ custom:
 
 Traps:
 
-- Without `reads` a `custom` runs in every gate, because fastgate can't know what it opens.
+- Without `reads` a `custom` runs each time, because fastgate can't know what it opens.
 - A script that a command names counts by itself. A file that it opens, such as `licences.json`, does not.
-- `fastgate lint` runs the built-in checks and each `custom` with `type: lint` or `format`. `fastgate gate` runs every `custom`, and `fastgate run web.eslint` only that one.
+- `fastgate run --only lint` runs the built-in checks and each `custom` with `type: lint` or `format`. A bare `fastgate run` runs every `custom`, and `fastgate run web.eslint` only that one.

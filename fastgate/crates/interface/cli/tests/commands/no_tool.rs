@@ -2,7 +2,7 @@
 //! each boundary, and the gate names the code. What a person turned off is on purpose, and only
 //! then a text may say so.
 
-use crate::common::{Sample, code, commit, document, stdout};
+use crate::common::{Sample, code, commit, document, kinds::error, stdout};
 use serde_json::{Value, json};
 
 const MAIN: &str = ".fastgate/fastgate.yaml";
@@ -132,17 +132,17 @@ fn a_gate_explains_why_typescript_cannot_find_a_project_to_check() {
     let why = "no tsconfig.json";
     let hints = hints(&sample);
     assert!(hints.iter().any(|hint| hint.contains(why)), "{hints:?}");
-    let text = said(&sample, &["gate", "--all"]);
+    let text = said(&sample, &["run"]);
     assert!(text.contains("typecheck") && text.contains(why), "{text}");
-    let (doc, exit) = told(&sample, &["gate", "--all"]);
+    let (doc, exit) = told(&sample, &["run"]);
     assert_eq!(exit, 0, "{doc}");
     assert!(doc["without_tool"]["line"].as_str().unwrap().contains(why));
 
     sample.write("web/src/a.ts", "export const a = 2;\n");
-    let (doc, exit) = told(&sample, &["typecheck"]);
+    let (doc, exit) = told(&sample, &["run", "--only", "types", "--delta", "HEAD"]);
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9014", "{doc}");
-    assert!(doc["diagnostics"][0].to_string().contains(why), "{doc}");
+    assert_eq!(error(&doc)["code"], "FG9014", "{doc}");
+    assert!(error(&doc).to_string().contains(why), "{doc}");
 
     sample.write(WEB, &web("typecheck: true\n"));
     sample.write(
@@ -154,7 +154,7 @@ fn a_gate_explains_why_typescript_cannot_find_a_project_to_check() {
         "if [ \"$1\" = --version ]; then echo 'Version 7.0.2'; exit 0; fi\n\
          echo 'compiler help'\nexit 1\n",
     );
-    let (doc, exit) = told(&sample, &["typecheck", "web.typecheck"]);
+    let (doc, exit) = told(&sample, &["run", "web.typecheck"]);
     assert_eq!(exit, 3, "{doc}");
     assert!(doc.to_string().contains("compiler help"), "{doc}");
 }
@@ -173,17 +173,17 @@ fn a_lone_typecheck_explains_a_missing_project_even_when_init_turned_it_off() {
             r#"{"devDependencies":{"typescript":"5"}}"#,
         ),
     ]);
-    let (doc, exit) = told(&sample, &["typecheck"]);
+    let (doc, exit) = told(&sample, &["run", "--only", "types", "--delta", "HEAD"]);
     assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9014");
+    assert_eq!(error(&doc)["code"], "FG9014");
     assert!(
-        doc["diagnostics"][0]
+        error(&doc)
             .to_string()
             .contains("no tsconfig.json here or above"),
         "{doc}"
     );
     sample.write("tsconfig.json", "{}");
-    let (doc, exit) = told(&sample, &["typecheck"]);
+    let (doc, exit) = told(&sample, &["run", "--only", "types", "--delta", "HEAD"]);
     assert_eq!(exit, 3, "{doc}");
     assert!(!doc.to_string().contains("no tsconfig.json"), "{doc}");
 }
@@ -226,23 +226,23 @@ fn a_path_without_a_file_has_one_warning_where_the_boundary_has_no_check() {
 fn a_gate_names_the_changed_code_that_no_tool_looked_at() {
     let sample = project(&[]);
     sample.write("web/logo.svg", "<svg>2</svg>\n");
-    let text = said(&sample, &["gate"]);
+    let text = said(&sample, &["run", "--delta", "HEAD"]);
     assert!(!text.contains(LINE), "a picture is no code: {text}");
 
     sample.write("web/src/a.ts", "export const a = ;\n");
-    let text = said(&sample, &["gate"]);
+    let text = said(&sample, &["run", "--delta", "HEAD"]);
     let line = format!("{LINE}lint of web; format of web; typecheck of web\n");
     assert_eq!(text.matches(&line).count(), 1, "{text}");
     for word in ["intentionally", "gate.without"] {
         assert!(!text.contains(word), "{word}: {text}");
     }
-    let (doc, _) = told(&sample, &["gate"]);
+    let (doc, _) = told(&sample, &["run", "--delta", "HEAD"]);
     let all_three =
         ["lint", "format", "typecheck"].map(|check| json!({"check": check, "boundary": "web"}));
     let told = json!({"checks": all_three, "line": line.trim_end()});
     assert_eq!(doc["without_tool"], told, "{doc:#}");
     // Not every computer has ruff and mypy, which `api` needs now, so the exit says nothing here.
-    let all = sample.kept_command().args(["gate", "--all"]).output();
+    let all = sample.kept_command().args(["run"]).output();
     let text = stdout(&all.expect("fastgate starts"));
     assert_eq!(text.matches(&line).count(), 1, "{text}");
 }
@@ -252,13 +252,13 @@ fn a_gate_names_the_changed_code_that_no_tool_looked_at() {
 fn a_gate_of_a_project_without_any_tool_names_all_of_its_code() {
     let plain = ("api/pyproject.toml", "[project]\nname = \"api\"\n");
     let sample = project(&[plain]);
-    let text = said(&sample, &["gate", "--all"]);
+    let text = said(&sample, &["run"]);
     let line = format!("{LINE}lint of api, web; format of web; typecheck of api, web\n");
     assert!(text.contains(&line), "{text}");
-    assert!(text.contains("fastgate gate passed (exit 0)"), "{text}");
+    assert!(text.contains("fastgate run: green"), "{text}");
 
     sample.write("web/src/a.ts", "export const a = 2;\n");
-    let text = said(&sample, &["gate"]);
+    let text = said(&sample, &["run", "--delta", "HEAD"]);
     assert!(
         text.contains(&format!(
             "{LINE}lint of web; format of web; typecheck of web\n"
@@ -272,7 +272,7 @@ fn a_gate_says_that_code_is_unchecked_on_purpose_only_where_a_person_wrote_it() 
     let off = web("lint: false\nformat: false\ntypecheck: false\n");
     let sample = project(&[(WEB, &off)]);
     sample.write("web/src/a.ts", "export const a = 2;\n");
-    let text = said(&sample, &["gate"]);
+    let text = said(&sample, &["run", "--delta", "HEAD"]);
     for rung in ["lint", "typecheck"] {
         let line = format!("{rung} · intentionally unchecked 1 (web/src/a.ts via web/**)");
         assert!(text.contains(&line), "{line}: {text}");
@@ -286,9 +286,14 @@ fn a_gate_says_that_code_is_unchecked_on_purpose_only_where_a_person_wrote_it() 
         (without, "`gate.without` leaves it out"),
     ] {
         let sample = project(&[(MAIN, main), (API, alone), (WEB, &off)]);
-        let text = said(&sample, &["gate", "--all"]);
-        let line = format!("fastgate gate passed, without lint and typecheck: {why} (exit 0)");
-        assert!(text.contains(&line), "{line}: {text}");
+        let text = said(&sample, &["run"]);
+        assert!(text.contains("fastgate run: green"), "{text}");
+        let lines: Vec<_> = text.lines().collect();
+        for kind in ["lint: no work", "types: no work"] {
+            let mut pairs = lines.windows(2);
+            let said = pairs.any(|pair| pair[0].starts_with(kind) && pair[1].trim() == why);
+            assert!(said, "{kind}, {why}: {text}");
+        }
     }
 }
 
@@ -298,7 +303,7 @@ fn a_gate_is_silent_where_a_command_of_the_project_does_the_check() {
     let own = "  l: { type: lint, run: [cat, web/src/a.ts] }\n  f: { type: format, run: [cat, web/src/a.ts] }\n  t: { type: typecheck, run: [cat, web/src/a.ts] }\n";
     let sample = project(&[(WEB, &web(own))]);
     sample.write("web/src/a.ts", "export const a = 2;\n");
-    let text = said(&sample, &["gate"]);
+    let text = said(&sample, &["run", "--delta", "HEAD"]);
     for word in [LINE, "intentionally", "without lint", "without typecheck"] {
         assert!(!text.contains(word), "{word}: {text}");
     }
@@ -307,7 +312,7 @@ fn a_gate_is_silent_where_a_command_of_the_project_does_the_check() {
     let no_fmt = "  l: { type: lint, run: [cat, web/src/a.ts] }\n  t: { type: typecheck, run: [cat, web/src/a.ts] }\n";
     let sample = project(&[(WEB, &web(no_fmt))]);
     sample.write("web/src/a.ts", "export const a = 2;\n");
-    let text = said(&sample, &["gate"]);
+    let text = said(&sample, &["run", "--delta", "HEAD"]);
     assert!(text.contains(&format!("{LINE}format of web\n")), "{text}");
 }
 
@@ -320,7 +325,7 @@ fn a_boundary_without_a_language_does_not_hide_what_is_missing() {
         ("web/e2e/a.ts", "export const a = 1;\n"),
     ]);
     sample.write("web/e2e/a.ts", "export const a = 2;\n");
-    let text = said(&sample, &["gate"]);
+    let text = said(&sample, &["run", "--delta", "HEAD"]);
     let line = format!("{LINE}lint of web; format of web; typecheck of web\n");
     assert!(text.contains(&line), "{text}");
     assert!(!text.contains("intentionally"), "{text}");
@@ -330,12 +335,12 @@ fn a_boundary_without_a_language_does_not_hide_what_is_missing() {
 fn a_lone_lint_names_the_code_that_it_did_not_look_at() {
     let sample = project(&[]);
     sample.write("web/src/a.ts", "export const a = 2;\n");
-    let text = said(&sample, &["lint"]);
+    let text = said(&sample, &["run", "--only", "lint", "--delta", "HEAD"]);
     assert!(
-        text.ends_with(&format!("{LINE}lint of web; format of web\n")),
+        text.contains(&format!("{LINE}lint of web; format of web\n")),
         "{text}"
     );
-    let (doc, _) = told(&sample, &["typecheck"]);
+    let (doc, _) = told(&sample, &["run", "--only", "types", "--delta", "HEAD"]);
     assert_eq!(
         doc["without_tool"]["checks"],
         json!([{"check": "typecheck", "boundary": "web"}]),

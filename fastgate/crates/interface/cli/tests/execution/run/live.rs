@@ -77,7 +77,7 @@ fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
 fn a_red_run_on_a_terminal_marks_the_failed_target_and_names_the_next_step() {
     let s = Sample::new();
     checks(&s, OK_AND_BAD);
-    let args = ["run", "--no-fail-fast"];
+    let args = ["run", "--only", "tests", "--no-fail-fast"];
     let (code, shown) = on_a_terminal(&s, &args, &[("NO_COLOR", "1")], Some(80));
     assert_eq!(code, Some(1), "{shown}");
     let want = [
@@ -105,7 +105,7 @@ fn a_gate_on_a_terminal_shows_its_targets_before_its_report() {
     ]);
     crate::common::commit(s.dir.path(), "one target");
     let colour = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
-    let (code, shown) = on_a_terminal(&s, &["gate", "--all"], &colour, Some(100));
+    let (code, shown) = on_a_terminal(&s, &["run"], &colour, Some(100));
     assert_eq!(code, Some(0), "{shown}");
     let selected = shown.find("the whole project");
     let running = shown.find("0/1 check").expect("the board");

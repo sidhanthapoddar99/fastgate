@@ -255,17 +255,18 @@ fn a_wrapper_from_the_checkout_counts() {
     kept(&project);
 }
 
-/// Both commands must select the group from a previous pass, without the user naming it.
-/// Restore green between edits so an earlier failure cannot force the other command to run.
+/// A run of the whole project and one of the changes must select the group from a previous pass,
+/// without the user naming it. Restore green between edits so an earlier failure cannot force the
+/// other one to run.
 #[cfg(target_os = "linux")]
 fn loaded_edit(project: &Project, target: &str, file: &str, bad: &str) {
     let good = std::fs::read_to_string(project.root().join(file)).unwrap();
     let mut wrong = Vec::new();
-    for command in ["run", "gate"] {
+    for words in [&["run"][..], &["run", "--delta", "HEAD"]] {
         project.write(file, bad);
-        let (report, exit) = project.ask(&[command]);
+        let (report, exit) = project.ask(words);
         if exit != 1 {
-            wrong.push(format!("{command} gave {exit}: {}", report["diagnostics"]));
+            wrong.push(format!("{words:?} gave {exit}: {}", report["diagnostics"]));
         }
         project.write(file, &good);
         let (report, exit) = project.ask(&["run", target]);

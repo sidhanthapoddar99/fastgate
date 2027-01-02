@@ -154,7 +154,7 @@ pub enum TestTool {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Custom {
-    /// What kind of check it is, which is where it stands in the gate: `lint`, `format`,
+    /// What kind of check it is, which is where it stands in a run: `lint`, `format`,
     /// `typecheck`, `test` or `check`.
     #[serde(rename = "type")]
     pub kind: Sourced<Kind>,
@@ -226,7 +226,7 @@ pub struct Custom {
     pub reuse: Option<Sourced<Reuse>>,
 }
 
-/// The kind of a check, which is its place in the gate.
+/// The kind of a check, which is its place in a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]

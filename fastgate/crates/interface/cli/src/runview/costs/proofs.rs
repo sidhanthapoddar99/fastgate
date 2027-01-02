@@ -1,7 +1,7 @@
 //! What each target, part and unit of a command worked on, and the scripts that ran for them: the
 //! report says how each ended, and the command itself what was asked of each.
 
-use super::{Origin, Rung, rows, rungs};
+use super::{Origin, kinds, rows};
 use crate::runview::{Picked, proof};
 use fastgate_analytics::commands::{Proof, Question, StepCost};
 use fastgate_lang_rust::runner::asks_doctests;
@@ -67,17 +67,14 @@ fn packages(scope: &RustScope) -> Vec<String> {
     }
 }
 
-/// One for each leaf and for each unit of the gate's other steps, whatever became of it. A row that
+/// One for each leaf and for each check of the other kinds, whatever became of it. A row that
 /// the report has and that is no leaf counts too. Of one that the report does not have, the cases
 /// that were seen to end still say when the first was red.
-pub(super) fn all(
-    (tests, steps): (&Value, &[Rung<'_>]),
-    origin: &Origin,
-    started_ms: i64,
-) -> Vec<Proof> {
+pub(super) fn all(doc: &Value, origin: &Origin, started_ms: i64) -> Vec<Proof> {
     let read =
-        |of: rungs::Listed<'_>| proof::read(of.kind, (of.target, of.part), of.row, started_ms);
-    let mut found: Vec<Proof> = (rungs::targets(Proof::TEST, tests).into_iter())
+        |of: kinds::Listed<'_>| proof::read(of.kind, (of.target, of.part), of.row, started_ms);
+    let mut found: Vec<Proof> = kinds::tests(doc)
+        .flat_map(|target| kinds::listed(Proof::TEST, target))
         .map(read)
         .collect();
     for leaf in &origin.leaves {
@@ -106,16 +103,22 @@ pub(super) fn all(
             }
         }
     }
-    found.extend(rungs::units(steps).into_iter().map(read));
+    for kind in kinds::beside(doc) {
+        let units = kind.targets();
+        found.extend(
+            units
+                .flat_map(|unit| kinds::listed(kind.name, unit))
+                .map(read),
+        );
+    }
     found
 }
 
-/// The scripts that ran for the targets of the run and of the gate's other steps.
-pub(super) fn steps((tests, steps): (&Value, &[Rung<'_>]), started_ms: i64) -> Vec<StepCost> {
-    let others = rungs::checks(steps).map(|step| (step.name, &step.details["commands"]));
-    let runs = std::iter::once((Proof::TEST, tests)).chain(others);
-    let each = |(kind, doc)| rows(doc, "steps").filter_map(move |row| step(kind, row, started_ms));
-    runs.flat_map(each).collect()
+/// The scripts that ran for the checks of the run.
+pub(super) fn steps(doc: &Value, started_ms: i64) -> Vec<StepCost> {
+    let ran = rows(doc, "steps");
+    ran.filter_map(|row| step(kinds::name_of(doc, row), row, started_ms))
+        .collect()
 }
 
 fn step(kind: &str, row: &Value, started_ms: i64) -> Option<StepCost> {
@@ -232,29 +235,23 @@ mod tests {
     #[test]
     fn every_target_part_and_unit_has_a_proof_whatever_became_of_it() {
         let proof = |checked: &str| json!({"checked": checked, "first_red_ms": 1_250});
-        let tests = json!({
+        let doc = json!({
+            "kinds": [
+                {"name": "lint", "status": "passed", "elapsed_ms": 0},
+                {"name": "tests", "status": "failed", "elapsed_ms": 1},
+            ],
             "targets": [
-                {"name": "all", "proof": proof("never read"), "parts": [
+                {"name": "ruff", "kind": "lint", "proof": {"work": "00000000000000ff"}},
+                {"name": "own", "kind": "lint", "status": "passed"},
+                {"name": "all", "kind": "tests", "proof": proof("never read"), "parts": [
                     {"name": "one", "status": "failed", "proof": proof("red")},
                     {"name": "gone", "status": "filtered"},
                 ]},
-                {"name": "unasked", "status": "passed", "proof": proof("reused")},
+                {"name": "unasked", "kind": "tests", "status": "passed", "proof": proof("reused")},
             ],
+            "steps": [{"name": "gen", "kind": "lint", "passed": false, "started_ms": 900,
+                "wall_ms": 5.0}],
         });
-        let lint = json!({
-            "units": [{"name": "ruff", "proof": {"work": "00000000000000ff"}}],
-            "commands": {
-                "targets": [{"name": "own", "status": "passed"}],
-                "steps": [{"name": "gen", "passed": false, "started_ms": 900, "wall_ms": 5.0}],
-            },
-        });
-        let rungs = [Rung {
-            name: "lint",
-            status: "passed",
-            elapsed: Duration::ZERO,
-            details: &lint,
-            writes: Err("a test".into()),
-        }];
         let dir = tempfile::tempdir().expect("temp");
         let mut origin = crate::runview::costs::tests::origin(dir.path());
         origin.leaves = vec![
@@ -264,7 +261,7 @@ mod tests {
         ];
         origin.ended.saw(&red_case("cut"), 1_400);
         origin.ended.saw(&red_case("unasked"), 1_400);
-        let found = all((&tests, &rungs), &origin, 1_000);
+        let found = all(&doc, &origin, 1_000);
         let names: Vec<_> = (found.iter())
             .map(|p| (p.kind.as_str(), p.target.as_str(), p.part.as_deref()))
             .collect();
@@ -298,7 +295,7 @@ mod tests {
         );
         assert_eq!(found[4].work, Some(255));
 
-        let ran = steps((&tests, &rungs), 1_000);
+        let ran = steps(&doc, 1_000);
         assert_eq!(ran.len(), 1);
         assert_eq!(
             (ran[0].kind.as_str(), ran[0].status.as_str()),

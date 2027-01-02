@@ -304,7 +304,7 @@ fn a_run_that_waited_checks_the_current_edit_under_the_same_grant() {
     edit(&project, "alpha", "before");
     let busy = Busy::new(&project);
     let (run, ticket) = busy.waiting(
-        &["run", "--json", "--changed", "HEAD"],
+        &["run", "--only", "tests", "--json", "--changed", "HEAD"],
         &[("FG_TEST_COLD_MEMORY_MIB", "2048")],
     );
     fs::write(source(root, "alpha"), counted("alpha")).unwrap();
@@ -328,16 +328,16 @@ fn a_run_that_waited_checks_the_current_edit_under_the_same_grant() {
 #[test]
 fn a_run_that_waited_and_has_no_change_left_reports_the_same_as_a_new_run() {
     let project = workspace();
-    let args = ["run", "--json", "--changed", "HEAD"];
+    let args = ["run", "--only", "tests", "--json", "--changed", "HEAD"];
     edit(&project, "alpha", "before");
     let busy = Busy::new(&project);
     let (run, _) = busy.waiting(&args, &[]);
     fs::write(source(project.dir.path(), "alpha"), counted("alpha")).unwrap();
     busy.free();
-    let waited = assert_json_exit(&run.wait_with_output().unwrap(), 3);
-    let fresh = assert_json_exit(&project.kept_command().args(args).output().unwrap(), 3);
-    assert_eq!(fresh["diagnostics"][0]["code"], "FG6026", "{fresh}");
-    assert_eq!(waited["diagnostics"][0]["code"], "FG6026", "{waited}");
+    let waited = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+    let fresh = assert_json_exit(&project.kept_command().args(args).output().unwrap(), 0);
+    assert_eq!(fresh["no_work"], "nothing_changed", "{fresh}");
+    assert_eq!(waited["no_work"], "nothing_changed", "{waited}");
     assert!(executions(&project).is_empty());
 }
 
@@ -354,7 +354,7 @@ fn a_run_that_waited_uses_the_new_default_group() {
     let root = project.dir.path();
     commit(root, "one group");
     let busy = Busy::new(&project);
-    let (run, _) = busy.waiting(&["run", "--json"], &[]);
+    let (run, _) = busy.waiting(&["run", "--only", "tests", "--json"], &[]);
     configure("new");
     busy.free();
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);

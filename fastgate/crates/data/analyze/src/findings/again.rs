@@ -102,7 +102,7 @@ pub(crate) fn repeats<'a>(runs: &[&'a Command]) -> (Vec<&'a Command>, usize) {
     (after_green(&known), runs.len() - known.len())
 }
 
-/// Whether its passes answered all of it. A gate keeps the time of its lint and typecheck then too,
+/// Whether its passes answered all of it. A run keeps the time of its lint and typecheck then too,
 /// so there its units tell.
 fn answered(run: &Command) -> bool {
     let tests = run.targets.iter().any(|t| t.kind == TEST);
@@ -165,7 +165,7 @@ fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
 /// How many reasons a finding names.
 const REASONS: usize = 3;
 
-/// The kind of target that this looks at. A gate's other steps come before its tests, so they
+/// The kind of target that this looks at. The other steps of a run come before its tests, so they
 /// hardly ever set its end.
 const TEST: &str = "test";
 

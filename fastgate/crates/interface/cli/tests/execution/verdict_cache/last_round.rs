@@ -36,7 +36,9 @@ const BESIDE: &str = "  beside: { type: test, run: [cat, text], reads: [] }\n";
 
 fn run(project: &Project, exit: i32) -> Value {
     let mut command = project.sample.kept_command();
-    let out = command.args(["run", "--json", "--no-fail-fast"]).output();
+    let out = command
+        .args(["run", "--only", "tests", "--json", "--no-fail-fast"])
+        .output();
     let (report, ended) = document(&out.expect("the binary runs"));
     assert_eq!(ended, exit, "{report}");
     report
@@ -92,7 +94,9 @@ fn the_text_calls_nothing_reused_that_ran_before_the_last_round() {
         let (t, writer) = settled(&project);
         project.write("text", "two");
         let mut command = project.sample.kept_command();
-        let out = command.args(["run", "--agent", "--no-fail-fast"]).output();
+        let out = command
+            .args(["run", "--only", "tests", "--agent", "--no-fail-fast"])
+            .output();
         let out = out.expect("the binary runs");
         let said = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{said}");
@@ -139,7 +143,9 @@ fn a_target_that_is_red_at_the_end_makes_the_run_red() {
 
 fn run_checks(project: &Project, exit: i32) -> Value {
     let mut command = project.sample.kept_command();
-    let out = command.args(["run", "--json", "--no-fail-fast"]).output();
+    let out = command
+        .args(["run", "--only", "tests", "--json", "--no-fail-fast"])
+        .output();
     let (report, ended) = document(&out.expect("the binary runs"));
     assert_eq!(ended, exit, "{report}");
     report

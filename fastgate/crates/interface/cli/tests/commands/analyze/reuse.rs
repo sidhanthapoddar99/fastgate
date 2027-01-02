@@ -73,7 +73,7 @@ fn the_reasons_are_the_same_from_a_store_and_from_its_export() {
 
     let text = stdout(&sample.run(&["analyze", "reuse"]));
     for said in [
-        "An earlier pass answered 1 time for a test group or a unit of a gate",
+        "An earlier pass answered 1 time for a test group or another check",
         "changed: environment",
         "PATH (2)",
         "the command chose some of the cases",
@@ -149,7 +149,7 @@ fn a_gate_says_which_of_its_units_ran_and_what_held_it_up() {
     for said in [
         "  no uncommitted file\n",
         "Who had been granted threads while it waited, 1 run of 1",
-        "The units of its other rungs",
+        "Its lint, type and own checks",
         "reused, the time of its pass",
         "  py: the first run in this checkout\n",
     ] {

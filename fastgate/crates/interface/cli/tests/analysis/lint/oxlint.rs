@@ -63,11 +63,11 @@ fn removing_an_oxlint_ignore_or_suppression_checks_unchanged_sources() {
         git(root, &["add", &input]);
         git(root, &["commit", "-qm", "hide the tracked finding"]);
         fs::remove_file(root.join(input)).unwrap();
-        let (doc, out) = sample.json(&["lint"]);
+        let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
         assert_eq!(code(&out), 1, "{name}: {doc}");
-        assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+        assert_eq!(doc["targets"][0]["checked"], 2, "{doc}");
         assert_eq!(
-            doc["units"][0]["findings"][0]["file"], "app/src/b.ts",
+            doc["targets"][0]["findings"][0]["file"], "app/src/b.ts",
             "{doc}"
         );
     }
@@ -87,15 +87,15 @@ fn removing_an_oxlint_custom_ignore_in_a_child_directory_checks_unchanged_source
         &["commit", "-qm", "ignore a source from its own directory"],
     );
 
-    let (before, out) = sample.json(&["lint", "--changed", "HEAD~1"]);
+    let (before, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD~1"]);
     assert_eq!(code(&out), 0, "{before}");
-    assert_eq!(before["units"][0]["checked"], 1, "{before}");
+    assert_eq!(before["targets"][0]["checked"], 1, "{before}");
     fs::remove_file(root.join(ignore)).unwrap();
-    let (after, out) = sample.json(&["lint"]);
+    let (after, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&out), 1, "{after}");
-    assert_eq!(after["units"][0]["checked"], 2, "{after}");
+    assert_eq!(after["targets"][0]["checked"], 2, "{after}");
     assert_eq!(
-        after["units"][0]["findings"][0]["file"], "app/src/b.ts",
+        after["targets"][0]["findings"][0]["file"], "app/src/b.ts",
         "{after}"
     );
 }

@@ -163,7 +163,7 @@ impl Project {
     /// A run of the project's checkout at `root`.
     fn run_at(&self, root: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32, String) {
         let _ = fs::remove_dir_all(root.join("marks"));
-        let args = [&["run", "--json"], args].concat();
+        let args = [&["run", "--only", "tests", "--json"][..], args].concat();
         let home = self.0.home.path().join("fastgate");
         let out = fixture::run(root, &home, &args, env);
         let (doc, exit) = document(&out);
@@ -377,7 +377,7 @@ fn a_stop_ends_the_doctests_and_the_cases_beside_them() {
     let _ = fs::remove_dir_all(project.marks());
     let (mut command, _runtime) = fixture::command(project.0.dir.path(), &home);
     command
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .envs([("FIXTURE_MEET", "never")]);
     let marks = project.marks();
     let both = || marks.join("doc").exists() && marks.join("case").exists();

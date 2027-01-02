@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_hidden_character_or_a_very_long_text_is_refused_with_a_reason() {
-        assert!(refused("fastgate gate").is_none());
+        assert!(refused("fastgate last").is_none());
         for bad in ["a\nb", "a\x1b[2Jb", "a\u{7f}"] {
             assert!(
                 refused(bad).unwrap().contains("hidden character"),
@@ -167,14 +167,14 @@ mod tests {
 
     #[test]
     fn a_folder_is_quoted_for_a_space_and_left_out_for_a_quote() {
-        let there = |folder| in_folder("fastgate gate", folder);
+        let there = |folder| in_folder("fastgate last", folder);
         assert_eq!(
             there("/work/a-b/.worktrees/slot-2").unwrap(),
-            "cd /work/a-b/.worktrees/slot-2 && fastgate gate"
+            "cd /work/a-b/.worktrees/slot-2 && fastgate last"
         );
         assert_eq!(
             there("/work/my $HOME").unwrap(),
-            "cd '/work/my $HOME' && fastgate gate"
+            "cd '/work/my $HOME' && fastgate last"
         );
         assert_eq!(there("/work/it's"), None);
         assert_eq!(there("/work/a\nb"), None);

@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "secrets",
-    group: Group::Lint,
+    group: Group::Checks,
     project: Project::Anywhere,
     command,
     run,
@@ -41,7 +41,7 @@ pub(crate) const SPEC: Spec = Spec {
         }],
         related: &["check", "vulnerabilities"],
         exit_codes: &[
-            (0, "the check finished and no finding fails the gate"),
+            (0, "the check finished and no finding fails a whole run"),
             (1, "a leaked key counts under `secrets.level: fail`"),
             (2, "invalid arguments or settings"),
             (3, "the change could not be checked in full"),

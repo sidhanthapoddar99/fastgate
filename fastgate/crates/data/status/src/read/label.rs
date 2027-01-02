@@ -1,14 +1,15 @@
 //! The target a queue lease names, as a person reads it.
 //!
 //! fastgate's runs label a lease `run:target:<name>`, with `:rust`, `:go` or a test tool's name
-//! after it when that is the target's runner, `run:targets` for several targets and `run:outputs`
-//! for a claim on a run's outputs. A label of any other form, such as `typecheck`, is shown as it
-//! is, so a form this does not know is never renamed into something it is not.
+//! after it when that is the target's runner, `run:targets` for several targets, `run:kinds`
+//! for a run with other kinds of check and `run:outputs` for a claim on a run's outputs. A label of
+//! any other form, such as `gate` of an older fastgate, is shown as it is, so a form this does not
+//! know is never renamed into something it is not.
 
 use fastgate_base::progress::Target;
 use fastgate_workspace::config::SuiteTool;
 
-const SEVERAL: &str = "run:targets";
+const SEVERAL: [&str; 2] = ["run:targets", "run:kinds"];
 
 /// What a queue label names.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,7 +23,7 @@ pub(crate) struct Named {
 pub(crate) fn named(label: &str) -> Named {
     let target = label.strip_prefix("run:target:").map(without_runner);
     let shown = match (label, target) {
-        (SEVERAL, _) => "several checks",
+        (several, _) if SEVERAL.contains(&several) => "several checks",
         ("run:outputs", _) => "outputs of a run",
         (_, Some(target)) if !target.is_empty() => {
             return Named {
@@ -42,7 +43,7 @@ pub(crate) fn named(label: &str) -> Named {
 /// their number.
 pub(crate) fn of_run(label: &str, targets: Option<&[Target]>) -> Named {
     let mut named = named(label);
-    if let (SEVERAL, Some(targets)) = (label, targets) {
+    if let Some(targets) = targets.filter(|_| SEVERAL.contains(&label)) {
         named.shown = format!("{} checks", targets.len());
     }
     named

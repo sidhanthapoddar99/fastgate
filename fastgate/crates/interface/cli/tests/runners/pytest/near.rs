@@ -64,7 +64,10 @@ fn a_test_that_the_change_breaks_is_red_without_a_second_look() {
     let suite = edited("2");
     group(&suite);
     let root = suite.0.dir.path();
-    let ran = suite.launch(root, &["run", "--json", "--changed", "HEAD~1"]);
+    let ran = suite.launch(
+        root,
+        &["run", "--only", "tests", "--json", "--changed", "HEAD~1"],
+    );
     assert_eq!(ran.exit, 1, "{:#}\n{}", ran.doc, ran.log);
     let failure = &ran.doc["failures"][0]["case"];
     assert_eq!(failure, "test_z.py test_price", "{:#}", ran.doc);

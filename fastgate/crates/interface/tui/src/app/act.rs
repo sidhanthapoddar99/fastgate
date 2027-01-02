@@ -361,7 +361,7 @@ impl App {
         }
         self.scope.worth.all = !self.scope.worth.all;
         self.say(match self.scope.worth.all {
-            true => "What the last gates did not find any more, or what has no measured gain, is shown too. l hides it.",
+            true => "What the last runs did not find any more, or what has no measured gain, is shown too. l hides it.",
             false => "Only what can win something now is shown. l shows the rest.",
         });
         self.need = Need::Person;

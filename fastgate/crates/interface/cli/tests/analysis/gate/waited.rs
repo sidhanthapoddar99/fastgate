@@ -5,6 +5,7 @@ use super::command_units::unit_at;
 use super::worker::{edit_at, git_calls, recording_git};
 use super::{fixture, gate_with_env, guard_off, statuses};
 use crate::common::commit;
+use crate::common::kinds::kind;
 use std::fs;
 
 /// The test fails on the files that are there when the gate begins, and when its worker does. For a
@@ -41,13 +42,13 @@ fn a_pass_for_files_that_were_undone_answers_no_test() {
         // Another text of the same rules, so the last command has no stored pass.
         rules.push('\n');
         fs::write(root.join(at("rules")), &rules).unwrap();
-        gate_with_env(&sample, &["--all"], exit, &[("PATH", path.as_str())])
+        gate_with_env(&sample, &[], exit, &[("PATH", path.as_str())])
     };
     fs::write(&cases, "ok\n").unwrap();
     gate(0);
     edit_at(calls.path(), usize::MAX, "");
     let doc = gate(0);
-    let tests = &doc["rungs"][2]["details"]["targets"][0];
+    let tests = &kind(&doc, "tests")["targets"][0];
     assert!(tests["reused"].is_object(), "{tests:#}");
     // The gate chooses its work by this diff, and looks for passes after the call that follows.
     let asked = git_calls(calls.path());

@@ -128,9 +128,10 @@ so they were not run, and nothing is known about them. The recipe's log holds it
 pub const NOTHING_TO_CHECK: Code = Code {
     id: "FG6026",
     exit: ExitClass::CouldNotRun,
-    title: "no path changed, so nothing was checked",
-    explain: "`run --changed <ref>` found no change since the merge base, so no target was selected. A \
-run that checked nothing cannot pass. Run the full set with `fastgate run`, or name targets.",
+    title: "no check was selected, so nothing was checked",
+    explain: "The changes or the filter left no check that this command takes, although files changed or \
+checks are there. A run that checked nothing cannot pass. `fastgate plan` shows what the changes reach. \
+Check the whole project with `fastgate run`, or name a check.",
     next: Some("fastgate run"),
 };
 
@@ -417,7 +418,7 @@ pub const INPUT_CHANGES: Code = Code {
     id: "FG6925",
     exit: ExitClass::Warning,
     title: "a check ran again after the same kind of input changed",
-    explain: "In seven days, at least two measured passes of a whole test group or gate unit \
+    explain: "In seven days, at least two measured passes of a whole test group or another check \
 named the same single category of change. This can be the environment, tools, toolchain or \
 settings. Only the first changed variable is recorded. Forced runs and changes during execution \
 do not count. Compare launchers and tool versions across checkouts. Keep inputs that can affect \

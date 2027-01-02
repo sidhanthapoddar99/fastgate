@@ -11,7 +11,6 @@ use fastgate_workspace::config::{InspectLevel, Loaded};
 use fastgate_workspace::git::Repo;
 use serde::Serialize;
 use std::fmt::Write;
-use std::path::Path;
 
 #[derive(Serialize)]
 struct Summary {
@@ -84,7 +83,7 @@ fn count(n: usize, word: &str) -> String {
 
 pub(super) fn show(report: Report, args: &ArgMatches, json: bool) -> Outcome {
     let summary = Summary::new(&report);
-    let next = rerun(args, json, None);
+    let next = rerun(args, json);
     if json {
         return summary.document(report, &next);
     }
@@ -136,8 +135,7 @@ fn coverage(report: &Report) -> String {
 }
 
 pub(in crate::commands) fn judge(args: &ArgMatches, loaded: &Loaded, repo: &Repo) -> Outcome {
-    let dir = args.get_one::<String>("git").map(|_| loaded.root.as_path());
-    let next = rerun(args, false, dir);
+    let next = rerun(args, false);
     let checked = project_rules::check(repo, &loaded.config.project_rules);
     let (outcome, mut line, details) = match checked {
         Ok(report) => {
@@ -163,11 +161,8 @@ pub(in crate::commands) fn judge(args: &ArgMatches, loaded: &Loaded, repo: &Repo
     outcome.text(plain(&line.replace(['\n', '\r'], " ")))
 }
 
-fn rerun(args: &ArgMatches, json: bool, dir: Option<&Path>) -> String {
-    let mut cmd = match dir {
-        Some(dir) => format!("fastgate --dir {} inspect", quote(&dir.to_string_lossy())),
-        None => "fastgate inspect".to_owned(),
-    };
+fn rerun(args: &ArgMatches, json: bool) -> String {
+    let mut cmd = "fastgate inspect".to_owned();
     for [flag, value] in load_args::given(args).as_chunks::<2>().0 {
         if flag != "--set" {
             let _ = write!(

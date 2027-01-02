@@ -26,7 +26,7 @@ fn silent(manager: &Manager) -> Sample {
         unit_at(&sample, name, rung, &path);
     }
     commit(root, "a command on three rungs");
-    gate_with_env(&sample, &["--all"], 0, &[]);
+    gate_with_env(&sample, &[], 0, &[]);
     manager.sets("case $1 in */sh) ;; *) sleep 300 ;; esac");
     manager.starts();
     sample
@@ -41,12 +41,12 @@ fn a_gate_waits_for_a_silent_wrap_once_until_a_command_ran() {
     }
     let manager = Manager::new("");
     let sample = silent(&manager);
-    let doc = gate_with_env(&sample, &["--all"], 0, &[LIMIT]);
+    let doc = gate_with_env(&sample, &[], 0, &[LIMIT]);
     assert_eq!(statuses(&doc)[2], "passed", "{doc:#}");
     let questions = "before the first command, and before the check rung";
     assert_eq!(manager.starts(), UNITS.len() + 2, "{questions}: {doc:#}");
 
-    let out = sample.run_env(&["gate", "--all"], &[LIMIT]);
+    let out = sample.run_env(&["run"], &[LIMIT]);
     let text = stdout(&out);
     assert_eq!(code(&out), 0, "{text}");
     for part in ["warning FG4026  ", " The run waited "] {
@@ -63,7 +63,7 @@ fn a_gate_that_chooses_again_does_not_wait_again() {
     let manager = Manager::new("");
     let sample = silent(&manager);
     let busy = Busy::new(&sample);
-    let (run, _) = busy.waiting(&["gate", "--test-all", "--json"], &[LIMIT]);
+    let (run, _) = busy.waiting(&["run", "--only", "tests", "--json"], &[LIMIT]);
     assert_eq!(manager.starts(), 1, "one question");
     fs::write(sample.dir.path().join("read/cases.txt"), "ok").unwrap();
     busy.free();

@@ -249,9 +249,7 @@ pub(crate) fn told(doc: &mut Value) {
     }
 }
 
-/// The errors of a run, or of a gate and its steps.
+/// The errors of a run.
 fn errors(doc: &Value) -> impl Iterator<Item = &Value> {
-    let steps = rows(doc, "rungs").flat_map(|rung| rows(&rung["details"], "diagnostics"));
-    let all = rows(doc, "diagnostics").chain(steps);
-    all.filter(|row| row["severity"] == "error")
+    rows(doc, "diagnostics").filter(|row| row["severity"] == "error")
 }

@@ -21,9 +21,9 @@ fn fixture(source: &str, paths: &str) -> Sample {
 #[test]
 fn ty_turns_sarif_errors_into_native_findings() {
     let sample = fixture("x: int = 'broken'\n", "app/pkg/**");
-    let (doc, out) = sample.json(&["typecheck", UNIT]);
+    let (doc, out) = sample.json(&["run", UNIT]);
     assert_eq!(code(&out), 1, "{doc}");
-    let unit = &doc["units"][0];
+    let unit = &doc["targets"][0];
     assert_eq!(unit["tool"], "ty");
     assert_eq!(unit["checked"], 1);
     assert_eq!(unit["status"], "failed");
@@ -38,10 +38,10 @@ fn ty_turns_sarif_errors_into_native_findings() {
 fn ty_unavailable_or_incomplete_is_not_a_pass() {
     let sample = fixture("# incomplete\n", "app/pkg/**");
     let check = || {
-        let (doc, out) = sample.json(&["typecheck", UNIT]);
+        let (doc, out) = sample.json(&["run", UNIT]);
         assert_eq!(code(&out), 3, "{doc}");
         assert_eq!(doc["diagnostics"][0]["exit_class"], "could-not-run");
-        assert_eq!(doc["units"][0]["status"], "not-run");
+        assert_eq!(doc["targets"][0]["status"], "not_run");
     };
     check();
     fs::remove_file(sample.dir.path().join("app/ty")).unwrap();
@@ -52,9 +52,9 @@ fn ty_unavailable_or_incomplete_is_not_a_pass() {
 fn ty_rejects_a_clean_report_that_omits_a_glob_operand() {
     let sample = fixture("x: int = 1\n", "app/pkg/*.py");
     sample.write("app/pkg/b.py", "x: int = 'broken'\n");
-    let (doc, output) = sample.json(&["typecheck", UNIT]);
+    let (doc, output) = sample.json(&["run", UNIT]);
     assert_eq!(code(&output), 3, "{doc}");
-    assert_eq!(doc["units"][0]["status"], "not-run");
+    assert_eq!(doc["targets"][0]["status"], "not_run");
     assert_eq!(doc["diagnostics"][0]["code"], "FG9004");
     assert!(
         doc["diagnostics"][0]["cause"]
@@ -68,7 +68,7 @@ fn ty_rejects_a_clean_report_that_omits_a_glob_operand() {
 fn ty_scrubs_overrides_for_both_the_version_probe_and_check() {
     let sample = fixture("x: int = 1\n", "app/pkg/**");
     let (doc, out) = sample.json_env(
-        &["typecheck", UNIT],
+        &["run", UNIT],
         &[
             ("TY_LOG", "off"),
             ("TY_LOG_PROFILE", "true"),
@@ -78,17 +78,17 @@ fn ty_scrubs_overrides_for_both_the_version_probe_and_check() {
         ],
     );
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(doc["units"][0]["status"], "passed");
-    assert_eq!(doc["units"][0]["checked"], 1);
+    assert_eq!(doc["targets"][0]["status"], "passed");
+    assert_eq!(doc["targets"][0]["checked"], 1);
 }
 
 #[test]
 fn ty_reports_a_warning_in_its_verified_config() {
     let sample = fixture("# config-warning\n", "app/pkg/**");
     sample.write("app/ty.toml", "[rules]\nunknown-rule = 'error'\n");
-    let (doc, out) = sample.json(&["typecheck", UNIT]);
+    let (doc, out) = sample.json(&["run", UNIT]);
     assert_eq!(code(&out), 1, "{doc}");
-    let unit = &doc["units"][0];
+    let unit = &doc["targets"][0];
     assert_eq!(unit["checked"], 1);
     assert_eq!(unit["status"], "failed");
     let warning = unit["findings"]

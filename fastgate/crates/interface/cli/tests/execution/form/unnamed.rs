@@ -18,9 +18,9 @@ exit 1
 
 const TOOL: &str = "tools:\n  typecheck: { name: tsc, version: 7.0.2, run: [sh, ./tsc] }\n";
 
-/// `check` reads `made`, first an old one, then none, and then the one of its recipe. The first of
+/// The check of `kind` reads `made`, first an old one, then none, and then the one of its recipe. The first of
 /// `files` reads it, and the second is what the recipe copies.
-fn takes_no_old_file(files: &[(&str, &str)], made: &str, check: &str, boundary: (&str, &str)) {
+fn takes_no_old_file(files: &[(&str, &str)], made: &str, kind: &str, boundary: (&str, &str)) {
     let (path, text) = boundary;
     let [(reader, code), (_, seed), ..] = files else {
         panic!("two files")
@@ -42,22 +42,23 @@ fn takes_no_old_file(files: &[(&str, &str)], made: &str, check: &str, boundary: 
             "{does} {made}, which the recipe `types` makes. Add `recipes: [types]` under `typecheck`"
         )
     };
+    let ask = ["run", "--only", kind, "--delta", "HEAD"];
     for _ in 0..2 {
-        let (report, exit) = project.ask(&[check]);
+        let (report, exit) = project.ask(&ask);
         assert_eq!(exit, 3, "{report:#}");
         assert!(report.to_string().contains(&line("reads")), "{report:#}");
     }
     std::fs::remove_file(project.root().join(made)).expect("it was there");
-    let (report, exit) = project.ask(&[check]);
+    let (report, exit) = project.ask(&ask);
     assert_eq!(exit, 1, "{report:#}");
     assert!(report.to_string().contains(&line("lacks")), "{report:#}");
     project.write(path, &format!("{text}typecheck: {{ recipes: [types] }}\n"));
     project.commit("the check names the recipe");
     project.write(reader, &format!("{code}// two\n"));
     let state = |seen: &str| {
-        let (report, exit) = project.ask(&[check]);
+        let (report, exit) = project.ask(&ask);
         assert_eq!(exit, 0, "{report:#}");
-        assert_eq!(report["units"][0]["cache"]["state"], seen, "{report:#}");
+        assert_eq!(report["targets"][0]["cache"]["state"], seen, "{report:#}");
     };
     state("fresh");
     state("reused");
@@ -80,7 +81,7 @@ fn a_typescript_check_names_the_recipe_of_each_file_that_it_reads() {
             (".fastgate/languages/typescript.yaml", TOOL),
         ],
         "web/types.ts",
-        "typecheck",
+        "types",
         (
             ".fastgate/boundaries/web.yaml",
             "language: typescript\npaths: [web/**]\nroot: web\nlint: false\nformat: false\n",

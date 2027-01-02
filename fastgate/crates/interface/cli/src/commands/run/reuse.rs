@@ -27,7 +27,7 @@ pub(super) fn args() -> [Arg; 4] {
             .long("no-cache")
             .action(ArgAction::SetTrue)
             .conflicts_with("cache")
-            .help("Run every check and chosen case fresh, such as to look for a flaky test. An unchanged one otherwise answers from its last pass and starts nothing. In a gate that is also a check with `reuse: false`. It saves no pass, so the next run answers only from passes saved before"),
+            .help("Run every check and chosen case fresh, such as to look for a flaky test. An unchanged one otherwise answers from its last pass and starts nothing. In a run of several kinds that is also a check with `reuse: false`. It saves no pass, so the next run answers only from passes saved before"),
         Arg::new(AUDIT)
             .long(AUDIT)
             .value_name("FOLDER")
@@ -42,16 +42,15 @@ pub(super) fn args() -> [Arg; 4] {
     ]
 }
 
-/// The flag a gate starts its runs with, so that a target that always runs keeps a pass that a
-/// later gate may answer from.
+/// The flag that a run of several kinds starts its tests with, so that a target that always runs
+/// keeps a pass that a later one may answer from.
 pub(super) const KEEPS: &str = "keeps-always";
 
 /// What a run with the arguments `m` does with the passes of the targets that always run.
 fn always(m: &ArgMatches) -> Always {
-    // `gate` has no such flag.
-    match m.try_get_one::<bool>(KEEPS) {
-        Ok(Some(true)) => Always::Keeps,
-        _ => Always::Runs,
+    match m.get_flag(KEEPS) {
+        true => Always::Keeps,
+        false => Always::Runs,
     }
 }
 

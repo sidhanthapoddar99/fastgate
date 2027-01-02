@@ -3,6 +3,7 @@
 use super::{
     clippy_workspace, commit_workspace, run_native_json_in, run_native_json_with, sources,
 };
+use crate::common::kinds::kind;
 use crate::common::{Sample, commit, git};
 use serde_json::Value;
 use std::fs;
@@ -67,10 +68,10 @@ fn lint(sample: &Sample) -> (i32, Value, String) {
 }
 
 fn lint_with(sample: &Sample, env: &[(&str, &str)]) -> (i32, Value, String) {
-    let args = ["lint", "sources.lint", "--changed", "HEAD~1"];
+    let args = ["run", "sources.lint", "--delta", "HEAD~1"];
     let (exit, doc) = run_native_json_with(sample, &args, env);
-    let shown = format!("{} {}", doc["units"][0], doc["diagnostics"]);
-    (exit, doc["units"][0].clone(), shown)
+    let shown = format!("{} {}", doc["targets"][0], doc["diagnostics"]);
+    (exit, doc["targets"][0].clone(), shown)
 }
 
 /// Checks twice, and the second time the last pass answers.
@@ -136,11 +137,11 @@ fn a_clippy_pass_answers_until_an_edit_to_anything_the_build_read() {
         assert_eq!(exit, 0, "{file} restored: {shown}");
     }
 
-    let args = ["lint", "sources.lint", "--changed", "HEAD~1"];
+    let args = ["run", "sources.lint", "--delta", "HEAD~1"];
     let fresh = [&args[..], &["--no-cache"]].concat();
     let (exit, doc) = run_native_json_with(&sample, &fresh, &[]);
     assert_eq!(exit, 0, "{doc}");
-    assert!(doc["units"][0]["reused"].is_null(), "{doc}");
+    assert!(doc["targets"][0]["reused"].is_null(), "{doc}");
 
     // Another worktree has its own files, and the pass answers there while they are the same.
     let beside = tempfile::tempdir().unwrap();
@@ -149,7 +150,7 @@ fn a_clippy_pass_answers_until_an_edit_to_anything_the_build_read() {
     git(root, &["worktree", "add", "-q", "--detach", path]);
     let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
     assert_eq!(exit, 0, "{doc}");
-    assert!(!doc["units"][0]["reused"].is_null(), "{doc}");
+    assert!(!doc["targets"][0]["reused"].is_null(), "{doc}");
     fs::write(tree.join("shared.in"), "bad\n").unwrap();
     let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
     assert_eq!(exit, 1, "{doc}");
@@ -304,14 +305,14 @@ fn a_command_that_moves_a_file_of_the_build_withdraws_the_lent_pass(rung: &str) 
         let source = root.join("mathlib/src/lib.rs");
         let edited = fs::read_to_string(&source).unwrap() + "// an edit\n";
         fs::write(source, edited).unwrap();
-        let args = ["gate", "--changed"];
+        let args = ["run", "--delta", "HEAD"];
         let (exit, doc) = run_native_json_with(&sample, &args, &[]);
         assert_eq!(exit, 0, "{doc:#}");
         fs::write(root.join("move.sh"), format!("echo bad > {file:?}\n")).unwrap();
         let (code, doc) = run_native_json_with(&sample, &args, &[]);
-        let kept = &doc["rungs"][0]["details"]["units"][0]["reused"];
+        let kept = &kind(&doc, "lint")["targets"][0]["reused"];
         assert!(!kept.is_null(), "{doc:#}");
         assert_eq!(code, 3, "{file:?}: {doc:#}");
-        assert_eq!(doc["rungs"][1]["status"], "could-not-run", "{doc:#}");
+        assert_eq!(kind(&doc, "types")["status"], "could_not_run", "{doc:#}");
     }
 }

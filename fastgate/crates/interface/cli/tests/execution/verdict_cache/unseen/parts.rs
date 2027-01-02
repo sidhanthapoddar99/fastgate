@@ -92,7 +92,10 @@ fn a_parts_moved_file_selects_the_group_that_runs_the_part() {
     assert!(planned(&project).is_empty(), "nothing changed");
     project.write(OPENED, "B");
     assert_eq!(planned(&project), whole("ignored-moved"));
-    let (report, exit) = ask(&project, &["run", "--json", "--changed", "HEAD"]);
+    let (report, exit) = ask(
+        &project,
+        &["run", "--only", "tests", "--json", "--changed", "HEAD"],
+    );
     assert_eq!((exit, ran(&report)), (0, vec![CHECK]), "{report}");
     assert!(planned(&project).is_empty(), "counted now: {report}");
 }

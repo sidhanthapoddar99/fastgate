@@ -158,7 +158,7 @@ fn workspace() -> Sample {
 
 /// The exit code, the document and the check's log of a run over `sample`.
 fn run_all(sample: &Sample, env: &[(&str, &str)]) -> (i32, serde_json::Value, String) {
-    run_with(sample, &["run", "--json"], env)
+    run_with(sample, &["run", "--only", "tests", "--json"], env)
 }
 
 /// The same for a run with these arguments, with the log of its first check.
@@ -241,7 +241,10 @@ fn broken() -> Sample {
 #[test]
 fn tests_that_do_not_build_end_the_check_before_any_doctest() {
     let sample = broken();
-    for args in [&["run", "--json"][..], &["run", "--json", "--no-fail-fast"]] {
+    for args in [
+        &["run", "--only", "tests", "--json"][..],
+        &["run", "--only", "tests", "--json", "--no-fail-fast"],
+    ] {
         let (exit, json, log) = run_with(&sample, args, &[]);
         assert_eq!(exit, 1, "{json}");
         let told = json["diagnostics"].as_array().unwrap();
@@ -268,7 +271,7 @@ fn a_failed_build_leaves_the_doctests_of_another_check_alone() {
         &sample,
         "all: { packages: [a], case-limit: 20s }\ngood: { packages: [b], case-limit: 20s }",
     );
-    let args = ["run", "--json", "--no-fail-fast"];
+    let args = ["run", "--only", "tests", "--json", "--no-fail-fast"];
     let (exit, json, log) = run_with(&sample, &args, &[]);
     assert_ne!(exit, 0, "{json}");
     let [broken, good] = [&json["targets"][0], &json["targets"][1]];
@@ -349,7 +352,7 @@ fn no_tests_fails_its_group_without_stopping_the_other_group() {
         &sample,
         "empty: { programs: [doc], packages: [a] }\ngood: { programs: [doc], packages: [b] }",
     );
-    let args = ["run", "--json", "--no-fail-fast"];
+    let args = ["run", "--only", "tests", "--json", "--no-fail-fast"];
     let (exit, json, _) = run_with(&sample, &args, &[]);
     assert_eq!(exit, 1, "{json}");
     assert_eq!(json["targets"][0]["status"], "no_tests", "{json}");

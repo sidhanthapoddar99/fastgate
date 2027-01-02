@@ -34,7 +34,7 @@ pub struct RetentionSection {
     #[serde(deserialize_with = "checkout_limit")]
     #[cfg_attr(feature = "schema", schemars(schema_with = "limit_schema"))]
     pub checkout_builds: u64,
-    /// After a run, a gate or a lint on Linux and macOS, remove incremental copies unused for this many
+    /// After a run on Linux and macOS, remove incremental copies unused for this many
     /// days in checkouts and lint builds. Shared Rust build lanes use a separate rule. They
     /// keep units used in the last five days on which the lane compiled code. Zero turns off
     /// automatic cleanup of both kinds and of unused build folders in fastgate's home.

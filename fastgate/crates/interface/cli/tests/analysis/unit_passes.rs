@@ -208,7 +208,7 @@ impl Project {
     }
 
     fn check(&self, unit: &str) -> (Value, i32) {
-        document(&self.run(&["typecheck", unit, "--json"]))
+        document(&self.run(&["run", unit, "--json"]))
     }
 
     /// Another worktree of the last commit at `place`. `.git` is a file there, so no tool logs.
@@ -226,10 +226,10 @@ impl Project {
     #[track_caller]
     fn answered_in(&self, place: &Path, unit: &str) -> bool {
         let mut command = self.sample.kept_command();
-        command.args(["typecheck", unit, "--changed", "HEAD~1", "--json"]);
+        command.args(["run", unit, "--delta", "HEAD~1", "--json"]);
         let (doc, exit) = document(&command.current_dir(place).output().unwrap());
         assert_eq!(exit, 0, "{doc}");
-        !doc["units"][0]["reused"].is_null()
+        !doc["targets"][0]["reused"].is_null()
     }
 
     /// How often the tool of `unit` has checked.
@@ -243,7 +243,7 @@ impl Project {
     fn green(&self, unit: &str, ran: bool, why: &str) -> Value {
         let before = self.checks(unit);
         let (doc, exit) = self.check(unit);
-        let (row, said) = (&doc["units"][0], &doc["diagnostics"]);
+        let (row, said) = (&doc["targets"][0], &doc["diagnostics"]);
         let shown = format!("{unit}, {why}: {row} {said}");
         assert_eq!(exit, 0, "{shown}");
         let started = self.checks(unit) - before;
@@ -266,7 +266,8 @@ impl Project {
     #[track_caller]
     fn all(&self, ran: &[&str], why: &str) -> Value {
         let before = self.units().map(|unit| self.checks(unit));
-        let (doc, exit) = document(&self.run(&["typecheck", "--json"]));
+        let (doc, exit) =
+            document(&self.run(&["run", "--only", "types", "--delta", "HEAD", "--json"]));
         assert_eq!(exit, 0, "{why}: {doc}");
         for (unit, before) in self.units().into_iter().zip(before) {
             let fresh = ran.contains(&unit);
@@ -288,7 +289,7 @@ impl Project {
 
 /// What `doc` says of `unit`.
 fn row<'a>(doc: &'a Value, unit: &str) -> &'a Value {
-    let rows = doc["units"].as_array().expect("units");
+    let rows = doc["targets"].as_array().expect("units");
     let row = rows.iter().find(|row| row["name"] == check_of(unit));
     row.unwrap_or_else(|| panic!("no unit {unit}: {doc}"))
 }

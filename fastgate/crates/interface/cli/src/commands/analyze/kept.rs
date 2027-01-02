@@ -62,7 +62,7 @@ fn report_path(run: &Command) -> Result<Option<PathBuf>, Failure> {
     Ok(Some(folder.join(REPORT)))
 }
 
-/// A run's report lists its targets, and a gate's lists each step's.
+/// A run's report lists its targets. Until 0.11.0 a gate listed those of each step.
 fn again(report: &Value) -> Vec<Again> {
     let steps = report["rungs"].as_array().into_iter().flatten();
     let lists = steps

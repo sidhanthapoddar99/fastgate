@@ -8,19 +8,19 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// `vulnerabilities` of a project. Only the files the project commits set it, so everybody's
-/// gate gives the same answer.
+/// run gives the same answer.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct VulnerabilitiesSection {
-    /// The least severity that makes a gate red. A gate then also stops at anything that could
+    /// The least severity that makes a run red. A run then also stops at anything that could
     /// not be checked, such as a list this machine never read. Without it a finding only warns.
     pub fail_on: FailOn,
     /// Lockfiles, CI files, and manifests without a lockfile, to leave out: globs relative to the
     /// project root, such as `examples/**`. Each one left out is counted and shown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<Sourced<String>>,
-    /// Whether a finding that only development needs can make a gate red. It is shown either way.
+    /// Whether a finding that only development needs can make a run red. It is shown either way.
     pub development: bool,
     /// Findings the project accepts until a day it names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -38,12 +38,12 @@ impl Default for VulnerabilitiesSection {
     }
 }
 
-/// The least severity that makes a gate red.
+/// The least severity that makes a run red.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum FailOn {
-    /// No finding makes a gate red.
+    /// No finding makes a run red.
     #[default]
     None,
     /// Every finding that has a severity.
@@ -57,7 +57,7 @@ pub enum FailOn {
 }
 
 impl FailOn {
-    /// The severity's word, or `None` when no finding makes a gate red.
+    /// The severity's word, or `None` when no finding makes a run red.
     pub const fn severity(self) -> Option<&'static str> {
         match self {
             Self::None => None,
@@ -69,7 +69,7 @@ impl FailOn {
     }
 }
 
-/// `vulnerabilities.accept`: one advisory that never makes a gate red until a day the project
+/// `vulnerabilities.accept`: one advisory that never makes a run red until a day the project
 /// names. It stays visible, with the reason and the day.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -97,7 +97,7 @@ pub struct AcceptDef {
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct GlobalVulnerabilitiesSection {
     /// Check projects on this machine. Turned off, nothing is read or downloaded, and a project
-    /// with `fail-on` cannot pass its gate here, because nobody knows then.
+    /// with `fail-on` cannot pass a full run here, because nobody knows then.
     pub enabled: bool,
     /// After how many days the lists are read again, beside a run and never in its way. Zero never
     /// reads them by itself, for a machine without a network.

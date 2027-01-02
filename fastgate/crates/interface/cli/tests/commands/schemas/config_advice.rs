@@ -21,7 +21,7 @@ fn history(project: &str, n: i64, why: &str) -> Command {
         name: Some(DOCKER.into()),
         ..WhyRan::new(WhyRan::REFUSED)
     });
-    let why = format!("a gate waits for no build lane{NO_RAM}{why}");
+    let why = format!("a run of several kinds waits for no build lane{NO_RAM}{why}");
     check.placement = Some(("disk".into(), Some(why)));
     run
 }

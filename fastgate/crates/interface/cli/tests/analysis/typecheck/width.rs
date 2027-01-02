@@ -64,11 +64,13 @@ os.sched_setaffinity(0, cpus)
 witness = receipts / "witness"
 witness.mkdir()
 env = dict(os.environ, NATIVE_CHECK_OVERLAP=str(witness))
+# What the parent asks for is not what a child does.
+env.pop("FG_TEST_COLD_MEMORY_MIB", None)
 queue = Path(os.environ["FASTGATE_PRIVATE_QUEUE"]) / "fastgate/queue"
 
 def start(index):
     with (receipts / f"child-{index}.json").open("w") as output:
-        return subprocess.Popen([binary, "typecheck", "web.typecheck", "--json"],
+        return subprocess.Popen([binary, "run", "web.typecheck", "--delta", "HEAD", "--json"],
             cwd=projects[index], env=env, stdout=output)
 
 def native_records(folder):
@@ -77,7 +79,7 @@ def native_records(folder):
             record = json.loads(path.read_text())
         except FileNotFoundError:
             continue
-        if record["who"]["target"] == "typecheck":
+        if record["who"]["target"] == "run:kinds":
             yield record["run"], path
 
 def wait_for(state, description):
@@ -136,10 +138,10 @@ fn four_nested_typechecks_start_together_and_retire_cleanly() {
     for child in children {
         assert_eq!(child["exit_code"], 0, "{child}");
         assert_eq!(units(&child), [WEB], "{child}");
-        assert_eq!(child["units"][0]["status"], "passed", "{child}");
-        assert_eq!(child["units"][0]["checked"], 2, "{child}");
-        assert_eq!(child["threads"], 1, "{child}");
-        assert_eq!(child["memory_bytes"], 4_u64 << 30, "{child}");
+        assert_eq!(child["targets"][0]["status"], "passed", "{child}");
+        assert_eq!(child["targets"][0]["checked"], 2, "{child}");
+        assert_eq!(child["admission"]["threads"], 1, "{child}");
+        assert_eq!(child["admission"]["memory_bytes"], 4_u64 << 30, "{child}");
         let lease = child["lease"].as_str().unwrap();
         assert!(overlap.contains(lease), "{child}");
         assert_tool_cpu_policy(&parent, lease, "preflight", 1, &mask);
@@ -166,7 +168,7 @@ fn a_lone_nested_compile_keeps_the_grant_even_with_spare_cpu() {
     let reports = child_reports(&parent, 1);
     let report = &reports[0];
     assert_eq!(code(&out), 0, "{doc}\n{report}");
-    assert_eq!(report["units"][0]["checked"], 256, "{report}");
+    assert_eq!(report["targets"][0]["checked"], 256, "{report}");
     let mask: Value =
         serde_json::from_slice(&fs::read(parent.home.path().join("parent-mask.json")).unwrap())
             .unwrap();

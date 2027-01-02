@@ -29,7 +29,7 @@ pub enum InspectLevel {
     /// Show the finding.
     #[default]
     Hint,
-    /// Show the finding and fail the gate.
+    /// Show the finding and fail the run.
     Fail,
 }
 
@@ -52,7 +52,7 @@ pub struct Rule {
     /// Why the project needs this rule.
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub why: Text,
-    /// Set `fail` to stop the gate on a finding. A rule matching nothing always fails. Normal: `hint`.
+    /// Set `fail` to stop the run on a finding. A rule matching nothing always fails. Normal: `hint`.
     #[serde(default)]
     pub level: InspectLevel,
     /// What to do when the rule finds a problem.

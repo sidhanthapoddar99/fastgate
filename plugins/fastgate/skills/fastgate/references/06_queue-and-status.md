@@ -6,9 +6,9 @@ A fastgate run takes a share of threads and memory, called a lease, before it bu
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself. Do not kill it and start it again, because a new run goes to the back of the queue.
 
-If you edit a file while `fastgate run --changed main` waits, fastgate chooses checks again before starting. It also picks up changes to the project’s test settings. Leave the run in the queue. If its grant covers the new work, it starts with that grant. If the checks need more memory or different resources, it asks again and may wait again. Undoing the last edit gives the same result as starting the command with no changes.
+If you edit a file while `fastgate run --delta main` waits, fastgate chooses checks again before starting. It also picks up changes to the project’s test settings. Leave the run in the queue. If its grant covers the new work, it starts with that grant. If the checks need more memory or different resources, it asks again and may wait again. Undoing the last edit gives the same result as starting the command with no changes.
 
-After at least five seconds of measured waiting, the result of `fastgate run` or `fastgate gate` and its `run.log` include a line such as `waited 1m35s for memory`. This includes waiting for a shared build folder. If the reason changed, the line names the last reason recorded. For a memory wait, check the other runs' current grants in `fastgate status --machine`. A run can grow beyond its starting grant.
+After at least five seconds of measured waiting, the result of `fastgate run` and its `run.log` include a line such as `waited 1m35s for memory`. This includes waiting for a shared build folder. If the reason changed, the line names the last reason recorded. For a memory wait, check the other runs' current grants in `fastgate status --machine`. A run can grow beyond its starting grant.
 
 | Command | Shows |
 |---|---|
@@ -53,7 +53,7 @@ If a stopped run leaves copies behind, use `fastgate queue why <run>` to see the
 
 With services, the queue chooses a starting width from the memory left for tests and the widest recent measured run of the same selection. Without measurements it uses the planned bytes per thread. When memory or other runs kept that width down, the live view and `fastgate queue` say so. For example, `Started on 3 threads with 6.0 GiB for its tests, 2.0 GiB per thread.` Other runs can hold threads, or the first tools may ask for fewer. Older grants can lack the reason. In `fastgate queue --json`, read `queue.running[].threads_max` for the most the run asked for, `threads` for its current grant and `cpu_threads` for measured use. The machine budget may leave less than the request. The original `start` gives `kind` and `threads`, plus `asked` for a thread shortage or `runner_memory_bytes` and `bytes_per_thread` for a memory limit. Use these numbers for calculations. The sentence in `start_reason` is for display.
 
-On Linux, keep related checks together, for example `fastgate run api.unit api.db`. During a run or gate with services, fastgate measures the runner while Rust cases run. When cases wait, the queue can grant several threads together if every running and new case fits at its full charge. Beyond that, once a case finishes, a fresh reading with enough spare memory can fund one more thread. If another run releases enough memory for a larger grant, the larger offer wins. When memory gets tight, new cases wait while the running ones finish. This uses the existing memory limit. Builds and whole suites keep their charges. Tools that read their thread count only at startup keep that width. Without a fresh reading, including on macOS, the usual charges apply.
+On Linux, keep related checks together, for example `fastgate run api.unit api.db`. During a run with services, fastgate measures the runner while Rust cases run. When cases wait, the queue can grant several threads together if every running and new case fits at its full charge. Beyond that, once a case finishes, a fresh reading with enough spare memory can fund one more thread. If another run releases enough memory for a larger grant, the larger offer wins. When memory gets tight, new cases wait while the running ones finish. This uses the existing memory limit. Builds and whole suites keep their charges. Tools that read their thread count only at startup keep that width. Without a fresh reading, including on macOS, the usual charges apply.
 
 A successful fresh run can teach the next one its wider grant. A thread borrowed from the reserve or a pending increase in memory does not prove a wider start. Compare `admission.threads` with `widths.entries` in `fastgate run api.unit api.db --json` to see how the grant changed.
 
@@ -77,14 +77,14 @@ When Rust groups share threads, listing tests, rerunning failures and trying unt
 | have fewer compiler jobs | Nothing: fastgate sets them from the threads and the memory of the run. A number in the config would hold on every computer. |
 | keep the tests fast | Don't start fastgate under `taskset`. It limits the tests too, and fastgate can't leave those cores. |
 | share a test database | Set `at-once` in the service (`18_resources.md`). A shared database needs no `checks.parallel=false`. |
-| keep one gate small, when the user asks for it | `--max-threads`, `--max-memory` |
+| keep one run small, when the user asks for it | `--max-threads`, `--max-memory` |
 | keep more of the machine free for everything else | `reserve` in `~/.fastgate/fastgate.yaml`, on the user's word |
 
 For a Rust build, fastgate budgets 1.5 GiB per compiler job when at least 15 GiB remains after other suites and room for a test case, and 2 GiB otherwise. For example, 15 GiB can fund ten compiler jobs if the run has ten threads. Doctests keep the 2 GiB charge.
 
 fastgate fills only its own names into a command, so read the variable in a shell: `run: [sh, -c, 'mytool --jobs "$FASTGATE_LEASE_THREADS"']`.
 
-**Memory:** the first run asks for 4 GiB, or 2 GiB for each thread. Later ones ask for what earlier runs used. Each service that is started adds its own (`18_resources.md` § Memory). A `run` or `gate` that is stopped at its memory limit runs once more by itself, with more memory or else with half the threads. The warning FG8038 says so and why. It does not when a test had failed before the stop, or when it runs inside another run. When the command still ends with FG8024 or FG8027, read the message:
+**Memory:** the first run asks for 4 GiB, or 2 GiB for each thread. Later ones ask for what earlier runs used. Each service that is started adds its own (`18_resources.md` § Memory). A run that is stopped at its memory limit runs once more by itself, with more memory or else with half the threads. The warning FG8038 says so and why. It does not when a test had failed before the stop, or when it runs inside another run. When the command still ends with FG8024 or FG8027, read the message:
 
 | The message says | Do this |
 |---|---|
@@ -167,7 +167,7 @@ The checks of a run and a plain `cargo` call can share the folder, as they share
 
 ### What stays in RAM
 
-- The first build without a measurement stays on disk. Rust test builds in `run`, `gate` and `merge` share measurements. The queue takes the nearest measured job count at or above the requested count, or the highest measured count if all are lower. It leaves room for the highest recent peak at that count plus 25%.
+- The first build without a measurement stays on disk. Rust test builds in `run` and `merge` share measurements. The queue takes the nearest measured job count at or above the requested count, or the highest measured count if all are lower. It leaves room for the highest recent peak at that count plus 25%.
 - Later builds can keep incremental compiler files in RAM, both for a checkout’s own build folder and for a shared build lane. Compilers get room first. After fastgate has measured their files, a lane can use spare room for workspace libraries, test programs and their Cargo records if the memory disk allows execution. Outside dependencies stay on disk.
 - Each compiler asks for 1.5 times its own last measured size. A library and its test harness ask separately. When other checks are named, Cargo can build a crate once more with other features below it. Such a new build asks by the size of the crate's largest other build of the same kind in that build folder. If the size is unknown or there is too little room, the compiler writes to disk. It can still read its latest finished work in RAM. The next request counts actual growth.
 

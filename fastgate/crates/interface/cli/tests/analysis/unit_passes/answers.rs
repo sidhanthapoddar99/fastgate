@@ -9,7 +9,7 @@ fn an_unchanged_check_is_answered_by_its_last_pass_and_says_so() {
     let project = Project::new();
     let first = project.all(&ALL, "the first check");
     let second = project.all(&[], "nothing changed");
-    conforms(&project.sample, &["typecheck"], &second);
+    conforms(&project.sample, &["run"], &second);
     for unit in ALL {
         let (was, now) = (row(&first, unit), row(&second, unit));
         assert!(now["reused"]["origin"].is_string(), "{second}");
@@ -18,8 +18,9 @@ fn an_unchanged_check_is_answered_by_its_last_pass_and_says_so() {
         }
         assert_eq!(now["cache"]["state"], "reused", "{second}");
     }
-    let text = stdout(&project.run(&["typecheck"]));
-    assert_eq!(text.matches("reused from ").count(), ALL.len(), "{text}");
+    let text = stdout(&project.run(&["run", "--only", "types", "--delta", "HEAD"]));
+    let verdict = "green · 2 checks · reused from the last pass, nothing ran";
+    assert!(text.contains(verdict), "{text}");
 }
 
 #[test]
@@ -64,7 +65,7 @@ fn a_check_that_found_anything_leaves_no_pass() {
     project.write(".git/note", "");
     for _ in 0..2 {
         let doc = project.fresh("py", "a person reads the note again");
-        assert_eq!(doc["units"][0]["findings"][0]["level"], "note", "{doc}");
+        assert_eq!(doc["targets"][0]["findings"][0]["level"], "note", "{doc}");
     }
     project.write(".git/fail", "");
     for _ in 0..2 {
@@ -113,7 +114,15 @@ fn a_finding_takes_the_pass_of_a_mypy_with_a_cache_of_its_own() {
 fn all_without_passes(project: &Project) -> i32 {
     let units = project.units();
     let before = units.map(|unit| project.checks(unit));
-    let (doc, exit) = document(&project.run(&["typecheck", "--no-cache", "--json"]));
+    let (doc, exit) = document(&project.run(&[
+        "run",
+        "--only",
+        "types",
+        "--delta",
+        "HEAD",
+        "--no-cache",
+        "--json",
+    ]));
     let ran = units.map(|unit| project.checks(unit));
     assert_eq!(ran, before.map(|checks| checks + 1), "{doc}");
     for unit in units {
@@ -132,7 +141,7 @@ fn a_pass_drawn_for_a_sample_runs_fresh_and_a_wrong_one_is_deleted() {
     project.settled("ts", "no sample is drawn");
     fs::write(&draw, "").unwrap();
     let doc = project.fresh("ts", "a sample is drawn");
-    assert_eq!(doc["units"][0]["cache"]["state"], "sampled", "{doc}");
+    assert_eq!(doc["targets"][0]["cache"]["state"], "sampled", "{doc}");
     project.write(".git/fail", "");
     let (doc, exit) = project.check("ts");
     assert_eq!(exit, 1, "{doc}");
@@ -155,7 +164,7 @@ fn a_gate_answers_its_typecheck_and_covers_the_changed_files_with_it() {
     }
     let project = Project::new();
     let gate = |args: &[&str]| {
-        let out = project.run(&[&["gate", "--changed"], args].concat());
+        let out = project.run(&[&["run", "--delta", "HEAD"], args].concat());
         (stdout(&out), out.status.code())
     };
     let (text, exit) = gate(&[]);
@@ -164,12 +173,14 @@ fn a_gate_answers_its_typecheck_and_covers_the_changed_files_with_it() {
     let (text, exit) = gate(&[]);
     assert_eq!(exit, Some(0), "{text}");
     assert_eq!(ALL.map(|unit| project.checks(unit)), ran, "{text}");
-    for part in [
-        "ts.typecheck reused from ",
-        "reused from the last pass, nothing ran",
-    ] {
-        assert!(text.contains(part), "{part}: {text}");
-    }
+    let mut lines = text.lines();
+    let said = lines
+        .find(|line| line.starts_with("types: "))
+        .unwrap_or_default();
+    assert!(
+        said.contains("reused from the last pass, nothing ran"),
+        "{text}"
+    );
     let (text, exit) = gate(&["--no-cache"]);
     assert_eq!(exit, Some(0), "{text}");
     assert_eq!(

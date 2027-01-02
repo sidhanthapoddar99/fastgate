@@ -189,7 +189,7 @@ pub(super) fn asked(sample: &Sample, args: &[&str]) -> Value {
 
 /// The targets of `names` that ran, and did not answer with an old pass.
 fn ran(sample: &Sample, names: &[&str]) -> BTreeSet<String> {
-    let doc = asked(sample, &[&["run"], names].concat());
+    let doc = asked(sample, &[&["run", "--only", "tests"], names].concat());
     let rows = doc["targets"].as_array().unwrap().iter();
     let ran = rows.filter(|row| row["cache"]["state"] != "reused");
     ran.map(|row| row["name"].as_str().unwrap().to_owned())
@@ -203,18 +203,18 @@ fn selected(sample: &Sample, path: &str) -> BTreeSet<String> {
         let of = reason["path"].as_str().unwrap_or("none");
         Path::new(path).starts_with(of)
     };
-    picked(sample, &["test", "lint"], &because)
+    picked(sample, &["tests", "lint"], &because)
 }
 
-/// The targets of `rungs` that the changes select for a reason that `because` takes.
+/// The targets of `kinds` that the changes select for a reason that `because` takes.
 pub(super) fn picked(
     sample: &Sample,
-    rungs: &[&str],
+    kinds: &[&str],
     because: &dyn Fn(&Value) -> bool,
 ) -> BTreeSet<String> {
     let mut selected = BTreeSet::new();
-    for rung in rungs {
-        let doc = asked(sample, &["plan", "--changed", "HEAD", "--rung", rung]);
+    for kind in kinds {
+        let doc = asked(sample, &["plan", "--delta", "HEAD", "--only", kind]);
         let rows = |of: &str| doc[of].as_array().cloned().unwrap_or_default();
         for target in rows("targets").into_iter().chain(rows("covered")) {
             if target["reasons"].as_array().unwrap().iter().any(because) {

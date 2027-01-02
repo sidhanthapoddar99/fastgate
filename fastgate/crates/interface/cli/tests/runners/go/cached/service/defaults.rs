@@ -74,7 +74,7 @@ func TestSmoke(t *testing.T) {{
         let out = self
             .sample
             .kept_command()
-            .args(["run", "--json", "--no-fail-fast"])
+            .args(["run", "--only", "tests", "--json", "--no-fail-fast"])
             .args(targets)
             .env_remove("GOFLAGS")
             .env_remove("GOCACHE")

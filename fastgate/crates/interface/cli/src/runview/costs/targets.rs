@@ -1,7 +1,8 @@
 //! The targets a run's report lists: what each one that ran cost, and which passes it reused.
 
-use super::{Stages, builds, rows, why_ran};
+use super::{Stages, builds, kinds, why_ran};
 use crate::runview::facts::{Facts, RAM_WRITE_BYTES};
+use crate::runview::rows;
 use fastgate_analytics::commands::{
     Busy, Cases, Held, Measured, Parts, Phases, Reused, TargetCost, Waits,
 };
@@ -12,10 +13,8 @@ use std::time::Duration;
 
 /// Every target that did not reuse a pass, in the report's order.
 pub(super) fn run(doc: &Value, stages: &Stages) -> Vec<TargetCost> {
-    rows(doc, "targets")
-        .filter(|target| origin(target).is_none())
-        .filter_map(|target| cost(target, stages))
-        .collect()
+    let ran = kinds::tests(doc).filter(|target| origin(target).is_none());
+    ran.filter_map(|target| cost(target, stages)).collect()
 }
 
 /// Why the numbers of a stopped run are not known.
@@ -52,7 +51,7 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
 }
 
 pub(super) fn reused(doc: &Value) -> Vec<Reused> {
-    rows(doc, "targets")
+    kinds::tests(doc)
         .filter_map(|target| {
             Some(Reused {
                 target: target["name"].as_str()?.to_owned(),

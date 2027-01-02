@@ -162,7 +162,7 @@ fn text(fault: &Value, cause: &str) -> String {
 }
 
 /// `file:line:column`, as far as the location says.
-pub(super) fn place(at: &Value) -> Option<String> {
+pub(crate) fn place(at: &Value) -> Option<String> {
     let file = at["file"].as_str()?;
     let numbers = ["line", "column"].map(|key| at[key].as_u64());
     let numbers = numbers

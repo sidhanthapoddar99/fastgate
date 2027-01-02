@@ -1,7 +1,7 @@
 --- text ---
 Isolation: darwin
   memory-cap: policed (summed phys_footprint every 100 ms) · a run over its budget is killed by fastgate; it can overshoot by one sample interval
-  memory-soft: absent · nothing slows the gate's work before its memory limit acts
+  memory-soft: absent · nothing slows a run's work before its memory limit acts
   swap-off: absent · a run can swap
   cpu-weight: absent · every run competes for CPU alike
   write-cap: absent · nothing limits a run's writes here, so a write cap is refused
@@ -31,7 +31,7 @@ Isolation: darwin
       "name": "memory-soft",
       "level": "absent",
       "basis": null,
-      "effect": "nothing slows the gate's work before its memory limit acts"
+      "effect": "nothing slows a run's work before its memory limit acts"
     },
     {
       "name": "swap-off",

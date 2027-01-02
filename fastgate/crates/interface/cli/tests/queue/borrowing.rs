@@ -209,7 +209,7 @@ fn command(name: &str, kind: &str, script: &str) -> String {
 
 /// The words of a run of the commands `names`.
 fn run_of(names: &[String]) -> Vec<String> {
-    let words = ["run", "--no-cache", "--json"].map(str::to_owned);
+    let words = ["run", "--only", "tests", "--no-cache", "--json"].map(str::to_owned);
     let names = names.iter().map(|name| format!("app.{name}"));
     words.into_iter().chain(names).collect()
 }
@@ -295,7 +295,9 @@ fn no_more_cases_start_while_the_run_or_the_machine_uses_the_usual_cores() {
             ("FG_TEST_BUSY_CORES", busy),
         ];
         machine.rust_targets(targets, "", "");
-        let mut args = ["run", "--no-cache", "--json"].map(str::to_owned).to_vec();
+        let mut args = ["run", "--only", "tests", "--no-cache", "--json"]
+            .map(str::to_owned)
+            .to_vec();
         args.extend(targets.iter().map(|(name, _)| format!("rust.{name}")));
         let mut run = machine.start(&args);
         assert_eq!(
@@ -316,7 +318,8 @@ fn no_more_cases_start_while_the_run_or_the_machine_uses_the_usual_cores() {
 }
 
 /// The memory of a run is used up before its cases are. While a core is idle it borrows more for each
-/// next one: as a run of one target, of two, and as the tests of a gate, which goes on after them.
+/// next one: as a run of one target, of two, and as the tests of a whole run, which goes on after
+/// them.
 #[test]
 fn cases_that_leave_a_core_idle_start_on_borrowed_memory() {
     if crate::common::guard_off() {
@@ -324,15 +327,13 @@ fn cases_that_leave_a_core_idle_start_on_borrowed_memory() {
     }
     let tests = names('t');
     let (one, two) = tests.split_at(7);
-    let run: &[&str] = &["run", "--no-cache", "--json"];
-    let gate: &[&str] = &["gate", "--test-all", "--no-cache", "--json"];
-    let whole: &[&str] = &["gate", "--all", "--no-cache", "--json"];
+    let run: &[&str] = &["run", "--only", "tests", "--no-cache", "--json"];
+    let whole: &[&str] = &["run", "--no-cache", "--json"];
     let after = "custom: { after: { type: check, run: ['true'], reads: [] } }\n";
     for (args, targets, more, settings) in [
         (run, &[("one", &tests[..])][..], "", ""),
         (run, &[("one", one), ("two", two)], "", ""),
         (whole, &[("one", &tests)], after, TESTS_FIRST),
-        (gate, &[("one", one), ("two", two)], "", ""),
     ] {
         let mut machine = Machine::new("keep");
         machine.env = vec![
@@ -372,7 +373,7 @@ fn a_gate_takes_back_what_a_killed_test_worker_borrowed() {
     );
     commit(machine.sample.dir.path(), "a project");
     let first = machine.holds("first", "1");
-    let mut started = machine.start(&["gate", "--all", "--no-cache", "--json"]);
+    let mut started = machine.start(&["run", "--no-cache", "--json"]);
     assert_eq!(
         machine.at_once(&mut started, &tests, 10),
         10,
@@ -508,8 +509,8 @@ fn a_run_borrows_once_it_measured_that_its_memory_holds_more_threads() {
     let commands = machine.commands(&tests, "test").replace("touch ", &told);
     machine.project(&commands, "");
     commit(machine.sample.dir.path(), "a project");
-    let gate = ["gate", "--test-all", "--no-cache", "--json"].map(str::to_owned);
-    for args in [run_of(&tests), gate.to_vec()] {
+    let all = ["run", "--only", "tests", "--no-cache", "--json"].map(str::to_owned);
+    for args in [run_of(&tests), all.to_vec()] {
         let mut memory = Vec::new();
         for width in [12, 14, 12] {
             if memory.len() == 2 {
@@ -581,7 +582,7 @@ fn a_gate_borrows_for_its_tests_alone_and_leaves_another_run_its_threads() {
     let commands = commands.map(|(names, kind)| machine.commands(names, kind));
     machine.project(&commands.concat(), "gate: { without: [typecheck] }\n");
     commit(machine.sample.dir.path(), "a project");
-    let mut gate = machine.start(&["gate", "--all", "--no-cache", "--json"]);
+    let mut gate = machine.start(&["run", "--no-cache", "--json"]);
     let linting = machine.at_once(&mut gate, &lints, 12);
     assert_eq!(linting, 12, "lint keeps the usual width");
     machine.end(&lints);
@@ -639,7 +640,7 @@ fn one_and_two_rust_targets_grow_on_the_same_release() {
         machine.env = vec![("FG_TEST_COLD_MEMORY_MIB", "24576")];
         machine.rust_targets(groups, "", "");
         let held = machine.holds("other", "8");
-        let mut run = machine.start(&["run", "--no-cache", "--json"]);
+        let mut run = machine.start(&["run", "--only", "tests", "--no-cache", "--json"]);
         let count = || {
             cases
                 .iter()

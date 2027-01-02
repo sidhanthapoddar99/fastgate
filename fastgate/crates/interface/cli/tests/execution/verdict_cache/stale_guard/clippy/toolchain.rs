@@ -386,7 +386,7 @@ fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
     // A busy machine could otherwise leave the gate too little memory for one Rust case.
     let limits = ["--max-threads", "2", "--max-memory", "6GiB"];
-    let gate = [&["gate", "--test-all"][..], &limits].concat();
+    let gate = [&["run", "--only", "tests"][..], &limits].concat();
     let mut env = shell(rustup.path(), "other").to_vec();
     env.push(common::FIXED_QUEUE);
     for _ in 0..2 {
@@ -395,7 +395,9 @@ fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
     env.extend([common::LIGHT_JOBS, ("CARGO_BUILD_JOBS", "2")]);
     let out = sample.run_in(sample.dir.path(), &gate, &env);
     let text = common::stdout(&out);
-    let verdict = text.lines().find(|line| line.starts_with("fastgate gate "));
+    let verdict = text
+        .lines()
+        .find(|line| line.starts_with("fastgate run: green"));
     let wanted = format!("pinned Rust 1.100.1, not {OTHER}");
     assert!(verdict.unwrap().contains(&wanted), "{text}");
 }
@@ -489,7 +491,7 @@ fn a_shell_that_names_another_compiler_costs_one_restart() {
     for chosen in ["other", ""] {
         let mut env = shell(rustup.path(), chosen).to_vec();
         env.push(("SHLVL", "2"));
-        let doc = run(&sample, &["run"], &env);
+        let doc = run(&sample, &["run", "--only", "tests"], &env);
         assert_eq!(doc["counts"]["re_execs"], 1, "`{chosen}`: {doc}");
     }
 }

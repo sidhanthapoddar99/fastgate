@@ -287,7 +287,7 @@ pub(super) fn imbalance(gates: &[Gate]) -> Option<Insight> {
         ],
         gate_share,
         format!(
-            "Split {} into parallel targets. It ran for {} of the {} gate while its longest peer took {}.",
+            "Split {} into parallel targets. It ran for {} of the {} run while its longest peer took {}.",
             printable(name),
             seconds(*longest),
             seconds(gate.wall_ms),

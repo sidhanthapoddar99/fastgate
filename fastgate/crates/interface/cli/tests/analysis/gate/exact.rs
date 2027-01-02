@@ -26,25 +26,25 @@ fn the_named_commit_alone_is_gated() {
     let sample = fixture();
     let root = sample.dir.path();
     let first = head(root);
-    let doc = gate(&sample, &["--all", "--exact", &first], 0);
+    let doc = gate(&sample, &["--exact", &first], 0);
     assert_eq!(statuses(&doc), ["passed", "passed", "passed", "passed"]);
 
     // An untracked file is not part of the commit.
     fs::write(root.join("app/new.py"), "value = 2\n").unwrap();
-    let doc = gate(&sample, &["--all", "--exact", &first], 3);
+    let doc = gate(&sample, &["--exact", &first], 3);
     let cause = refused(&doc);
     assert!(cause.contains("uncommitted or untracked files"), "{doc:#}");
     assert!(cause.contains("app/new.py"), "{doc:#}");
 
     // Once committed, the checkout is another commit.
     commit(root, "a second commit");
-    let doc = gate(&sample, &["--all", "--exact", &first], 3);
+    let doc = gate(&sample, &["--exact", &first], 3);
     assert!(
         refused(&doc).contains(&format!("the checkout is at {}", head(root))),
         "{doc:#}"
     );
-    let doc = gate(&sample, &["--all", "--exact", &head(root)], 0);
-    assert!(doc.get("rungs_without_unit").is_none(), "{doc:#}");
+    let doc = gate(&sample, &["--exact", &head(root)], 0);
+    assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn an_edit_hidden_by_an_index_flag_is_no_exact_commit() {
     fs::write(root.join("app/lint.py"), "value = 3\n").unwrap();
     let hide = ["update-index", "--assume-unchanged", "app/lint.py"];
     assert!(git_command(root, &hide).status().unwrap().success());
-    let doc = gate(&sample, &["--all", "--exact", &first], 3);
+    let doc = gate(&sample, &["--exact", &first], 3);
     assert!(
         refused(&doc).contains("cannot be checked as clean"),
         "{doc:#}"
@@ -77,8 +77,8 @@ fn a_check_that_leaves_a_tracked_file_changed_is_no_exact_pass() {
     let touches = format!("{PASSES} && echo again >> notes.log");
     sample.write(APP, &app_with(&touches));
     commit(root, "a test that writes a tracked file");
-    let doc = gate(&sample, &["--all", "--exact", &head(root)], 3);
-    assert!(refused(&doc).contains("after the gate ran"), "{doc:#}");
+    let doc = gate(&sample, &["--exact", &head(root)], 3);
+    assert!(refused(&doc).contains("after the checks ran"), "{doc:#}");
     assert!(doc.get("exact").is_none(), "{doc:#}");
     // A test that only reads passes, and the report names the commit it checked.
     git_command(root, &["checkout", "--", "notes.log"])
@@ -86,7 +86,7 @@ fn a_check_that_leaves_a_tracked_file_changed_is_no_exact_pass() {
         .unwrap();
     sample.write(APP, &app_with(PASSES));
     commit(root, "back to a test that only reads");
-    let doc = gate(&sample, &["--all", "--exact", &head(root)], 0);
+    let doc = gate(&sample, &["--exact", &head(root)], 0);
     assert_eq!(doc["exact"], head(root), "{doc:#}");
 }
 
@@ -102,7 +102,7 @@ fn the_commit_is_checked_under_the_checkout_lock() {
     let first = head(root);
     let _held = fastgate_store::checkout_lock::exclusive(&root.join(".git")).unwrap();
     fs::write(root.join("app/new.py"), "value = 2\n").unwrap();
-    let doc = gate(&sample, &["--all", "--exact", &first], 3);
+    let doc = gate(&sample, &["--exact", &first], 3);
     let cause = refused(&doc);
-    assert!(cause.contains("could not lock the checkout"), "{doc:#}");
+    assert!(cause.contains("another run uses this checkout"), "{doc:#}");
 }

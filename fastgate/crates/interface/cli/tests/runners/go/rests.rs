@@ -72,7 +72,7 @@ impl Server {
             command.env_remove(name);
         }
         let cache = crate::common::go_seed::cache(self.sample.home.path());
-        let args = ["run", "--json"].iter().chain(args);
+        let args = ["run", "--only", "tests", "--json"].iter().chain(args);
         command.env("GOCACHE", cache).args(args);
         command
     }

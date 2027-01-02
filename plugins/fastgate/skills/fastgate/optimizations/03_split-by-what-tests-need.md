@@ -73,7 +73,7 @@ test:
 | `reads` of a folder that changes often, such as `docs/**` | each edit there runs all tests |
 | other `features` or `env` | the plain tests lose their shared build |
 | `parallel: false` | tests that could run side by side wait for each other |
-| many seconds for each test | an edit waits for them each time. Think of `when: change` or `asked` (`10_long-suites.md`) |
+| many seconds for each test | an edit waits for them each time. Think of `when: asked` (`10_long-suites.md`) |
 
 ## Don't split without a reason
 

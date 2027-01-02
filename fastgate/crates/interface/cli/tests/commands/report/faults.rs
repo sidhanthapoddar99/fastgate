@@ -67,18 +67,18 @@ fn words(text: &str) -> (&str, &str) {
 }
 
 #[test]
-fn every_run_and_gate_that_crashes_ends_with_the_line_until_the_user_says_no() {
+fn every_run_that_crashes_ends_with_the_line_until_the_user_says_no() {
     let s = project();
     assert_eq!(line(&s, "run", &[]).as_deref(), Some(LINE));
-    for (times, command) in [(2, "run"), (3, "gate"), (4, "gate")] {
-        let again = line(&s, command, &[]).expect("each run has the line");
+    for times in 2..=4 {
+        let again = line(&s, "run", &[]).expect("each run has the line");
         let told = format!("{START}, not reported yet (seen {times} times since ");
         assert!(again.starts_with(&told), "{again}");
     }
 
     assert_eq!(decline(&s, &[]), json!(true));
-    for command in ["run", "gate"] {
-        assert_eq!(line(&s, command, &[]), None, "the user said no");
+    for _ in 0..2 {
+        assert_eq!(line(&s, "run", &[]), None, "the user said no");
     }
     for _ in 0..2 {
         assert_eq!(decline(&s, &["--undo"]), json!(false));
@@ -92,7 +92,7 @@ fn nobody_is_told_in_ci_in_a_run_inside_another_or_when_the_setting_is_off() {
     let s = project();
     assert_eq!(line(&s, "run", &[("CI", "true")]), None, "CI");
     let inside = [(fastgate_base::env::LEASE_ENV, "1-1")];
-    assert_eq!(line(&s, "gate", &inside), None, "inside another run");
+    assert_eq!(line(&s, "run", &inside), None, "inside another run");
     let out = s.run_env(&["run"], &[("FG_TEST_PANIC_IN", "run")]);
     assert!(!stdout(&out).contains(START), "a test of fastgate");
 
@@ -107,34 +107,32 @@ fn nobody_is_told_in_ci_in_a_run_inside_another_or_when_the_setting_is_off() {
 
 #[test]
 fn the_json_report_of_a_crash_holds_the_question_and_its_commands() {
-    for command in ["run", "gate"] {
-        let s = project();
-        let asks = [("FG_TEST_PANIC_IN", command), ("FG_TEST_ASKS", "1")];
-        let (doc, out) = s.json_env(&[command], &asks);
-        assert_eq!(code(&out), 70, "{doc}");
-        conforms(&s, &[command], &doc);
-        assert_eq!(doc["fault"]["kind"], "internal-error", "{doc}");
-        let expected = json!({
-            "question": "report to fastgate's GitHub that fastgate crashed (FG1900)?",
-            "yes": [
-                "fastgate report draft --fault internal-error",
-                "fastgate report send <file> --yes",
-            ],
-            "no": "fastgate report decline internal-error",
-        });
-        assert_eq!(doc["fault"]["ask"], expected);
-        assert_eq!(doc["fault"]["note"]["state"], "open", "{doc}");
-        assert_eq!(doc["fault"]["others"], json!([]), "{doc}");
-        decline(&s, &[]);
-        let (doc, _) = s.json_env(&[command], &asks);
-        conforms(&s, &[command], &doc);
-        assert_eq!(doc["fault"]["ask"], Value::Null, "the user said no");
-        let note = &doc["fault"]["note"];
-        assert_eq!(
-            (&note["state"], &note["seen"]["times"]),
-            (&json!("declined"), &json!(2))
-        );
-    }
+    let s = project();
+    let asks = [("FG_TEST_PANIC_IN", "run"), ("FG_TEST_ASKS", "1")];
+    let (doc, out) = s.json_env(&["run"], &asks);
+    assert_eq!(code(&out), 70, "{doc}");
+    conforms(&s, &["run"], &doc);
+    assert_eq!(doc["fault"]["kind"], "internal-error", "{doc}");
+    let expected = json!({
+        "question": "report to fastgate's GitHub that fastgate crashed (FG1900)?",
+        "yes": [
+            "fastgate report draft --fault internal-error",
+            "fastgate report send <file> --yes",
+        ],
+        "no": "fastgate report decline internal-error",
+    });
+    assert_eq!(doc["fault"]["ask"], expected);
+    assert_eq!(doc["fault"]["note"]["state"], "open", "{doc}");
+    assert_eq!(doc["fault"]["others"], json!([]), "{doc}");
+    decline(&s, &[]);
+    let (doc, _) = s.json_env(&["run"], &asks);
+    conforms(&s, &["run"], &doc);
+    assert_eq!(doc["fault"]["ask"], Value::Null, "the user said no");
+    let note = &doc["fault"]["note"];
+    assert_eq!(
+        (&note["state"], &note["seen"]["times"]),
+        (&json!("declined"), &json!(2))
+    );
 }
 
 #[test]
@@ -163,7 +161,7 @@ fn a_draft_of_a_fault_needs_no_words_and_takes_more() {
     let (title, happened) = words(&text);
     assert_eq!(title, "# A crash at the start");
     assert!(
-        happened.starts_with(own) && happened.contains(WHAT),
+        happened.starts_with(own) && happened.contains(r"after I edited \<file>."),
         "{happened}"
     );
     assert!(!issue_created(&s), "{:?}", gh_calls(&s));

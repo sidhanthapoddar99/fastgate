@@ -275,7 +275,7 @@ fn a_target_stopped_for_another_one_says_so() {
     sample.write("package.json", package);
     sample.write("web/a.test.ts", "");
     let light = [crate::common::LIGHT_JOBS];
-    let (doc, out) = sample.json_env(&["run"], &light);
+    let (doc, out) = sample.json_env(&["run", "--only", "tests"], &light);
     assert_eq!(code(&out), 3, "{doc:#}");
     let causes: Vec<_> = doc["diagnostics"].as_array().unwrap().iter().collect();
     let causes: Vec<_> = causes
@@ -290,7 +290,7 @@ fn a_target_stopped_for_another_one_says_so() {
         );
     }
     assert_eq!(doc["next_action"]["command"], "npm install", "{doc:#}");
-    let text = stdout(&sample.run_env(&["run"], &light));
+    let text = stdout(&sample.run_env(&["run", "--only", "tests"], &light));
     assert!(text.contains("\nnot run: a.peer, z.peer"), "{text}");
 }
 

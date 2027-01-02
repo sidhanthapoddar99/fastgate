@@ -147,7 +147,9 @@ pub(super) fn place(
                 .map_err(Clone::clone)
                 .and_then(lane::still_there),
         ),
-        _ if super::is_gate(lease) => Some(Err("a gate waits for no build lane".into())),
+        _ if super::is_gate(lease) => {
+            Some(Err("a run of several kinds waits for no build lane".into()))
+        }
         _ => Some(Err(
             "a run inside another run waits for no build lane".into()
         )),

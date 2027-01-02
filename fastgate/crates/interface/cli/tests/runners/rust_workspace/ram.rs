@@ -1,6 +1,7 @@
 //! The checkout's own programs stay on disk even after a failed edit.
 
 use super::{LIB, project, run};
+use crate::common::kinds::kind;
 use crate::common::{self, Sample, code, write};
 use std::fs;
 use std::path::Path;
@@ -198,8 +199,7 @@ fn gate(sample: &Sample, threads: &str, exit: i32) -> serde_json::Value {
     let rustup = common::host_rustup_home();
     let (doc, out) = sample.json_env(
         &[
-            "gate",
-            "--all",
+            "run",
             "--no-cache",
             "--max-threads",
             threads,
@@ -209,7 +209,7 @@ fn gate(sample: &Sample, threads: &str, exit: i32) -> serde_json::Value {
         &[("CARGO_INCREMENTAL", "1"), ("RUSTUP_HOME", &rustup)],
     );
     assert_eq!(code(&out), exit, "{doc}");
-    doc["rungs"][2]["details"]["targets"][0].clone()
+    kind(&doc, "tests")["targets"][0].clone()
 }
 
 #[test]

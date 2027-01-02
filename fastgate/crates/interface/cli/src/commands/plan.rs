@@ -6,6 +6,7 @@ use super::native_check::pick::{ChangedConfigs, changed_configs_of};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
+use crate::selection::step::{self, Step, listed};
 use crate::selection::unseen::{Seen, Sight};
 use crate::selection::{self, Times, json, opt_in, text};
 use clap::{Arg, ArgMatches, Command};
@@ -29,20 +30,20 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate plan",
-                does: "The full run: each check that it takes, with its last time",
+                does: "The whole project: each check that `fastgate run` takes, with its last time",
             },
             Example {
-                run: "fastgate plan --changed main",
-                does: "The tests that the changes since the merge base with main reach, and why",
+                run: "fastgate plan --delta main",
+                does: "The checks that the changes since the merge base with main reach, and why",
             },
             Example {
-                run: "fastgate plan --explain src/lib.rs --rung test --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
+                run: "fastgate plan --explain src/lib.rs --only tests --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
                 does: "The tests that one path selects and why, from a named project file with options set over it",
             },
         ],
         failing: &[
             Example {
-                run: "fastgate plan --changed no-such-ref",
+                run: "fastgate plan --delta no-such-ref",
                 does: "Exit 2: the ref names no commit",
             },
             Example {
@@ -50,7 +51,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Exit 2: the project file does not exist",
             },
         ],
-        related: &["check", "help selection"],
+        related: &["run", "why --help", "help selection"],
         exit_codes: &[
             (
                 0,
@@ -59,7 +60,7 @@ pub(crate) const SPEC: Spec = Spec {
             (2, "a config error, an unknown ref, or no merge base"),
             (
                 3,
-                "git failed, so the changes are unknown, or the full run has no test to take (FG4020)",
+                "git failed, so the changes are unknown, or the whole project has no test to take (FG4020)",
             ),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/plan.json")),
@@ -71,8 +72,8 @@ pub(crate) const SPEC: Spec = Spec {
 /// The command's long help.
 const ABOUT: &str = "Show the checks that a run would take, each with the reasons that chose it (the \
     changed path, its boundary, and each boundary that `uses` it) and its last time. Cargo can \
-    narrow a selected Rust check. Without --changed, the full run: every check but those with \
-    `when: change` or `when: asked`. Nothing runs.";
+    narrow a selected Rust check. Without --delta, the whole project: every check but those with \
+    `when: asked`. Nothing runs.";
 
 fn command() -> Command {
     Command::new("plan")
@@ -80,10 +81,11 @@ fn command() -> Command {
         .long_about(ABOUT)
         .arg(
             Arg::new("changed")
-                .long("changed")
+                .long("delta")
+                .visible_alias("changed")
                 .value_name("REF")
                 .conflicts_with("explain")
-                .help("Select from the changes since the merge base of REF and HEAD, committed or not [default: none, the full run]"),
+                .help("Select from the changes since the merge base of REF and HEAD, committed or not [default: none, the whole project]"),
         )
         .arg(
             Arg::new("explain")
@@ -93,31 +95,70 @@ fn command() -> Command {
                 .action(clap::ArgAction::Append)
                 .help("Show what one or more paths select and why; each relative PATH is taken from the project root, and a path above it is outside the project"),
         )
-        .arg(
-            Arg::new("rung")
-                .long("rung")
-                .value_name("KIND")
-                .value_parser(["test", "lint", "format", "typecheck", "check"])
-                .default_value("test")
-                .help("The kind of check to plan: the tests, or the lint, format, type check or own commands of the type `check` that the changes select"),
-        )
+        .arg(step::only("Plan only these kinds of check, such as `--only lint,types` [default: all four]"))
         .args(load_args())
         .arg(set_arg())
 }
 
-/// The rung `--rung` names.
-fn rung(m: &ArgMatches) -> Rung {
-    match m.get_one::<String>("rung").map(String::as_str) {
-        Some("lint") => Rung::Lint,
-        Some("format") => Rung::Format,
-        Some("typecheck") => Rung::Typecheck,
-        Some("check") => Rung::Check,
-        _ => Rung::Test,
+/// The kinds of check that a plan is asked for, and the rungs that hold them.
+struct Kinds {
+    steps: Vec<Step>,
+    /// Whether `--only` chose them.
+    only: bool,
+    /// Those with a check that a change can select, or the first one when there is none.
+    rungs: Vec<Rung>,
+    /// Whether none of them has such a check.
+    empty: bool,
+}
+
+impl Kinds {
+    fn of(m: &ArgMatches, compiled: &Compiled) -> Self {
+        let chosen = Step::chosen(m);
+        let only = !chosen.is_empty();
+        let steps: Vec<Step> = match only {
+            true => chosen.into_iter().collect(),
+            false => Step::ALL.into(),
+        };
+        let all: Vec<Rung> = steps
+            .iter()
+            .flat_map(|step| step.rungs())
+            .copied()
+            .collect();
+        let plannable = all.iter().filter(|rung| plannable(compiled, **rung));
+        let plannable: Vec<Rung> = plannable.copied().collect();
+        let empty = plannable.is_empty();
+        Self {
+            steps,
+            only,
+            rungs: if empty { vec![all[0]] } else { plannable },
+            empty,
+        }
+    }
+
+    fn words(&self) -> Vec<&'static str> {
+        self.steps.iter().map(|step| step.word()).collect()
+    }
+
+    /// ` --only lint,types`, or nothing for all four.
+    fn flag(&self) -> String {
+        match self.only {
+            true => format!(" --only {}", self.words().join(",")),
+            false => String::new(),
+        }
+    }
+
+    /// Says that there is nothing to check, because an empty plan alone would read as a pass.
+    fn nothing_to_check(&self) -> String {
+        let of = match self.only {
+            true => format!(" of its {}", listed(&self.words())),
+            false => String::new(),
+        };
+        format!("nothing to check: the project has no check{of} that a change can select\n")
     }
 }
 
 /// Whether `rung` has a check that a change can select, one that follows or reads something. The
-/// test rung answers for itself.
+/// tests answer for themselves.
 fn plannable(compiled: &Compiled, rung: Rung) -> bool {
     let mut targets = compiled.model().targets.values();
     rung == Rung::Test
@@ -128,46 +169,36 @@ fn by_itself(target: &Target, rung: Rung) -> bool {
     target.rung == rung && target.selection != SelectionKind::OptIn
 }
 
-/// Says that `rung` has nothing to check, because an empty plan alone would read as a pass.
-fn nothing_to_check(rung: Rung) -> String {
-    let kind = match rung {
-        Rung::Test => "test",
-        Rung::Lint => "lint",
-        Rung::Format => "format check",
-        Rung::Typecheck => "type check",
-        Rung::Check => "command of the type `check`",
-    };
-    format!("nothing to check: the project has no {kind} that a change can select\n")
-}
-
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
-    if !loaded.project.resource.is_empty() && m.contains_id("changed") && rung(m) == Rung::Test {
+    let compiled = &loaded.compiled;
+    let kinds = Kinds::of(m, compiled);
+    if !loaded.project.resource.is_empty()
+        && m.contains_id("changed")
+        && kinds.rungs.contains(&Rung::Test)
+    {
         // Prove the same launch environment the test command would use.
         super::run::session_environment::enter(&loaded.root, &loaded.config)?;
     }
-    let compiled = &loaded.compiled;
     let mut warnings = loaded.warnings.clone();
-    let word = m.get_one::<String>("rung").map_or("test", String::as_str);
-    let empty = !plannable(compiled, rung(m));
     if let Some(paths) = m.get_many::<String>("explain") {
         let paths: Vec<String> = paths.cloned().collect();
         let places: Vec<Place> = paths
             .iter()
             .map(|p| place(&loaded.root, p))
             .collect::<Result<_, _>>()?;
-        return Ok(explained(&loaded, &paths, &places, (rung(m), empty))?
+        return Ok(explained(&loaded, &paths, &places, &kinds)?
             .field("root", &loaded.root)
-            .field("rung", m.get_one::<String>("rung"))
+            .field("kinds", kinds.words())
             .diagnostics(warnings));
     }
-    if empty && !m.contains_id("changed") {
-        return Ok(without_checks(&loaded, rung(m), word)
+    if kinds.empty && !m.contains_id("changed") {
+        return Ok(without_checks(&loaded, &kinds)
             .field("root", &loaded.root)
-            .field("rung", word)
+            .field("kinds", kinds.words())
             .diagnostics(warnings));
     }
-    let mut made = made(&loaded, compiled, m)?;
+    let mut made = made(&loaded, compiled, m, &kinds.rungs)?;
     let names: Vec<_> = made.plan.run_names().map(str::to_owned).collect();
     warnings.extend(selection::boundaries::warnings(
         &loaded,
@@ -175,17 +206,17 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         made.tracked.as_deref(),
         || fastgate_workspace::git::Repo::open_kept(&loaded.root),
     )?);
-    if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
-        made.header = format!("{}, {word} only", made.header);
+    if kinds.only {
+        made.header = format!("{}, {} only", made.header, listed(&kinds.words()));
     }
-    let mut o = outcome(&loaded, &made, (rung(m), empty), word)
+    let mut o = outcome(&loaded, &made, &kinds)
         .field("root", &loaded.root)
-        .field("rung", m.get_one::<String>("rung"))
+        .field("kinds", kinds.words())
         .field("base", made.base)
         .diagnostics(warnings)
         .diagnostics(made.warnings);
     if let Some(first) = made.plan.paths.first() {
-        o = o.next(follow_up(first, made.depth, word));
+        o = o.next(follow_up(first, made.depth, &kinds.flag()));
     }
     Ok(o)
 }
@@ -212,13 +243,37 @@ pub(crate) struct Made {
     depth: usize,
 }
 
-fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Failure> {
+impl Made {
+    /// This one with what `other` takes, which the same changes made for another kind of check.
+    fn and(mut self, other: Self) -> Self {
+        self.plan = self.plan.and(other.plan);
+        self.wide = self.wide.or(other.wide);
+        for warning in other.warnings {
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+        self
+    }
+}
+
+fn made(
+    loaded: &Loaded,
+    compiled: &Compiled,
+    m: &ArgMatches,
+    rungs: &[Rung],
+) -> Result<Made, Failure> {
     if let Some(reference) = m.get_one::<String>("changed") {
         let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
-        return changed(loaded, reference, rung(m), &repo, (None, Sight::ReadOnly));
+        return changed(loaded, reference, rungs, &repo, (None, Sight::ReadOnly));
     }
+    let whole = full(compiled)?;
     Ok(Made {
-        plan: for_rung(compiled, full(compiled)?, rung(m))?,
+        plan: joined(
+            rungs,
+            |rung| Ok(for_rung(compiled, whole.clone(), rung)?),
+            Plan::and,
+        )?,
         seen: None,
         tracked: None,
         header: "with no change set".to_owned(),
@@ -232,22 +287,28 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
     })
 }
 
+/// What `of` makes for each of `rungs`, in one. There is always at least one.
+fn joined<T>(
+    rungs: &[Rung],
+    of: impl FnMut(Rung) -> Result<T, Failure>,
+    and: impl Fn(T, T) -> T,
+) -> Result<T, Failure> {
+    let mut each = rungs.iter().copied().map(of);
+    let first = each.next().expect("a kind of check")?;
+    each.try_fold(first, |all, next| Ok(and(all, next?)))
+}
+
 /// `--explain` for the first changed path, in the form `--explain` reads: relative to the project
-/// root, on the same rung. A path outside the project is relative to the git top level, so it
+/// root, for the kinds that `only` names. A path outside the project is relative to the git top level, so it
 /// climbs out first.
-fn follow_up(first: &PathTrace, depth: usize, rung: &str) -> String {
+fn follow_up(first: &PathTrace, depth: usize, only: &str) -> String {
     let outside = matches!(first.fate, Fate::OutsideRoot);
     let path = if outside {
         format!("{}{}", "../".repeat(depth), first.path)
     } else {
         first.path.clone()
     };
-    let on = if rung == "test" {
-        String::new()
-    } else {
-        format!(" --rung {rung}")
-    };
-    format!("fastgate plan --explain {}{on}", quote(&path))
+    format!("fastgate plan --explain {}{only}", quote(&path))
 }
 
 /// Place a path relative to the project root. An absolute path outside the root stays outside.
@@ -280,35 +341,38 @@ fn place(root: &Path, input: &str) -> Result<Place, Failure> {
 pub(crate) fn changed(
     loaded: &Loaded,
     reference: &str,
-    rung: Rung,
+    rungs: &[Rung],
     repo: &fastgate_workspace::git::Repo,
     (limit, sight): (Option<&[String]>, Sight<'_>),
 ) -> Result<Made, Failure> {
     let (changed, tracked, configs) = {
         let _span = fastgate_base::trace::span("change_detection");
         crate::runview::keep_indexes(loaded, repo);
-        changes_on(loaded, reference, rung, repo)?
+        changes_on(loaded, reference, rungs, repo)?
     };
-    let mut made = changed_from(
-        loaded,
-        reference,
-        rung,
-        repo,
-        changed,
-        tracked.as_deref(),
-        (limit, &configs, sight),
-    )?;
+    let of = |rung| {
+        changed_from(
+            loaded,
+            reference,
+            rung,
+            repo,
+            changed.clone(),
+            tracked.as_deref(),
+            (limit, &configs, sight),
+        )
+    };
+    let mut made = joined(rungs, of, Made::and)?;
     made.tracked = tracked;
     Ok(made)
 }
 
 /// The changes since `reference`, the tracked names, and the checks whose tool reads a changed
-/// settings file. As in the gate, those come back on every rung but the tests', which count such a
-/// file by themselves.
+/// settings file. Those come back for every kind but the tests, which count such a file by
+/// themselves.
 fn changes_on(
     loaded: &Loaded,
     reference: &str,
-    rung: Rung,
+    rungs: &[Rung],
     repo: &fastgate_workspace::git::Repo,
 ) -> Result<
     (
@@ -319,7 +383,7 @@ fn changes_on(
     Failure,
 > {
     let skip = |path: &str| loaded.compiled.ignores_untracked(path);
-    if rung == Rung::Test {
+    if rungs == [Rung::Test] {
         let (changed, tracked) = repo.changed_tracked(reference, skip)?;
         return Ok((changed, tracked, ChangedConfigs::new()));
     }
@@ -468,7 +532,7 @@ fn explained(
     loaded: &Loaded,
     paths: &[String],
     places: &[Place],
-    (rung, empty): (Rung, bool),
+    kinds: &Kinds,
 ) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
     let mut changes = Changes::default();
@@ -478,29 +542,8 @@ fn explained(
             Place::Outside(path) => changes.outside.push(path.clone()),
         }
     }
-    let plan = select(compiled, &changes)?;
     let repo = fastgate_workspace::git::Repo::open(&loaded.root).ok();
-    let inputs = selection::inputs::for_explained(loaded, repo.as_ref(), &changes);
-    let plan = if rung == Rung::Test {
-        plan
-    } else {
-        let top = repo.as_ref().map(|r| r.top.as_path());
-        fastgate_lang_rust::cargo::widen(loaded, &changes, top, plan, false)
-    };
-    let mut plan = fastgate_workspace::select::for_rung_with_inputs_and_configs(
-        compiled,
-        plan,
-        rung,
-        &inputs,
-        &Default::default(),
-    )?;
-    if let Some(repo) = &repo {
-        let links = repo.tracked_links().unwrap_or_default();
-        let candidates = selection::unseen::Candidates::new(repo, &links);
-        let listed = selection::unseen::listed(loaded, &candidates, &changes);
-        let (run, found) = ((rung, None), listed.reasons());
-        plan = fastgate_workspace::select::with_unseen(compiled, plan, run, found, &listed.settled);
-    }
+    let plan = plan_of(loaded, &changes, repo.as_ref(), &kinds.rungs)?;
     let (times, mut warnings) = times_of(loaded, &plan);
     let names: Vec<_> = plan.run_names().map(str::to_owned).collect();
     warnings.extend(selection::boundaries::warnings(
@@ -518,7 +561,7 @@ fn explained(
         [one] => format!("for `{one}` alone"),
         many => format!("for {} paths", many.len()),
     };
-    body.push_str(&planned(&times, &plan, &header, (rung, empty)));
+    body.push_str(&planned(loaded, &times, &plan, (&header, kinds)));
     let mut o = Outcome::new().text(body).diagnostics(warnings);
     for (key, value) in json::plan(compiled, &times, &plan) {
         o = o.field(key, value);
@@ -527,11 +570,55 @@ fn explained(
         .field("skipped_untracked", None::<usize>))
 }
 
-/// The plan as text, or that the project has nothing to plan on this rung.
-fn planned(times: &Times, plan: &Plan, header: &str, (rung, empty): (Rung, bool)) -> String {
-    match empty && plan.run.is_empty() {
-        true => nothing_to_check(rung),
-        false => text::plan(times, plan, header),
+/// What `changes` reach by themselves, whatever the checkout holds besides.
+fn plan_of(
+    loaded: &Loaded,
+    changes: &Changes,
+    repo: Option<&fastgate_workspace::git::Repo>,
+    rungs: &[Rung],
+) -> Result<Plan, Failure> {
+    let compiled = &loaded.compiled;
+    let selected = select(compiled, changes)?;
+    let inputs = selection::inputs::for_explained(loaded, repo, changes);
+    let links = repo.map(|repo| repo.tracked_links().unwrap_or_default());
+    let candidates = repo.zip(links.as_ref());
+    let candidates =
+        candidates.map(|(repo, links)| selection::unseen::Candidates::new(repo, links));
+    let listed = candidates
+        .as_ref()
+        .map(|candidates| selection::unseen::listed(loaded, candidates, changes));
+    let of = |rung| {
+        let mut plan = selected.clone();
+        if rung != Rung::Test {
+            let top = repo.map(|repo| repo.top.as_path());
+            plan = fastgate_lang_rust::cargo::widen(loaded, changes, top, plan, false);
+        }
+        let plan = fastgate_workspace::select::for_rung_with_inputs_and_configs(
+            compiled,
+            plan,
+            rung,
+            &inputs,
+            &Default::default(),
+        )?;
+        Ok(match &listed {
+            Some(listed) => fastgate_workspace::select::with_unseen(
+                compiled,
+                plan,
+                (rung, None),
+                listed.reasons(),
+                &listed.settled,
+            ),
+            None => plan,
+        })
+    };
+    joined(rungs, of, Plan::and)
+}
+
+/// The plan as text, or that the project has nothing to plan of these kinds.
+fn planned(loaded: &Loaded, times: &Times, plan: &Plan, (header, kinds): (&str, &Kinds)) -> String {
+    match kinds.empty && plan.run.is_empty() {
+        true => kinds.nothing_to_check(),
+        false => text::plan(loaded.compiled.model(), times, plan, header),
     }
 }
 
@@ -540,11 +627,11 @@ fn times_of(loaded: &Loaded, plan: &Plan) -> (Times, Vec<Diagnostic>) {
     runview::last_times(loaded, plan.run_names())
 }
 
-/// The full run of a rung that has nothing to check.
-fn without_checks(loaded: &Loaded, rung: Rung, word: &str) -> Outcome {
-    let left_out = opt_in::left_out(loaded, std::iter::empty(), rung);
-    let mut body = nothing_to_check(rung);
-    body.push_str(&opt_in::text(&left_out, word));
+/// The whole project when it has nothing to check.
+fn without_checks(loaded: &Loaded, kinds: &Kinds) -> Outcome {
+    let left_out = opt_in::left_out(loaded, std::iter::empty(), &kinds.steps);
+    let mut body = kinds.nothing_to_check();
+    body.push_str(&opt_in::text(&left_out, &kinds.flag()));
     let mut o = Outcome::new().text(body);
     for (key, value) in json::nothing() {
         o = o.field(key, value);
@@ -554,17 +641,17 @@ fn without_checks(loaded: &Loaded, rung: Rung, word: &str) -> Outcome {
         .field("opt_in", opt_in::json(&left_out))
 }
 
-fn outcome(loaded: &Loaded, made: &Made, (rung, empty): (Rung, bool), word: &str) -> Outcome {
+fn outcome(loaded: &Loaded, made: &Made, kinds: &Kinds) -> Outcome {
     let compiled = &loaded.compiled;
     let (times, warnings) = times_of(loaded, &made.plan);
-    let mut body = planned(&times, &made.plan, &made.header, (rung, empty));
+    let mut body = planned(loaded, &times, &made.plan, (&made.header, kinds));
     if let Some(n) = made.skipped_untracked.filter(|n| *n > 0) {
         body.push_str(&format!(
             "\n{n} untracked path(s) left out, because `.fastignore` names them\n"
         ));
     }
-    let left_out = opt_in::left_out(loaded, made.plan.run_names(), rung);
-    body.push_str(&opt_in::text(&left_out, word));
+    let left_out = opt_in::left_out(loaded, made.plan.run_names(), &kinds.steps);
+    body.push_str(&opt_in::text(&left_out, &kinds.flag()));
     let runs = made.plan.run.iter().map(|planned| planned.name.as_str());
     for told in super::recipes::always(loaded, runs) {
         body.push_str(&format!("\n{told}\n"));
@@ -588,7 +675,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_follow_up_keeps_the_rung() {
+    fn the_follow_up_keeps_the_kinds() {
         let trace = PathTrace {
             path: "apps/web/a.ts".into(),
             fate: Fate::Unowned,
@@ -596,11 +683,11 @@ mod tests {
             readers: Vec::new(),
         };
         assert_eq!(
-            follow_up(&trace, 0, "lint"),
-            "fastgate plan --explain apps/web/a.ts --rung lint"
+            follow_up(&trace, 0, " --only lint"),
+            "fastgate plan --explain apps/web/a.ts --only lint"
         );
         assert_eq!(
-            follow_up(&trace, 0, "test"),
+            follow_up(&trace, 0, ""),
             "fastgate plan --explain apps/web/a.ts"
         );
     }

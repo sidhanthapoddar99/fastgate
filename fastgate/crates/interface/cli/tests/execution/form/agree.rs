@@ -188,12 +188,9 @@ fn started_none(project: &Project, after: &str) {
 
 /// The exit of a gate, and the checks that it asks.
 fn gated(project: &Project) -> (i32, BTreeSet<String>) {
-    let (report, exit) = project.ask(&["gate"]);
-    let rungs = report["rungs"].as_array().into_iter().flatten();
-    let targets = rungs.filter_map(|rung| rung["details"]["targets"].as_array());
-    let names = targets
-        .flatten()
-        .filter_map(|target| target["name"].as_str());
+    let (report, exit) = project.ask(&["run", "--delta", "HEAD"]);
+    let targets = report["targets"].as_array().into_iter().flatten();
+    let names = targets.filter_map(|target| target["name"].as_str());
     (exit, names.map(str::to_owned).collect())
 }
 

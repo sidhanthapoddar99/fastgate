@@ -107,7 +107,7 @@ impl Checkout {
         let home = self.sample.home.path().join("fastgate");
         let mut cmd = fixture::command_in(&self.dir, &home, &self.sample.runtime());
         cmd.env("PATH", &self.path)
-            .arg("run")
+            .args(["run", "--only", "tests"])
             .args(words)
             .arg("--no-fail-fast");
         cmd

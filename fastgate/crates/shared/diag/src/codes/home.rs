@@ -226,7 +226,7 @@ pub const VULNERABILITY_LISTS: Code = Code {
     explain: "fastgate keeps a copy of OSV's public lists in `vulnerabilities/` in its home and \
 checks every project's lockfiles against it. The copy could not be opened, read or written, or it \
 does not name the advisory asked for; the cause says which. Nothing is known about the project's \
-packages then, and no gate with a `fail-on` passes. `fastgate vulnerabilities refresh` reads the \
+packages then, and no whole run with a `fail-on` passes. `fastgate vulnerabilities refresh` reads the \
 lists again; add `--clear` to start over when the copy itself is broken.",
     next: Some("fastgate vulnerabilities refresh"),
 };

@@ -256,7 +256,7 @@ fn a_docs_only_change_and_an_empty_change_differ() {
     assert_eq!(none.outcome, Outcome::NothingChanged);
     assert!(docs.run.is_empty() && none.run.is_empty());
     assert_eq!(docs.outcome.run_exit(), Some(0));
-    assert_eq!(none.outcome.run_exit(), Some(3));
+    assert_eq!(none.outcome.run_exit(), Some(0));
     assert_eq!(plan(&c, &["Cargo.lock"]).outcome.run_exit(), None);
 }
 

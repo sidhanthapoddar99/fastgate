@@ -103,9 +103,9 @@ fn a_gate_has_an_id_and_its_log_folder_names_it_too() {
         return;
     }
     let sample = crate::analysis::gate::fixture();
-    let (gate, out) = sample.json(&["gate", "--all", "--no-cache"]);
+    let (gate, out) = sample.json(&["run", "--no-cache"]);
     assert_eq!(code(&out), 0, "{gate}");
-    conforms(&sample, &["gate"], &gate);
+    conforms(&sample, &["run"], &gate);
     let run = kept(&sample).swap_remove(0);
     assert_eq!(run["short_id"], id_in(&gate));
     let (last, _) = sample.json(&["last"]);

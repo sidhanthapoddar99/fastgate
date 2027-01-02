@@ -2,6 +2,7 @@
 
 use super::{Lab, RUN, Report, SHARES, TESTS, unpack, write};
 use crate::common::fixture;
+use crate::common::kinds::kind;
 use std::fs;
 
 #[test]
@@ -140,11 +141,11 @@ version = "0.1.0"
 fn a_gate_takes_no_lane_and_a_run_takes_one_before_ram() {
     let Some(lab) = Lab::new() else { return };
     let root = lab.first();
-    let words = ["gate", "--test-target", "app.unit", "--no-cache"];
+    let words = ["run", "app.unit", "--no-cache"];
     let large = ("FG_TEST_COLD_MEMORY_MIB", "2048");
     let mut gate = Report::of(lab.command(root, &words).envs([large]));
-    gate.doc = gate.doc["rungs"][2]["details"].take();
-    gate.built_outside("a gate waits for no build lane");
+    gate.doc = kind(&gate.doc, "tests").take();
+    gate.built_outside("a run of several kinds waits for no build lane");
     lab.settings("reserve:\n  disk-floor: 0KiB\nram:\n  budget: 1GiB\n");
     Report::of(lab.command(root, &RUN).envs([large])).built_in(1, 0);
 }

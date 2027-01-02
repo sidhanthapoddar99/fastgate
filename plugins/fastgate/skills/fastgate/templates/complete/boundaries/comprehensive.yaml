@@ -125,7 +125,7 @@ test:                               # `test: false`: fastgate runs none of its t
 # ── YOUR OWN COMMANDS (for what fastgate does not know) ──────
 custom:
   shell-check:
-    type: lint                      # its place in the gate: lint, format, typecheck, test, check
+    type: lint                      # its place in a run: lint, format, typecheck, test, check
     run: [shellcheck, "{file}"]
     each: ["scripts/*.sh"]          # one run for each file; normal: one run
     reads: []                       # besides the boundary's files. `[]`: nothing else.

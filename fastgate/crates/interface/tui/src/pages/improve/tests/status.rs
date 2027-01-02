@@ -111,7 +111,7 @@ fn one_that_a_person_closed_stays_at_the_end_until_no_gate_finds_it() {
     }
     let screen = at(&doc, ">harbor end");
     assert!(!screen.contains("web: review"), "{screen}");
-    let why = "1 that the last gate did not find any more";
+    let why = "1 that the last run did not find any more";
     assert!(said(&screen).contains(why), "{screen}");
     assert!(said(&at(&doc, ">harbor ?")).contains(why), "{screen}");
 }
@@ -145,7 +145,7 @@ fn an_open_one_that_the_last_analysis_missed_has_words_and_no_key() {
     let screen = at(&doc, ">harbor l end");
     row(&screen, "web: review its slowest cases");
     assert!(!screen.contains("FG69"), "{screen}");
-    let says = "Last gate did not find it any more";
+    let says = "Last run did not find it any more";
     assert!(said(&screen).contains(says), "{screen}");
 }
 

@@ -148,8 +148,8 @@ csharp      `dotnet test`, started once. `project` names the solution or project
 
 A pass counts the files of the boundary and of those in `uses`, the `reads`, what the build and the
 tools read, the settings and the tools' versions. `reuse: false` runs a check every time; only a
-gate that has nothing else to run then answers from its green result, for up to 24 hours, and says
-so. --no-cache does it for one run.
+run of every kind that has nothing else to run then answers from its green result, for up to 24
+hours, and says so. --no-cache does it for one run.
 
 The graph keeps results for up to 30 days. An unused graph goes one day after
 the limit set by retention.cache-days. For manual cleanup, retention.max-pass-bytes

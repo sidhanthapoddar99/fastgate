@@ -19,10 +19,10 @@ fn an_index_change_while_typecheck_runs_stops_the_gate_before_its_tests() {
     let staging = format!("{mark}git -C \"$top\" add app/a.ts\n");
     fs::write(root.join("app/tsc"), tsc.replace(mark, &staging)).unwrap();
     fs::write(root.join("app/a.ts"), "export const value = 2;\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 3);
+    let doc = gate(&sample, &["--delta", "HEAD"], 3);
     assert_eq!(
         statuses(&doc)[1..],
-        ["passed", "not-run", "not-run"],
+        ["passed", "not_run", "not_run"],
         "{doc}"
     );
     let said = doc["diagnostics"][0]["cause"].as_str().unwrap_or_default();

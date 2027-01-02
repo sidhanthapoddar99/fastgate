@@ -73,10 +73,6 @@ impl Place {
         self.root = Some(root);
         self
     }
-
-    pub(crate) fn report(&self) -> &Path {
-        &self.report
-    }
 }
 
 /// The open log.
@@ -201,16 +197,6 @@ impl LogFile {
     }
 }
 
-/// Keeps the settled `doc` with `text` as its log, for a command that wrote no log while it ran.
-/// Returns the log's path.
-pub(crate) fn save(place: Place, text: String, doc: &Value) -> Result<String, String> {
-    let path = place.log.display().to_string();
-    match LogFile::open(place)?.publish(text, doc)? {
-        None => Ok(path),
-        Some(why) => Err(why),
-    }
-}
-
 /// One log line, stamped with the time since the run started: `+12.3s text`.
 pub(super) fn stamped(since: Duration, text: &str) -> String {
     let text = crate::runview::verdict::single_line(text);
@@ -230,6 +216,11 @@ pub(crate) fn report_text(doc: &Value) -> String {
     if let Some(wait) = crate::runview::costs::queue_wait_line(doc) {
         out.push_str(&wait);
         out.push('\n');
+    }
+    for (kind, said) in crate::runview::kinds::told(doc) {
+        for line in said {
+            out.push_str(&format!("{kind}: {line}\n"));
+        }
     }
     for t in rows(doc, "targets") {
         out.push_str(&target_text(t));
@@ -255,16 +246,14 @@ pub(crate) fn report_text(doc: &Value) -> String {
             out.push('\n');
         }
     }
-    if let Some(line) = doc["only_when_asked"]["line"].as_str() {
-        out.push_str(line);
-        out.push('\n');
-    }
-    if let Some(line) = doc["vulnerabilities"]["line"].as_str() {
-        out.push_str(line);
-        out.push('\n');
-    }
-    if doc["next_action"].is_object() {
-        out.push_str(&super::agent::next_line(doc));
+    let next = doc["next_action"].is_object();
+    let next = next.then(|| super::agent::next_line(doc));
+    let beside = crate::runview::kinds::beside(doc).into_iter();
+    for line in beside
+        .chain(next)
+        .chain(crate::runview::kinds::narrowed(doc))
+    {
+        out.push_str(&line);
         out.push('\n');
     }
     out
@@ -290,7 +279,7 @@ fn target_text(t: &Value) -> String {
     let c = &t["cases"];
     let cases = if c.is_object() {
         format!(
-            "{} cases, {} passed, {} failed, {} not run{}",
+            " · {} cases, {} passed, {} failed, {} not run{}",
             c["selected"],
             c["passed"],
             c["failed"],
@@ -300,7 +289,7 @@ fn target_text(t: &Value) -> String {
                 .unwrap_or_default()
         )
     } else {
-        "no case counts".to_owned()
+        String::new()
     };
     let origin = t["reused"]["origin"].as_str();
     let cached = origin
@@ -312,12 +301,16 @@ fn target_text(t: &Value) -> String {
         .as_str()
         .map(|path| format!(" · log {path}"))
         .unwrap_or_default();
+    // Only a check whose cases fastgate starts itself has a width.
+    let busy = match c.is_object() {
+        true => format!(" · {}", super::agent::busy_text(t)),
+        false => String::new(),
+    };
     format!(
-        "check {} {} · {cases}{cached} · {:.1}s · {}{log}\n",
+        "check {} {}{cases}{cached} · {:.1}s{busy}{log}\n",
         t["name"].as_str().unwrap_or_default(),
         t["status"].as_str().unwrap_or_default(),
         t["wall_ms"].as_f64().unwrap_or(0.0) / 1000.0,
-        super::agent::busy_text(t),
     )
 }
 
@@ -448,7 +441,7 @@ mod calls {
         };
         let dir = tempfile::tempdir().expect("temp");
         let place = Place::named(&dir.path().join("run.log"));
-        let report = place.report().to_owned();
+        let report = place.report.clone();
         let targets: Vec<_> = (0..200)
             .map(|at| json!({ "name": format!("t{at}") }))
             .collect();

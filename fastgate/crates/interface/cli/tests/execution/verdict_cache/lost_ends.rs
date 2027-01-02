@@ -47,7 +47,11 @@ fn a_target_whose_worker_was_killed_ends_its_pass() {
     for (targets, nth) in ways {
         project.write("data/input.txt", &text((targets, nth)));
         project.fresh_once("before the kill");
-        killed(&project, &[&["run"], targets].concat(), nth);
+        killed(
+            &project,
+            &[&["run", "--only", "tests"], targets].concat(),
+            nth,
+        );
         project.fresh_once(&format!("number {nth} was killed under {targets:?}"));
     }
     project.write("data/input.txt", &text(ways[0]));
@@ -92,7 +96,7 @@ fn a_target_whose_gate_lost_a_worker_ends_its_pass() {
         project.write("data/input.txt", nth);
         project.fresh_once("before the kill");
         let before = project.ran();
-        killed(&project, &["gate", "--all"], nth);
+        killed(&project, &["run", "--only", "tests"], nth);
         assert_eq!(project.ran(), before + 1, "the gate started the target");
         project.fresh_once(&format!("number {nth} was killed under a gate"));
     }

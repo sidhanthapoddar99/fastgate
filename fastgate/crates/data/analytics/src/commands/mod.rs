@@ -85,7 +85,7 @@ pub struct Command {
     /// ignores. `None` when nobody looked, the answer came too late, or fastgate was older than
     /// 0.7.1.
     pub uncommitted: Option<u32>,
-    /// What was asked for, such as `run` or `gate`.
+    /// What was asked for: `run`, or `gate`, `lint` or `typecheck` of an older fastgate.
     pub command: String,
     /// Its own arguments, already free of secrets. `None` when they are not known.
     pub args: Option<Vec<String>>,
@@ -199,7 +199,7 @@ impl Command {
 /// What one target that ran cost.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TargetCost {
-    /// `test`, or the name of the gate's step: `lint`, `typecheck` or `check`.
+    /// `test`, or the name of another step: `lint`, `typecheck` or `check`.
     pub kind: String,
     pub target: String,
     pub status: String,

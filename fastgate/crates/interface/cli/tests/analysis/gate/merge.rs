@@ -2,6 +2,7 @@
 //! branch moves only after that gate passed.
 
 use super::{fixture_for_linked_worktree, guard_off};
+use crate::common::kinds::{KINDS, kinds};
 use crate::common::{LIGHT_JOBS, Sample, code, commit, conforms, git, git_command};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -110,6 +111,10 @@ fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
         })
     };
     assert!(warned(&doc["gate"]["diagnostics"]), "the gate: {doc:#}");
+    let kinds = kinds(&doc["gate"]);
+    let names: Vec<_> = kinds.iter().map(|kind| &kind["name"]).collect();
+    assert_eq!(names, KINDS, "the whole merged tree: {doc:#}");
+    assert!(doc["gate"]["narrowed"].is_null(), "{doc:#}");
     assert!(warned(&doc["diagnostics"]), "the merge: {doc:#}");
     let merged = &doc["merge"];
     let landed = merged["landed"].as_str().expect("landed").to_owned();

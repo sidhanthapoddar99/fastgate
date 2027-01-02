@@ -21,7 +21,7 @@ fn tests(r: &CommandRun) -> Vec<&str> {
         .collect()
 }
 
-/// `gate`, the only target, or `3 targets`: a detail names them.
+/// `gate` of an older fastgate, the only target, or `3 targets`: a detail names them.
 pub(crate) fn run_name(r: &CommandRun) -> String {
     let args = r.args.as_deref().unwrap_or_default();
     let tests = tests(r);

@@ -6,7 +6,7 @@ use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
 use super::schedule::shares::{Need, Shared};
 use super::unnamed::Makers;
-use super::{Output, fault, recipes, schedule};
+use super::{fault, recipes, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::events::{
     seen::{Ended, Seen},
@@ -24,6 +24,7 @@ use fastgate_lint::{Control, Job, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::Checked as Proved;
+use fastgate_workspace::check::Unit;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +59,8 @@ pub(in crate::commands::native_check) struct Checked {
 /// What a check came to.
 pub(in crate::commands::native_check) enum Looked {
     Done(Box<Checked>),
-    /// A grant is needed or its first attempt was inconclusive. These units must run fresh.
+    /// A grant is needed, or the first attempt under one was inconclusive. These units must run
+    /// fresh.
     Left(BTreeSet<String>),
 }
 
@@ -66,8 +68,6 @@ pub(in crate::commands::native_check) enum Looked {
 /// check only when stored passes answer every unit.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::commands::native_check) fn check(
-    output: Output,
-    reference: &str,
     loaded: &Loaded,
     repo: &Repo,
     pick: &Pick,
@@ -126,8 +126,6 @@ pub(in crate::commands::native_check) fn check(
         let green = units.iter().filter(|unit| unit.status() == Status::Passed);
         ends::keep((loaded, pick), scope, green.map(|unit| (unit, true)));
         let judged = outcome(
-            output,
-            reference,
             loaded,
             pick,
             &units,
@@ -274,9 +272,6 @@ pub(in crate::commands::native_check) fn check(
             ended
         },
     );
-    // A run that some passes answered says nothing of what the whole selection takes.
-    let whole = scheduled.fresh_work && answered.is_empty();
-    observed.fresh_work.set(whole);
     let (fresh, skipped) = (scheduled.results, scheduled.skipped);
     // This comes before the files are known to have held still, because a failure counts all the same.
     let failed = fresh
@@ -296,26 +291,16 @@ pub(in crate::commands::native_check) fn check(
     }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
-    let repeat = observed.can_repeat
+    let repeats = !observed.repeated
         && red.is_empty()
         && blocked.is_empty()
         && skipped.is_empty()
         && fresh.len() == pick.units.len()
         && made.steps.is_empty()
-        && jobs.iter().all(|job| {
-            let unit = job.unit;
-            !unit.incremental
-                && fastgate_lint::tools::takes(unit.tool).job.is_none()
-                && loaded.config.recipes.of(&unit.name).is_empty()
-                && loaded
-                    .project
-                    .target
-                    .get(&unit.name)
-                    .is_some_and(|t| t.value.rewrites.is_empty() && t.value.recipes.is_empty())
-        });
+        && jobs.iter().all(|job| is_cheap_to_repeat(loaded, job.unit));
     let held = observed
         .receipts
-        .check(|r| super::super::verify_receipt(r, loaded, repeat));
+        .check(|receipt| super::super::verify_receipt(receipt, loaded, repeats));
     if !held.map_err(|why| super::super::scan_failed(&why, loaded))?? {
         // Close the starts with no verdict, or a later lookup can reap them as lost.
         settle(answers, Vec::new());
@@ -351,6 +336,16 @@ pub(in crate::commands::native_check) fn check(
         answered: carried,
         stored,
     })))
+}
+
+/// Whether the check of `unit` may run a second time: it starts no build, keeps no state, and no
+/// recipe or rewrite stands behind it.
+fn is_cheap_to_repeat(loaded: &Loaded, unit: &Unit) -> bool {
+    let settings = loaded.project.target.get(&unit.name);
+    !unit.incremental
+        && fastgate_lint::tools::takes(unit.tool).job.is_none()
+        && loaded.config.recipes.of(&unit.name).is_empty()
+        && settings.is_some_and(|t| t.value.rewrites.is_empty() && t.value.recipes.is_empty())
 }
 
 /// What the check `job` takes of the run: what its tool takes, or one thread when its config says that

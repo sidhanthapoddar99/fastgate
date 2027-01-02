@@ -13,7 +13,7 @@ const ENV: [(&str, &str); 1] = [LIGHT_JOBS];
 fn an_unresolved_ref_exits_3_before_any_rung() {
     let sample = fixture();
     let doc = gate(&sample, &["--delta", "no-such-ref"], 3);
-    assert_eq!(statuses(&doc), ["not-run"; 4], "{doc}");
+    assert_eq!(statuses(&doc), ["not_run"; 4], "{doc}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG3002", "{doc}");
 }
 
@@ -50,11 +50,11 @@ fn a_shallow_clone_without_the_merge_base_exits_3_with_the_command_that_deepens_
     let sample = fixture();
     let parent = shallow_clone(&sample);
     let clone = parent.path().join("clone");
-    let words = ["gate", "--delta", "origin/side", "--json"];
+    let words = ["run", "--delta", "origin/side", "--json"];
     let out = sample.run_in(&clone, &words, &ENV);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(statuses(&doc), ["not-run"; 4], "{doc}");
+    assert_eq!(statuses(&doc), ["not_run"; 4], "{doc}");
     let diagnostic = &doc["diagnostics"][0];
     assert_eq!(diagnostic["code"], "FG3012", "{doc}");
     assert_eq!(diagnostic["next"], "git fetch --unshallow", "{doc}");

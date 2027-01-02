@@ -10,7 +10,7 @@ pub struct RunGraph {
     /// Each target it was to run, whatever became of it. One that is neither among the run's
     /// targets nor among its reused ones did not run.
     pub targets: Vec<TargetNeeds>,
-    /// What a gate's lint, typecheck and check did one by one.
+    /// What the lint, type and custom checks did one by one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub units: Vec<UnitCost>,
     /// How long it waited for a free build folder, because other runs held every one. `None`: it
@@ -76,7 +76,7 @@ impl SharedBuild {
 /// One script that ran for the targets that need it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScriptCost {
-    /// Whom it ran for: `test`, or a gate's `lint`, `typecheck` or `check`.
+    /// Whom it ran for: `test`, `lint`, `typecheck` or `check`.
     pub kind: String,
     pub name: String,
     /// `passed` or `failed`.
@@ -103,10 +103,10 @@ pub struct TargetNeeds {
     pub first_red_ms: Option<u64>,
 }
 
-/// One of a gate's checks, such as one linter in one folder.
+/// One check that is no group of tests, such as one linter in one folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitCost {
-    /// The gate's step: `lint`, `typecheck` or `check`.
+    /// Its step: `lint`, `typecheck` or `check`.
     pub kind: String,
     pub name: String,
     pub status: String,

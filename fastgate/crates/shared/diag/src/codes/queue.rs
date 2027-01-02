@@ -110,8 +110,8 @@ pub const COMMAND_NOT_RUN: Code = Code {
     explain: "`fastgate queue exec` was granted its lease, but the command could not be started, or \
 a signal ended it before it exited on its own, so nothing it checks is known. The message names the \
 command and the reason. A worker that could not send one complete report also stops the run. \
-Run the named check alone and inspect its log with `fastgate last`. A gate with tests but no \
-automatic group needs a group that runs without being asked.",
+Run the named check alone and inspect its log with `fastgate last`. A project with tests \
+but no automatic group needs a group that runs without being asked.",
     next: Some("fastgate queue"),
 };
 
@@ -208,9 +208,9 @@ pub const ESTIMATE_ABOVE: Code = Code {
     id: "FG8021",
     exit: ExitClass::Failed,
     title: "the default memory cap exceeds what the run can be granted",
-    explain: "The run's default hard cap is above fastgate's budget, the gate's own limit, or a \
+    explain: "The run's default hard cap is above fastgate's budget, the limit of `--max-memory`, or a \
 cgroup limit. The cap is lowered to what those limits allow. Ordinary suites wait to run alone at \
-the lower cap. Gates and edit runs keep their requested sharing policy. Free memory under those \
+the lower cap. Whole runs and edit runs keep their requested sharing policy. Free memory under those \
 limits can change how long the run waits. This is a warning.",
     next: Some("fastgate queue"),
 };
@@ -325,15 +325,15 @@ pub const ASKED_ONCE_MORE: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the command was stopped for memory and ran once more",
     explain: "When suites share memory at admission, a run stopped at its smaller limit asks once \
-more for at least its original offer. A run or a gate stopped at its own memory limit asks for at \
+more for at least its original offer. A run stopped at its own memory limit asks for at \
 least twice what it had and at most what its limits allow, and runs again. When it had about all \
 that its limits allow, it runs again on half of its threads instead, so it does less at once. The \
 message says which. The retry reuses verified passes, including finished checks whose shared \
 services were returned cleanly. A check runs again if the service reported a memory kill, its end \
-could not be verified or the inputs changed. The next run or gate of the same tests does the same \
+could not be verified or the inputs changed. The next run of the same tests does the same \
 from the start. One that is stopped a second time ends with exit 3. Nothing runs again when a test \
-had failed before the stop, because a second try could hide the failure: a gate ends red and names \
-the test, and a run ends with exit 3. Nor does a run inside another one, because it has its limit \
+had failed before the stop, because a second try could hide the failure: a run of several kinds of \
+check ends red and names the test, and a run of tests alone ends with exit 3. Nor does a run inside another one, because it has its limit \
 from there.",
     next: Some("fastgate queue"),
 };
@@ -369,7 +369,7 @@ pub const DISK_TOO_LOW: Code = Code {
     title: "the run was not started, because a disk has too little free space",
     explain: "fastgate starts no new run while a disk that it writes to has less free space than \
 `reserve.disk-floor` in `~/.fastgate/fastgate.yaml`. Without that setting it is 5% of the disk, and \
-never more than 40 GiB. Before a run, a check or a gate stops here, fastgate removes its builds \
+never more than 40 GiB. Before a run stops here, fastgate removes its builds \
 that nobody needs, and then those that were unused longest. It does not wait, because a wait would \
 free nothing. The message names each disk, what is free, the floor, and what takes the most there \
 as far as fastgate knows. Free some space and run again.",

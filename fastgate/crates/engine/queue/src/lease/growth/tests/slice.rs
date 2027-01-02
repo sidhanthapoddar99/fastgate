@@ -90,16 +90,17 @@ fn a_run_notes_that_the_memory_for_its_threads_did_not_come() {
     assert_eq!(changes(&lease)[2..], [(2, 4, nobody)]);
 }
 
-/// A run on one thread of eight, whose 2 GiB pay for one thread and whose programs hold 512 MiB. It
-/// is alone on 16 cores, of which it keeps one busy.
+/// A run on one thread of eight, whose 2 GiB pay for one thread and whose programs hold 512 MiB. Its
+/// memory may grow, and 6 GiB of the computer's are free. It is alone on 16 cores, of which it keeps
+/// one busy.
 fn on_few_threads(store: &Store) -> (Lease, CapacityEvents) {
     let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
-    q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
+    q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 6 * GIB));
     let mut ticket = Ticket::fixture("run", 8, 2 * GIB);
     ticket.ask.threads_min = 1;
     ticket.ask.grow = Some(model::Growth {
         per_thread: 2 * GIB,
-        most: 2 * GIB,
+        most: 32 * GIB,
         ..Default::default()
     });
     ticket.ask = ticket.ask.granted(2 * GIB);
@@ -132,9 +133,10 @@ fn on_few_threads(store: &Store) -> (Lease, CapacityEvents) {
     (lease, events)
 }
 
-/// The queue counts 2 GiB for each of its tests and one uses a quarter of that, so the run stays on one
-/// thread while 15 cores and 64 GiB are free. Each look that finds this while a test waits makes the
-/// noted time longer. A look that finds nothing waiting ends it.
+/// The queue counts 2 GiB for each thread and gives the run its part of the 6 GiB that are free, which
+/// pays for no second one. One of its tests uses a quarter of that, so 15 cores stay idle beside memory
+/// for more tests. Each look that finds this while a test waits makes the noted time longer. A look
+/// that finds nothing waiting ends it.
 #[test]
 fn a_run_notes_how_long_only_the_count_kept_it_on_few_threads() {
     let (_temp, store) = store();
@@ -171,7 +173,7 @@ fn a_run_notes_how_long_only_the_count_kept_it_on_few_threads() {
         threads: 1,
         most: 8,
         idle: once.idle,
-        free_bytes: 64 * GIB,
+        free_bytes: 6 * GIB,
         test_bytes: GIB / 2,
     };
     assert_eq!(once, expected);
@@ -183,7 +185,7 @@ fn a_run_notes_how_long_only_the_count_kept_it_on_few_threads() {
 
     first.end().unwrap();
     assert_eq!(look().len(), 1, "a thread is free");
-    let _second = launch(2).unwrap();
+    let second = launch(2).unwrap();
     assert!(launch(3).is_none());
     assert_eq!(
         look().len(),
@@ -193,6 +195,7 @@ fn a_run_notes_how_long_only_the_count_kept_it_on_few_threads() {
     events.checks_wait(false);
     let _other = peer(&store);
     assert_eq!(look().len(), 2, "another run can be the reason");
+    second.end().unwrap();
 }
 
 fn peer(store: &Store) -> crate::store::LeaseFile {

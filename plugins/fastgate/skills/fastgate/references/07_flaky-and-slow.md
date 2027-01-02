@@ -20,10 +20,10 @@ For a `custom` check that copies `reporters/vitest-retries.mjs`, use Vitest 5.1 
 Tests can share something that carries only so many of them: the connections of a server, a range of ports, a lock file, a licence, the limit of a web service. While cores are idle, fastgate starts more Rust tests than the run has threads, so such a limit can be reached with fastgate and not with plain `cargo test`. Nothing has to be set for this:
 
 1. A test that fails, or reaches its time limit, beside extra tests runs once more without them. If it fails again, the group is red. A crash is red at once.
-2. If it passes, that alone proves nothing, because the first try can have changed a service. So the same `run` or `gate` runs the whole group once more without extra tests, and only that result counts. The warning FG6016 names the tests. A service that is kept between runs and has no `refresh` still holds what the first try left there. If only the first use of such a service can fail, look at the named test, because the second run can't show it.
+2. If it passes, that alone proves nothing, because the first try can have changed a service. So the same run does the whole group once more without extra tests, and only that result counts. The warning FG6016 names the tests. A service that is kept between runs and has no `refresh` still holds what the first try left there. If only the first use of such a service can fail, look at the named test, because the second run can't show it.
 3. The group then runs without extra tests for 7 days, or until its settings change. `fastgate why api.unit` says until when. A green run that used about half of the memory it may have, or more, puts the end off, because extra tests can double the tests at once. If fastgate can't save that, for example on a read-only cache folder, the result still counts. The warning then says so, and the next run starts extra tests again.
 
-Extra tests can also use up the memory of a run. It is then stopped, and the same `run` or `gate` runs once more by itself (FG8038). When fastgate can't give it more memory, that is on half the threads, and the group goes without extra tests from then on, as in step 3. If the second try is stopped too, the command ends with exit 3 and FG8024: run it again. Only a run that is stopped without extra tests too gets fewer threads.
+Extra tests can also use up the memory of a run. It is then stopped, and the same run starts once more by itself (FG8038). When fastgate can't give it more memory, that is on half the threads, and the group goes without extra tests from then on, as in step 3. If the second try is stopped too, the command ends with exit 3 and FG8024: run it again. Only a run that is stopped without extra tests too gets fewer threads.
 
 Repair the cause, because without extra tests a group whose tests wait a lot can take almost twice as long: raise the limit of what they share, or set `at-once` in the service (`18_resources.md`) to what it can carry. `parallel: false` in the group is the last way out, because its tests then run one after another.
 
@@ -55,7 +55,7 @@ With `case-limit: 30s`, a pass in 35s is green. FG6011 names the test, the 35s a
 
 `app.unit waits for the build` means the Rust tests need Cargo to finish, including any wait for its lock. The group’s `has run` comparison starts after the build.
 
-A run and a gate name a test that goes on far over its usual time: more than twice that time, and at least 10 seconds over it. It is only a message, and nothing is stopped for it.
+A run names a test that goes on far over its usual time: more than twice that time, and at least 10 seconds over it. It is only a message, and nothing is stopped for it.
 
 ```text
 fastgate run: web.unit: orders::waits_for_a_reply has run 2m03s, usually within 400ms
@@ -67,7 +67,7 @@ Do not wait for the time limit. Run that test alone with `--case`, and look for 
 
 ## Suggestions for a faster suite
 
-`fastgate improve` lists what would make the project's runs faster, with the largest potential saving first (`19_analyze.md` § What is worth doing). With `--json`, each current suggestion in `tracked` has a `message` and a `next` command. Run and gate reports show the open warnings and omit suggestions. Neither changes a verdict. At a terminal a person sees new or worsening problems after the verdict. Set `show-insights: false` to hide those hints.
+`fastgate improve` lists what would make the project's runs faster, with the largest potential saving first (`19_analyze.md` § What is worth doing). With `--json`, each current suggestion in `tracked` has a `message` and a `next` command. Reports of a run show the open warnings and omit suggestions. Neither changes a verdict. At a terminal a person sees new or worsening problems after the verdict. Set `show-insights: false` to hide those hints.
 
 Use `fastgate analyze` to see what got slower. For a check such as `api.unit`, run `fastgate analyze trend api.unit` to see when its time changed. A busy machine can make a few runs take longer.
 

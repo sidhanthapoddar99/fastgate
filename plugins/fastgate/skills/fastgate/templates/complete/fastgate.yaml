@@ -19,7 +19,7 @@ checks:
   data-names:                       # words in a script that are data and no program
     scripts/copy.ts: [build]
 
-# ── THE GATE AND THE MERGE ───────────────────────────────────
+# ── A FULL RUN AND THE MERGE ─────────────────────────────────
 gate:
   without: [typecheck]              # this project has none, on purpose: lint, typecheck
 
@@ -30,7 +30,7 @@ merge:                              # for `fastgate merge`
 
 # ── KNOWN HOLES IN THE PACKAGES ──────────────────────────────
 vulnerabilities:
-  fail-on: high                     # stops the gate: none, low, medium, high, critical
+  fail-on: high                     # turns a full run red: none, low, medium, high, critical
   exclude: [old/bun.lock]           # lock files that don't count
   development: false                # do development packages count?
   accept:                           # one hole that you live with, for a while
@@ -51,6 +51,6 @@ secrets:                            # shared project file only
       reason: a made-up value in the parser tests
       until: 2027-03-01             # optional, counts again from this day in UTC
 
-# ── A WARNING THAT STOPS THE GATE ────────────────────────────
+# ── A WARNING THAT TURNS A RUN RED ───────────────────────────
 strict: [unowned-code]              # a changed file that belongs to no boundary makes it red;
                                     # documents and files in .fastignore don't count

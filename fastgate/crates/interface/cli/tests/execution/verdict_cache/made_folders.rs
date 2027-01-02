@@ -62,7 +62,7 @@ fn both(project: &Project) -> (usize, i32, Value) {
 
 fn run(project: &Project, names: &[&str]) -> (usize, i32, Value) {
     let mut command = project.sample.kept_command();
-    let command = command.args(["run", "--json", "--no-fail-fast"]);
+    let command = command.args(["run", "--only", "tests", "--json", "--no-fail-fast"]);
     let out = command.args(names).output();
     let (report, exit) = document(&out.expect("the binary runs"));
     let reused = |name: &&str| !target(&report, name)["reused"].is_null();

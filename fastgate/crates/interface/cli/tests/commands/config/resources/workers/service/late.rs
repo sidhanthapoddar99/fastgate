@@ -35,14 +35,14 @@ custom:
     project(boundary, &files, |p, state, env| {
         // Settle both checks so both have a stored pass.
         for _ in 0..2 {
-            let (doc, out) = p.json(&["gate", "--all", "--json"], env);
+            let (doc, out) = p.json(&["run", "--json"], env);
             assert!(out.status.success(), "{doc:#} {}", stderr(&out));
         }
         // Now edit `text` so `api.writer` runs while `api.uses` is answered at the start of the
         // gate. `api.writer` rewrites `out/made`, forcing `api.uses` (with `database.fake`) to
         // start late.
         common::write(p.dir.path(), "text", "two\n");
-        let (doc, out) = p.json(&["gate", "--all", "--json"], env);
+        let (doc, out) = p.json(&["run", "--json"], env);
         assert!(
             out.status.success(),
             "late service check should succeed with reserved memory, got exit {:?}: {doc:#} {}",

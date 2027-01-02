@@ -10,10 +10,10 @@
         "failed": {"type": "boolean"},
         "newer": {
           "type": ["null", "object"],
-          "description": "A run or a gate that began after `last` and kept no report. The exit code is then 3.",
+          "description": "A run that began after `last` and kept no report. The exit code is then 3.",
           "required": ["command", "started_ms", "running", "exit_code", "code"],
           "properties": {
-            "command": {"enum": ["run", "gate", null], "description": "Null when a power cut tore what it left."},
+            "command": {"type": ["string", "null"], "description": "What was asked for, such as `run`. Null when a power cut tore what it left."},
             "started_ms": {"type": "integer", "description": "Milliseconds since the Unix epoch."},
             "running": {"type": "boolean"},
             "exit_code": {"type": ["null", "integer"], "description": "How it ended. Null while it runs and when it was killed."},
@@ -27,7 +27,11 @@
             "report_path": {"type": "string"},
             "log_path": {"type": "string"},
             "log_available": {"type": "boolean"},
-            "report": {"anyOf": [{"$ref": "run.json"}, {"$ref": "gate.json"}]}
+            "report": {
+              "if": {"properties": {"command": {"const": "run"}}},
+              "then": {"$ref": "run.json"},
+              "else": {"$ref": "envelope.json", "description": "The report of a `fastgate gate` of an older fastgate, as it was written."}
+            }
           }
         }
       },

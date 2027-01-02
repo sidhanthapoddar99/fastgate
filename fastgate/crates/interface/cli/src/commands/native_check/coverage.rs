@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 mod tests;
 mod text;
 
-pub(super) use text::stand_in_text;
 pub(in crate::commands) use text::{credit_text, waived_text};
 
 pub(super) fn required(
@@ -81,9 +80,9 @@ pub(in crate::commands) fn lends(loaded: &Loaded, name: &str, kind: Kind) -> boo
         && check.unit.tool.answers(target.rung, kind.unit_rung())
 }
 
-/// Whether a rung of the gate that `gate.without` keeps has a unit that lends to `kind`, so the
-/// gate can plan `kind`'s rung with no unit of its own. A lone `fastgate lint` or `typecheck` never
-/// borrows, because no other rung runs before it.
+/// Whether a rung of the gate that `gate.without` keeps has a unit that lends to `kind`, so a
+/// run of both can plan `kind`'s rung with no unit of its own. A run of one kind never borrows,
+/// because no other kind runs before it.
 pub(in crate::commands) fn has_lender(kind: Kind, loaded: &Loaded) -> bool {
     loaded.config.checks.keys().any(|name| {
         let rung = loaded.config.model.targets[name].rung;
@@ -291,7 +290,7 @@ fn borrow_whole(
         Diagnostic::error(
             &lint::NO_CHECK_CONFIG,
             format!(
-                "the config has no {} check, and no check that ran on another rung of this gate \
+                "the config has no {} check, and no other check of this run \
                  answers for it",
                 kind.label()
             ),

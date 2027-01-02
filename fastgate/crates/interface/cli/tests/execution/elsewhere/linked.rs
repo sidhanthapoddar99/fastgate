@@ -32,7 +32,14 @@ fn a_rust_project_named_through_a_linked_folder_runs_and_keeps_its_pass() {
     let link = away.path().join("linked");
     symlink(sample.dir.path(), &link).expect("link");
     let config = link.join(".fastgate/fastgate.yaml");
-    let args = ["run", "--json", "--config", config.to_str().expect("UTF-8")];
+    let args = [
+        "run",
+        "--only",
+        "tests",
+        "--json",
+        "--config",
+        config.to_str().expect("UTF-8"),
+    ];
     // The sample's own queue and scratch on every run, because the pass keys their variables.
     let run = || -> Value {
         let mut command = sample.kept_command();

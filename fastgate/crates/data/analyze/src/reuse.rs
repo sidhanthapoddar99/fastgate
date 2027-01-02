@@ -1,4 +1,4 @@
-//! What earlier passes answered of the test targets and of the units of a gate's other steps, why
+//! What earlier passes answered of the test targets and of the units of the other steps, why
 //! the others ran, and what the runs that chose some of the cases repeated.
 
 use crate::findings::repeats;
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 /// The kind of a target that runs tests.
 const TEST: &str = "test";
-/// The steps of a gate that always have units, so a gate that names none is one that does not say.
+/// The steps that always have units, so a run with one that names none is one that does not say.
 const WITH_UNITS: [&str; 2] = ["lint", "typecheck"];
 /// How many names a reason lists.
 const NAMES: usize = 3;
@@ -22,14 +22,14 @@ pub struct Reuse {
     /// How often an earlier pass answered, and how long the targets and units took there.
     pub reused: usize,
     pub saved: Time,
-    /// The test targets and the units of gates that ran.
+    /// The test targets and the units that ran.
     pub ran: Runs,
     /// Why they ran, the reason with the most time first.
     pub reasons: Vec<Reason>,
     pub chosen: Chosen,
-    /// The gates that do not say what became of the units of their lint and typecheck, as those of
+    /// The runs that do not say what became of the units of their lint and typecheck, as those of
     /// a fastgate before 0.7.1. Their units are in no number here.
-    pub gates_unstated: usize,
+    pub runs_unstated: usize,
     /// The targets and units that ran the longest, first.
     pub targets: Vec<ReusedOf>,
     /// How many there are, listed or not.
@@ -101,11 +101,11 @@ pub struct Repeats {
     pub time: Time,
 }
 
-/// One test target, or one unit of a gate's step, of one project.
+/// One test target, or one unit of another step, of one project.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReusedOf {
     pub project: String,
-    /// `test`, or the gate's step: `lint`, `typecheck` or `check`.
+    /// `test`, or the unit's step: `lint`, `typecheck` or `check`.
     pub kind: String,
     pub target: String,
     pub reused: usize,
@@ -116,13 +116,13 @@ pub struct ReusedOf {
 }
 
 /// What `runs`, oldest first, say of the test target `only`, or of every one and of the units of the
-/// gates too, with at most `top` rows in a list.
+/// other steps too, with at most `top` rows in a list.
 pub fn reuse(runs: &[&Command], only: Option<&str>, top: usize) -> Reuse {
     let asked = |target: &str| only.is_none_or(|only| only == target);
     let mut whole = Of::default();
     let mut targets: BTreeMap<(&str, &str, &str), Of> = BTreeMap::new();
     let mut saved = Time::default();
-    let mut gates_unstated = 0;
+    let mut runs_unstated = 0;
     for run in runs {
         let units = run.units.iter().filter(|_| only.is_none());
         let passes = run.reused.iter().filter(|pass| asked(&pass.target));
@@ -144,7 +144,7 @@ pub fn reuse(runs: &[&Command], only: Option<&str>, top: usize) -> Reuse {
             let of = targets.entry((&run.project, kind, name)).or_default();
             of.add(&one);
         }
-        gates_unstated += usize::from(only.is_none() && hides_its_units(run));
+        runs_unstated += usize::from(only.is_none() && hides_its_units(run));
     }
     let mut targets: Vec<ReusedOf> = (targets.into_iter())
         .map(|((project, kind, target), of)| ReusedOf {
@@ -169,7 +169,7 @@ pub fn reuse(runs: &[&Command], only: Option<&str>, top: usize) -> Reuse {
         ran: whole.ran,
         reasons: whole.reasons(),
         chosen: chosen(runs),
-        gates_unstated,
+        runs_unstated,
         targets,
         targets_in_all,
         unopened_recipes,

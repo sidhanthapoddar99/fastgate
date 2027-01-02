@@ -15,14 +15,24 @@ pub(in crate::commands::run) fn hold(
     let Ok(repo) = checkout.repo() else {
         return Ok(None);
     };
-    checkout_lock::share(&repo.git_dir, || {
+    share(&repo.git_dir, || (), again).map(Some)
+}
+
+/// Shares the lock of the checkout whose Git folder is `git_dir`. `waits` is called when another
+/// run holds it alone.
+pub(in crate::commands) fn share(
+    git_dir: &std::path::Path,
+    waits: impl FnOnce(),
+    again: impl FnOnce() -> String,
+) -> Result<Hold, Failure> {
+    checkout_lock::share(git_dir, || {
+        waits();
         // A progress line on stderr, as a queue wait prints, so a `--json` document stays whole.
         let _ = writeln!(
             io::stderr().lock(),
             "fastgate: another run holds this checkout; waiting for it to end"
         );
     })
-    .map(Some)
     .map_err(|why| unlockable(why, again))
 }
 

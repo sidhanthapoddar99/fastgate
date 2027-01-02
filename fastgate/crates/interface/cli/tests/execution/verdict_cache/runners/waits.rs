@@ -19,7 +19,9 @@ fn a_stop_ends_all_that_a_wrap_started_for_its_question() {
     let pid = manager.dir().join("pid");
     for names in [&BOTH[..1], &BOTH] {
         let mut command = project.0.command("one");
-        command.args(["run", "--cache", "--json"]).args(names);
+        command
+            .args(["run", "--only", "tests", "--cache", "--json"])
+            .args(names);
         let told = || fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'));
         let out = interrupt_when(&mut command, told);
         assert_eq!(out.status.code(), Some(130), "{names:?}");
@@ -78,7 +80,7 @@ fn a_stop_while_the_first_process_looks_leaves_nothing_of_its_question() {
     let manager = Manager::new("");
     let project = Project::new(&format!("{COMMAND}{}", under(&manager)));
     let pid = manager.dir().join("pid");
-    for words in [&["run", "--cache"][..], &["gate", "--test-all"]] {
+    for words in [&["run", "--only", "tests", "--cache"][..], &["run"]] {
         manager.sets("");
         let command = || {
             let mut command = project.0.command("one");
@@ -111,7 +113,7 @@ fn a_stop_ends_a_question_of_the_gate_to_git() {
     );
     let path = shim(folder.path(), "git", &script);
     let mut command = project.0.command("one");
-    command.env("PATH", path).args(["gate", "--test-all"]);
+    command.env("PATH", path).args(["run"]);
     let told = || fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'));
     let out = interrupt_when(&mut command, told);
     let git = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
@@ -130,7 +132,9 @@ fn a_run_waits_once_for_a_wrap_that_never_answers() {
     let run = |names: &[&str]| {
         let mut command = project.0.command("one");
         command.env("FG_TEST_ASK_LIMIT_MS", "1500");
-        command.args(["run", "--cache", "--json"]).args(names);
+        command
+            .args(["run", "--only", "tests", "--cache", "--json"])
+            .args(names);
         assert_json_exit(&command.output().unwrap(), 0)
     };
     // Without a stored pass, the run begins with its coordinator. With one, its starter looks first,
@@ -168,7 +172,10 @@ fn a_green_run_says_in_its_text_what_it_waited_for_in_vain() {
     for names in [&BOTH[..], &BOTH, &BOTH[..1]] {
         let mut command = project.0.command("one");
         command.env("FG_TEST_ASK_LIMIT_MS", "1500");
-        let out = command.args(["run", "--cache"]).args(names).output();
+        let out = command
+            .args(["run", "--only", "tests", "--cache"])
+            .args(names)
+            .output();
         let out = out.unwrap();
         let text = stdout(&out);
         assert_eq!(code(&out), 0, "{text}");

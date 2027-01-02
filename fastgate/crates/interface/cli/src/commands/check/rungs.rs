@@ -1,5 +1,5 @@
-//! A language that one gate rung checks and the other does not, so `fastgate gate` cannot pass after
-//! an edit to a file of that language.
+//! A language that has a lint or a type check and not both, so a run of a change cannot pass after an
+//! edit to a file of that language.
 
 use crate::commands::native_check::{Kind, no_tool::is_of_a_boundary};
 use fastgate_diag::Diagnostic;
@@ -126,7 +126,7 @@ fn warning(loaded: &Loaded, one: &Covers<'_>, missing: GateRung) -> Diagnostic {
     let language = one.language.name();
     let cause = format!(
         "`{}` checks {language} on the {} rung, but no unit checks it on the {} rung, so \
-         `fastgate gate` cannot pass after an edit to a {language} file in its folder",
+         `fastgate run --delta` cannot pass after an edit to a {language} file in its folder",
         one.name,
         one.rung.name(),
         missing.name(),

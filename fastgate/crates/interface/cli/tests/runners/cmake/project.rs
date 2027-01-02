@@ -138,7 +138,7 @@ impl Project {
         }
         command
             .current_dir(root)
-            .args(["run", "--json", "--no-fail-fast"])
+            .args(["run", "--only", "tests", "--json", "--no-fail-fast"])
             .args(args)
             .env("CC", self.tools.path().join("bin/cc"))
             .env("CXX", self.tools.path().join("bin/c++"));

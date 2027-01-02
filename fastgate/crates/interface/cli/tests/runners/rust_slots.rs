@@ -89,7 +89,7 @@ fn run(sample: &Sample, checks: &[&str]) -> (Value, i32) {
 
 /// [`run`], with `extra` set in the run's environment as well.
 fn run_with(sample: &Sample, checks: &[&str], extra: &[(&str, &str)]) -> (Value, i32) {
-    let mut args = vec!["run", "--json", "--no-fail-fast"];
+    let mut args = vec!["run", "--only", "tests", "--json", "--no-fail-fast"];
     args.extend(checks);
     let (child, _runtime) = spawned_with(sample, &args, extra);
     judged(child)

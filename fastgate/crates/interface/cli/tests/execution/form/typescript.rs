@@ -2,6 +2,7 @@
 //! one for the settings of its build tool. Two lines are enough to check the types of both.
 
 use super::Project;
+use crate::common::kinds::kind;
 
 const TWO_LINES: &str = "language: typescript\npaths: [web/**]\n";
 const ONLY: &str = "{ \"files\": [], \"references\": [{ \"path\": \"./tsconfig.app.json\" }, \
@@ -55,20 +56,18 @@ fn project(tools: &str, node: &str) -> Project {
 /// asks for too.
 fn types(project: &Project, words: &[&str]) -> (String, String) {
     let (report, _) = project.ask(words);
-    let rungs = report["rungs"].as_array().expect("rungs");
-    let ours = rungs.iter().find(|rung| rung["name"] == "typecheck");
-    let ours = ours.expect("a type check");
+    let ours = kind(&report, "types");
     let ended = ours["status"].as_str().expect("a status");
     (ended.to_owned(), format!("{ours:#}"))
 }
 
 /// The right project is green, and a type error in either part is red under the name of its check.
 fn both_parts_are_checked(project: &Project) {
-    let (ended, report) = types(project, &["gate", "--all"]);
+    let (ended, report) = types(project, &["run"]);
     assert_eq!(ended, "passed", "{report}");
     for (file, name) in [(APP, "web.typecheck-app"), (BUILD, "web.typecheck-node")] {
         project.write(file, BAD);
-        let (ended, report) = types(project, &["gate"]);
+        let (ended, report) = types(project, &["run", "--delta", "HEAD"]);
         assert_eq!(ended, "failed", "{report}");
         assert!(
             report.contains(name) && report.contains("TS2322"),
@@ -85,12 +84,12 @@ fn a_type_error_in_either_project_behind_the_main_one_is_red() {
     let project = project(tools, node);
     both_parts_are_checked(&project);
     // The settings of each part count for its pass.
-    assert_eq!(types(&project, &["gate", "--all"]).0, "passed");
+    assert_eq!(types(&project, &["run"]).0, "passed");
     project.noted();
-    assert_eq!(types(&project, &["gate", "--all"]).0, "passed");
+    assert_eq!(types(&project, &["run"]).0, "passed");
     assert_eq!(project.noted(), Vec::<String>::new());
     project.write("web/tsconfig.node.json", &format!("// More.\n{node}"));
-    assert_eq!(types(&project, &["gate", "--all"]).0, "passed");
+    assert_eq!(types(&project, &["run"]).0, "passed");
     assert!(project.noted().contains(&"node".to_owned()));
 }
 

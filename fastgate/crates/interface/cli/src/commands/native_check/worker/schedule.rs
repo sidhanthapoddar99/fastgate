@@ -19,13 +19,12 @@ pub(in super::super) struct Scheduled {
     pub results: Vec<UnitResult>,
     pub skipped: Vec<String>,
     pub warnings: Vec<Diagnostic>,
-    pub fresh_work: bool,
 }
 
 /// Each result is charged to `retained` before the run keeps it. `needs` says what each job takes of
-/// what they share. `check` gets a job and its share. `step` is the gate's step that has these jobs
-/// too: its kept times say which of them takes the longest, so a project that no gate ran in has no
-/// order but the selection's.
+/// what they share. `check` gets a job and its share. `step` names the run's step that has these jobs:
+/// its kept times say which of them takes the longest, so a project without any has no order but
+/// the selection's.
 pub(super) fn run(
     jobs: &[Job<'_>],
     (home, project, step): (&Home, &ProjectId, &str),
@@ -41,21 +40,14 @@ pub(super) fn run(
         );
         vec![None; jobs.len()]
     });
-    let kept = Mutex::new((retained, vec![None; jobs.len()], 0));
+    let kept = Mutex::new((retained, vec![None; jobs.len()]));
     shares::run(order(&history), needs, shared, grow, |index, share| {
         let job = &jobs[index];
         let result = check(job, share);
-        let (retained, outcomes, ran) = &mut *lock(&kept);
-        let result = result.map(|unit| retained.keep(unit));
-        if let Some(unit) = &result
-            && unit.status() != fastgate_diag::findings::Status::NotRun
-        {
-            *ran += 1;
-        }
-        outcomes[index] = result;
+        let (retained, outcomes) = &mut *lock(&kept);
+        outcomes[index] = result.map(|unit| retained.keep(unit));
     });
-    let (_, outcomes, ran) = kept.into_inner().unwrap_or_else(|p| p.into_inner());
-    let fresh_work = !jobs.is_empty() && ran == jobs.len();
+    let (_, outcomes) = kept.into_inner().unwrap_or_else(|p| p.into_inner());
     let mut results = Vec::new();
     let mut skipped = Vec::new();
     for (job, result) in jobs.iter().zip(outcomes) {
@@ -68,7 +60,6 @@ pub(super) fn run(
         results,
         skipped,
         warnings,
-        fresh_work,
     }
 }
 

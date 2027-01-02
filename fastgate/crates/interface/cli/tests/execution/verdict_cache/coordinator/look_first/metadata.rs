@@ -22,7 +22,7 @@ case-limit: 30s
 test:
   t: {}
 ";
-const RUN: [&str; 4] = ["run", "--json", "--changed", "HEAD"];
+const RUN: [&str; 6] = ["run", "--only", "tests", "--json", "--changed", "HEAD"];
 
 /// `alpha` and `beta` below `crates`, which a member glob picks, and `outer` outside the checkout,
 /// which `beta` uses. Git ignores the lock file, Cargo's config and each file named `local`. The
@@ -121,7 +121,12 @@ impl Project {
 
     /// The report and exit of a gate over the checkout's changes.
     fn gate(&self) -> (Value, i32) {
-        document(&self.fastgate(&["gate", "--json"]).output().unwrap())
+        document(
+            &self
+                .fastgate(&["run", "--delta", "HEAD", "--json"])
+                .output()
+                .unwrap(),
+        )
     }
 
     fn fastgate(&self, words: &[&str]) -> Command {

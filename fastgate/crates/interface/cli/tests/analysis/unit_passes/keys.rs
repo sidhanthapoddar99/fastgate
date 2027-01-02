@@ -1,6 +1,7 @@
 //! What in the checkout makes a pass old, and what does not.
 
 use super::{ALL, Project};
+use crate::common::kinds::error;
 use crate::common::{document, git};
 use std::fs;
 
@@ -94,7 +95,7 @@ fn installed_packages_count_for_the_tool_that_reads_them() {
 
 fn python_packages_count(project: &Project) {
     let python = ".venv/lib/python3.13/site-packages";
-    project.run(&["typecheck"]);
+    project.run(&["run", "--only", "types", "--delta", "HEAD"]);
     project.write(".venv/pyvenv.cfg", "version = 3.13.0\n");
     for version in ["1.0", "2.0"] {
         let _ = fs::remove_dir_all(project.root().join(python));
@@ -112,10 +113,10 @@ fn the_tool_its_words_and_its_configs_count() {
     each_program_and_config_counts(&mypy, "app/mypy", "app/mypy.ini");
     // No file says what a flag sets.
     let flag = ["--set", "languages.python.mypy-incremental=true"];
-    let out = mypy.run(&["typecheck", "py", flag[0], flag[1], "--json"]);
+    let out = mypy.run(&["run", "py", flag[0], flag[1], "--json"]);
     let (doc, exit) = document(&out);
     assert_eq!(exit, 0, "{doc}");
-    assert!(doc["units"][0]["reused"].is_null(), "other words: {doc}");
+    assert!(doc["targets"][0]["reused"].is_null(), "other words: {doc}");
     each_program_and_config_counts(&Project::with_ty(), "app/ty", "app/ty.toml");
 }
 
@@ -172,7 +173,7 @@ fn a_broken_config_elsewhere_stops_no_unit_and_still_counts() {
     project.write("web/tsconfig.json", "{");
     let (doc, exit) = project.check("ts");
     assert_eq!(exit, 3, "{doc}");
-    let said = &doc["diagnostics"][0];
+    let said = error(&doc);
     assert_eq!(said["code"], "FG9004", "{doc}");
     let cause = said["cause"].as_str().unwrap_or_default();
     assert!(
@@ -204,7 +205,7 @@ fn an_ignore_file_that_appears_while_ty_checks_a_linked_worktree_leaves_no_pass(
     fs::write(&during, format!("echo 'out/' > '{}'\n", exclude.display())).unwrap();
     let check = || {
         let mut command = project.sample.kept_command();
-        command.args(["typecheck", "ty", "--changed", "HEAD~1", "--json"]);
+        command.args(["run", "ty", "--delta", "HEAD~1", "--json"]);
         document(&command.current_dir(&place).output().unwrap())
     };
     let (doc, exit) = check();

@@ -1,4 +1,4 @@
-//! `gate`: what `fastgate gate` may leave out on purpose.
+//! `gate`: the kinds of check that the project has none of on purpose.
 
 use crate::config::de::Sourced;
 use crate::select::Rung;
@@ -28,7 +28,7 @@ pub struct GateSection {
     #[serde(default, skip_serializing_if = "WithoutPathsSection::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub unchecked: WithoutPathsSection,
-    /// Whether a changed file that no boundary has makes the gate red. `strict` of
+    /// Whether a changed file that no boundary has makes a run red. `strict` of
     /// `.fastgate/fastgate.yaml` says it, so no file has this key.
     #[serde(
         default,
@@ -66,7 +66,7 @@ impl WithoutPathsSection {
     }
 }
 
-/// A gate rung that a project's config can leave empty.
+/// A kind of check that a project's config can leave empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]

@@ -8,7 +8,7 @@ use std::ffi::OsString;
 /// This process's own arguments to `command`, without the secrets `redactor` knows. `None` when
 /// they cannot be told apart or are no text, because half a command line is another command.
 pub(crate) fn own_args(command: &str, redactor: Redactor) -> Option<Vec<String>> {
-    let given = crate::frame::strip_trace_args(crate::commands::gate::replay_args());
+    let given = crate::frame::strip_trace_args(crate::frame::handed::replay_args());
     after(crate::frame::folder::typed(given), command, redactor)
 }
 
@@ -46,12 +46,10 @@ pub(super) fn wait(doc: &Value) -> (Option<String>, Option<String>) {
 }
 
 /// That files or the compiler changed while the tests ran, in one sentence without the advice.
-pub(super) fn edited(doc: &Value, tests: &Value) -> Option<String> {
+pub(super) fn edited(doc: &Value) -> Option<String> {
     let code = fastgate_diag::codes::run::SHARED_BUILD_CHANGED.id;
-    let cause = rows(tests, "diagnostics")
-        .chain(rows(doc, "diagnostics"))
-        .find(|found| found["code"] == code)?["cause"]
-        .as_str()?;
+    let mut said = rows(doc, "diagnostics");
+    let cause = said.find(|found| found["code"] == code)?["cause"].as_str()?;
     let fact = cause.rsplit_once(" — ").map_or(cause, |(fact, _)| fact);
     let (first, rest) = fact.split_at_checked(1)?;
     Some(format!("{}{rest}.", first.to_ascii_uppercase()))
@@ -70,7 +68,7 @@ mod tests {
     #[test]
     fn the_arguments_are_kept_as_given_and_without_secrets() {
         assert_eq!(
-            kept(&["gate", "--delta", "main"], "gate").expect("kept"),
+            kept(&["run", "--delta", "main"], "run").expect("kept"),
             ["--delta", "main"]
         );
         assert_eq!(
@@ -107,11 +105,11 @@ mod tests {
             {"code": "FG6034", "cause": "files changed while the run was going for `api` (a — b.rs); the result is for the code before the change — run again if you edited them"},
         ]});
         assert_eq!(
-            edited(&json!({}), &doc).as_deref(),
+            edited(&doc).as_deref(),
             Some(
                 "Files changed while the run was going for `api` (a — b.rs); the result is for the code before the change."
             )
         );
-        assert_eq!(edited(&json!({}), &json!({"diagnostics": []})), None);
+        assert_eq!(edited(&json!({"diagnostics": []})), None);
     }
 }

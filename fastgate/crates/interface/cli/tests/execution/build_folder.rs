@@ -43,7 +43,7 @@ fn run(tool: &str, parallel: bool, targets: &[(&str, &str)]) -> (Sample, Value) 
     s.config(&[("boundaries/api.yaml", &api)]);
     s.machine("cpu=8");
     let mut run = s.kept_command();
-    run.args(["run", "--no-cache", "--json"])
+    run.args(["run", "--only", "tests", "--no-cache", "--json"])
         .envs([FIXED_QUEUE]);
     let (doc, exit) = common::document(&run.output().expect("a run"));
     assert_eq!(exit, 0, "{doc}");

@@ -83,14 +83,7 @@ fn a_run_or_a_gate_that_failed_still_fails_and_says_nothing_more_in_json() {
         return;
     };
     Lab::give(lab.first(), 1, 2);
-    let gate = [
-        "gate",
-        "--test-target",
-        "app.unit",
-        "--no-cache",
-        "--max-memory",
-        "4GiB",
-    ];
+    let gate = ["run", "app.unit", "--no-cache", "--max-memory", "4GiB"];
     for words in [&RUN[..], &gate] {
         plant(&target);
         a_day_later(&lab, &target);
@@ -169,7 +162,7 @@ fn building_days_keep_two_checkouts_and_refresh_a_fresh_only_build() {
     let path = lane.join("building-days.json");
     lab.run(a).built_in(1, 0);
     let first = previous_building_day(&path);
-    let units = first["units"].as_object().unwrap();
+    let units = first["targets"].as_object().unwrap();
     assert!(!units.is_empty());
     assert!(
         units
@@ -179,14 +172,14 @@ fn building_days_keep_two_checkouts_and_refresh_a_fresh_only_build() {
     lab.run(&b).built_in(1, 0);
     let second = previous_building_day(&path);
     assert_eq!(second["day"], 2);
-    assert!(units.keys().any(|key| second["units"][key][0] == 1));
+    assert!(units.keys().any(|key| second["targets"][key][0] == 1));
     let outside = lab.outside_builds();
     lab.run(a).built_in(1, 0);
     let kept = fs::read(&path).unwrap();
     let fresh: Value = serde_json::from_slice(&kept).unwrap();
     assert_eq!(fresh["day"], 2);
     assert!(
-        units.keys().all(|key| fresh["units"][key][0] == 2),
+        units.keys().all(|key| fresh["targets"][key][0] == 2),
         "{fresh}"
     );
     let old = SystemTime::UNIX_EPOCH + Duration::from_secs(120);

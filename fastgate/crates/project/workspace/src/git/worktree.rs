@@ -1,18 +1,15 @@
-//! A repository's worktrees, read from `git worktree list --porcelain -z`, and what a `--git` name
-//! means among them, the branches and the commits.
+//! A repository's worktrees, read from `git worktree list --porcelain -z`, and the one that a name
+//! means.
 //!
 //! The `-z` form ends every field with a NUL and every record with one more, so a path may hold any
 //! byte but NUL, a newline included, and still be read exactly.
 
-mod lookup;
-mod target;
+mod named;
 
 use crate::git::run::{Ran, fail, git};
 use crate::git::{Repo, git_path};
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
-
-pub use target::Target;
 
 /// One worktree as Git lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -11,7 +11,6 @@ pub(super) const MATRIX: [(Profile, Ask, &str, [Option<Refusal>; 2]); 20] = {
     use Profile::*;
     const RUNS: [Option<Refusal>; 2] = [None, None];
     const UNGUARDED: [Option<Refusal>; 2] = [Some(Refusal::MemoryGuard), None];
-    const NO_LINE: [Option<Refusal>; 2] = [Some(Refusal::SoftLine); 2];
     const NO_CAP: [Option<Refusal>; 2] = [Some(Refusal::WriteCap); 2];
     [
         (LinuxSystemd, Memory, "kernel", RUNS),
@@ -20,7 +19,7 @@ pub(super) const MATRIX: [(Profile, Ask, &str, [Option<Refusal>; 2]); 20] = {
         (LinuxSystemd, Cpu, "kernel", RUNS),
         (LinuxSystemd, WriteCap, "policed", RUNS),
         (LinuxGroup, Memory, "absent", UNGUARDED),
-        (LinuxGroup, SoftLine, "absent", NO_LINE),
+        (LinuxGroup, SoftLine, "absent", RUNS),
         (LinuxGroup, Swap, "absent", RUNS),
         (LinuxGroup, Cpu, "absent", RUNS),
         (LinuxGroup, WriteCap, "policed", RUNS),

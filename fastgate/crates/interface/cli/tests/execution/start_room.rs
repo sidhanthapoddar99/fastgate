@@ -55,7 +55,7 @@ fn short_of_memory(s: &Sample, args: &[&str]) -> (busy::Running, String, u64) {
 fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     let s = Sample::new();
     project(&s, &["slow"], &["sleep", "2"]);
-    let (mut run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
+    let (mut run, lease, floor) = short_of_memory(&s, &["run", "--only", "tests", "--json"]);
     let mut waits = Value::Null;
     busy::until_beside(&mut run, "the queue tells the wait", || {
         let (doc, _) = s.json_env(&["queue"], &[FIXED_QUEUE]);
@@ -130,7 +130,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
 fn a_worker_that_waits_for_room_is_told_at_its_check() {
     let s = Sample::new();
     project(&s, &["one", "two"], &["true"]);
-    let (mut run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
+    let (mut run, lease, floor) = short_of_memory(&s, &["run", "--only", "tests", "--json"]);
     busy::until_beside(&mut run, "the queue tells both waits", || {
         let (doc, _) = s.json_env(&["queue"], &[FIXED_QUEUE]);
         let targets = &doc["queue"]["running"][0]["targets"];
@@ -174,7 +174,7 @@ fn a_run_starts_no_command_on_a_full_disk() {
     let (s, left) = on_a_disk();
     project(&s, &["one"], &["true"]);
     let mut run = s.command();
-    run.args(["run", "--json"])
+    run.args(["run", "--only", "tests", "--json"])
         .envs([FIXED_QUEUE])
         .env("FG_TEST_DISK_LEFT", &left);
     let run = at_recipe(&s, &mut run);
@@ -226,7 +226,7 @@ fn case() {{
          test: { unit: { programs: [lib], parallel: false } }\n",
     )]);
     let mut run = s.command();
-    run.args(["run", "--json"])
+    run.args(["run", "--only", "tests", "--json"])
         .envs(fixture::tool_homes())
         .envs([FIXED_QUEUE])
         .env("FG_TEST_DISK_LEFT", &left);
@@ -251,7 +251,7 @@ fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
     let (s, left) = on_a_disk();
     project(&s, &["one", "two"], &["true"]);
     let mut run = s.command();
-    run.args(["run", "--json"])
+    run.args(["run", "--only", "tests", "--json"])
         .envs([FIXED_QUEUE])
         .env("FG_TEST_DISK_LEFT", &left);
     let run = at_recipe(&s, &mut run);
@@ -318,7 +318,7 @@ fn a_short_run_says_what_it_left_on_a_disk() {
                  fills: { type: test, run: [sh, -c, echo 1073741824 > left] }\n";
     s.config(&[("boundaries/all.yaml", fills)]);
     let mut run = s.command();
-    run.args(["run", "--json"])
+    run.args(["run", "--only", "tests", "--json"])
         .envs([FIXED_QUEUE])
         .env("FG_TEST_DISK_LEFT", &left);
     let out = busy::piped(&mut run).wait_with_output().expect("it ends");
@@ -336,7 +336,7 @@ fn a_run_goes_on_below_the_disk_floor_and_says_so_once() {
     let s = Sample::new();
     set_floor(&s, "1KiB");
     project(&s, &["one", "two"], &["true"]);
-    let (run, lease) = held(&s, &["run", "--json"]);
+    let (run, lease) = held(&s, &["run", "--only", "tests", "--json"]);
     // The sample lies in memory, so the run gets the machine's own disk, and a floor that only an
     // empty one keeps.
     let disk = fastgate_queue::disk::Space::read("/".as_ref(), Amount::Count(0).into());

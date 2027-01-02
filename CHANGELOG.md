@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **One command checks everything: `fastgate run`.** It checks lint and format, types, tests, and then the project's own checks, in this order and under one share of the machine. A check whose inputs did not change answers from its last pass, so the whole project is cheap to ask for. Until now a bare `fastgate run` took tests alone.
+- **`fastgate gate`, `fastgate lint` and `fastgate typecheck` are gone.** They check nothing, exit 2 (FG1039) and name the same call in its new form, so a CI file that still has one turns red and says what to write:
+
+  | Old | New |
+  |---|---|
+  | `fastgate gate` | `fastgate run --delta HEAD` |
+  | `fastgate gate --delta main` | `fastgate run --delta main` |
+  | `fastgate gate --all` | `fastgate run` |
+  | `fastgate lint --changed main` | `fastgate run --only lint --delta main` |
+  | `fastgate typecheck` | `fastgate run --only types --delta HEAD` |
+  | `fastgate lint api.lint` | `fastgate run api.lint` |
+
+- `--delta <ref>` narrows a run to what the changes since `<ref>` reach. `--changed <ref>` stays as another name for it. When nothing changed, the run exits 0 and says so. Until now `fastgate run --changed` exited 3 there (FG6026).
+- `--only lint,types,tests,checks` takes some kinds of check, also in `fastgate plan`, where it replaces `--rung`.
+- **Every check has a name that `fastgate run` takes**, also lint and type checks: `fastgate run api.lint`. The name of a boundary takes all of its checks, and no longer its tests alone. `--filter` and `--case` select tests.
+- **A narrowed run says what it left out**, in its last line, such as `not checked: every check but api.unit`, and in `narrowed` of `--json`. So nobody takes it for a full pass.
+- **`--json` has one shape for every run.** `targets` lists every check with its `kind`, lint and type checks too, and `kinds` says what each kind came to. The `rungs` of a gate and the `units` of `lint` and `typecheck` are gone, and a finding of a linter stands in `failures` like a failed test.
+- `--headless`, `--events`, `--agent`, `--log`, `--why` and `--max-output` work for every run. `--write-cap` counts the writes of tests alone, and a run that checks more refuses it.
+- `--worktree <name>` takes the place of `gate --git`. It works on every command, and finds a worktree by its branch or its folder.
+- `fastgate run` takes checks with `when: change` too. The value means the same as `always` now.
+- Earlier runs of `gate`, `lint` and `typecheck` stay in the history under the names that they had.
+
 ## 0.11.0
 
 - **On Linux, a run with a database or another service gets more threads while it goes on.** It starts carefully, measures what its Rust tests really use, and takes more as long as the memory is there. Until now a guess at the start held it back for the whole run: on a computer with 16 threads some ran on 3.

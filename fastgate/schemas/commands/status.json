@@ -145,7 +145,7 @@
             "type": "object",
             "required": ["kind", "name", "status", "wall_ms"],
             "properties": {
-              "kind": {"type": "string", "description": "Whom it ran for: test, or the step of a gate."},
+              "kind": {"type": "string", "description": "Whom it ran for: test, lint, typecheck or check."},
               "name": {"type": "string"},
               "status": {"enum": ["passed", "failed"]},
               "start_ms": {"type": "integer", "minimum": 0, "description": "From the start of the run. Absent when it could not start."},
@@ -170,7 +170,7 @@
         },
         "units": {
           "type": "array",
-          "description": "What a gate's lint, typecheck and check did one by one.",
+          "description": "What the lint, type and custom checks did one by one.",
           "items": {
             "type": "object",
             "required": ["kind", "name", "status", "reused"],
@@ -324,7 +324,7 @@
         "failures": {"type": "array", "items": {"$ref": "#/$defs/command_failure"}},
         "graph": {"$ref": "#/$defs/run_graph", "description": "What its targets needed. Absent when the fastgate that ran it did not keep it."}
       },
-      "description": "One command, such as one gate. wait_kind is what it waited for most, args are the arguments after run or gate, edited says that files changed while it ran, and grant_bytes and grant_threads are the memory and the threads that its targets shared. Each is absent when it was not recorded. worktree_gone is there only when that folder is gone."
+      "description": "One command, such as one run. wait_kind is what it waited for most, args are the arguments after its name, edited says that files changed while it ran, and grant_bytes and grant_threads are the memory and the threads that its targets shared. Each is absent when it was not recorded. worktree_gone is there only when that folder is gone."
     },
     "failure_cause": {
       "type": "object",
@@ -1200,13 +1200,13 @@
         },
         "targets": {
           "type": "array",
-          "description": "What each target of the run does now, and each unit of the lint, typecheck and check rungs of a gate that is left to run. Absent when the run's fastgate does not say it.",
+          "description": "What each target of the run does now, and each lint, type and custom check that is left to run. Absent when the run's fastgate does not say it.",
           "items": {
             "type": "object",
             "required": ["name", "state"],
             "properties": {
               "name": {"type": "string"},
-              "rung": {"enum": ["lint", "typecheck", "check"], "description": "The rung of a gate that it is a unit of. Absent for a test target."},
+              "rung": {"enum": ["lint", "typecheck", "check"], "description": "Its kind. Absent for a test target."},
               "state": {"enum": ["queued", "building", "running", "passed", "failed", "not_run"]},
               "started_ms": {"type": "integer", "minimum": 0, "description": "When its first work began, in Unix milliseconds. A target that ended without one was reused."},
               "ended_ms": {"type": "integer", "minimum": 0},
@@ -2206,7 +2206,7 @@
         "project": {"type": "string"},
         "root": {"type": "string"},
         "at_ms": {"$ref": "#/$defs/count"},
-        "fail": {"type": "boolean", "description": "Whether a finding makes the gate red."},
+        "fail": {"type": "boolean", "description": "Whether a finding makes a whole run red."},
         "more": {"$ref": "#/$defs/count", "description": "Findings that are not listed here."},
         "less_sure": {"$ref": "#/$defs/count"},
         "excluded": {"$ref": "#/$defs/count"},

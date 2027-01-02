@@ -24,7 +24,7 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate merge feature",
-                does: "Land the branch feature on the default branch once its merged tree passes the gate",
+                does: "Land the branch feature on the default branch once `fastgate run` passes on the merged tree",
             },
             Example {
                 run: "fastgate merge feature --into release --config .fastgate/fastgate.yaml --case-limit 30s --limit 30m -- --minor",
@@ -39,12 +39,12 @@ pub(crate) const SPEC: Spec = Spec {
             run: "fastgate merge no-such-branch",
             does: "Exit 2: there is no local branch by that name",
         }],
-        related: &["gate", "last"],
+        related: &["run", "last"],
         exit_codes: &[
             (0, "the branch landed, or a dry run found a clean merge"),
             (
                 1,
-                "a conflict, a red gate, a dirty checkout, a failed version command, or the \
+                "a conflict, a red run, a dirty checkout, a failed version command, or the \
                  receiving branch moved; nothing landed. Or the branch landed but a checkout's \
                  files did not follow (FG3029)",
             ),
@@ -54,7 +54,7 @@ pub(crate) const SPEC: Spec = Spec {
             ),
             (
                 3,
-                "the gate could not run in full, git is too old, or the merge cannot land on \
+                "the run could not check in full, git is too old, or the merge cannot land on \
                  Windows yet (FG3032); nothing landed. Or git gave no answer and the branch moved \
                  elsewhere (FG3030)",
             ),
@@ -71,12 +71,12 @@ pub(crate) const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("merge")
-        .about("Land a branch once its merge with the receiving branch passes the gate")
+        .about("Land a branch once a full run passes on its merge with the receiving branch")
         .long_about(
             "Land a branch on the receiving branch. The merge is computed without touching a \
              checkout, then moved into the checkout that holds the branch, where its builds are \
-             warm. `merge.version` runs there and its edits are committed. `fastgate gate --all` \
-             then checks that exact commit, and the receiving branch moves to it only while nobody \
+             warm. `merge.version` runs there and its edits are committed. `fastgate run` then checks \
+             that exact commit, and the receiving branch moves to it only while nobody \
              else moved it. The branch moves first and is never moved back; then the checkout that \
              holds it, if one does, takes the new files, and when that fails the merge says so and \
              prints the command that finishes it. One merge lands on a repository at a time; a \
@@ -102,7 +102,7 @@ fn command() -> Command {
             Arg::new("dry-run")
                 .long("dry-run")
                 .action(ArgAction::SetTrue)
-                .help("Find the merged tree and stop: no commit, no gate, no branch moved"),
+                .help("Find the merged tree and stop: no commit, no run, no branch moved"),
         )
         .arg(
             Arg::new("version-args")
@@ -269,20 +269,20 @@ impl Driver for Terminal {
         }
     }
 
-    /// Runs `fastgate gate --all --exact <commit>` on the same project in the checkout. Its
+    /// Runs `fastgate run --exact <commit>` on the same project in the checkout. Its
     /// report shows once it ends; with `--json` it goes into the merge's document.
     fn gate(&mut self, checkout: &Path, commit: &str) -> GateVerdict {
-        self.say(&format!("gating {commit} in {}", checkout.display()));
+        self.say(&format!("checking {commit} in {}", checkout.display()));
         let interrupt = &self.interrupt;
         let gated = match gate::run(&self.project, checkout, commit, || interrupt.requested()) {
             Ok(gated) => gated,
             Err(why) => {
-                self.say(&format!("the gate could not start: {why}"));
+                self.say(&format!("the run could not start: {why}"));
                 return GateVerdict::CouldNotRun;
             }
         };
-        if let Some(rungs) = gated.document.as_ref().map(gate::rungs) {
-            self.say(&format!("gate: {rungs}"));
+        if let Some(kinds) = gated.document.as_ref().map(gate::each_kind) {
+            self.say(&format!("run: {kinds}"));
         }
         let lines = [
             gate::no_tool,
@@ -292,11 +292,11 @@ impl Driver for Terminal {
         ];
         let lines = lines.map(|line| gated.document.as_ref().and_then(line));
         for line in lines.into_iter().flatten() {
-            self.say(&format!("gate: {line}"));
+            self.say(&format!("run: {line}"));
         }
         if gated.verdict != GateVerdict::Passed {
             self.say(&format!(
-                "the gate's log: `fastgate last --failed` in {}",
+                "the run's log: `fastgate last --failed` in {}",
                 checkout.display()
             ));
         }

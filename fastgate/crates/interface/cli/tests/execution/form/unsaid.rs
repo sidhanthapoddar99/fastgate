@@ -47,7 +47,7 @@ fn why_names_missing_reads_instead_of_reuse_false() {
         (".fastgate/boundaries/api.yaml", boundary),
         ("api/ok", "exit 0\n"),
     ]);
-    let (report, exit) = project.ask(&["run"]);
+    let (report, exit) = project.ask(&["run", "--only", "tests"]);
     assert_eq!(exit, 0, "{report:#}");
     let (why_silent, exit) = project.ask(&["why", "api.silent"]);
     assert_eq!(exit, 0, "{why_silent:#}");

@@ -152,7 +152,7 @@ fn changed_in(project: &Project, tree: &Path) -> (Value, i32) {
     let mut command = project.sample.kept_command();
     let command = command.current_dir(tree);
     let out = command
-        .args(["run", "--json", "--changed", "HEAD"])
+        .args(["run", "--only", "tests", "--json", "--changed", "HEAD"])
         .output();
     document(&out.expect("the binary runs"))
 }
@@ -446,7 +446,7 @@ fn sharing(settings: &str, machine: Option<&str>) -> Project {
     let all = project
         .sample
         .kept_command()
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .output();
     let (report, exit) = document(&all.expect("the binary runs"));
     assert_eq!((exit, project.ran()), (0, 3), "{report}");
@@ -493,7 +493,7 @@ fn a_gate_keeps_its_selection_when_its_look_repairs_a_record() {
         let out = project
             .sample
             .kept_command()
-            .args(["gate", "--json"])
+            .args(["run", "--delta", "HEAD", "--json"])
             .output();
         document(&out.expect("the binary runs"))
     };
@@ -510,7 +510,7 @@ fn an_edit_to_an_ignored_file_while_the_run_waits_ends_it() {
         let edited = format!("echo b >> 'GIT/ran'\ntrue\ncat {OPENED}\n");
         project.write("b.sh", &edited);
         let mut command = project.sample.kept_command();
-        let command = command.args(["run", "--json", "--changed", "HEAD"]);
+        let command = command.args(["run", "--only", "tests", "--json", "--changed", "HEAD"]);
         let out = after_a_wait(&project.sample, command, || {
             if edits {
                 project.write(OPENED, "B");
@@ -563,7 +563,7 @@ fn seed_all(project: &Project, expected: usize) {
     let all = project
         .sample
         .kept_command()
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .output();
     let (report, exit) = document(&all.expect("the binary runs"));
     assert_eq!((exit, project.ran()), (0, expected), "{report}");
@@ -630,7 +630,7 @@ fn a_new_test_file_that_changes_one_checks_command_refuses_only_that_check() {
     let out = project
         .sample
         .kept_command()
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .output()
         .expect("run");
     let (report, exit) = document(&out);

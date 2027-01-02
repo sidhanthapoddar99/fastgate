@@ -52,6 +52,38 @@ pub(crate) struct Failure {
     pub log: String,
 }
 
+impl Failure {
+    /// What a tool or a stopped worker told of the check `name`, which no case of a test runner says.
+    pub(crate) fn told(
+        (name, case): (&str, &str),
+        location: Option<String>,
+        cause: &str,
+        rerun: String,
+    ) -> Self {
+        let said: Vec<&str> = cause
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let (cause, cause_cut) = bounded(&said);
+        Self {
+            target: name.to_owned(),
+            case: case.to_owned(),
+            status: CaseStatus::Failed,
+            why: None,
+            duration_ms: None,
+            retries: None,
+            location,
+            cause,
+            cause_cut,
+            left_running: None,
+            same_cause: Vec::new(),
+            same_cause_count: 0,
+            rerun,
+            log: String::new(),
+        }
+    }
+}
+
 /// Every failing or unjudged case of these targets, with repeated causes collapsed: the same
 /// target, place, kind and text. `run` is how the run was started, such as `fastgate run
 /// --config .fastgate/fastgate.yaml`, so each rerun reads the same config.
@@ -418,19 +450,15 @@ fn block(f: &Failure) -> Vec<String> {
         .duration_ms
         .map(|ms| format!(", {:.2}s", ms / 1000.0))
         .unwrap_or_default();
-    let why = f
-        .why
-        .map(|w| format!("{w:?}").to_lowercase())
-        .unwrap_or_default();
-    let mut lines = vec![format!(
-        "FAIL {} {} ({}{time})",
-        f.target,
-        f.case,
+    let why = f.why.map(|w| format!("{w:?}").to_lowercase());
+    let why = why.map(|why| {
         why.replace("overbudget", "over budget")
             .replace("timedout", "timed out")
             .replace("noresult", "no result")
             .replace("notime", "no time")
-    )];
+    });
+    let why = why.map(|why| format!(" ({why}{time})")).unwrap_or_default();
+    let mut lines = vec![format!("FAIL {} {}{why}", f.target, f.case)];
     if let Some(retries) = f.retries
         && f.why != Some(Why::Flaky)
     {
@@ -440,7 +468,7 @@ fn block(f: &Failure) -> Vec<String> {
         lines.push(format!("  at {at}"));
     }
     lines.extend(f.cause.iter().map(|l| format!("  {l}")));
-    if f.cause_cut {
+    if f.cause_cut && !f.log.is_empty() {
         lines.push(format!("  … the rest is in {}", f.log));
     }
     lines.extend(

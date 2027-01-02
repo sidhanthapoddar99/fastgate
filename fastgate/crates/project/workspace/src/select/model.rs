@@ -142,7 +142,8 @@ pub enum SelectionKind {
     /// In the full run, and selected by changes.
     #[default]
     Default,
-    /// Selected by changes, but not part of the full run.
+    /// In the same runs, for a check whose config says that only a change brings it back. The full
+    /// run keeps that word by itself, because such a check answers from its last pass.
     Affected,
     /// Only by name: never selected by changes, never in the full run.
     OptIn,

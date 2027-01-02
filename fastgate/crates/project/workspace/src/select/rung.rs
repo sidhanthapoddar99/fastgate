@@ -48,11 +48,14 @@ pub fn for_rung_with_inputs_and_configs(
     if !full_run.is_empty()
         && !units
             .clone()
-            .any(|(_, t)| t.selection == SelectionKind::Default)
+            .any(|(_, t)| t.selection != SelectionKind::OptIn)
     {
         return Err(Diagnostic::error(
             &codes::select::NO_DEFAULT_TARGETS,
-            format!("the {rung:?} rung needs a default unit for this plan"),
+            format!(
+                "every {} check of the project waits for its name",
+                rung.name()
+            ),
         )
         .boxed());
     }
@@ -71,7 +74,7 @@ pub fn for_rung_with_inputs_and_configs(
         let parts = model.parts.get(name).into_iter().flatten();
         let parts = follows(&triggers, parts.map(String::as_str)).into_iter();
         reasons.extend(parts.filter(|reason| !known.contains(&reason.path)));
-        if t.selection == SelectionKind::Default {
+        if t.selection != SelectionKind::OptIn {
             reasons.extend(full_run.iter().cloned());
         }
         if !reasons.is_empty() {

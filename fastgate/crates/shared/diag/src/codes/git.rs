@@ -85,38 +85,22 @@ entries. Stage their resolutions before retrying.",
 pub const AMBIGUOUS_TARGET: Code = Code {
     id: "FG3009",
     exit: ExitClass::Usage,
-    title: "the `--git` or `--worktree` name means more than one thing",
-    explain: "`--git` takes a worktree, a branch or a commit. A worktree is gated with its files as they are \
-now, and a branch or a commit with its committed tree only, so a guess between them could gate other code \
-than the one meant. The name matches more than one of them: a worktree and a branch, a worktree and a tag \
-or commit, two worktrees whose paths end the same way, a branch and a tag at different commits, or a short \
-commit ID that several objects share. Write `worktree:<name>`, `branch:<name>` or `commit:<id>`, give a \
-worktree by its path, or give more of the ID.\n\n`--worktree` takes a branch that a worktree has checked out, \
-or the last parts of a worktree's path. When it fits two worktrees, name one by its folder with `--dir`.",
+    title: "the `--worktree` name fits more than one worktree",
+    explain: "`--worktree` takes a branch that a worktree has checked out, or the last parts of a \
+worktree's path. This name fits two worktrees or more, and a guess could check other code than the one \
+meant. Give more of the path, or name the folder with `--dir`.",
     next: Some("git worktree list"),
 };
 
 pub const UNKNOWN_TARGET: Code = Code {
     id: "FG3010",
     exit: ExitClass::Usage,
-    title: "the `--git` or `--worktree` name names nothing in this repository",
-    explain: "`--git` takes one of this repository's worktrees, by its path or by the last parts of its \
-path as `git worktree list` shows it, a local branch, or a commit. The name matches none of them here, a \
-prefix asked for a kind the name is not, or the worktree is still listed but its folder is gone. Check the \
-spelling, list the worktrees, fetch the branch first, or remove a gone worktree with `git worktree prune`.\n\n\
-`--worktree` takes only a worktree: the branch it has checked out, or the last parts of its path. With \
-`--dir` it looks in that folder's repository.",
-    next: Some("git worktree list"),
-};
-
-pub const FOREIGN_WORKTREE: Code = Code {
-    id: "FG3011",
-    exit: ExitClass::Usage,
-    title: "the `--git` path is not a worktree of this repository",
-    explain: "A `--git` path must be the top folder of one of this repository's worktrees, as `git worktree \
-list` shows them, because gating it must be the same as running fastgate from inside it. A Git work tree \
-of another repository would gate another project, and a folder inside a worktree or outside Git is not a \
-worktree's top. Run fastgate from inside that checkout, or name one of this repository's worktrees.",
+    title: "the `--worktree` name fits no worktree of this repository",
+    explain: "`--worktree` takes a branch that a worktree has checked out, or the last parts of a \
+worktree's path, as `git worktree list` shows it. With `--dir` it looks in that folder's repository. The \
+name fits none of them, or the worktree is still listed but its folder is gone. A branch or a commit that \
+no worktree has checked out has no files to check. Check the spelling, or remove a gone worktree with `git \
+worktree prune`.",
     next: Some("git worktree list"),
 };
 
@@ -130,15 +114,6 @@ ref and HEAD meet in none. Their merge base, if they have one, was never fetched
 known, and a guess could leave a changed target out. Fetch more history and retry: `git fetch --unshallow` \
 fetches all of it, and `git fetch --deepen=<n>` fetches n more commits behind each shallow end.",
     next: Some("git fetch --unshallow"),
-};
-
-pub const NEEDS_A_WORKTREE: Code = Code {
-    id: "FG3013",
-    exit: ExitClass::Usage,
-    title: "the `--git` branch or commit has no checked-out files",
-    explain: "A gate needs files in a worktree. Name an existing worktree with `--git` \
-or run the gate from inside it. The default `--changed` selection compares that worktree with HEAD.",
-    next: Some("git worktree list"),
 };
 
 pub const MERGE_CONFLICT: Code = Code {
@@ -179,10 +154,10 @@ pub const MERGE_TARGET_MOVED: Code = Code {
     id: "FG3023",
     exit: ExitClass::Failed,
     title: "the receiving branch moved while the merge ran",
-    explain: "`fastgate merge` lands only the commit its gate passed, and moves the receiving branch only \
+    explain: "`fastgate merge` lands only the commit its run passed, and moves the receiving branch only \
 while it still points where it did when the merge began, so no commit on it is ever lost. Another commit \
-reached the receiving branch in the meantime, so the gated tree is not the tree that would land. The \
-receiving branch kept that commit. Run `fastgate merge` again: it merges the new tip, and the gate \
+reached the receiving branch in the meantime, so the checked tree is not the tree that would land. The \
+receiving branch kept that commit. Run `fastgate merge` again: it merges the new tip, and the run \
 reuses every pass the other commit did not touch.",
     next: Some("fastgate merge --help"),
 };
@@ -212,8 +187,8 @@ branch, so the merge stops. Name the branch with `--into <branch>`, or write `me
 pub const MERGE_GATE_RED: Code = Code {
     id: "FG3026",
     exit: ExitClass::Failed,
-    title: "the gate of the merged tree did not pass",
-    explain: "`fastgate merge` lands a branch only after `fastgate gate --all` passes on the exact commit \
+    title: "the run on the merged tree did not pass",
+    explain: "`fastgate merge` lands a branch only after `fastgate run --exact <commit>` passes on the exact commit \
 that would land. It failed or could not run, so the receiving branch did not move. The branch keeps the \
 merge commit and any version commit, as its checkout shows. Fix the branch there, commit, and run \
 `fastgate merge` again: the merge is already in, and every target that passed is reused.",
@@ -223,10 +198,10 @@ merge commit and any version commit, as its checkout shows. Fix the branch there
 pub const MERGE_GATE_UNRUN: Code = Code {
     id: "FG3028",
     exit: ExitClass::CouldNotRun,
-    title: "the gate of the merged tree could not run in full",
-    explain: "`fastgate merge` lands a branch only after `fastgate gate --all` passes on the exact commit \
-that would land. A check of that gate could not run, so nothing is known about it and the receiving \
-branch did not move. The gate's own output above names what it needs. Give it that, then run \
+    title: "the run on the merged tree could not check in full",
+    explain: "`fastgate merge` lands a branch only after `fastgate run --exact <commit>` passes on the exact commit \
+that would land. A check of that run could not run, so nothing is known about it and the receiving \
+branch did not move. The run's own output above names what it needs. Give it that, then run \
 `fastgate merge` again: every target that passed is reused.",
     next: Some("fastgate last"),
 };
@@ -235,7 +210,7 @@ pub const MERGE_COMMAND_FAILED: Code = Code {
     id: "FG3027",
     exit: ExitClass::Failed,
     title: "the project's version or after-merge command failed",
-    explain: "`merge.version` runs in the merged checkout before the gate, and `merge.after` runs \
+    explain: "`merge.version` runs in the merged checkout before that run, and `merge.after` runs \
 in the receiving branch's checkout once the branch has landed. The message names which one failed \
 and its exit. A failed version command lands nothing, and the checkout keeps what it wrote. A \
 failed after-merge command leaves the landing in place, because it is done; run that command by \
@@ -301,9 +276,7 @@ pub const ALL: &[&Code] = &[
     &UNMERGED_PATHS,
     &AMBIGUOUS_TARGET,
     &UNKNOWN_TARGET,
-    &FOREIGN_WORKTREE,
     &SHALLOW_HISTORY,
-    &NEEDS_A_WORKTREE,
     &MERGE_CONFLICT,
     &MERGE_CHECKOUT_DIRTY,
     &MERGE_NO_CHECKOUT,

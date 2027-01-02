@@ -71,6 +71,7 @@ mod whole;
 mod whose;
 
 use crate::common::busy::{piped, until_beside};
+use crate::common::kinds::kind;
 use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};
 use serde_json::Value;
 use std::{
@@ -437,12 +438,12 @@ fn the_gate_test_receipt_credits_a_reused_pass() {
     let f = Fixture::new();
     f.commit_inputs();
     let gate = || {
-        let out = f.invoke(&["gate", "--test-all", "--cache", "--json"], "one");
+        let out = f.invoke(&["run", "--only", "tests", "--cache", "--json"], "one");
         crate::common::assert_json_exit(&out, 0)
     };
     gate();
     let document = gate();
-    assert_reused(&document["rungs"][2]["details"], &[CHECK]);
+    assert_reused(&kind(&document, "tests"), &[CHECK]);
 }
 
 #[test]

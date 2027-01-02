@@ -53,7 +53,7 @@ fn changed(project: &Project) -> (Value, i32) {
     let out = project
         .sample
         .kept_command()
-        .args(["run", "--json", "--changed", "HEAD"])
+        .args(["run", "--only", "tests", "--json", "--changed", "HEAD"])
         .output();
     document(&out.expect("the binary runs"))
 }

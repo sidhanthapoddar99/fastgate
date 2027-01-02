@@ -151,7 +151,7 @@
           "enum": [
             "start",
             "results",
-            "lint",
+            "checks",
             "setup",
             "reference",
             "rare",

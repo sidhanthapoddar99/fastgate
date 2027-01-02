@@ -2,7 +2,7 @@
 
 use super::select;
 use crate::commands::queue::project::Checkout;
-use crate::commands::run::gate::work;
+use crate::commands::run::rung::work;
 use fastgate_base::RunId;
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Find, LoadOptions, load, test_project};

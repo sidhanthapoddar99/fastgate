@@ -3,6 +3,7 @@
 //! that no `except` names still needs a check's pass.
 
 use super::{UNIT, app, fs, project, report_with_env, set_app};
+use crate::common::kinds::kinds;
 use crate::common::{Sample, commit};
 use serde_json::{Value, json};
 
@@ -23,11 +24,13 @@ fn waiving(lint: Option<&str>, typecheck: Option<&str>) -> Sample {
 const SCRATCH: Option<&str> = Some("src/scratch/**");
 
 fn gate(sample: &Sample, expected: i32) -> Value {
-    report_with_env(sample, &["gate", "--changed"], expected, &[])
+    report_with_env(sample, &["run", "--delta", "HEAD"], expected, &[])
 }
 
-fn rungs(doc: &Value) -> &[Value] {
-    &doc["rungs"].as_array().expect("rungs")[..2]
+fn rungs(doc: &Value) -> Vec<Value> {
+    let mut both = kinds(doc);
+    both.truncate(2);
+    both
 }
 
 /// A changed source that no unit checked, such as a file no module declares, passes both rungs
@@ -39,12 +42,12 @@ fn a_waived_source_that_no_unit_checked_needs_no_pass() {
     let doc = gate(&sample, 0);
     let waived = json!([{"path": "src/scratch/tool.rs", "rule": "src/scratch/**"}]);
     // The lint checks the types on its way, so the typecheck rung has no check of its own to start.
-    for (rung, status) in rungs(&doc).iter().zip(["passed", "no-work"]) {
+    for (rung, status) in rungs(&doc).iter().zip(["passed", "no_work"]) {
         assert_eq!(rung["status"], status, "{doc:#}");
-        assert_eq!(rung["details"]["waived"], waived, "{rung:#}");
+        assert_eq!(rung["waived"], waived, "{rung:#}");
         assert!(!rung.to_string().contains("FG9016"), "{rung:#}");
     }
-    let out = sample.run_env(&["gate", "--changed"], &[crate::common::LIGHT_JOBS]);
+    let out = sample.run_env(&["run", "--delta", "HEAD"], &[crate::common::LIGHT_JOBS]);
     let said = crate::common::stdout(&out);
     for rung in ["lint", "typecheck"] {
         let line =
@@ -62,12 +65,12 @@ fn an_unwaived_source_beside_a_waived_one_still_needs_a_pass() {
     sample.write("src/orphan.rs", "pub fn orphan() {}\n");
     let doc = gate(&sample, 3);
     for rung in rungs(&doc) {
-        assert_eq!(rung["status"], "could-not-run", "{doc:#}");
-        let diagnostics = rung["details"]["diagnostics"].to_string();
+        assert_eq!(rung["status"], "could_not_run", "{doc:#}");
+        let diagnostics = rung["diagnostics"].to_string();
         assert!(diagnostics.contains("FG9016"), "{rung:#}");
         assert!(diagnostics.contains("src/orphan.rs"), "{rung:#}");
         assert!(!diagnostics.contains("src/scratch/tool.rs"), "{rung:#}");
-        assert_eq!(rung["details"]["waived"][0]["path"], "src/scratch/tool.rs");
+        assert_eq!(rung["waived"][0]["path"], "src/scratch/tool.rs");
     }
 }
 
@@ -79,7 +82,7 @@ fn a_checked_source_is_never_reported_as_waived() {
     let doc = gate(&sample, 0);
     for rung in rungs(&doc) {
         assert_eq!(rung["status"], "passed", "{doc:#}");
-        assert!(rung["details"]["waived"].is_null(), "{rung:#}");
+        assert!(rung["waived"].is_null(), "{rung:#}");
     }
 }
 

@@ -76,7 +76,7 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
 fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
     let s = Sample::new();
     checks(&s, OK_AND_BAD);
-    let out = s.run(&["run", "--agent"]);
+    let out = s.run(&["run", "--only", "tests", "--agent"]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let text = stdout(&out);
     let lines: Vec<&str> = text.lines().collect();

@@ -220,14 +220,18 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     // The notes of the error that the verdict names, such as the tests that ran until a stop.
     let notes = crate::runview::faults::verdict_notes(doc).into_iter();
     let notes = notes.filter_map(|line| line.trim().strip_prefix("= ").map(str::to_owned));
-    let mut tail: Vec<(String, String)> = notes
+    let kinds = crate::runview::kinds::told(doc).into_iter();
+    let kinds =
+        kinds.flat_map(|(kind, said)| said.into_iter().map(move |line| (kind.clone(), line)));
+    let mut tail: Vec<(String, String)> = kinds.collect();
+    let notes = notes
         .chain(crate::runview::skip_list::lines(doc))
         .chain(crate::runview::untested::lines(doc))
         .filter_map(|line| {
             let (label, text) = line.split_once(": ")?;
             Some((label.to_owned(), text.to_owned()))
-        })
-        .collect();
+        });
+    tail.extend(notes);
     tail.extend(agent::cache_information(doc).map(|line| ("cache".to_owned(), line)));
     let end = crate::runview::costs::chain_line(doc);
     tail.extend(end.map(|line| ("end".to_owned(), line)));

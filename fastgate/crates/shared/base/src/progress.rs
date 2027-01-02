@@ -84,7 +84,7 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     pub name: String,
-    /// The rung of a gate that it is a unit of: `lint`, `typecheck` or `check`. `None` for a test
+    /// Its kind: `lint`, `typecheck` or `check`. `None` for a test
     /// target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rung: Option<String>,

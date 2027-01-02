@@ -1279,7 +1279,7 @@ mod tests {
         let project = fastgate_store::ProjectId::explicit("fixture").unwrap();
         let run = fastgate_base::RunId::generate();
         let checkout = crate::commands::queue::project::Checkout::new(&loaded.root);
-        let work = crate::commands::run::gate::work(&loaded, &project, &picked, &run, &checkout);
+        let work = crate::commands::run::rung::work(&loaded, &project, &picked, &run, &checkout);
         let rows = || [worker_row(Some("later")), worker_row(None)].into_iter();
 
         let read = Work {

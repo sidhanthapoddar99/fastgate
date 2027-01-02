@@ -447,7 +447,7 @@ fn tip(dir: &std::path::Path, branch: &str) -> fastgate_diag::Result<String> {
 
 fn gate_said(checkout: &std::path::Path, how: &str) -> String {
     format!(
-        "the gate of the merged tree {how}, so nothing landed; the branch keeps the merge in {}: fix it there, commit, and run the merge again",
+        "the run on the merged tree {how}, so nothing landed; the branch keeps the merge in {}: fix it there, commit, and run the merge again",
         checkout.display()
     )
 }

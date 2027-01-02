@@ -1,6 +1,7 @@
 //! What `plan` and `check` share about selection: the config loaded and compiled, the tree check,
 //! and a plan as text and as JSON.
 
+pub(crate) mod asked;
 pub(crate) mod boundaries;
 mod counted;
 pub(crate) mod inputs;
@@ -12,6 +13,7 @@ pub(crate) mod opt_in;
 mod private;
 pub(crate) mod readers;
 pub(crate) mod resources;
+pub(crate) mod step;
 pub(crate) mod text;
 pub(crate) mod unseen;
 
@@ -54,8 +56,9 @@ pub(crate) fn load_entering(m: &ArgMatches, enter: Enter) -> Result<Loaded, Fail
     }
 }
 
-/// A gate checks `bun check` units with no state, so each gate pass has a full check behind it,
-/// and a pass checked with state, which is keyed apart, never answers one.
+/// A run of every kind checks `bun check` units with no state, so each of its passes has a full
+/// check behind it, and a pass checked with state, which is keyed apart, never answers one. A run
+/// of less keeps the state, which makes it faster.
 pub(crate) fn cold(loaded: &mut Loaded) {
     for check in loaded.config.checks.values_mut() {
         if check.unit.tool == fastgate_workspace::check::Tool::BunCheck {

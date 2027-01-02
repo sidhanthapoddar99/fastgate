@@ -137,7 +137,7 @@ fn a_docs_only_change_and_no_change_say_what_a_run_would_exit() {
     let (doc, out) = s.json(&["plan", "--changed", "main"]);
     assert_eq!(code(&out), 0);
     assert_eq!(doc["outcome"], "nothing-changed");
-    assert_eq!(doc["run_exit"], 3);
+    assert_eq!(doc["run_exit"], 0);
     fs::write(s.dir.path().join("README.md"), "changed").expect("an edit");
     let (doc, _) = s.json(&["plan", "--changed", "main"]);
     assert_eq!(doc["outcome"], "all-ignored");
@@ -235,21 +235,21 @@ fn the_follow_up_for_a_project_below_the_git_root_climbs_out_for_an_outside_path
     assert_eq!(next, "fastgate plan --explain ../top.txt");
 }
 
-/// The gate goes on without a kind of check that the project does not have, and so does the plan.
+/// A run of several kinds goes on without a kind of check that the project does not have, and so
+/// does the plan.
 /// It says so each time, because an empty plan alone would read as a pass.
 #[test]
 fn a_kind_of_check_that_the_project_does_not_have_leaves_nothing_to_check() {
     let s = project();
     write(s.dir.path(), "lib/a.rs");
-    for (rung, kind) in [
+    for (word, kind) in [
         ("lint", "lint"),
-        ("format", "format check"),
-        ("typecheck", "type check"),
-        ("check", "command of the type `check`"),
+        ("types", "type check"),
+        ("checks", "command of the type `check`"),
     ] {
         let none = format!("nothing to check: the project has no {kind} that a change can select");
         for more in [&[][..], &["--changed", "main"], &["--explain", "lib/a.rs"]] {
-            let args = [&["plan", "--rung", rung], more].concat();
+            let args = [&["plan", "--only", word], more].concat();
             let out = s.run(&args);
             assert_eq!(code(&out), 0, "{args:?}: {}", common::stderr(&out));
             let said = stdout(&out);
@@ -257,12 +257,12 @@ fn a_kind_of_check_that_the_project_does_not_have_leaves_nothing_to_check() {
             let (doc, _) = s.json(&args);
             common::conforms(&s, &["plan"], &doc);
             assert_eq!(doc["targets"], serde_json::json!([]), "{doc:#}");
-            assert_eq!(doc["rung"], rung, "{doc:#}");
+            assert_eq!(doc["kinds"], serde_json::json!([word]), "{doc:#}");
         }
-        let (doc, _) = s.json(&["plan", "--rung", rung]);
+        let (doc, _) = s.json(&["plan", "--only", word]);
         assert_eq!(doc["run_exit"], 0, "{doc:#}");
     }
-    let said = stdout(&s.run(&["plan", "--rung", "test"]));
+    let said = stdout(&s.run(&["plan", "--only", "tests"]));
     assert!(!said.contains("nothing to check"), "{said}");
 }
 
@@ -391,7 +391,7 @@ fn a_run_keeps_its_targets_while_each_proves_its_resource() {
         let mut command = p.kept_command();
         let out = command
             .env(fastgate_queue::TEST_MACHINE_ENV, "cpu=1")
-            .args(["run", "--json", "--changed", "HEAD"])
+            .args(["run", "--only", "tests", "--json", "--changed", "HEAD"])
             .output();
         let out = out.expect("the binary runs");
         let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");

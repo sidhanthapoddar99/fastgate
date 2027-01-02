@@ -82,7 +82,7 @@ impl Tool {
         }
     }
 
-    /// The language whose changed files this tool's unit covers in `fastgate gate`, or `None` for a
+    /// The language whose changed files this tool's unit covers in a run of a change, or `None` for a
     /// formatter, which never covers a file. The gate needs a passing unit of a changed file's
     /// language on each lint and typecheck rung it runs, or that rung could not run. A JavaScript
     /// file is covered by the TypeScript tools, so no tool names that language.

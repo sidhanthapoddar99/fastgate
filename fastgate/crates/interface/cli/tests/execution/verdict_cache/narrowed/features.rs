@@ -56,7 +56,11 @@ fn a_leaf_edit_keeps_the_features_of_the_whole_call_and_tests_its_consumers() {
     // A smaller build would leave the feature off and wrongly pass this test.
     alpha(&project, false);
     let mut cmd = project.fastgate(project.root());
-    let out = cmd.args(["run", "--json"]).args(CHANGED).output().unwrap();
+    let out = cmd
+        .args(["run", "--only", "tests", "--json"])
+        .args(CHANGED)
+        .output()
+        .unwrap();
     let (doc, exit) = document(&out);
     assert_eq!(exit, 1, "{doc}");
     assert!(
@@ -79,7 +83,7 @@ fn a_shared_edit_a_manifest_or_no_resolved_graph_runs_every_package_with_feature
     let mut cmd = project.fastgate(project.root());
     let out = cmd
         .env("PATH", path)
-        .args(["run", "--json"])
+        .args(["run", "--only", "tests", "--json"])
         .args(CHANGED)
         .output()
         .unwrap();

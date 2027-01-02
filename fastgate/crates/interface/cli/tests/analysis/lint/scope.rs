@@ -9,10 +9,13 @@ fn a_changed_tool_config_reaches_the_entire_unit() {
     let sample = fixture();
     let root = sample.dir.path();
     fs::write(root.join("app/ruff.toml"), "# changed\n").unwrap();
-    let (doc, output) = sample.json(&["lint"]);
+    let (doc, output) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&output), 1, "{doc}");
-    assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
-    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+    assert_eq!(doc["targets"][0]["checked"], 2, "{doc}");
+    assert_eq!(
+        doc["targets"][0]["findings"][0]["file"], "app/b.py",
+        "{doc}"
+    );
 }
 
 #[test]
@@ -37,10 +40,14 @@ fn unowned_paths_neither_select_nor_widen_a_lint_unit() {
     for (file, args, source) in [
         (
             outside,
-            &["lint", "--json", "python.lint"][..],
+            &["run", "python.lint", "--delta", "HEAD", "--json"][..],
             "original\n",
         ),
-        (inside, &["lint", "--json"][..], "changed\n"),
+        (
+            inside,
+            &["run", "--only", "lint", "--delta", "HEAD", "--json"][..],
+            "changed\n",
+        ),
     ] {
         fs::write(&file, "changed\n").unwrap();
         fs::write(package.join("app/a.py"), source).unwrap();
@@ -48,9 +55,9 @@ fn unowned_paths_neither_select_nor_widen_a_lint_unit() {
         let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(code(&output), 0, "{file:?}: {doc}");
         if source == "original\n" {
-            assert_eq!(doc["outcome"], "no-work", "{doc}");
+            assert_eq!(doc["verdict"]["state"], "no_work", "{doc}");
         } else {
-            assert_eq!(doc["units"][0]["checked"], 1, "{doc}");
+            assert_eq!(doc["targets"][0]["checked"], 1, "{doc}");
         }
         fs::write(file, "before\n").unwrap();
     }
@@ -72,10 +79,13 @@ fn an_ignored_tracked_symlink_change_checks_a_unit_in_full() {
     );
     fs::remove_file(&link).unwrap();
     symlink("app/b.py", &link).unwrap();
-    let (doc, output) = sample.json(&["lint"]);
+    let (doc, output) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&output), 1, "{doc}");
-    assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
-    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+    assert_eq!(doc["targets"][0]["checked"], 2, "{doc}");
+    assert_eq!(
+        doc["targets"][0]["findings"][0]["file"], "app/b.py",
+        "{doc}"
+    );
 }
 
 /// Git's diff cannot see an edit behind an assume-unchanged flag, so the changed-only check warns
@@ -91,10 +101,13 @@ fn a_hidden_index_flag_checks_a_unit_in_full_and_warns() {
         &["update-index", "--assume-unchanged", "--", "app/a.py"],
     );
     fs::write(root.join("app/a.py"), "bad\n").unwrap();
-    let (doc, output) = sample.json(&["lint"]);
+    let (doc, output) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
     assert_eq!(code(&output), 1, "{doc}");
-    assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
-    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/a.py", "{doc}");
+    assert_eq!(doc["targets"][0]["checked"], 2, "{doc}");
+    assert_eq!(
+        doc["targets"][0]["findings"][0]["file"], "app/a.py",
+        "{doc}"
+    );
     let diags = doc["diagnostics"].as_array().expect("diagnostics");
     assert!(
         diags
@@ -114,16 +127,19 @@ fn clearing_or_deleting_a_local_file_checks_the_new_scope() {
         sample.write(local, "paths: ['app/a*.py']\n");
         git(root, &["add", "-A"]);
         git(root, &["commit", "-qm", "leave one file out of the lint"]);
-        let (before, out) = sample.json(&["lint", "--changed", "HEAD~1"]);
+        let (before, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD~1"]);
         assert_eq!(code(&out), 0, "{before}");
-        assert_eq!(before["units"][0]["checked"], 1, "{before}");
+        assert_eq!(before["targets"][0]["checked"], 1, "{before}");
         if remove {
             fs::remove_file(root.join(local)).unwrap();
         } else {
             sample.write(local, "{}\n");
         }
-        let (doc, out) = sample.json(&["lint"]);
+        let (doc, out) = sample.json(&["run", "--only", "lint", "--delta", "HEAD"]);
         assert_eq!(code(&out), 1, "remove={remove}: {doc}");
-        assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+        assert_eq!(
+            doc["targets"][0]["findings"][0]["file"], "app/b.py",
+            "{doc}"
+        );
     }
 }

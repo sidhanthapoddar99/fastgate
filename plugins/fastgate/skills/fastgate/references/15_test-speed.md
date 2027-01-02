@@ -6,7 +6,7 @@ When a config runs more than an edit needs, start with `optimizations/00_index.m
 
 `SKILL.md` § Prove a change lists the commands. Three habits keep them fast:
 
-- When you land the branch yourself, run `fastgate merge <branch>` alone. It gates the merged tree once and moves the branch, so a gate run before it on the same work checks the same thing twice.
+- When you land the branch yourself, run `fastgate merge <branch>` alone. It checks the merged tree once and moves the branch, so a full run before it on the same work checks the same thing twice.
 - Run `--all` only when you doubt the selection itself, such as a boundary that may miss what a test reads, because a run over a change already reaches everything its paths touch.
 - Wait for the command to exit, then read its verdict line, instead of polling its output, because only the verdict line is the result and each poll spends context on partial output.
 
@@ -24,7 +24,7 @@ When a suite is slow, do not look for a number to raise. `fastgate analyze` says
 
 These hold for every check a project adds, and above all for a `custom` or a recipe that the project writes itself.
 
-- Inside one command, run the checks that compile nothing before any check that compiles, because a formatting slip found after a ten-minute build wastes the build. fastgate already orders its rungs this way.
+- Inside one command, run the checks that compile nothing before any check that compiles, because a formatting slip found after a ten-minute build wastes the build. fastgate already orders its kinds of check this way.
 - Check prerequisites, such as a tool, a running engine or a free port, before a build starts, for the same reason.
 - Inside one command, build independent pieces at the same time, because one after another the command waits on the sum of their times, and side by side on the slowest.
 - Divide the threads fastgate grants a command, `FASTGATE_LEASE_THREADS` (`06_queue-and-status.md` § Threads and memory), between the lanes it starts, because four lanes that each take the whole grant start four times the compilers the queue allowed.
@@ -55,7 +55,7 @@ Cargo rewrites each test binary whole after an edit, and full debug info is most
 
 - Leave `CARGO_INCREMENTAL` on, as Cargo's default has it. On the same workspace, a test build after a one-line edit took 15.7 s with it and 56 s without.
 - Never export one `CARGO_TARGET_DIR` for every checkout yourself, because checkouts then wait on Cargo's build lock and rebuild each other's workspace crates. Let `share-builds` share fastgate's builds instead.
-- Use no compiler cache such as sccache. The workspace's own crates set the pace, and their cache keys include the checkout's path, so another checkout never hits them, while every miss writes each compiled piece twice. On the measured workspace it saved about 7 % of a gate.
+- Use no compiler cache such as sccache. The workspace's own crates set the pace, and their cache keys include the checkout's path, so another checkout never hits them, while every miss writes each compiled piece twice. On the measured workspace it saved about 7 % of a full run.
 - A heavy integration test behind a feature (`14_tests-and-suites.md` § Rules every suite keeps) also skips its compile and link in the default build. On the measured workspace the test binaries took 765 MB without the switch and 324 MB with it, with every default test kept:
 
 ```toml

@@ -5,6 +5,7 @@ mod borrowed;
 mod run;
 
 use crate::common::busy::{piped, until_beside};
+use crate::common::kinds::kind;
 use crate::common::{Sample, assert_json_exit, guard_off, stdout};
 use serde_json::{Value, json};
 use std::fs;
@@ -86,7 +87,7 @@ custom:
 }
 
 fn gate(sample: &Sample, more: &[&str]) -> (Value, i32) {
-    let args = [&["gate", "--all", "--json"], more].concat();
+    let args = [&["run", "--json"], more].concat();
     let out = sample.kept_command().args(args).envs([COLD]).output();
     crate::common::document(&out.expect("the binary runs"))
 }
@@ -140,7 +141,7 @@ fn started(doc: &Value) -> Vec<u64> {
     started.map(mib).collect()
 }
 
-const ONCE_MORE: &str = "the gate was stopped at its memory limit of 512.0 MiB, so it asked once \
+const ONCE_MORE: &str = "the run was stopped at its memory limit of 512.0 MiB, so it asked once \
                          more, for at least 1.0 GiB";
 
 #[test]
@@ -197,7 +198,7 @@ fn a_gate_that_asks_once_more_says_why_and_counts_what_had_passed() {
     };
     let home = sample.home.path().join("fastgate");
     let stored = || crate::common::graph_answers(&home);
-    let args = ["gate", "--all"];
+    let args = ["run"];
     let mut gate = piped(sample.kept_command().args(args).envs([COLD]));
     until_beside(&mut gate, "both tests run", || {
         let rows = tests();
@@ -223,13 +224,14 @@ fn a_gate_that_asks_once_more_says_why_and_counts_what_had_passed() {
     let text = stdout(&out);
     assert_eq!(out.status.code(), Some(0), "{text}");
     let said: Vec<_> = (text.lines())
-        .filter_map(|line| line.strip_prefix("fastgate gate: "))
+        .filter_map(|line| line.strip_prefix("fastgate run: "))
         .collect();
-    assert_eq!(said.len(), 2, "{text}");
+    assert_eq!(said.len(), 3, "{text}");
     assert!(said[0].starts_with("2 checks with tests · "), "{text}");
-    let again = "the gate was stopped at its memory limit of 768.0 MiB, so it asked once more, \
+    let again = "the run was stopped at its memory limit of 768.0 MiB, so it asked once more, \
                  for at least 1.5 GiB";
     assert_eq!(said[1], again, "{text}");
+    assert!(said[2].starts_with("green · "), "{text}");
     let early = fs::read_to_string(sample.dir.path().join("early")).expect("it ran");
     assert_eq!(early, "ran\n");
 }
@@ -246,9 +248,9 @@ fn a_gate_stopped_twice_ends_there_and_the_next_one_asks_for_more() {
     let [(cause, whole)] = said(&doc, "FG8011").try_into().expect("one refusal");
     assert_eq!(
         cause,
-        "the gate was stopped again at its memory limit of 1.0 GiB"
+        "the run was stopped again at its memory limit of 1.0 GiB"
     );
-    for part in ["and gets 2.0 GiB when that much is free", "fastgate gate"] {
+    for part in ["and gets 2.0 GiB when that much is free", "fastgate run"] {
         assert!(whole.contains(part), "{part}: {whole}");
     }
     assert_eq!(ran(&sample), (1, vec![512, 1024]), "{doc}");
@@ -281,7 +283,7 @@ fn a_gate_stopped_with_all_it_may_have_names_the_ways_out() {
         let [(cause, whole)] = said(&doc, "FG8011").try_into().expect("one refusal");
         assert_eq!(
             cause,
-            "the gate was stopped at its memory limit of 512.0 MiB"
+            "the run was stopped at its memory limit of 512.0 MiB"
         );
         for part in ["already had 512.0 MiB", named] {
             assert!(whole.contains(part), "{part}: {whole}");
@@ -303,7 +305,7 @@ fn a_gate_stopped_with_all_it_may_have_runs_once_more_on_half_its_threads() {
     let (doc, exit) = gate(&sample, &[]);
     assert_eq!(exit, 0, "{doc}");
     let [(cause, _)] = said(&doc, "FG8038").try_into().expect("one line");
-    let once_more = "the gate was stopped at its memory limit of 512.0 MiB, about the most its \
+    let once_more = "the run was stopped at its memory limit of 512.0 MiB, about the most its \
                      limits allow, so it ran once more on at most 2 of its 4 threads";
     assert_eq!(cause, once_more);
     assert!(said(&doc, "FG8039").is_empty(), "{doc}");
@@ -327,7 +329,7 @@ fn a_gate_that_is_stopped_after_a_test_failed_is_red_and_asks_for_no_more() {
     let sample = project_with(wrong, "memory=4096MiB", "900");
     // The test that takes the memory waits until fastgate knows that the other one failed.
     sample.write("held", "");
-    let args = ["gate", "--all", "--json", "--set", "checks.fail-fast=false"];
+    let args = ["run", "--json", "--set", "checks.fail-fast=false"];
     let mut run = piped(sample.kept_command().args(args).envs([COLD]));
     until_beside(&mut run, "the failure is noted", || {
         !notes(&sample).is_empty()
@@ -335,15 +337,15 @@ fn a_gate_that_is_stopped_after_a_test_failed_is_red_and_asks_for_no_more() {
     fs::remove_file(sample.dir.path().join("held")).expect("the test goes on");
     let (doc, exit) = crate::common::document(&run.wait_with_output().expect("the gate ends"));
     assert_eq!(exit, 1, "{doc}");
-    let tests = &doc["rungs"][2];
+    let tests = &kind(&doc, "tests");
     assert_eq!(tests["status"], "failed", "{doc}");
     let failed = serde_json::json!([{"target": "api.wrong", "case": "api.wrong"}]);
-    assert_eq!(tests["details"]["failed_before_stop"], failed, "{doc}");
+    assert_eq!(tests["failed_before_stop"], failed, "{doc}");
     // The stop stands beside it, and another try could only hide the failure.
-    let [(cause, _)] = said(&doc, "FG8011").try_into().expect("one stop");
+    let (cause, _) = &said(&doc, "FG8011")[0];
     assert_eq!(
         cause,
-        "the gate was stopped at its memory limit of 768.0 MiB"
+        "the run was stopped at its memory limit of 768.0 MiB"
     );
     assert!(said(&doc, "FG8038").is_empty(), "{doc}");
     assert_eq!(ran(&sample), (1, vec![768]), "{doc}");

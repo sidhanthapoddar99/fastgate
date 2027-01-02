@@ -11,8 +11,8 @@
           "description": "The stage that refused or was interrupted, or `land` when the branch landed but a checkout's files did not follow, or it is not known whether it landed; null when the branch landed or a dry run ended."
         },
         "gate": {
-          "anyOf": [{"type": "null"}, {"$ref": "gate.json"}],
-          "description": "With --json, the document of the gate that checked the merged commit; null when no gate ran."
+          "anyOf": [{"type": "null"}, {"$ref": "run.json"}],
+          "description": "With --json, the document of the run that checked the merged commit in full; null when none ran."
         },
         "progress": {
           "type": "array",

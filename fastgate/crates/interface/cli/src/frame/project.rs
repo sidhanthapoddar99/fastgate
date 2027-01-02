@@ -15,7 +15,6 @@ pub(super) fn require(spec: &Spec, sub: &ArgMatches) -> Result<(), Failure> {
     match spec.project {
         Project::Anywhere => return Ok(()),
         Project::When(needs_project) if !needs_project(sub) => return Ok(()),
-        Project::After(enter) => enter(sub)?,
         Project::Required | Project::When(_) => {}
     }
     let file = if let Some(path) = named(super::leaf(sub)) {
@@ -79,7 +78,7 @@ mod tests {
         let mut anywhere = Vec::new();
         for spec in commands::ALL {
             match spec.project {
-                Project::Required | Project::After(_) => required.push(spec.name),
+                Project::Required => required.push(spec.name),
                 Project::When(_) => conditional.push(spec.name),
                 Project::Anywhere => anywhere.push(spec.name),
             }
@@ -90,18 +89,7 @@ mod tests {
         assert_eq!(
             required,
             [
-                "check",
-                "drift",
-                "gate",
-                "improve",
-                "inspect",
-                "last",
-                "lint",
-                "merge",
-                "plan",
-                "run",
-                "times",
-                "typecheck",
+                "check", "drift", "improve", "inspect", "last", "merge", "plan", "run", "times",
                 "why"
             ]
         );

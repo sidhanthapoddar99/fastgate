@@ -1,21 +1,26 @@
-//! `fastgate run`: run targets through their runners, judge every case on its own time against its
-//! budget, reconcile the results with what was selected, and keep the times in the home's store.
+//! `fastgate run`: check the whole project, or the part of it that somebody names. The tests go
+//! through their runners, every case is judged on its own time against its budget, the results are
+//! reconciled with what was selected, and the times stay in the home's store. Several kinds of
+//! check run in their order under one grant.
 
 use super::load_args::{
     self, CASE_LIMIT_VAR, CONFIG_DIR_VAR, CONFIG_VAR, GRAPH_VAR, HOME_VAR, LIMIT_VAR, load_args,
     set_arg,
 };
+use crate::commands::ladder::{self, exact, limits};
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
-use crate::frame::worker::{LeafEvidence, LeafWork, Start};
+use crate::frame::worker::{LeafEvidence, LeafWork, Start, WorkerPlan};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
+use crate::selection::asked::Asked;
+use crate::selection::step::{self, Step};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::env::GUARD_ENV;
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_diag::{Diagnostic, codes::cli::USAGE, codes::run as code};
 use fastgate_exec::process::guard::Guard;
 use fastgate_run::TargetStatus;
 use fastgate_run::contract::{Filter, Slots};
@@ -26,20 +31,21 @@ pub(super) mod audit;
 mod disks;
 mod execute;
 pub(super) mod fail_fast;
-mod gate;
 mod machine;
 pub(super) mod other_rust;
 mod reuse;
 pub(crate) use machine::again::keyed_leaf;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
-pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker, worker_unit};
+pub(super) use machine::{cap_clear, fault, sweep_after_worker, worker_unit};
 pub(crate) mod per_file;
-pub(super) use gate::{GateRun, Tests, gate_request, width as gate_width};
+pub(super) use checkout::share as share_checkout;
 pub(super) use machine::forecast::{Raise, Stopped, gate_disk_jobs, record_disk, used_all};
 pub(super) use machine::last_round::Confirmation;
 pub(crate) use reuse::Stands;
+pub(super) use rung::{GateRun, Tests, gate_request, width as gate_width};
 mod checkout;
+mod rung;
 pub(crate) mod session_environment;
 mod slots;
 use fastgate_run::session::{self, Report, Request};
@@ -49,18 +55,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fastgate_exec::isolation::host::HOLDS_WRITE_CAP;
 
 /// The failing examples every host shows; a host that holds no write cap adds its refusal.
-const FAILING: [Example; 3] = [
-    Example {
-        run: "fastgate run --changed main",
-        does: "Exit 3: nothing changed since main, so nothing was checked",
-    },
+const FAILING: [Example; 4] = [
     Example {
         run: "fastgate run no-such-check",
         does: "Exit 2: no check has that name",
     },
     Example {
+        run: "fastgate run --only tets",
+        does: "Exit 2: the kinds are `lint`, `types`, `tests` and `checks`",
+    },
+    Example {
         run: "fastgate run api.unit --filter no-such-case",
         does: "Exit 2: no case name holds that text; the closest names are listed",
+    },
+    Example {
+        run: "fastgate run --exact 3f0c9e1d2b7a4c58e6f1a09b8d7c6e5f4a3b2c1d --all --no-cache --events --max-threads 4 --max-memory 8GiB",
+        does: "Exit 3: the checkout is not exactly that commit, or holds uncommitted files. Else it runs everything fresh within these limits, also what has `when: asked`, and streams JSON Lines",
     },
 ];
 
@@ -74,12 +84,12 @@ pub(crate) const SPEC: Spec = Spec {
         path: "run",
         examples: &[
             Example {
-                run: "fastgate run --all --events --no-cache",
-                does: "Run every test fresh, also those with `when: asked`, and stream JSON Lines",
+                run: "fastgate run",
+                does: "Check the whole project: lint, types, tests, then its own checks. What did not change answers from its last pass",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --cache --agent --headless --log ~/.fastgate/logs/run.log",
-                does: "Run the tests that the last commit reaches, and record which checks could have reused a pass. Headless mode sends the output to the managed log.",
+                run: "fastgate run --delta main --only lint,types --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --cache --agent --headless --log ~/.fastgate/logs/run.log",
+                does: "Lint and type check only what the changes since main reach, uncommitted ones included. Headless mode sends the output to the managed log.",
             },
             Example {
                 run: if HOLDS_WRITE_CAP {
@@ -97,27 +107,40 @@ pub(crate) const SPEC: Spec = Spec {
                 FAILING[0],
                 FAILING[1],
                 FAILING[2],
+                FAILING[3],
                 Example {
                     run: "fastgate run api.unit --write-cap 1073741824",
                     does: "Exit 3: write caps are unsupported on this platform",
                 },
             ]
         },
-        related: &["plan", "times", "why --help"],
+        related: &[
+            "plan",
+            "why --help",
+            "last",
+            "merge --help",
+            "check",
+            "inspect",
+        ],
         exit_codes: &[
             (
                 0,
-                "every selected case passed, possibly with a warning, or every changed path is ignored",
+                "every check passed, possibly with a warning, or there was nothing to check",
             ),
-            (1, "a case failed, timed out or the build of a check failed"),
+            (
+                1,
+                "a check failed, a case timed out, a build failed, a package has a vulnerability \
+                 that `vulnerabilities.fail-on` calls red, or `fastgate inspect` failed",
+            ),
             (
                 2,
-                "a config error, an unknown check or ref, or a --filter or --case that matches no case",
+                "an invalid command line, a config error, an unknown check, or a --filter or --case that matches no case",
             ),
             (
                 3,
-                "a selected case has no result, a report is missing, a case is unjudged, or nothing changed",
+                "a check could not run, so there is no pass: a case has no result, a report is missing, a tool is not there or a file changed meanwhile",
             ),
+            (130, "the run was interrupted"),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/run.json")),
         env: None,
@@ -142,35 +165,40 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
 
 fn command() -> Command {
     Command::new("run")
-        .about("Run the selected tests and judge every case")
+        .about("Check the whole project, or the part that you name")
         .long_about(
-            "Run the named boundaries or checks, the ones that the changes since a ref reach, or \
-             every test but those with `when: change` or `when: asked`. A pass over `case-limit` warns with FG6011 and can be \
-             reused. An individual case timeout still stops a test at three times that limit. \
-             The results are reconciled with the cases the runner listed, so a case with no result \
-             is never a pass. Each case's time goes into the home's store for `plan`, `times` and \
-             slowest-first order. By default a failure stops new work and fastgate runs the unrun \
-             cases in its module. The full output of each check is in its log.",
+            "Check the whole project: lint, types, tests, then the project's own checks. A check \
+             whose inputs did not change answers from its last pass, so the whole project costs what \
+             changed. A red kind stops the later ones, unless `--no-fail-fast` or \
+             `checks.fail-fast: false` says to go on. Name boundaries or checks, or use `--only` and \
+             `--delta`, to run less. Such a run says in its last line what it did not check.\n\n\
+             A full run gives no pass when a file changes while it runs, so that all of its checks \
+             stand on the same files. A test over `case-limit` warns with FG6011 and can be reused. An \
+             individual case timeout still stops a test at three times that limit. The results are \
+             reconciled with the cases that the runner listed, so a case with no result is never a \
+             pass. Each case's time goes into the home's store for `plan`, `times` and slowest-first \
+             order. The full output of each check is in its log.",
         )
         .arg(
             Arg::new("targets")
                 .value_name("BOUNDARY_OR_CHECK")
                 .num_args(0..)
-                .help("Run these boundaries or checks, or limit --changed to them [default: every test but those with `when: change` or `when: asked`]"),
+                .help("Run these checks, of any kind, or all those of these boundaries [default: every check but those with `when: asked`]"),
         )
         .arg(
             Arg::new("all")
                 .long("all")
                 .action(ArgAction::SetTrue)
                 .conflicts_with_all(["targets", "changed"])
-                .help("Run every test in every boundary, also those with `when: change` or `when: asked`"),
+                .help("Run every check, also those with `when: asked`"),
         )
+        .arg(step::only("Run only these kinds of check, such as `--only lint,types` [default: all four]"))
         .arg(
             Arg::new("changed")
-                .long("changed")
-                .visible_alias("delta")
+                .long("delta")
+                .visible_alias("changed")
                 .value_name("REF")
-                .help("Run the tests that the changes since the merge base of REF and HEAD reach [default: none]"),
+                .help("Run only what the changes since the merge base of REF and HEAD reach, uncommitted ones included. `--delta HEAD` takes only the uncommitted ones [default: everything]"),
         )
         .arg(
             Arg::new("events")
@@ -185,17 +213,27 @@ fn command() -> Command {
         .args(reuse::args())
         .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
             .help("Add to --json how Go's own build cache is set for each Go check, and why"))
-        .arg(fail_fast::arg("Run the whole selection even when a case fails"))
+        .arg(fail_fast::arg(
+            "Go on after a failure: every case and every kind runs to its end, also the tests after a red lint. The run still exits 1",
+        ))
+        .arg(
+            exact::arg()
+                .conflicts_with_all(CASE_FLAGS),
+        )
+        .args(limits::args().map(|arg| arg.conflicts_with_all(CASE_FLAGS)))
         .arg(
             Arg::new("write-cap")
                 .long("write-cap")
                 .value_name("BYTES")
                 .value_parser(clap::value_parser!(u64))
-                .help("Stop this Linux run once measured writes exceed BYTES"),
+                .help("Stop this Linux run of tests once measured writes exceed BYTES"),
         )
         .args(load_args())
         .arg(set_arg())
 }
+
+/// What picks cases of the tests.
+const CASE_FLAGS: [&str; 2] = ["filter", "case"];
 
 /// The printed modes a person or an agent picks between. They override each other, the last one
 /// given winning. `--json` wins over both, and `--events` refuses both. With no flag,
@@ -252,11 +290,16 @@ fn case_args() -> Vec<Arg> {
 
 pub(crate) type Prepared = (Guard, Loaded);
 
-/// The run's config, in the environment of its commands. The process that `starts` the run looks
-/// at the whole checkout next. With `--changed`, the comparison lists it instead.
+/// The run's config, in the environment of its commands. The process that `starts` a run of tests
+/// looks at the whole checkout next. With `--delta`, the comparison lists it instead, and a run of
+/// several kinds lists it once it holds the checkout.
 pub(crate) fn prepare(m: &ArgMatches, starts: bool) -> Result<Prepared, Failure> {
     let guard = Guard::from_env()?;
-    let lists = starts && !m.contains_id("changed");
+    let several = !["targets", "filter", "case"]
+        .iter()
+        .any(|id| m.contains_id(id))
+        && !Step::chosen(m).iter().eq([&Step::Test]);
+    let lists = starts && !several && !m.contains_id("changed");
     let load = match lists {
         true => session_environment::load_and_list,
         false => session_environment::load,
@@ -270,18 +313,27 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .expect("the frame prepared the run")
         .as_ref()
         .map_err(|failure| Failure(failure.0.clone()))?;
-    execute::execute(ctx, m, prepared, None)
+    let loaded = &prepared.1;
+    let asked = Asked::of(m, loaded)?;
+    if !in_order(ctx, m, &asked, loaded) {
+        return execute::execute(ctx, m, prepared, asked);
+    }
+    if m.contains_id("write-cap") {
+        let cause = "`--write-cap` counts the writes of tests alone, and this run checks more";
+        let next = "add `--only tests`, or name a test";
+        return Err(Diagnostic::error(&USAGE, cause).note(next).into());
+    }
+    ladder::run(ctx, m, &asked, loaded)
 }
 
-/// Runs `fastgate run` from another command using an explicit worker command line instead of
-/// replaying the outer process's arguments.
-pub(super) fn run_with_command(
-    ctx: &Ctx,
-    m: &ArgMatches,
-    prepared: &Prepared,
-    worker_command: &[std::ffi::OsString],
-) -> Result<Outcome, Failure> {
-    execute::execute(ctx, m, prepared, Some(worker_command))
+/// Whether the kinds of check run in their order under one grant, with the looks at the files
+/// between them. Tests alone need none of it, and do not pay for it. A worker goes on with what its
+/// starter began.
+fn in_order(ctx: &Ctx, m: &ArgMatches, asked: &Asked, loaded: &Loaded) -> bool {
+    match &ctx.run_worker {
+        Some(plan) => matches!(plan, WorkerPlan::Gate { .. }),
+        None => !asked.for_the_runner(loaded) || m.contains_id(exact::ARG) || limits::given(m),
+    }
 }
 
 /// Refuses a write cap on a host that has no way to hold one.
@@ -338,7 +390,7 @@ fn with_timings(
 }
 
 /// `--log`.
-fn log_flag(m: &ArgMatches) -> Option<&std::path::Path> {
+pub(super) fn log_flag(m: &ArgMatches) -> Option<&std::path::Path> {
     let named = m.try_get_one::<std::path::PathBuf>("log").ok().flatten();
     named.map(std::path::PathBuf::as_path)
 }
@@ -394,7 +446,7 @@ fn show_run(ctx: &Ctx<'_>, s: Stream<'_>, open_log: bool) {
         let filter = filter.map(|f| f.shown(str::to_owned));
         live.plan(crate::frame::events::Plan {
             limits: crate::frame::events::RunLimits::of(s.loaded),
-            command: "run",
+            kinds: None,
             targets: runview::expected(
                 (s.home, s.project),
                 (&s.loaded.config, &s.picked.targets),
@@ -916,8 +968,7 @@ fn timing_row(
 
 /// The most lines of failures a report shows, as `--max-output` asks.
 fn max_output(m: &ArgMatches) -> usize {
-    // `gate` has no such flag.
-    let asked = m.try_get_one::<usize>("max-output").ok().flatten();
+    let asked = m.get_one::<usize>("max-output");
     asked.copied().unwrap_or(crate::frame::events::MAX_OUTPUT)
 }
 
@@ -986,7 +1037,7 @@ fn no_memory_kill(report: &session::Report) -> Result<(), String> {
 
 /// How this run was started, without its targets and filter, so each failure's rerun reads the
 /// same config.
-fn rerun_of(m: &ArgMatches) -> String {
+pub(super) fn rerun_of(m: &ArgMatches) -> String {
     let start = m.get_one::<u64>("write-cap").map_or_else(
         || "fastgate run".to_owned(),
         |bytes| format!("fastgate run --write-cap {bytes}"),

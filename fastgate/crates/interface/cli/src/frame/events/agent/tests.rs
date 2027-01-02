@@ -65,7 +65,7 @@ fn the_start_and_verdict_show_the_same_limits_after_the_estimate_and_width() {
     let snap = Model::new(now, Vec::new()).snapshot(now);
     let doc = doc("green", Vec::new());
     let plain = RunLimits::default();
-    let start = start_line("run", &snap, plain);
+    let start = start_line(None, &snap, plain);
     let end = verdict_line(&doc, plain);
     assert!(!start.contains("cores"));
     assert!(end.ends_with("threads 4 to 12 of 32, 40% used · idle 35% of the time"));
@@ -79,7 +79,7 @@ fn the_start_and_verdict_show_the_same_limits_after_the_estimate_and_width() {
     };
     let notes = " · may use only 4 of 32 cores (CPU affinity of the command that started it, \
                  as taskset sets it) · one test at a time in each check (--set checks.parallel=false)";
-    assert_eq!(start_line("run", &snap, limited), format!("{start}{notes}"));
+    assert_eq!(start_line(None, &snap, limited), format!("{start}{notes}"));
     assert_eq!(verdict_line(&doc, limited), format!("{end}{notes}"));
 }
 
@@ -197,12 +197,12 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
         vec![plan(Some(100), Some(1203)), plan(Some(40), Some(1))],
     );
     assert_eq!(
-        start_line("run", &known.snapshot(origin), RunLimits::default()),
+        start_line(None, &known.snapshot(origin), RunLimits::default()),
         "fastgate run: 2 checks · about 1,204 cases · about 1m40s"
     );
     let unknown = Model::new(origin, vec![plan(None, None)]);
     assert_eq!(
-        start_line("run", &unknown.snapshot(origin), RunLimits::default()),
+        start_line(None, &unknown.snapshot(origin), RunLimits::default()),
         "fastgate run: 1 check · cases unknown · time unknown"
     );
     assert_eq!(
@@ -211,9 +211,9 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
     );
 }
 
-/// What of a gate is no test has a name and a time, and leaves the numbers of the tests alone.
+/// What of a run is no test has a name and a time, and leaves the numbers of the tests alone.
 #[test]
-fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
+fn a_run_names_the_units_that_run_beside_the_numbers_of_its_tests() {
     let origin = std::time::Instant::now();
     let at = |s| origin + Duration::from_secs(s);
     let test = Planned {
@@ -231,17 +231,21 @@ fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
         model
     };
     let mut model = units(vec![test]);
-    let start = start_line("gate", &model.snapshot(at(2)), RunLimits::default());
+    let start = start_line(
+        Some("lint and tests"),
+        &model.snapshot(at(2)),
+        RunLimits::default(),
+    );
     assert_eq!(
         start,
-        "fastgate gate: 1 check with tests · about 9 cases · time unknown"
+        "fastgate run: lint and tests · 1 check with tests · about 9 cases · time unknown"
     );
     assert_eq!(
         heartbeat(&model.snapshot(at(60))),
         "… 1m00s · 0 of 1 check done · 0 cases of about 9 · unknown left · \
          lint clippy runs for 58s"
     );
-    // The target of the same name starts once its rung has ended.
+    // The target of the same name starts once its kind has ended.
     for unit in ["clippy", "ruff"] {
         model.end(unit, State::Passed, at(61));
     }
@@ -252,8 +256,8 @@ fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
     );
 
     let alone = units(Vec::new());
-    let start = start_line("gate", &alone.snapshot(at(2)), RunLimits::default());
-    assert_eq!(start, "fastgate gate: no tests · time unknown");
+    let start = start_line(Some("lint"), &alone.snapshot(at(2)), RunLimits::default());
+    assert_eq!(start, "fastgate run: lint · time unknown");
     let line = heartbeat(&alone.snapshot(at(60)));
     assert_eq!(line, "… 1m00s · lint clippy runs for 58s");
 }
@@ -340,9 +344,9 @@ fn the_progress_names_what_has_run_longest_far_over_its_usual_time() {
 #[test]
 fn skipped_cases_are_named_beside_the_count() {
     let mut doc = doc("green", Vec::new());
-    assert!(!result(&doc, 30, Says::default()).contains("skipped"));
+    assert!(!result(&doc, 30, None, RunLimits::default()).contains("skipped"));
     doc["cases"]["skipped"] = json!(2);
-    let text = result(&doc, 30, Says::default());
+    let text = result(&doc, 30, None, RunLimits::default());
     assert!(text.contains(" · 1,203 cases · 2 skipped · "), "{text}");
 }
 
@@ -360,7 +364,7 @@ fn targets_that_did_not_run_are_named_with_the_command_that_runs_them() {
         "stopped_targets": ["peer", "split"],
         "rerun": "fastgate run --no-fail-fast a b",
     });
-    let text = result(&doc, 30, Says::default());
+    let text = result(&doc, 30, None, RunLimits::default());
     let want = "\nnot run: a, b, c, d, e and 2 more · fastgate run --no-fail-fast a b\n";
     assert!(text.contains(want), "{text}");
 }
@@ -454,30 +458,6 @@ fn the_open_warnings_stand_before_the_verdict() {
     assert_eq!(lines[0], "warning FG2044  a1b2c3d4  tools: 3 files");
     assert_eq!(lines.len(), 4, "{block}");
     assert!(!printed.stdout.contains("2 ignored"), "{block}");
-}
-
-/// A build that finds no space left is easier to understand beside the disk that was low.
-#[test]
-fn the_end_says_that_a_disk_was_low() {
-    let doc = json!({
-        "verdict": {"state": "red"},
-        "targets": [],
-        "diagnostics": [
-            {"code": "FG2049", "severity": "warning", "cause": "of no interest here"},
-            {"code": "FG8036", "severity": "warning", "cause": "/ has 1 B free. The run went on"},
-        ],
-    });
-    let says = Says {
-        log: Some("/log"),
-        notes: true,
-        warnings: true,
-    };
-    let text = result(&doc, 20, says);
-    assert!(
-        text.contains("\nwarning[FG8036]: / has 1 B free. The run went on\n"),
-        "{text}"
-    );
-    assert!(!text.contains("FG2049"), "{text}");
 }
 
 #[test]

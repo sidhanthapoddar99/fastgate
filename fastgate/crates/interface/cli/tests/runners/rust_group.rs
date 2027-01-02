@@ -120,7 +120,7 @@ pub(super) fn wide(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) 
 
 /// [`run`] with `env` in place of its own settings.
 pub(super) fn run_with(sample: &Sample, words: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
-    let args: Vec<&str> = ["run"]
+    let args: Vec<&str> = ["run", "--only", "tests"]
         .into_iter()
         .chain(words.iter().copied())
         .chain(["--json", "--no-fail-fast"])

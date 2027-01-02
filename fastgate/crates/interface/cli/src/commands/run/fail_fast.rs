@@ -19,7 +19,7 @@ pub(in crate::commands) fn off(args: &ArgMatches) -> bool {
 
 /// Whether the first failure stops the rest: as the project sets it, unless the command line asks
 /// to go on.
-pub(super) fn on(args: &ArgMatches, config: &Config) -> bool {
+pub(in crate::commands) fn on(args: &ArgMatches, config: &Config) -> bool {
     config.fail_fast && !off(args)
 }
 

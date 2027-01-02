@@ -79,7 +79,7 @@ fn the_linux_isolation_blocks_keep_their_pinned_words() {
         systemd.text(),
         "Isolation: systemd
   memory-cap: kernel (the run slice's memory.max) · a run over its cap is reclaimed, then killed by the kernel
-  memory-soft: kernel (the run slice's memory.high) · the gate's work is slowed by reclaim before its cap acts
+  memory-soft: kernel (the run slice's memory.high) · a run's work is slowed by reclaim before its cap acts
   swap-off: kernel (the run slice's memory.swap.max) · a run cannot swap
   cpu-weight: kernel (the run slice's cpu.weight) · an edit run gets more CPU than a suite run when the machine is busy
   write-cap: policed (the launcher reads the tree's write counter) · a run past its write cap is stopped
@@ -110,7 +110,7 @@ fn the_linux_isolation_blocks_keep_their_pinned_words() {
         [
             "backend group",
             "memory-cap | absent | - | a run's memory is not limited",
-            "memory-soft | absent | - | nothing slows the gate's work before its memory limit acts",
+            "memory-soft | absent | - | nothing slows a run's work before its memory limit acts",
             "swap-off | absent | - | a run can swap",
             "cpu-weight | absent | - | every run competes for CPU alike",
             "write-cap | policed | the launcher reads the tree's write counter | a run past its write cap is stopped",

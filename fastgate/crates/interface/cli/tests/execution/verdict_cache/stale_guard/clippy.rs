@@ -1,7 +1,7 @@
-//! Permanent proofs for the Rust stale-build guard on Clippy (`fastgate lint` and `fastgate
-//! typecheck`): restored-mtime warnings and cross-crate type errors must rebuild and fail,
-//! JSON output must validate against `lint.json`/`typecheck.json`, and unchanged reruns must
-//! stay clean without spurious retries.
+//! Permanent proofs for the Rust stale-build guard on Clippy, as a lint and as a type check:
+//! restored-mtime warnings and cross-crate type errors must rebuild and fail, JSON output must
+//! validate against the schema of `run`, and unchanged reruns must stay clean without spurious
+//! retries.
 
 mod passes;
 mod shared;
@@ -131,23 +131,23 @@ fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean(
     let sample = clippy_workspace(clean_math, clean_leaf);
     let root = sample.dir.path();
 
-    let (rc1, r1) = run_native_json(&sample, &["lint", "sources.lint", "--changed", "HEAD~1"]);
+    let (rc1, r1) = run_native_json(&sample, &["run", "sources.lint", "--delta", "HEAD~1"]);
     assert_eq!(rc1, 0, "clean lint run 1 failed: {r1}");
     check(&validator(&bundled("lint.json")), &r1, "lint.json clean");
-    assert!(r1["units"][0].get("stale_build_guard").is_none(), "{r1}");
+    assert!(r1["targets"][0].get("stale_build_guard").is_none(), "{r1}");
 
     // Unchanged rerun must trust recorded check units with zero retries.
-    let (rc2, r2) = run_native_json(&sample, &["lint", "sources.lint", "--changed", "HEAD~1"]);
+    let (rc2, r2) = run_native_json(&sample, &["run", "sources.lint", "--delta", "HEAD~1"]);
     assert_eq!(rc2, 0, "clean lint run 2 failed: {r2}");
     assert!(
-        r2["units"][0].get("stale_build_guard").is_none(),
+        r2["targets"][0].get("stale_build_guard").is_none(),
         "unchanged Clippy rerun must not trigger guard retry: {r2}"
     );
 
     // Same-length edit introducing `clippy::identity_op` with mtime restored.
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), warn_math);
 
-    let (rc3, r3) = run_native_json(&sample, &["lint", "sources.lint", "--changed", "HEAD~1"]);
+    let (rc3, r3) = run_native_json(&sample, &["run", "sources.lint", "--delta", "HEAD~1"]);
     assert_eq!(
         rc3, 1,
         "restored-mtime Clippy warning must fail lint, not pass stale: {r3}"
@@ -157,7 +157,7 @@ fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean(
         &r3,
         "lint.json with guard",
     );
-    let guard = &r3["units"][0]["stale_build_guard"];
+    let guard = &r3["targets"][0]["stale_build_guard"];
     assert_eq!(guard["retried"], Value::Bool(true), "{r3}");
     assert!(guard["total_units"].as_u64().unwrap_or(0) >= 1, "{r3}");
     assert!(
@@ -168,9 +168,9 @@ fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean(
     );
 
     // Repeat run without further edits still fails cleanly with no guard retry.
-    let (rc4, r4) = run_native_json(&sample, &["lint", "sources.lint", "--changed", "HEAD~1"]);
+    let (rc4, r4) = run_native_json(&sample, &["run", "sources.lint", "--delta", "HEAD~1"]);
     assert_eq!(rc4, 1, "{r4}");
-    assert!(r4["units"][0].get("stale_build_guard").is_none(), "{r4}");
+    assert!(r4["targets"][0].get("stale_build_guard").is_none(), "{r4}");
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
     let clean_leaf = "pub fn check() -> i32 { mathlib::value() }\n";
     let sample = workspace_with(TYPECHECK_ALONE, clean_math, clean_leaf);
     let root = sample.dir.path();
-    let args = ["typecheck", "sources.typecheck", "--changed", "HEAD~1"];
+    let args = ["run", "sources.typecheck", "--delta", "HEAD~1"];
 
     let (rc1, r1) = run_native_json(&sample, &args);
     assert_eq!(rc1, 0, "clean typecheck run 1 failed: {r1}");
@@ -189,7 +189,7 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
         &r1,
         "typecheck.json clean",
     );
-    assert!(r1["units"][0].get("stale_build_guard").is_none(), "{r1}");
+    assert!(r1["targets"][0].get("stale_build_guard").is_none(), "{r1}");
 
     // Same-length type change (`i32` -> `u32`) in dependency with mtime restored breaks `leaf`.
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), broken_math);
@@ -204,7 +204,7 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
         &r2,
         "typecheck.json with guard",
     );
-    let guard = &r2["units"][0]["stale_build_guard"];
+    let guard = &r2["targets"][0]["stale_build_guard"];
     assert_eq!(guard["retried"], Value::Bool(true), "{r2}");
     assert!(
         guard["files"]
@@ -253,7 +253,7 @@ fn clippy_for_a_named_target_catches_a_restored_mtime_type_error() {
     let triple = host_triple(&clippy_workspace("", ""));
     let sample = workspace_with(&types_for(&triple), clean_math, clean_leaf);
     let root = sample.dir.path();
-    let args = ["typecheck", "sources.typecheck", "--changed", "HEAD~1"];
+    let args = ["run", "sources.typecheck", "--delta", "HEAD~1"];
 
     let (rc1, r1) = run_native_json(&sample, &args);
     assert_eq!(rc1, 0, "clean typecheck for {triple} failed: {r1}");
@@ -264,7 +264,7 @@ fn clippy_for_a_named_target_catches_a_restored_mtime_type_error() {
         rc2, 1,
         "restored-mtime type error for {triple} must fail: {r2}"
     );
-    let guard = &r2["units"][0]["stale_build_guard"];
+    let guard = &r2["targets"][0]["stale_build_guard"];
     assert_eq!(guard["retried"], Value::Bool(true), "{r2}");
 
     let (rc3, r3) = run_native_json(&sample, &args);
@@ -278,7 +278,7 @@ fn clippy_for_a_target_the_toolchain_lacks_could_not_run() {
         "pub fn value() -> i32 { 3 }\n",
         "pub fn check() {}\n",
     );
-    let args = ["typecheck", "sources.typecheck", "--changed", "HEAD~1"];
+    let args = ["run", "sources.typecheck", "--delta", "HEAD~1"];
     let (rc, doc) = run_native_json(&sample, &args);
     assert_eq!(rc, 3, "{doc}");
     assert!(
@@ -321,7 +321,7 @@ fn units_at_one_root(all_targets: bool, body: &str, selections: &[&str]) -> Samp
 /// Each unit's status and the Clippy rules it found, in the order of the units.
 fn lints(doc: &Value) -> Vec<(&str, BTreeSet<&str>)> {
     let mut units = Vec::new();
-    for unit in doc["units"].as_array().unwrap() {
+    for unit in doc["targets"].as_array().unwrap() {
         let findings = unit["findings"].as_array().unwrap().iter();
         let rules = findings.filter_map(|finding| finding["rule"].as_str());
         let clippy = rules.filter(|rule| rule.starts_with("clippy::"));
@@ -345,7 +345,7 @@ fn a_finding_shows_in_its_own_units_alone(
     let sample = units_at_one_root(all_targets, body, selections);
     // The second run finds every crate built.
     for _ in 0..2 {
-        let (rc, doc) = run_native_json(&sample, &["lint", "--changed", "HEAD~1"]);
+        let (rc, doc) = run_native_json(&sample, &["run", "--only", "lint", "--delta", "HEAD~1"]);
         let case = format!("all-targets {all_targets}, {rule}, {selections:?}: {doc}");
         assert_eq!(rc, 1, "{case}");
         assert_eq!(lints(&doc), expected, "{case}");

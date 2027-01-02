@@ -65,7 +65,7 @@ fn suggestions(body: &mut String, list: &List, all: bool, mine: &str) {
     body.push_str(&not_looked(&list.rows, mine));
 }
 
-const NONE_YET: &str = "no suggestions yet: they come from what the runs and gates here measure\n";
+const NONE_YET: &str = "no suggestions yet: they come from what the runs here measure\n";
 
 /// What somebody ignores and the warnings that are over: how many there are, or with `all` each.
 fn set_aside(body: &mut String, list: &List, all: bool) {

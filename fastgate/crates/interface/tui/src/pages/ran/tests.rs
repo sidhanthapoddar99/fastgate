@@ -148,7 +148,7 @@ fn a_running_gate_lists_the_units_of_its_rungs_and_counts_them_apart() {
     let rows = ["▶ api ", "▶ typecheck api ", "running 20s", "✓ lint core "];
     in_order(&screen, &rows);
     let tip = over(&mut stage, "▶ typecheck api");
-    has(&tip, &["The gate runs it."]);
+    has(&tip, &["It runs."]);
 }
 
 /// Two targets of [`several`] run long: one because of a test that hangs, one as a whole.

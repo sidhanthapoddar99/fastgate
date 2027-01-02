@@ -137,7 +137,7 @@ fn a_test_file_with_a_name_from_vitests_settings_is_not_lost() {
     ]);
     let link = project.root().join("node_modules");
     std::os::unix::fs::symlink(packages, link).expect("a link");
-    let (report, exit) = project.ask(&["gate", "--all"]);
+    let (report, exit) = project.ask(&["run"]);
     assert!(
         exit == 1 && report.to_string().contains("b.check.mjs"),
         "{report:#}"
@@ -208,6 +208,6 @@ fn a_test_file_with_a_name_of_the_projects_own_is_not_lost() {
         ),
     ]);
     link_python(&project);
-    let (report, exit) = project.ask(&["gate", "--all"]);
+    let (report, exit) = project.ask(&["run"]);
     assert_ne!(exit, 0, "nobody ran `api/check_b.py`: {report:#}");
 }

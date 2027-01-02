@@ -1,3 +1,4 @@
+use crate::common::kinds::kind;
 use crate::common::{FIXED_QUEUE, Sample, code, fixture, guard_off};
 use fastgate_schedule::model::TempLimits;
 use serde_json::Value;
@@ -24,12 +25,12 @@ fn a_warm_gate_keeps_declared_tmpdir_headroom_and_reports_the_peak_or_a_missing_
     for report in &measured {
         tmpdir_usage(report, grants[0]);
     }
-    let sample = &unreadable["rungs"][2]["details"]["tmpfs"];
+    let sample = &kind(&unreadable, "tests")["tmpfs"];
     assert!(sample.is_null(), "{unreadable:#}");
 }
 
 fn tmpdir_usage(report: &Value, grant: u64) {
-    let usage = &report["rungs"][2]["details"]["tmpfs"];
+    let usage = &kind(&report, "tests")["tmpfs"];
     assert_eq!(usage["tmpdir_peak_bytes"], 88 << 20, "{report:#}");
     let limit = TempLimits::for_memory(grant).tmpdir;
     assert!(limit > 88 << 20, "{report:#}");
@@ -45,8 +46,9 @@ fn run(sample: &Sample, queue: &Path) -> Value {
         .env("FASTGATE_PRIVATE_QUEUE", queue)
         .env("FG_TEST_COLD_MEMORY_MIB", "2048")
         .args([
-            "gate",
-            "--test-all",
+            "run",
+            "--only",
+            "tests",
             "--json",
             "--max-threads",
             "2",

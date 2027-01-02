@@ -245,37 +245,15 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
         begun: impl FnOnce(&mut Started) -> O,
     ) -> fastgate_diag::Result<Option<Finished>> {
-        self.run_to_end_with(
-            argv,
-            wait,
-            (role, interrupt),
-            || fastgate_exec::isolation::host::declared(false),
-            setup,
-            begun,
-        )
-    }
-
-    fn run_to_end_with<O: FnMut(&Path)>(
-        &mut self,
-        argv: &[OsString],
-        wait: StartWait,
-        (role, interrupt): (Role, &Interrupt),
-        declared: impl FnOnce() -> fastgate_exec::capabilities::Declared,
-        setup: impl FnOnce(&mut Command),
-        begun: impl FnOnce(&mut Started) -> O,
-    ) -> fastgate_diag::Result<Option<Finished>> {
         let refused = |why: &str| Diagnostic::error(&code::COMMAND_NOT_RUN, why).boxed();
         let mut binding = LaunchBinding {
             interrupt: Some(interrupt),
             ..LaunchBinding::default()
         };
         match role {
-            Role::QueueExec | Role::Command | Role::Coordinator => {}
+            // Only a scope of its own has a line under its hard limit.
             Role::Gate if self.has_owned_scope() => binding.memory_high = MemoryHigh::Gate,
-            Role::Gate => {
-                binding.memory_high =
-                    gate_memory_high(!self.is_inherited(), false, &declared()).map_err(refused)?;
-            }
+            Role::QueueExec | Role::Command | Role::Coordinator | Role::Gate => {}
             Role::WriteCapped(_) if self.is_inherited() => {
                 return Err(refused("a write cap requires a new run lease"));
             }
@@ -785,25 +763,6 @@ impl Lease {
         unlock_start(a, &self.store)?;
         launch.sync()?;
         Ok(true)
-    }
-}
-
-/// What memory high line a gate command sets for a lease on a host declaring `declared`.
-/// A backend with a soft line needs an owned scope; one without a soft line runs the gate under
-/// its hard budget when it declares kill evidence, and never asks for a soft line.
-fn gate_memory_high(
-    owned: bool,
-    has_scope: bool,
-    declared: &fastgate_exec::capabilities::Declared,
-) -> Result<MemoryHigh, &'static str> {
-    use fastgate_exec::capabilities::GateMemory;
-    if !owned {
-        return Err(declared.backend.gate_refusal());
-    }
-    match declared.gate_memory() {
-        GateMemory::SoftAndHard if has_scope => Ok(MemoryHigh::Gate),
-        GateMemory::HardOnly => Ok(MemoryHigh::Unlimited),
-        GateMemory::SoftAndHard | GateMemory::Unsupported => Err(declared.backend.gate_refusal()),
     }
 }
 

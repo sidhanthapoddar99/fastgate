@@ -75,4 +75,4 @@ Add it on the user's word, when a user flow is worth protecting. It is Playwrigh
 2. Make it test a built stack on throwaway data: the services in `resources`, the app started by the script. Never the development servers, because their state differs from run to run.
 3. Give it a `custom` with `when: asked` and a `limit` for the whole suite, in a boundary whose `uses` names both halves, as `templates/fullstack/.fastgate/boundaries/browser.yaml` does. Run it by name: `fastgate run browser.e2e`.
 
-Keep the browser suite out of the default gate, because a browser on every change makes agents stop running the gate. Once added, it stays.
+Keep the browser suite out of the default run with `when: asked`, because a browser on every change makes agents stop running the checks. Once added, it stays.

@@ -11,8 +11,8 @@ use fastgate_workspace::select::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// What the changes select on one rung: the native units, and the command units, which the gate
-/// runs through the test runner and a lone `fastgate lint` or `typecheck` cannot run.
+/// What the changes select on one rung: the native units, and the command units, which run
+/// through the test runner.
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) units: Vec<UnitPick>,

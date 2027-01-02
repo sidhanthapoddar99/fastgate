@@ -229,11 +229,11 @@ fn a_hooks_repository_stays_behind() {
 #[test]
 fn a_gate_runs_in_the_named_folder_and_may_name_a_worktree_of_it() {
     let p = Places::new();
-    let args = ["gate", "--test-all", "--dir", "../my repo"];
+    let args = ["run", "--only", "tests", "--dir", "../my repo"];
     let doc = p.json(&p.away, &args, 0);
     assert_eq!(doc["root"], p.repo.to_str().unwrap(), "{doc}");
-    conforms(&p.sample, &["gate"], &doc);
-    let doc = p.json(&p.away, &[&args[..], &["--git", "slot-1"]].concat(), 0);
+    conforms(&p.sample, &["run"], &doc);
+    let doc = p.json(&p.away, &[&args[..], &["--worktree", "slot-1"]].concat(), 0);
     assert_eq!(doc["root"], p.slot.to_str().unwrap(), "{doc}");
     assert_eq!(doc["checkout"]["branch"], "feature", "{doc}");
 
@@ -247,7 +247,7 @@ fn a_gate_runs_in_the_named_folder_and_may_name_a_worktree_of_it() {
         "{text}"
     );
     assert!(
-        text.contains("fastgate gate failed (exit 1) · in my repo (main)"),
+        text.contains("fastgate run: red · ") && text.contains(" · in my repo (main)"),
         "{text}"
     );
 }

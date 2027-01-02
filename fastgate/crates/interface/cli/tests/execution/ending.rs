@@ -42,7 +42,7 @@ fn run(s: &Sample, script: &str, guard: &str, settings: &[(&str, &str)]) -> (Val
     write_check(s, script, "1m");
     let mut env = vec![("FASTGATE_GUARD", guard)];
     env.extend_from_slice(settings);
-    let (out, took) = s.timed_run(&["run", "--json"], &env);
+    let (out, took) = s.timed_run(&["run", "--only", "tests", "--json"], &env);
     let doc = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     (doc, code(&out), took)
 }
@@ -87,7 +87,10 @@ fn a_stopped_leftover_never_reads_as_a_possible_kill_for_memory() {
     let targets: String = (0..8).map(target).collect();
     let s = Sample::new();
     checks(&s, &targets);
-    let (doc, _) = s.json_env(&["run", "--no-fail-fast"], &[SHORT_RETIREMENT]);
+    let (doc, _) = s.json_env(
+        &["run", "--only", "tests", "--no-fail-fast"],
+        &[SHORT_RETIREMENT],
+    );
     let said = doc["diagnostics"].as_array().expect("diagnostics");
     let causes: Vec<_> = said.iter().map(|d| d["cause"].as_str().unwrap()).collect();
     assert_eq!(causes.len(), 8, "{causes:#?}");
@@ -102,7 +105,11 @@ fn a_signal_stops_every_process_of_the_run_and_exits_130() {
         let pid_file = s.dir.path().join(format!("sig-{guard}"));
         let script = format!("sleep 300 & echo $! > {}; wait", pid_file.display());
         write_check(&s, &script, "10m");
-        let mut child = piped(s.command().arg("run").env("FASTGATE_GUARD", guard));
+        let mut child = piped(
+            s.command()
+                .args(["run", "--only", "tests"])
+                .env("FASTGATE_GUARD", guard),
+        );
         s.await_admission(&mut child);
         until_beside(&mut child, "the producer wrote its PID", || {
             std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n'))
@@ -215,7 +222,7 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
         write_check(&s, &racing_sleepers(&pid_file), "10m");
         let mut child = piped(
             s.command()
-                .args(["run", "--json"])
+                .args(["run", "--only", "tests", "--json"])
                 .env("FASTGATE_GUARD", guard)
                 // The live sleepers alone can use more than 512 MiB.
                 .env(common::LIGHT_JOBS.0, "1024"),
@@ -296,7 +303,7 @@ custom:
     limit: 2s
 ";
     let s = Sample::with_config(&[("boundaries/api.yaml", api)]);
-    let (out, took) = s.timed_run(&["run", "--json"], &[]);
+    let (out, took) = s.timed_run(&["run", "--only", "tests", "--json"], &[]);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     assert!(took < Duration::from_secs(20), "took {took:?}");
     assert!(s.dir.path().join("started").exists(), "{doc}");
@@ -349,7 +356,10 @@ fn a_time_limit_too_long_for_the_clock_could_not_run_and_never_panics() {
     let e = "type: test, run: ['true'], reads: [], limit: 18446744073709551615s";
     let api = format!("paths: ['**']\ncustom: {{ e: {{ {e} }} }}\n");
     let s = Sample::with_config(&[("boundaries/api.yaml", &api)]);
-    let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let out = s.run_env(
+        &["run", "--only", "tests", "--json"],
+        &[("FASTGATE_GUARD", "off")],
+    );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     assert_eq!(
         code(&out),
@@ -380,7 +390,7 @@ fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
     write_check(&s, "set -e; : > target-started; sleep 0.1", "1m");
     let out = s.run_env(
-        &["run", "--json"],
+        &["run", "--only", "tests", "--json"],
         &[
             ("FASTGATE_GUARD", "off"),
             ("PATH", &path),
@@ -468,7 +478,7 @@ fn what_a_target_leaves_running_is_killed_and_named_without_its_words() {
             }
             out
         };
-        let doc = run(&["run", "--no-fail-fast", "--json"]).stdout;
+        let doc = run(&["run", "--only", "tests", "--no-fail-fast", "--json"]).stdout;
         let doc: Value = serde_json::from_slice(&doc).expect("a report");
         common::conforms(&s, &["run"], &doc);
         let told = doc["diagnostics"].as_array().expect("diagnostics");
@@ -477,7 +487,7 @@ fn what_a_target_leaves_running_is_killed_and_named_without_its_words() {
         for name in names {
             says_what_was_left(common::target(&doc, &format!("api.{name}")), &shell);
         }
-        let told = common::stdout(&run(&["run", "--no-fail-fast"]));
+        let told = common::stdout(&run(&["run", "--only", "tests", "--no-fail-fast"]));
         let line = "check `api.quiet`: fastgate waited ";
         assert_eq!(told.matches(line).count(), 1, "{guard}: {told}");
         let line = format!("for `{shell}`, which it left running, then stopped it");

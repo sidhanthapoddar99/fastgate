@@ -102,8 +102,8 @@ fn each_linux_reading_lands_in_its_own_field() {
     assert_eq!(systemd_unsampled.writes, Probed::Known(Measure::Exact));
 }
 
-/// Today's Linux decisions: a write cap is never refused before the launcher checks it, the gate
-/// needs a user systemd scope whatever the guard says, and a required guard needs one too.
+/// The Linux decisions: a write cap is never refused before the launcher checks it, and a required
+/// guard needs a user systemd scope.
 #[test]
 fn plan_matches_todays_decisions_for_every_linux_backend_and_guard() {
     let unsampled = Declared::linux(readings(Ok(false), Ok(false), false));
@@ -113,11 +113,7 @@ fn plan_matches_todays_decisions_for_every_linux_backend_and_guard() {
         ("unread", unread_group()),
         ("unsampled", unsampled),
     ];
-    let asks = [
-        ("write-cap", Asked::WriteCap),
-        ("gate", Asked::MemorySoft),
-        ("run", Asked::Memory),
-    ];
+    let asks = [("write-cap", Asked::WriteCap), ("run", Asked::Memory)];
     let mut rows = Vec::new();
     for (backend, declared) in &backends {
         for guard in [Guard::Required, Guard::Off] {
@@ -134,28 +130,20 @@ fn plan_matches_todays_decisions_for_every_linux_backend_and_guard() {
         rows,
         [
             "systemd Required write-cap: ok",
-            "systemd Required gate: ok",
             "systemd Required run: ok",
             "systemd Off write-cap: ok",
-            "systemd Off gate: ok",
             "systemd Off run: ok",
             "group Required write-cap: ok",
-            "group Required gate: SoftLine",
             "group Required run: MemoryGuard",
             "group Off write-cap: ok",
-            "group Off gate: SoftLine",
             "group Off run: ok",
             "unread Required write-cap: ok",
-            "unread Required gate: SoftLine",
             "unread Required run: MemoryGuard",
             "unread Off write-cap: ok",
-            "unread Off gate: SoftLine",
             "unread Off run: ok",
             "unsampled Required write-cap: ok",
-            "unsampled Required gate: SoftLine",
             "unsampled Required run: MemoryGuard",
             "unsampled Off write-cap: ok",
-            "unsampled Off gate: SoftLine",
             "unsampled Off run: ok",
         ]
     );
@@ -172,7 +160,6 @@ fn plan_refuses_a_write_cap_only_where_the_host_declares_none() {
             plan(&declared, &Asked::WriteCap, Guard::Required),
             Err(Refusal::WriteCap)
         );
-        assert!(plan(&declared, &Asked::MemorySoft, Guard::Off).is_ok());
     }
 }
 
@@ -324,69 +311,4 @@ fn a_darwin_host_whose_footprint_cannot_be_read_polices_nothing() {
 fn the_declared_darwin_backend_is_the_one_the_fake_imitates() {
     use crate::isolation::fake::profile::Profile;
     assert_eq!(Declared::darwin(Ok(16 << 20)), Profile::Macos.declared());
-}
-
-#[test]
-fn gate_memory_distinguishes_soft_hard_and_unsupported_backends() {
-    let kernel = Probed::Known(Enforcement::Kernel);
-    assert_eq!(systemd().gate_memory(), GateMemory::SoftAndHard);
-    assert_eq!(
-        Declared::darwin(Ok(16 << 20)).gate_memory(),
-        GateMemory::HardOnly
-    );
-    for unsupported in [
-        group(),
-        unread_group(),
-        Declared::darwin(Err("denied".into())),
-        Declared::darwin(Ok(0)),
-        Declared::job(kernel.clone(), kernel),
-    ] {
-        assert_eq!(
-            unsupported.gate_memory(),
-            GateMemory::Unsupported,
-            "{unsupported:?}"
-        );
-    }
-}
-
-#[test]
-fn only_the_linux_backends_name_systemd_when_a_gate_is_refused() {
-    for kind in [Kind::Systemd, Kind::Group] {
-        assert_eq!(
-            kind.gate_refusal(),
-            "a gate command requires its own systemd scope"
-        );
-    }
-    let job = Kind::Job.gate_refusal();
-    assert!(!job.contains("systemd") && job.contains("job") && job.contains("soft memory limit"));
-    let darwin = Kind::Darwin.gate_refusal();
-    assert!(
-        !darwin.contains("systemd")
-            && !darwin.contains("soft memory limit")
-            && darwin.contains("darwin")
-            && darwin.contains("memory budget"),
-        "{darwin}"
-    );
-}
-
-#[test]
-fn a_gate_refused_where_the_host_backend_is_unread_names_this_platform_backend() {
-    let refusal = Kind::platform().gate_refusal();
-    #[cfg(target_os = "linux")]
-    assert_eq!(refusal, "a gate command requires its own systemd scope");
-    #[cfg(not(target_os = "linux"))]
-    assert!(!refusal.contains("systemd"), "{refusal}");
-    #[cfg(windows)]
-    assert_eq!(Kind::platform(), Kind::Job);
-    #[cfg(target_os = "macos")]
-    assert_eq!(Kind::platform(), Kind::Darwin);
-}
-
-#[cfg(windows)]
-#[test]
-fn this_host_refuses_a_gate_for_want_of_a_soft_limit_not_systemd() {
-    let host = crate::isolation::Backend::host().expect("the host's backend");
-    let refusal = host.kind().gate_refusal();
-    assert!(refusal.contains("soft memory limit"), "{refusal}");
-    assert!(!refusal.contains("systemd"), "{refusal}");
 }

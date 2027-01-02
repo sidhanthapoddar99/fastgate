@@ -336,7 +336,7 @@ fn with_raised_history(gate: bool) {
     load_service_memory(&loaded, &targets, None, &queue.store, "p");
     let mut ask = request(&loaded, &queue, "one", &["api.a"]);
     if gate {
-        ask.target = crate::commands::gate::TARGET.into();
+        ask.target = crate::commands::ladder::TARGET.into();
     }
     let mut lease = queue.admit(ask, Wait::No, &mut |_| {}).unwrap();
     reserve(&loaded, &targets, None, &mut lease).unwrap();

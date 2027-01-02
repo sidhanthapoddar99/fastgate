@@ -120,7 +120,7 @@ Read it in this order:
 5. The checks at the top, then one run of them with `fastgate analyze run <ID>`.
 6. What is worth doing, the last part.
 
-In the line `written`, `~` marks an estimate: a reused check saves the middle of what its last ten passes wrote. `+` means at least so much, because some checks have no number. Runs of a fastgate that did not count a number yet read `unknown`, never 0. Lint and type checks that a gate reused have no number for what they saved. Copies that fastgate later saves from RAM to the SSD are in no check's bytes. `--json` has it under `written`, with how many checks each number lacks in `unknown`.
+In the line `written`, `~` marks an estimate: a reused check saves the middle of what its last ten passes wrote. `+` means at least so much, because some checks have no number. Runs of a fastgate that did not count a number yet read `unknown`, never 0. Lint and type checks that a run reused have no number for what they saved. Copies that fastgate later saves from RAM to the SSD are in no check's bytes. `--json` has it under `written`, with how many checks each number lacks in `unknown`.
 
 ## What is worth doing
 
@@ -196,7 +196,7 @@ The first column is a time or a size, and at most what one change wins. For FG69
 
 ## Ignore a warning
 
-`fastgate improve` is one list. An entry is a suggestion or a warning. A suggestion shows only there. A warning also stands after every run and gate, just above the verdict, until its cause is gone:
+`fastgate improve` is one list. An entry is a suggestion or a warning. A suggestion shows only there. A warning also stands after every run, just above the verdict, until its cause is gone:
 
 ```text
 warning FG2046  3f0c9a1e  code lies outside every boundary: 3 files
@@ -359,7 +359,7 @@ Its report and log are no longer kept.
 
 "What set its end" is the way to look for time: only a faster step on that way makes the run end earlier. Here the build of `api.tests` held up the other two, so the 47 s of building matter and the 8.9 s of `mail.tests` do not.
 
-A run that waited in line for a second or longer lists the runs that had been granted threads meanwhile, of any project, at most three, the most threads for the longest first. That comes from the start and the end of the kept runs, so a run that is still going, or that an export leaves out, is missing. `no uncommitted file` means a clean checkout, and `uncommitted files: unknown` that nobody knows. A gate on lists the checks of its other rungs too, with the time each ran, or for a reused one the time of its pass.
+A run that waited in line for a second or longer lists the runs that had been granted threads meanwhile, of any project, at most three, the most threads for the longest first. That comes from the start and the end of the kept runs, so a run that is still going, or that an export leaves out, is missing. `no uncommitted file` means a clean checkout, and `uncommitted files: unknown` that nobody knows. A run on a clean checkout lists its lint, type and own checks too, with the time each ran, or for a reused one the time of its pass.
 
 A failed run also lists each cause once, says since when earlier runs met it, and gives the command that runs it again. The answer also says why each check ran again: in the words of the report while that is still on this machine, and later in the short words of "Why checks ran again". It ends with the paths of the report and the log.
 
@@ -400,7 +400,7 @@ Targets that ran whole and green on both sides: 2
 The time is the core time divided by the threads used, so the two rows below it say why it changed. Here `api.tests` got faster because there was less work, and `web.tests` because the same work was spread over more threads.
 
 - **The rule.** A difference is clear when each side has at least 5 runs and the middle run of each side lies outside the usual spread of the other. The usual spread goes from the lowest run to the highest, without the lowest and the highest tenth. Report "no clear difference" as that, and never as "a bit faster".
-- **Like against like.** The table of checks compares a check with itself, when it ran whole and green under the same command, `run` or `gate`. The table of commands compares green commands with the same words that ran and reused the same checks. Everything left out is counted with its reason.
+- **Like against like.** The table of checks compares a check with itself, when it ran whole and green under the same command; runs of the old `gate` count apart. The table of commands compares green commands with the same words that ran and reused the same checks. Everything left out is counted with its reason.
 - **Two runs** have no spread. They differ clearly when they are further apart than the usual spread of the last 20 runs like them is wide. When the two are not alike, the answer says why, and the checks that ran whole in both are still compared.
 - **Waits.** A check's time is without what it waited for others of its run, such as a shared build, a test slot or memory. `can be a wait` beside a difference means that it is not proven: some runs of the slower side do not say what they waited. Do not call the check slower or faster then. Look at its core time, which no wait changes.
 - **`trend`** shows the middle wait of each day beside the time. It gives the time, the core time and the threads used each their own days of change, and names the versions of fastgate whose first run was on that day. Slow days in the middle need at least 10 runs to be named, and the table of days shows shorter ones.
@@ -410,8 +410,8 @@ The time is the core time divided by the threads used, so the two rows below it 
 `fastgate analyze reuse` takes the same filters as `fastgate analyze`. When a recipe made groups run again although they opened none of the files that changed, it shows one entry for that recipe: the groups, the time lost, and a `reads:` line to try, or the advice to copy less. A part of what `--top 4` prints:
 
 ```text
-An earlier pass answered 473 times for a test target or a unit of a gate, which took 8h43m there. 13175 times one ran: 152h14m, core time 517h45m (415 unknown).
-140 gates do not say what became of the units of the lint and typecheck, as every gate of a fastgate before 0.7.1, so those are in no number here.
+An earlier pass answered 473 times for a test group or another check, which took 8h43m there. 13175 times one ran: 152h14m, core time 517h45m (415 unknown).
+140 runs do not say what became of the lint and type checks, as every one of a fastgate before 0.7.1, so those are in no number here.
 
 Why they ran
   why                                        times    time  share              core time  names it gave
@@ -439,7 +439,7 @@ The runs that chose some of the cases
 | unknown | nobody recorded it | |
 
 - The reason names the parts that changed and the first variable or ignored file, and never a changed file that Git tracks. For a run whose report is still there, `fastgate analyze run <ID>` has the whole sentence.
-- A group of tests counts, and so does each check of the other rungs of a gate, such as one linter in one folder. `kind` in the list of checks tells them apart. `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. With `--target` only that group of tests counts.
+- A group of tests counts, and so does each lint, type or own check, such as one linter in one folder. `kind` in the list of checks tells them apart. `fastgate check` on its own keeps no run, as the old `lint` and `typecheck` kept none, so they are not in it. With `--target` only that group of tests counts.
 - Two runs are in the same state when the command, the commit, the version of fastgate, the number of uncommitted files and the time the newest was saved are the same. With local edits the worktree must match too. That holds for a checkout without an uncommitted file too. An older run in such a checkout does not say its state.
 
 ## Traps

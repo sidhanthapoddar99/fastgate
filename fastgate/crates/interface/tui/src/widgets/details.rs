@@ -640,22 +640,22 @@ mod tests {
     #[test]
     fn a_console_without_the_icon_has_the_button_in_words() {
         let shown = Shown::Command {
-            text: "fastgate gate",
+            text: "fastgate last",
             note: None,
         };
         let lines = command(&t().on_console(), "Run it again", shown, 40);
-        assert_eq!(texts(&lines)[1], "fastgate gate  [copy] c");
+        assert_eq!(texts(&lines)[1], "fastgate last  [copy] c");
         assert_eq!(button(&lines[1], Button::Copy), Some(15..23));
     }
 
     #[test]
     fn a_command_on_one_line_is_clicked_on_its_text_and_button_and_not_on_its_name() {
         let shown = Shown::Command {
-            text: "fastgate gate",
+            text: "fastgate last",
             note: None,
         };
         let lines = command_in(&t(), "Run it again", shown, (60, 1));
-        assert_eq!(texts(&lines), ["Run it again  fastgate gate  ⧉ c"]);
+        assert_eq!(texts(&lines), ["Run it again  fastgate last  ⧉ c"]);
         let inner = Rect::new(5, 2, 60, 1);
         let hits = |x: u16| on_button(inner, &lines, 0, Position::new(5 + x, 2));
         let copies: Vec<u16> = (0..60).filter(|x| hits(*x).is_some()).collect();

@@ -15,7 +15,7 @@ pub struct MergeSection {
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub into: Option<Sourced<String>>,
     /// The project's version command, as a program and its arguments. It runs in the merged
-    /// checkout before the gate, and what it changes is committed on the branch. `{base}` becomes
+    /// checkout before the checks, and what it changes is committed on the branch. `{base}` becomes
     /// the old tip of the branch that receives the merge. fastgate never sets a version itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub version: Vec<Sourced<String>>,

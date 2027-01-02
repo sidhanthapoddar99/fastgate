@@ -49,7 +49,10 @@ fn run(sample: &Sample, names: &[&str]) -> Value {
 
 fn ends(sample: &Sample, args: &[&str], exit: i32) -> Value {
     let mut command = sample.kept_command();
-    let out = command.args(["run", "--json"]).args(args).output();
+    let out = command
+        .args(["run", "--only", "tests", "--json"])
+        .args(args)
+        .output();
     assert_json_exit(&out.expect("the binary runs"), exit)
 }
 

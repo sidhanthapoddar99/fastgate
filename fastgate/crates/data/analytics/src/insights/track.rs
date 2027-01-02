@@ -19,8 +19,8 @@ use sha2::{Digest, Sha256};
 /// The word for one that stopped after another version of fastgate looked. That version may not
 /// look for it any more, so nothing says that the project changed.
 pub const GONE: &str = "gone";
-/// The word of the unit that a whole gate suggests something about. Its name can be that of a test
-/// target, a lint unit or a type check, which the gate does not say.
+/// The word of the unit that a whole run suggests something about. Its name can be that of a test
+/// target, a lint unit or a type check, which the run does not say.
 pub const GATE: &str = "gate";
 /// How many runs in a row must end without a suggestion before fastgate calls it fixed. A refresh
 /// reads the project's recent history, so one quiet run is not enough.
@@ -86,12 +86,12 @@ pub struct Refresh {
     pub at_ms: u64,
     /// That command, and the version of fastgate that looked.
     pub by: ShownBy,
-    /// How many runs and gates ended since the look before it, that command with them.
+    /// How many runs ended since the look before it, that command with them.
     pub runs: u32,
 }
 
 impl Refresh {
-    /// The look that a run or a gate was for the warnings of its project.
+    /// The look that a run was for the warnings of its project.
     pub fn of(command: &Command) -> Self {
         let took = command.whole.as_millis();
         let started = u64::try_from(command.started_ms).unwrap_or(0);

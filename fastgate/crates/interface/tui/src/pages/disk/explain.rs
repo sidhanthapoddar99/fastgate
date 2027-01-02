@@ -48,7 +48,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Reused",
         "What the checks whose earlier pass was reused would have written: the middle of each \
-         one's last ten passes. Lint and type checks that a gate reused have no number here.",
+         one's last ten passes. Lint and type checks that were reused have no number here.",
     ),
     (
         "Saved",
@@ -57,7 +57,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ("Cached", "Saved, as a part of Saved and SSD together."),
     (
         "A run",
-        "What one command wrote on average, such as one gate. A stopped run counts too, because \
+        "What one command wrote on average. A stopped run counts too, because \
          it wrote.",
     ),
     (

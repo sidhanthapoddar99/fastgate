@@ -119,7 +119,7 @@ fn a_build_starts_beside_cases_that_wait_and_grows_as_they_end() {
     };
     write(root, "early/src/lib.rs", &(0..3).fold(lib, begun));
     let doc = gate(&sample, "9GiB");
-    let told = &target(&doc["rungs"][2]["details"], "rust.late")["compiler_jobs"];
+    let told = &target(&doc, "rust.late")["compiler_jobs"];
     assert_eq!((&told["start"], &told["most"]), (&2.into(), &3.into()));
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 3), "{jobs:?}");

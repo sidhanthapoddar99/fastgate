@@ -54,7 +54,7 @@ impl Workspace {
 
     fn output(&self, checks: &[&str]) -> std::process::Output {
         let home = self.sample.home.path().join("fastgate=fixture");
-        let mut args = vec!["run", "--json"];
+        let mut args = vec!["run", "--only", "tests", "--json"];
         args.extend_from_slice(checks);
         fixture::run(self.sample.dir.path(), &home, &args, &self.cargo.env())
     }

@@ -24,7 +24,7 @@ fn a_changed_ignored_input_selects_its_command() {
     let root = sample.dir.path();
     fs::create_dir_all(root.join("app/gen")).unwrap();
     fs::write(root.join("app/gen/schema.txt"), "ok\n").unwrap();
-    let doc = gate(&sample, &["--all"], 0);
+    let doc = gate(&sample, &[], 0);
     assert!(
         commands(&doc, 0).contains(&"schema.ok".to_owned()),
         "{doc:#}"
@@ -36,7 +36,7 @@ fn a_changed_ignored_input_selects_its_command() {
         .output()
         .unwrap();
     assert!(status.stdout.is_empty(), "Git shows no change");
-    let doc = gate(&sample, &["--changed"], 1);
+    let doc = gate(&sample, &["--delta", "HEAD"], 1);
     assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
     assert_eq!(commands(&doc, 0), ["schema.ok"], "{doc:#}");
 }
@@ -50,7 +50,7 @@ fn a_new_ignored_input_selects_its_command() {
     let root = sample.dir.path();
     fs::create_dir_all(root.join("app/gen")).unwrap();
     fs::write(root.join("app/gen/schema.txt"), "bad\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
+    let doc = gate(&sample, &["--delta", "HEAD"], 1);
     assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
     assert_eq!(commands(&doc, 0), ["schema.ok"], "{doc:#}");
 }
@@ -73,7 +73,7 @@ fn an_ignored_input_selects_every_command_of_its_boundary() {
     commit(root, "two checks of a schema");
     fs::create_dir_all(root.join("app/gen")).unwrap();
     fs::write(root.join("app/gen/schema.txt"), "field removed\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
+    let doc = gate(&sample, &["--delta", "HEAD"], 1);
     assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
     let mut ran = commands(&doc, 0);
     ran.sort();
@@ -92,7 +92,7 @@ fn an_ignored_input_of_a_boundary_selects_its_type_check() {
     crate::common::write(root, ".gitignore", "app/b.ts\n");
     commit(root, "the tests count a generated module");
     fs::write(root.join("app/b.ts"), "export const broken = '';").unwrap();
-    let doc = gate(&sample, &["--changed"], 1);
+    let doc = gate(&sample, &["--delta", "HEAD"], 1);
     assert_eq!(statuses(&doc)[1], "failed", "{doc:#}");
     assert!(doc.to_string().contains("TS2322"), "{doc:#}");
     assert!(

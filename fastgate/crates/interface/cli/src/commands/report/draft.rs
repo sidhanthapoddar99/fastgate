@@ -19,12 +19,8 @@ pub(super) const DOC: Doc = Doc {
     path: "report draft",
     examples: &[
         Example {
-            run: "fastgate report draft --help",
-            does: "Show what a draft holds and what it leaves out",
-        },
-        Example {
             run: "fastgate report draft --title t --what w --run 1-1 --help",
-            does: "The same help; --run names the run the report is about",
+            does: "Show what a draft holds and what it leaves out; --run names the run the report is about",
         },
         Example {
             run: "fastgate report draft --fault internal-error --help",
@@ -60,7 +56,7 @@ pub(super) fn command() -> Command {
              kind and a number, such as check-1. It prints the file's path and every rule it \
              applied. Nothing is sent: when gh is logged in, only the run's FG codes go to \
              GitHub, to list open issues that may be the same. With --fault, which the line at the \
-             end of a run or a gate gives, fastgate writes the title and what happened from the \
+             end of a run gives, fastgate writes the title and what happened from the \
              run's own numbers, with no name of yours in them. Then --title replaces its title, and \
              --what adds to its text.",
         )

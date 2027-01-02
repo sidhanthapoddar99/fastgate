@@ -21,8 +21,8 @@ fn gate_reads(fail: bool) -> usize {
          {exit}\nfi"
     );
     let path = fixture::cargo_shim(sample.home.path(), &shim);
-    let doc = report_with_env(&sample, &["gate", "--changed"], 0, &[("PATH", &path)]);
-    let rungs = doc["rungs"].as_array().unwrap();
+    let doc = report_with_env(&sample, &["run", "--delta", "HEAD"], 0, &[("PATH", &path)]);
+    let rungs = doc["kinds"].as_array().unwrap();
     assert!(
         rungs.iter().all(|rung| rung["status"] == "passed"),
         "{doc:#}"

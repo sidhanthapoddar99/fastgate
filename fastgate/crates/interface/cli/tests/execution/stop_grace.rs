@@ -178,7 +178,10 @@ fn siblings_ignoring_sigterm_are_killed_after_one_grace_in_parallel() {
     sample.config(&[("boundaries/suites.yaml", &suites)]);
     sample.machine("cpu=8 memory=1GiB");
 
-    let (doc, out) = sample.json_env(&["run"], &[LIGHT_JOBS, FIXED_QUEUE, SHORT_RETIREMENT]);
+    let (doc, out) = sample.json_env(
+        &["run", "--only", "tests"],
+        &[LIGHT_JOBS, FIXED_QUEUE, SHORT_RETIREMENT],
+    );
     assert_eq!(code(&out), 1, "{doc:#}");
     let breaker = target_field(&doc, "suites.breaker", "status");
     assert_eq!(breaker, Some("failed"), "{doc:#}");

@@ -4,6 +4,7 @@
 use super::{
     LIB, NO_FORMAT, OTHER_TYPES, TYPES, UNIT, app, fs, project, report, report_with_env, set_app,
 };
+use crate::common::kinds::{kind, kinds};
 use crate::common::{Sample, commit};
 use serde_json::Value;
 
@@ -29,8 +30,8 @@ fn counted(sample: &Sample, args: &[&str], expected: i32) -> (Value, usize) {
     (doc, fs::read_to_string(path).unwrap().lines().count())
 }
 
-fn typecheck(doc: &Value) -> &Value {
-    &doc["rungs"][1]
+fn typecheck(doc: &Value) -> Value {
+    kind(doc, "types")
 }
 
 /// Asserts that lint Clippy ran `runs` times for `args` and covers the typecheck rung, which has no
@@ -40,7 +41,7 @@ fn credited(sample: &Sample, args: &[&str], runs: usize) -> Value {
     assert_eq!(invocations, runs, "{doc:#}");
     let rung = typecheck(&doc);
     assert_eq!(rung["status"], "passed", "{doc:#}");
-    let credit = &rung["details"]["lint_credit"]["app.lint"];
+    let credit = &rung["lint_credit"]["app.lint"];
     assert!(credit.is_array(), "{doc:#}");
     credit.clone()
 }
@@ -68,7 +69,7 @@ fn a_clippy_from_a_private_folder_covers_the_typecheck_rung_of_its_own_gate_alon
             ("FG_FIXTURE_CLIPPY_INVOCATIONS", calls.to_str().unwrap()),
             ("PATH", &search),
         ];
-        let doc = report_with_env(&sample, &["gate", "--all"], 0, &env);
+        let doc = report_with_env(&sample, &["run"], 0, &env);
         let runs = fs::read_to_string(&calls).unwrap().lines().count();
         assert_eq!(runs, 1, "{doc:#}");
         assert_eq!(typecheck(&doc)["status"], "passed", "{doc:#}");
@@ -80,12 +81,12 @@ fn a_clippy_from_a_private_folder_covers_the_typecheck_rung_of_its_own_gate_alon
 fn a_second_gate_credits_from_its_own_lint_pass_and_never_from_the_first() {
     let sample = lint_clippy_with("");
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
-    let first = credited(&sample, &["gate", "--changed"], 1);
+    let first = credited(&sample, &["run", "--delta", "HEAD"], 1);
     assert_eq!(first[0], "src/child.rs");
     // A new file ends the lint unit's pass, so the next gate checks again and credits only what
     // that check proved.
     sample.write("notes.txt", "not a Rust input\n");
-    let second = credited(&sample, &["gate", "--changed"], 1);
+    let second = credited(&sample, &["run", "--delta", "HEAD"], 1);
     assert_eq!(second[0], "src/child.rs");
 }
 
@@ -93,7 +94,7 @@ fn a_second_gate_credits_from_its_own_lint_pass_and_never_from_the_first() {
 fn a_full_gate_credits_from_the_lint_pass_and_an_unchanged_one_from_the_kept_pass() {
     let sample = lint_clippy_with("");
     for runs in [1, 0] {
-        credited(&sample, &["gate", "--all"], runs);
+        credited(&sample, &["run"], runs);
     }
 }
 
@@ -101,7 +102,7 @@ fn a_full_gate_credits_from_the_lint_pass_and_an_unchanged_one_from_the_kept_pas
 fn a_typecheck_rung_of_command_units_takes_rust_coverage_from_lint_clippy() {
     let sample = lint_clippy_with("  types: { type: typecheck, run: ['true'], reads: [] }\n");
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
-    let (doc, invocations) = counted(&sample, &["gate", "--changed"], 0);
+    let (doc, invocations) = counted(&sample, &["run", "--delta", "HEAD"], 0);
     assert_eq!(invocations, 1, "{doc:#}");
     assert_eq!(typecheck(&doc)["status"], "passed", "{doc:#}");
     assert!(!doc.to_string().contains("FG9016"), "{doc:#}");
@@ -112,10 +113,10 @@ fn an_orphan_module_stays_uncovered_on_both_rungs() {
     let sample = lint_clippy_with("");
     let root = sample.dir.path();
     fs::write(root.join("src/orphan.rs"), "pub fn orphan() {}\n").unwrap();
-    let (doc, _) = counted(&sample, &["gate", "--changed"], 3);
-    for rung in &doc["rungs"].as_array().unwrap()[..2] {
-        assert_eq!(rung["status"], "could-not-run", "{doc:#}");
-        let diagnostics = rung["details"]["diagnostics"].to_string();
+    let (doc, _) = counted(&sample, &["run", "--delta", "HEAD"], 3);
+    for rung in &kinds(&doc)[..2] {
+        assert_eq!(rung["status"], "could_not_run", "{doc:#}");
+        let diagnostics = rung["diagnostics"].to_string();
         assert!(diagnostics.contains("FG9016"), "{rung}");
         assert!(diagnostics.contains("src/orphan.rs"), "{rung}");
     }
@@ -125,11 +126,11 @@ fn an_orphan_module_stays_uncovered_on_both_rungs() {
 fn a_distinct_typecheck_request_still_runs_beside_the_credit() {
     let sample = lint_clippy_with(OTHER_TYPES);
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
-    let (doc, invocations) = counted(&sample, &["gate", "--changed"], 0);
+    let (doc, invocations) = counted(&sample, &["run", "--delta", "HEAD"], 0);
     assert_eq!(invocations, 2, "{doc:#}");
     let rung = typecheck(&doc);
     assert_eq!(rung["status"], "passed", "{doc:#}");
-    assert!(rung["details"]["lint_credit"].is_null(), "{doc:#}");
+    assert!(rung["lint_credit"].is_null(), "{doc:#}");
 }
 
 /// A typecheck command unit that moves a Rust module after the typecheck rung's Clippy work.
@@ -159,7 +160,7 @@ fn a_gate_with_uncommitted_ignore_rules_lends_the_lint_pass() {
         "typecheck: { all-targets: true, also: { other: { flags: [--no-default-features] } } }\n",
     );
     fs::write(sample.dir.path().join(".fastignore"), "notes/\n").unwrap();
-    let (doc, _) = counted(&sample, &["gate", "--all"], 0);
+    let (doc, _) = counted(&sample, &["run"], 0);
     assert_eq!(typecheck(&doc)["status"], "passed", "{doc:#}");
 }
 
@@ -173,8 +174,8 @@ const ADDS_EXTRA: &str = "  adds: { type: lint, \
 fn a_file_that_a_lint_command_unit_adds_stops_the_typecheck_rung() {
     let sample = lint_clippy_with(ADDS_EXTRA);
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
-    let (doc, _) = counted(&sample, &["gate", "--changed"], 3);
-    assert_eq!(typecheck(&doc)["status"], "not-run", "{doc:#}");
+    let (doc, _) = counted(&sample, &["run", "--delta", "HEAD"], 3);
+    assert_eq!(typecheck(&doc)["status"], "not_run", "{doc:#}");
     let said = doc["diagnostics"].to_string();
     assert!(
         said.contains("FG9013") && said.contains("src/extra.rs"),
@@ -186,10 +187,10 @@ fn a_file_that_a_lint_command_unit_adds_stops_the_typecheck_rung() {
 /// names the file.
 fn withdrawn(sample: &Sample) {
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
-    let (doc, _) = counted(sample, &["gate", "--changed"], 3);
+    let (doc, _) = counted(sample, &["run", "--delta", "HEAD"], 3);
     let rung = typecheck(&doc);
-    assert_eq!(rung["status"], "could-not-run", "{doc:#}");
-    let diagnostics = rung["details"]["diagnostics"].to_string();
+    assert_eq!(rung["status"], "could_not_run", "{doc:#}");
+    let diagnostics = rung["diagnostics"].to_string();
     assert!(diagnostics.contains("FG9013"), "{rung}");
     assert!(
         diagnostics.contains("changed before typecheck ended: ")
@@ -207,21 +208,18 @@ fn typecheck_is_answered_by_the_lint_that_does_it() {
     commit(sample.dir.path(), "no typecheck of its own");
     let lint = |args: &[&str], exit| {
         let doc = report(&sample, args, exit);
-        let units = doc["units"].as_array().unwrap();
+        let units = doc["targets"].as_array().unwrap();
         assert_eq!(units.len(), 1, "{doc:#}");
         assert_eq!(units[0]["name"], "app.lint", "{doc:#}");
     };
     sample.write("src/lib.rs", &format!("{LIB}// edit\n"));
-    lint(&["typecheck"], 0);
-    lint(&["typecheck", "app"], 0);
-    let out = sample.run_env(&["typecheck"], &[crate::common::LIGHT_JOBS]);
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("`app.lint` does the typecheck too"), "{text}");
-    let doc = report(&sample, &["lint", "app"], 0);
-    assert_eq!(doc["units"].as_array().unwrap().len(), 2, "{doc:#}");
+    lint(&["run", "--only", "types", "--delta", "HEAD"], 0);
+    lint(&["run", "app", "--only", "types"], 0);
+    let doc = report(&sample, &["run", "app", "--only", "lint"], 0);
+    assert_eq!(doc["targets"].as_array().unwrap().len(), 2, "{doc:#}");
     sample.write("src/lib.rs", &format!("{LIB}// bad-type\n"));
-    lint(&["typecheck", "app"], 1);
-    report(&sample, &["typecheck", "web"], 2);
+    lint(&["run", "app"], 1);
+    report(&sample, &["run", "web"], 2);
 }
 
 #[test]
@@ -233,10 +231,10 @@ fn when_clippy_is_missing_typecheck_does_not_claim_the_config_has_no_typecheck_c
         .join(".rustup/toolchains/1.100.1-test-fixture/bin");
     fs::remove_file(bin.join("cargo-clippy")).unwrap();
     fs::remove_file(bin.join("clippy-driver")).unwrap();
-    let doc = report(&sample, &["gate", "--all"], 3);
+    let doc = report(&sample, &["run"], 3);
     let rung = typecheck(&doc);
-    assert_eq!(rung["status"], "could-not-run", "{doc:#}");
-    let diagnostics = rung["details"]["diagnostics"].to_string();
+    assert_eq!(rung["status"], "could_not_run", "{doc:#}");
+    let diagnostics = rung["diagnostics"].to_string();
     assert!(!diagnostics.contains("FG9014"), "{rung:#}");
     assert!(!diagnostics.contains("the config has no"), "{rung:#}");
     assert!(

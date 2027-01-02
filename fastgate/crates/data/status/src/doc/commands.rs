@@ -51,7 +51,7 @@ fn is_false(flag: &bool) -> bool {
     !*flag
 }
 
-/// One command, such as one `fastgate gate`.
+/// One command, such as one `fastgate run`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommandRun {
     pub id: String,
@@ -64,7 +64,7 @@ pub struct CommandRun {
     /// That folder is not there any more, so its commands cannot be run in it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub worktree_gone: bool,
-    /// `run` or `gate`.
+    /// `run`, or `gate`, `lint` or `typecheck` of an older fastgate.
     pub command: String,
     /// `passed`, `failed`, `not_run` or `interrupted`.
     pub result: String,
@@ -82,7 +82,7 @@ pub struct CommandRun {
     /// the three fields below: not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_kind: Option<String>,
-    /// The command's own arguments, after `run` or `gate`, with secrets hidden.
+    /// The command's own arguments, after its name, with secrets hidden.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     /// Who started it, `unknown` when it was not recorded.
@@ -129,7 +129,7 @@ pub struct CommandParts {
     pub finished_ms: u64,
 }
 
-/// What one target, or one check of a gate, cost.
+/// What one target cost: a group of tests or another check.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetCost {
     /// `test`, `lint`, `typecheck` or `check`.

@@ -166,7 +166,7 @@ fn a_pytest_whose_own_settings_ask_for_workers_gets_threads_for_them() {
         project.env.push(RUN_MEMORY);
         let venv = project.root().join(".venv");
         std::os::unix::fs::symlink(programs, venv).expect("a link");
-        let (report, exit) = project.ask(&["gate", "--all"]);
+        let (report, exit) = project.ask(&["run"]);
         assert_eq!(exit, 0, "{settings:?} {group}: {report:#}");
     }
 }

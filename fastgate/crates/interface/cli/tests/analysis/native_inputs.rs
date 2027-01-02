@@ -72,7 +72,7 @@ fn commit(root: &Path) {
 
 fn run(sample: &Sample, expected: i32, args: &[&str]) -> Value {
     let (report, output) = sample.json(
-        &["typecheck", "--changed", "HEAD^"]
+        &["run", "--only", "types", "--delta", "HEAD^"]
             .into_iter()
             .chain(args.iter().copied())
             .collect::<Vec<_>>(),
@@ -96,9 +96,9 @@ fn owned_shared_files_in_reads_and_uses_reach_a_named_unit() {
         run(&sample, 0, named);
         fs::write(root.join("shared/value.ts"), "export const broken = '';").unwrap();
         let edited = run(&sample, 1, named);
-        assert_eq!(edited["units"][0]["status"], "failed", "{edited}");
+        assert_eq!(edited["targets"][0]["status"], "failed", "{edited}");
         assert_eq!(
-            edited["units"][0]["findings"][0]["rule"], "TS2322",
+            edited["targets"][0]["findings"][0]["rule"], "TS2322",
             "{edited}"
         );
     }
@@ -129,7 +129,7 @@ fn while_tsc_reads_a_generated_file(step: &str) -> (Value, i32) {
     ] {
         write(&root.join("target"), name, text);
     }
-    let args = ["typecheck", "--changed", "HEAD~2", "app.typecheck"];
+    let args = ["run", "app.typecheck", "--delta", "HEAD~2"];
     let (report, output) = sample.json(&args);
     (report, code(&output))
 }
@@ -196,7 +196,7 @@ fn a_pass_never_holds_when_a_tsc_listed_ignored_file_changed_before_or_during_ts
         );
         sample
     };
-    let args = ["typecheck", "--changed", "HEAD~2", "app.typecheck"];
+    let args = ["run", "app.typecheck", "--delta", "HEAD~2"];
 
     // (b) Changed between the look and the start of tsc (when --version runs):
     // must either stop with FG9013 or keep no pass, so the next run calls tsc again.
@@ -260,7 +260,7 @@ fn normalized_typecheck_roots_cover_git_ignored_program_sources() {
         run(&sample, 0, &["app.typecheck"]);
         fs::write(ignored, "export const broken = '';").unwrap();
         let edited = run(&sample, 1, &["app.typecheck"]);
-        let unit = &edited["units"][0];
+        let unit = &edited["targets"][0];
         assert_eq!(unit["name"], "app.typecheck", "{folder}: {edited}");
         assert_eq!(unit["status"], "failed", "{folder}: {unit}");
         assert_eq!(unit["findings"][0]["rule"], "TS2322", "{folder}: {unit}");

@@ -8,6 +8,7 @@ use super::failures::{self, Failure};
 use super::overlap::{self, Ran};
 use super::proof;
 use crate::frame::spec::Outcome;
+use crate::selection::step::Step;
 use fastgate_base::starter::Starter;
 use fastgate_run::judge::said::Folders;
 use fastgate_run::session::{PartReport, Report, ReusedPass, TargetReport};
@@ -22,6 +23,7 @@ pub(crate) struct Shown<'a> {
         &'a std::collections::BTreeMap<String, fastgate_cache::ordinary::VerdictNote>,
     pub explain_cache: bool,
     pub runs: &'a std::collections::BTreeMap<String, fastgate_workspace::config::Run>,
+    pub model: &'a fastgate_workspace::select::Model,
     pub setting_sources: &'a std::collections::BTreeMap<
         String,
         std::collections::BTreeMap<String, fastgate_workspace::config::Place>,
@@ -42,6 +44,14 @@ pub(crate) struct Shown<'a> {
 }
 
 impl<'a> Shown<'a> {
+    /// The word for the kind of check that `target` is.
+    fn kind(&self, target: &str) -> &'static str {
+        let target = self.model.targets.get(target);
+        target
+            .map_or(Step::Test, |target| Step::of(target.rung))
+            .word()
+    }
+
     fn folders(&self, target: &str) -> Folders<'a> {
         let root = self.root;
         let run = self.runs.get(target);
@@ -191,7 +201,8 @@ fn fields(
         .targets
         .iter()
         .map(|target| {
-            let row = target_json(s, target, after);
+            let mut row = target_json(s, target, after);
+            row["kind"] = json!(s.kind(&target.name));
             after |= worked(target);
             row
         })
@@ -227,13 +238,25 @@ fn fields(
             json!(truncated || fails.len() > failures::MAX_FAILURES),
         ),
     ];
-    if let Some(not_asked) = super::not_asked::NotAsked::of(s.picked.asked.clone()) {
-        fields.push(("only_when_asked", not_asked.document()));
-    }
+    fields.extend(not_taken(s.picked));
     if !s.set_overrides.is_empty() {
         fields.push(("set", json!(s.set_overrides)));
     }
     fields
+}
+
+/// What the command line left out of the run, where it left something out.
+pub(crate) fn not_taken(picked: &super::Picked) -> impl Iterator<Item = (&'static str, Value)> {
+    let not_asked = super::not_asked::NotAsked::of(picked.asked.clone());
+    let not_asked = not_asked.map(|names| ("only_when_asked", names.document()));
+    let narrowed = picked.narrowed.as_ref();
+    let narrowed = narrowed.map(|narrowed| ("narrowed", json!(narrowed)));
+    not_asked.into_iter().chain(narrowed)
+}
+
+/// The counts of a run in which no target ran.
+pub(crate) fn no_cases() -> Value {
+    json!(Counts::default())
 }
 
 /// The cases that more than one target of the report judged, without those a tool answered from a
@@ -265,7 +288,15 @@ pub(crate) fn step(st: &fastgate_run::session::StepReport) -> Value {
 }
 
 fn steps_and_left_out(s: &Shown<'_>) -> (Vec<Value>, Vec<Value>) {
-    let steps = s.report.steps.iter().map(step).collect();
+    // The targets of one run share its steps, and they are of one kind.
+    let first = s.picked.targets.first();
+    let kind = first.map_or(Step::Test.word(), |name| s.kind(name));
+    let steps = s.report.steps.iter().map(|ran| {
+        let mut row = step(ran);
+        row["kind"] = json!(kind);
+        row
+    });
+    let steps = steps.collect();
     let left_out = s
         .picked
         .left_out

@@ -153,7 +153,7 @@ fn warns_about_picky(doc: &Value) {
 
 /// Four ordinary cases wait for the fifth launch. The first fails on its first call and can
 /// fail again on either the probe or the fresh run. Count the calls outside the checkout.
-fn overlap(command: [&str; 2], fail_on: &[u8], exit: i32, attempts: usize, rounds: usize) {
+fn overlap(command: &[&str], fail_on: &[u8], exit: i32, attempts: usize, rounds: usize) {
     let marks = tempfile::tempdir().unwrap();
     let sample = overlapping_cases(marks.path(), fail_on, 0);
     let doc = run_fresh(&sample, command, exit);
@@ -186,7 +186,7 @@ fn run(name: &str) -> u8 {{
     super::rust_pool::workspace("cases: { packages: [cases] }", &[("cases", &cases)])
 }
 
-fn run_fresh(sample: &Sample, command: [&str; 2], exit: i32) -> Value {
+fn run_fresh(sample: &Sample, command: &[&str], exit: i32) -> Value {
     sample.write(".gitignore", "/target\n/case-marks\n");
     commit(sample.dir.path(), "a workspace");
     sample.machine("cpu=4");
@@ -205,20 +205,20 @@ fn run_fresh(sample: &Sample, command: [&str; 2], exit: i32) -> Value {
 
 #[test]
 fn an_ordinary_failure_beside_extra_cases_needs_a_fresh_run_after_recovery() {
-    overlap(["run", "rust.cases"], &[1], 0, 3, 2);
-    overlap(["run", "rust.cases"], &[1, 3], 1, 3, 2);
+    overlap(&["run", "rust.cases"], &[1], 0, 3, 2);
+    overlap(&["run", "rust.cases"], &[1, 3], 1, 3, 2);
 }
 
 #[test]
 fn a_second_failure_stands_without_another_round() {
-    overlap(["run", "rust.cases"], &[1, 2], 1, 2, 1);
+    overlap(&["run", "rust.cases"], &[1, 2], 1, 2, 1);
 }
 
 #[test]
 fn an_extra_case_leaves_one_group_receipt_but_a_pass_does_not_restrict_the_next_run() {
     let marks = tempfile::tempdir().unwrap();
     let sample = overlapping_cases(marks.path(), &[], 0);
-    let doc = run_fresh(&sample, ["run", "rust.cases"], 0);
+    let doc = run_fresh(&sample, &["run", "rust.cases"], 0);
     let dir = doc["run_dir"].as_str().unwrap();
     let receipts: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
@@ -244,7 +244,7 @@ fn a_read_only_cache_cannot_break_or_widen_the_confirming_round() {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::PermissionsExt;
 
-    for command in [["run", "rust.cases"], ["gate", "--all"]] {
+    for command in [&["run", "rust.cases"][..], &["run"]] {
         let marks = tempfile::tempdir().unwrap();
         let sample = overlapping_cases(marks.path(), &[1], 750);
         let git = sample.dir.path().join(".git").canonicalize().unwrap();
@@ -264,12 +264,7 @@ fn a_read_only_cache_cannot_break_or_widen_the_confirming_round() {
                 .contains("could not be saved"),
             "{doc}"
         );
-        let tests = if command[0] == "gate" {
-            &doc["rungs"][2]["details"]
-        } else {
-            &doc
-        };
-        let text = log(target(tests, "rust.cases"));
+        let text = log(target(&doc, "rust.cases"));
         assert!(text.contains("5 cases with 4 workers"), "{text}");
         assert_eq!(fs::read(marks.path().join("a")).unwrap(), [3]);
         assert_eq!(fs::read(marks.path().join("e")).unwrap(), [2]);
@@ -278,9 +273,9 @@ fn a_read_only_cache_cannot_break_or_widen_the_confirming_round() {
 
 #[test]
 fn a_gate_takes_only_the_fresh_result_and_never_repeats_a_real_failure() {
-    overlap(["gate", "--all"], &[1], 0, 3, 2);
-    overlap(["gate", "--all"], &[1, 3], 1, 3, 2);
-    overlap(["gate", "--all"], &[1, 2], 1, 2, 1);
+    overlap(&["run"], &[1], 0, 3, 2);
+    overlap(&["run"], &[1, 3], 1, 3, 2);
+    overlap(&["run"], &[1, 2], 1, 2, 1);
 }
 
 /// A first read fills a cold key and fails. Each call records the state it found.
@@ -300,7 +295,7 @@ fn only_a_fresh_service_exposes_the_first_read_bug_on_repeat() {
             ],
             &[("cases", READER)],
         );
-        let doc = run_fresh(&sample, ["run", "rust.cases"], i32::from(fresh));
+        let doc = run_fresh(&sample, &["run", "rust.cases"], i32::from(fresh));
         let trace = std::fs::read_to_string(root.join("trace")).unwrap();
         assert_eq!(trace, if fresh { "010" } else { "011" }, "{doc}");
         let warning = doc["diagnostics"].to_string();

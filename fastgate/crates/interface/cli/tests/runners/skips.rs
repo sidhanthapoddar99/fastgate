@@ -39,7 +39,11 @@ fn files(skip: &str) -> Sample {
 fn run(sample: &Sample, args: &[&str]) -> (Value, i32, Vec<String>) {
     let ran = sample.dir.path().join(".git/ran");
     let _ = fs::remove_file(&ran);
-    let args = [&["run", "--json", "--no-fail-fast"][..], args].concat();
+    let args = [
+        &["run", "--only", "tests", "--json", "--no-fail-fast"][..],
+        args,
+    ]
+    .concat();
     let out = sample.kept_command().args(&args).output().expect("run");
     let doc: Value =
         serde_json::from_slice(&out.stdout).unwrap_or_else(|why| panic!("{why}: {}", stdout(&out)));
@@ -82,7 +86,10 @@ fn a_skipped_case_does_not_run_and_the_run_says_so_fresh_and_reused() {
     assert_eq!(doc["targets"][0]["skip_list"], expected, "{doc:#}");
     assert_eq!(doc["cases"]["skipped"], 1);
 
-    for args in [&["run", "--agent"][..], &["run", "--agent", "--no-cache"]] {
+    for args in [
+        &["run", "--only", "tests", "--agent"][..],
+        &["run", "--only", "tests", "--agent", "--no-cache"],
+    ] {
         let out = sample.kept_command().args(args).output().expect("run");
         let said = stdout(&out);
         let line = "skip list: app.files left out `specs/b.txt` until 2999-01-01: \
@@ -116,7 +123,10 @@ fn an_entry_that_is_over_says_that_its_case_runs_again() {
         said,
         ["`specs/b.txt` of target `app.files` runs again, because its skip was until 2000-01-01"]
     );
-    let out = sample.kept_command().args(["run", "--agent"]).output();
+    let out = sample
+        .kept_command()
+        .args(["run", "--only", "tests", "--agent"])
+        .output();
     let said = stdout(&out.expect("run"));
     for part in [
         "warning FG2042  ",
