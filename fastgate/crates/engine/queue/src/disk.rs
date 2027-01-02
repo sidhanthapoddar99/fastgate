@@ -175,12 +175,13 @@ impl ProbeSet {
             reading => {
                 let reason = Reason::DiskUnknown {
                     path: path.to_path_buf(),
-                    why: reading
-                        .and_then(|result| result.as_ref().err())
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            "the output path changed since its last verified reading".into()
-                        }),
+                    why: match reading {
+                        Some(Err(why)) if why.trim().is_empty() => {
+                            "the disk probe failed without an error message".into()
+                        }
+                        Some(Err(why)) => why.clone(),
+                        _ => "the output path changed since its last verified reading".into(),
+                    },
                 };
                 Some((None, reason))
             }
@@ -843,6 +844,34 @@ mod tests {
         let mut space = Space::from_blocks(path, 1, &clamped).expect("zero caller blocks");
         space.floor = 5120;
         assert!(matches!(space.blocked(), Some(Reason::DiskUnknown { .. })));
+    }
+
+    #[test]
+    fn a_disk_reading_reports_only_real_blocks_and_explains_failed_probes() {
+        let path = PathBuf::from("/out");
+        let policy = policy(DiskFloor::NORMAL, [path.clone()]).unwrap().unwrap();
+        let reason = |reading| {
+            let probes = ProbeSet {
+                paths: BTreeMap::from([(path.clone(), reading)]),
+            };
+            probes.blocked(&policy).as_ref().map(reason_text)
+        };
+        let space = Space {
+            path: path.clone(),
+            filesystem_device: 1,
+            total: 500 << 30,
+            user_capacity_ceiling: 500 << 30,
+            available: 446 << 30,
+            floor: 0,
+        };
+        assert_eq!(reason(Ok(Some(space))), None);
+        assert!(
+            reason(Err("deadline elapsed".into()))
+                .unwrap()
+                .ends_with("deadline elapsed")
+        );
+        let unknown = reason(Err(String::new())).unwrap();
+        assert!(unknown.contains("probe failed"), "{unknown}");
     }
 
     #[test]
