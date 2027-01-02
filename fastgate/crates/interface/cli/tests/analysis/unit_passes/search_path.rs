@@ -263,3 +263,21 @@ printf '%s\n' "$PATH" > ../.git/tool-path"#;
     project.env = vec![("SETTING", "second".into())];
     project.green("ts", true, "different setting");
 }
+
+#[test]
+fn native_tools_and_their_passes_share_the_shortened_shell_path() {
+    let [mut project, _] = projects("case $PATH in *unused-tools*) exit 9 ;; esac");
+    let bin = project.sample.home.path().join("unused-tools");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_script(&bin.join("helper"), "#!/bin/sh\nexit 1\n");
+    project.write(
+        ".fastgate/fastgate.yaml",
+        &format!("checks: {{ path: {{ remove: ['{}'] }} }}\n", bin.display()),
+    );
+    let host = std::env::var_os("PATH").unwrap();
+    let search = std::iter::once(bin).chain(std::env::split_paths(&host));
+    project.env = vec![("PATH", std::env::join_paths(search).unwrap().into())];
+    project.fresh("ts", "the native tool never sees the removed folder");
+    project.env.clear();
+    project.reused("ts", "the same search path");
+}

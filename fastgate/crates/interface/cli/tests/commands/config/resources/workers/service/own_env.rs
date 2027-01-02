@@ -54,3 +54,42 @@ services:
         assert!(!has("PGHOST") && !has("REAL_DATABASE_URL"), "{seen}");
     });
 }
+
+#[test]
+fn a_recipe_service_and_check_all_lose_the_same_inherited_path_folder() {
+    let files = [
+        (
+            ".fastgate/fastgate.yaml",
+            "checks: { path: { remove: ['ROOT/unneeded'] } }\n",
+        ),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: ['**']\ncustom:\n  a:\n    type: test\n    run: [sh, probe, check]\n    reads: [probe]\n    recipes: [prep]\n    resources: [places]\n",
+        ),
+        (
+            ".fastgate/recipes/prep.yaml",
+            "run: [sh, probe, recipe]\nreads: [probe]\n",
+        ),
+        (
+            ".fastgate/resources/places.yaml",
+            "services:\n  default:\n    run: [sh, probe, service]\n    cleanup: [sh, probe, cleanup]\n    reads: [probe]\n    env: { READY: ok }\n    export: [READY]\n",
+        ),
+        ("probe", "echo \"$PATH\" > 'ROOT/'\"$1\"\n"),
+    ];
+    with_files(&files, |p, state, env| {
+        let removed = state.join("unneeded");
+        fs::create_dir(&removed).unwrap();
+        fs::write(removed.join("helper"), "text").unwrap();
+        let path = format!("{}:/usr/bin:/bin", removed.display());
+        let shell = [("PATH", path.as_str())];
+        let shell = [env, &shell].concat();
+        passed(p, &["run", "api.a", "--json"], &shell);
+        // The service stays up after the check until the fixture reclaims it.
+        passed(p, GC, &shell);
+        for step in ["recipe", "service", "check", "cleanup"] {
+            let seen =
+                fs::read_to_string(state.join(step)).unwrap_or_else(|why| panic!("{step}: {why}"));
+            assert!(!seen.contains("unneeded"), "{step}: {seen}");
+        }
+    });
+}

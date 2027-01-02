@@ -297,6 +297,17 @@ fn wide() -> Vec<Row> {
             json!({ "notes": ["make"] }),
             COUNTS,
         ),
+        (
+            "SearchPath",
+            "rust",
+            "remove",
+            json!([if cfg!(windows) {
+                "C:/extra"
+            } else {
+                "/opt/extra"
+            }]),
+            COUNTS,
+        ),
         ("Variables", "rust", "mode", json!("strict"), COUNTS),
         ("Variables", "rust", "keep", json!(["HOME"]), COUNTS),
         ("Variables", "rust", "remove", json!(["A"]), COUNTS),

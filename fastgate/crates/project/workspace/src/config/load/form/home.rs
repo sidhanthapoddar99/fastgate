@@ -40,6 +40,7 @@ const OF_A_PROJECT: &[&str] = &[
     "checks.wrap",
     "checks.env",
     "checks.variables",
+    "checks.path",
     "checks.data-names",
     "vulnerabilities.fail-on",
     "vulnerabilities.exclude",

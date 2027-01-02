@@ -24,6 +24,8 @@ impl WhyRan {
     pub const NO_CACHE: &str = "no_cache";
     /// Something that a pass counts was different.
     pub const CHANGED: &str = "changed";
+    /// In the name column only when one search folder was the sole reported change.
+    pub const PATH_FOLDER: &str = "PATH folder ";
     /// This checkout had no earlier run of it.
     pub const FIRST: &str = "first";
     /// No pass was there, and the run named no change.

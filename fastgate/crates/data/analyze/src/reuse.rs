@@ -245,7 +245,11 @@ impl Of {
         let found = self.reasons.entry(key).or_default();
         found.ran.add(one);
         if let Some(name) = name.flatten() {
-            *found.names.entry(name).or_default() += 1;
+            let variable = match name.starts_with(WhyRan::PATH_FOLDER) {
+                true => "PATH".to_owned(),
+                false => name,
+            };
+            *found.names.entry(variable).or_default() += 1;
         }
     }
 

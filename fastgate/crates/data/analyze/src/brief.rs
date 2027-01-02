@@ -179,6 +179,12 @@ impl MissAdvice {
 
     fn brief(&self, top: &[&Self]) -> CacheBrief {
         let input = self.first_name.as_deref().unwrap_or(&self.input);
+        let action = match input.strip_prefix(fastgate_analytics::commands::WhyRan::PATH_FOLDER) {
+            Some(folder) if self.input == "environment" => format!(
+                "If no check, recipe or service needs `{folder}`, add it to `checks.path.remove` in .fastgate/fastgate.yaml."
+            ),
+            _ => action(&self.input).to_owned(),
+        };
         let mut names = top
             .iter()
             .map(|r| r.target.as_str())
@@ -201,7 +207,7 @@ impl MissAdvice {
             action: format!(
                 "At most {} of check time across {names}. {}",
                 duration(self.group_check_ms),
-                action(&self.input)
+                action
             ),
         }
     }

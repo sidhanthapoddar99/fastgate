@@ -20,7 +20,7 @@ const HOLDERS: [(&str, &[&str]); 7] = [
     ("typescript", &["tools", "lint", "format", "typecheck"]),
     ("javascript", &["tools", "lint", "format"]),
     ("c", &["configure"]),
-    ("Checks", &["variables"]),
+    ("Checks", &["variables", "path"]),
 ];
 
 /// The project of `kind`, each config file as a table.
@@ -144,6 +144,7 @@ fn place<'a>(of: &str, files: &'a mut Map<String, Value>) -> (&'a mut Value, &'s
         "More" => ("boundaries/api", &["lint", "also", "arm"], "lint"),
         "Checks" => ("fastgate", &["checks"], "api.unit"),
         "Variables" => ("fastgate", &["checks", "variables"], "api.unit"),
+        "SearchPath" => ("fastgate", &["checks", "path"], "api.unit"),
         "Service" => ("resources/data", &["services", "store"], "api.unit"),
         "RefreshSteps" => (
             "resources/data",
@@ -266,7 +267,7 @@ fn every_key_of_the_config_files_has_its_row() {
                 "More",
             ][..],
         ),
-        ("", &["Checks", "Variables"]),
+        ("", &["Checks", "Variables", "SearchPath"]),
         ("resource.", &["Service", "RefreshSteps"]),
         ("language-python.", &["Tools"]),
         ("language-javascript.", &["UntypedTools"]),

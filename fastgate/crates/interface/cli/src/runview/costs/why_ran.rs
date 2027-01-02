@@ -32,7 +32,17 @@ fn of_parts(target: &Value) -> Option<WhyRan> {
             return Some(WhyRan::new(WhyRan::PARTS));
         }
         whole.changed.extend(part.changed);
-        whole.name = whole.name.or(part.name);
+        let folder = |name: &str| name.starts_with(WhyRan::PATH_FOLDER);
+        if whole.name != part.name
+            && [whole.name.as_deref(), part.name.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(folder)
+        {
+            whole.name = Some("PATH".into());
+        } else {
+            whole.name = whole.name.or(part.name);
+        }
     }
     whole.changed.sort_unstable();
     whole.changed.dedup();
@@ -72,11 +82,34 @@ fn said(cache: &Value) -> Option<WhyRan> {
 /// with the same run as the parts are, and the files that Git ignores with the last pass.
 fn name(cache: &Value, changed: &[String]) -> Option<String> {
     let has = |part: &str| changed.iter().any(|changed| changed == part);
+    if changed == ["environment"]
+        && let Some(folder) = changed_folder(cache)
+    {
+        return Some(format!("{}{folder}", WhyRan::PATH_FOLDER));
+    }
     let variable = &cache["changed_environment"][0];
     let file = &cache["changed_ignored"]["paths"][0]["path"];
     let variable = variable.as_str().filter(|_| has("environment"));
     let file = file.as_str().filter(|_| has("files"));
     variable.or(file).map(str::to_owned)
+}
+
+/// A single folder coming or going. A different order alone says nothing about which to omit.
+fn changed_folder(cache: &Value) -> Option<&str> {
+    let [variable] = cache["changed_environment"].as_array()?.as_slice() else {
+        return None;
+    };
+    let folders = cache["changed_search_path"].as_object()?;
+    if variable != "PATH" || folders.len() != 1 {
+        return None;
+    }
+    let entries = folders.get("added").or_else(|| folders.get("removed"))?;
+    let [folder] = entries.as_array()?.as_slice() else {
+        return None;
+    };
+    let folder = folder.as_str()?;
+    (std::path::Path::new(folder).is_absolute() && !folder.contains(char::is_control))
+        .then_some(folder)
 }
 
 /// The first sentence, which says why no pass counted. Those after it tell what became of this run.

@@ -30,6 +30,7 @@ pub struct Config {
     /// `general.show-insights`, defaulting to true.
     pub show_insights: bool,
     pub strip_session_env: Vec<String>,
+    pub remove_path: Vec<String>,
     /// `[cache] env-mode = "strict"`: forward only declared variables and the built-in tool list.
     pub strict_env: bool,
     /// `[cache] reuse`: which earlier passes a run reuses.
@@ -314,6 +315,12 @@ pub fn resolve(
         project_id: file.general.id.as_ref().map(|s| s.value.clone()),
         show_insights: resolver.show_insights(),
         strip_session_env,
+        remove_path: file
+            .cache
+            .remove_path
+            .iter()
+            .map(|p| p.value.clone())
+            .collect(),
         reuse: file.cache.reuse.value,
         keeps_tsc: resolver.typescript_keeps_tsc(),
         strict_env: file.cache.env_mode.value == project::EnvMode::Strict,

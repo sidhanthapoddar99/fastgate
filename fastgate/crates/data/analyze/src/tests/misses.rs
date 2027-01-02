@@ -120,3 +120,22 @@ fn the_threshold_is_per_project_input_and_variable_across_check_kinds() {
     assert_eq!(rows.len(), 5);
     assert!(MissAdvice::briefs(&rows).is_empty());
 }
+
+#[test]
+fn a_recurring_path_folder_names_the_checks_the_time_and_the_setting() {
+    let mut runs = shared_path_changes();
+    for unit in runs.iter_mut().flat_map(|run| &mut run.units) {
+        unit.why_ran.as_mut().unwrap().name = Some("PATH folder /extra/bin".into());
+    }
+    let rows = recurring_misses(&runs.iter().collect::<Vec<_>>());
+    let entries = MissAdvice::briefs(&rows);
+    let (_, brief) = &entries[0];
+    assert!(brief.title.contains("16 checks missed their pass 57 times"));
+    assert!(brief.action.contains("16m34s"));
+    assert!(
+        brief.action.contains("checks.path.remove"),
+        "{}",
+        brief.action
+    );
+    assert!(brief.action.contains("/extra/bin"));
+}

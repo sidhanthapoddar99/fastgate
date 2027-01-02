@@ -118,6 +118,10 @@
           "$ref": "#/$defs/Variables",
           "description": "What the checks see of your shell."
         },
+        "path": {
+          "$ref": "#/$defs/SearchPath",
+          "description": "Folders of the inherited program search path."
+        },
         "data-names": {
           "type": "object",
           "additionalProperties": {
@@ -222,6 +226,25 @@
         }
       ],
       "description": "How inherited environment variables reach tests."
+    },
+    "SearchPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Absolute folders to omit from the inherited PATH before tool lookup, reuse and execution.\nA PATH that the project sets itself still applies. Normal: none.",
+          "default": []
+        }
+      },
+      "description": "Which folders every tool lookup and check gets from the shell."
     },
     "Gate": {
       "type": "object",
@@ -487,8 +510,8 @@
           "minLength": 1
         },
         "until": {
-          "$ref": "#/$defs/EndDate",
-          "description": "The day it counts again, starting at midnight UTC. Normal: no expiry."
+          "description": "The day it counts again, starting at midnight UTC. Normal: no expiry.",
+          "$ref": "#/$defs/EndDate"
         }
       },
       "required": [

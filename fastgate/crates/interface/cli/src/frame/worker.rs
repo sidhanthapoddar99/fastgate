@@ -402,6 +402,7 @@ impl SharedRecipe {
             // Only the starter's end-of-run report reads whether to show insights.
             show_insights: _,
             strip_session_env,
+            remove_path,
             strict_env,
             reuse,
             // Native typecheck (`checks`) only; test workers never read it.
@@ -449,6 +450,7 @@ impl SharedRecipe {
                     fixed_limits(limits),
                     project_id,
                     strip_session_env,
+                    remove_path,
                     strict_env,
                 ),
                 (reuse, pass_env, budget, fail_fast, log, open_secrets, rust),

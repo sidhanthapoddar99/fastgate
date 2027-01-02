@@ -424,6 +424,12 @@ fn describe_folders(text: &mut String, cache: &serde_json::Value) {
     let Ok(folders) = ChangedFolders::deserialize(&cache["changed_search_path"]) else {
         return;
     };
+    let mut changed = cache["changed"].as_array().into_iter().flatten();
+    if !folders.is_empty() && cache["state"] == "fresh" && !changed.any(|part| part == "tools") {
+        text.push_str(
+            "  no known program changed, but PATH can affect commands inside the check\n",
+        );
+    }
     let why = cache["why"].as_str().unwrap_or_default();
     if let Some(words) = folders.words().filter(|words| !why.contains(words)) {
         let _ = writeln!(text, "  {words}");

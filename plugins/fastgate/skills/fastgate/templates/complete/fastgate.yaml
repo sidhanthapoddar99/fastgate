@@ -1,6 +1,6 @@
 # To look things up, not to copy: every option of .fastgate/fastgate.yaml, once. A project's own
 # file holds only what differs from the normal values. An empty file is a good one.
-min-version: 0.12.1                 # the oldest fastgate that may read this config; normal: any
+min-version: 0.12.2                 # the oldest fastgate that may read this config; normal: any
 id: shop                            # the project's name in fastgate's home; normal: its Git folder
 
 # ── THE NORMAL VALUES OF EVERY CHECK (a boundary writes only an exception) ──
@@ -12,6 +12,8 @@ checks:
   reuse: true                       # true, whole (only whole checks), false; normal: true
   wrap: [mise, exec, --]            # goes before every program that fastgate starts; normal: none
   env: { APP_MODE: test }           # every check gets these; recipes and services don't
+  path:
+    remove: [/opt/unused/bin]       # omit this absolute folder from the inherited PATH
   variables:                        # what the checks see of your shell
     mode: inherit                   # inherit, strict (only `keep`, `env` and what tools need)
     keep: [PAYMENTS_KEY]            # always handed on, to recipes and services too

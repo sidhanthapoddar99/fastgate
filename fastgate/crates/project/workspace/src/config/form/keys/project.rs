@@ -77,9 +77,23 @@ pub struct Checks {
     /// What the checks see of your shell.
     #[serde(default)]
     pub variables: Variables,
+    /// Folders of the inherited program search path.
+    #[serde(default)]
+    pub path: SearchPath,
     /// Names in a script that are data and not a program, by the script's path. Normal: none.
     #[serde(default)]
     pub data_names: BTreeMap<String, Sourced<Vec<String>>>,
+}
+
+/// Which folders every tool lookup and check gets from the shell.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SearchPath {
+    /// Absolute folders to omit from the inherited PATH before tool lookup, reuse and execution.
+    /// A PATH that the project sets itself still applies. Normal: none.
+    #[serde(default)]
+    pub remove: Texts,
 }
 
 /// What the checks see of your shell.

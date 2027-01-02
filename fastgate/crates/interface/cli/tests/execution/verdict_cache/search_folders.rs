@@ -86,6 +86,12 @@ fn a_folder_with_another_program_in_front_ends_the_pass_and_is_named() {
         other.display()
     );
     assert!(note["why"].as_str().unwrap().contains(&says), "{note}");
+    let out = f.invoke(&["why", CHECK], "one");
+    assert!(
+        stdout(&out).contains("program changed: `bash`"),
+        "{}",
+        stdout(&out)
+    );
     f.assert_reused();
 
     // The old search path finds the old pass, and `why` still says what changed since.
@@ -121,6 +127,12 @@ fn a_program_that_appears_in_a_folder_that_did_not_count_ends_the_pass() {
     write_script(&empty.join("helper"), "#!/bin/sh\n");
     let note = ran_again(&f);
     assert_eq!(note["changed"], serde_json::json!(["environment"]));
+    let out = f.invoke(&["why", CHECK], "one");
+    assert!(
+        stdout(&out).contains("no known program changed"),
+        "{}",
+        stdout(&out)
+    );
     f.assert_reused();
     write_bash(&empty);
     let note = ran_again(&f);
@@ -143,4 +155,37 @@ fn the_order_of_folders_with_programs_counts_and_the_moved_one_is_named() {
     let moved = &note["changed_search_path"]["moved"];
     assert_eq!(moved.as_array().map(Vec::len), Some(1), "{note}");
     assert!(note["why"].as_str().unwrap().contains("; in PATH moved `"));
+}
+
+#[test]
+fn a_removed_shell_folder_is_absent_from_both_the_check_and_its_pass() {
+    let (mut f, beside) = demo();
+    let bin = folder(&beside, "tools");
+    write_script(&bin.join("bash"), "#!/bin/sh\nexit 9\n");
+    let project = format!("checks: {{ path: {{ remove: ['{}'] }} }}\n", bin.display());
+    let suite = "paths: [demo/**]\ncustom: { t: { type: test, run: [bash, demo/test.sh], reads: [demo/**] } }\n";
+    f.settings(&project, suite);
+    search(&mut f, &[&bin, Path::new(SYSTEM)]);
+    f.prime();
+    search(&mut f, &[Path::new(SYSTEM)]);
+    f.assert_reused();
+}
+
+#[test]
+fn an_explicit_path_still_selects_and_keys_the_program_in_a_removed_folder() {
+    let (mut f, beside) = demo();
+    let bin = folder(&beside, "tools");
+    write_script(&bin.join("other"), "#!/bin/sh\nexit 0\n");
+    let at = bin.display();
+    let project = format!("checks: {{ path: {{ remove: ['{at}'] }} }}\n");
+    let suite = format!(
+        "paths: [demo/**]\ncustom:\n  t:\n    type: test\n    run: [bash, demo/test.sh]\n    reads: [demo/**]\n    env: {{ PATH: '{at}:{SYSTEM}' }}\n"
+    );
+    f.settings(&project, &suite);
+    search(&mut f, &[Path::new(SYSTEM)]);
+    f.prime();
+    write_bash(&bin);
+    let note = ran_again(&f);
+    assert_eq!(note["changed"], serde_json::json!(["tools"]), "{note}");
+    f.assert_reused();
 }

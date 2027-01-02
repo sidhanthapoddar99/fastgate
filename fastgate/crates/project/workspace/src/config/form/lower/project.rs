@@ -74,6 +74,7 @@ fn checks(out: &mut Out, checks: &Checks) {
     out.set(&["cache", "reuse"], checks.reuse.as_ref());
     out.set(&["cache", "env-mode"], checks.variables.mode.as_ref());
     out.list(&["cache", "strip-session-env"], &checks.variables.remove);
+    out.list(&["cache", "remove-path"], &checks.path.remove);
     for (path, names) in &checks.data_names {
         out.set(&["cache", "data-names", path], Some(names));
     }

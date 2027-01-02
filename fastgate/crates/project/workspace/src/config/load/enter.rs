@@ -14,6 +14,7 @@ use std::path::Path;
 pub struct Named {
     pub keep: Vec<String>,
     pub remove: Vec<String>,
+    pub remove_path: Vec<String>,
 }
 
 /// The steps on the way into a config. A fault of one ends the load.
@@ -35,9 +36,16 @@ impl Enter {
 
     /// A name that no config may have waits for the whole load, which says what is wrong with it.
     pub(super) fn early(&self, root: &Path, form: &Form) -> Result<(), Vec<Diagnostic>> {
+        for folder in &form.project.value.checks.path.remove {
+            if !Path::new(&folder.value).is_absolute() || folder.value.contains('\0') {
+                let code = &fastgate_diag::codes::config::BAD_VALUE;
+                return Err(vec![folder.diagnostic(code, "use an absolute folder name")]);
+            }
+        }
         let named = Named {
             keep: texts(&kept_names(form)),
             remove: texts(&form.project.value.checks.variables.remove),
+            remove_path: texts(&form.project.value.checks.path.remove),
         };
         let boundary_remove = form
             .boundaries

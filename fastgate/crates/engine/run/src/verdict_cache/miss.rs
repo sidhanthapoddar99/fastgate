@@ -165,6 +165,33 @@ fn within(sentence: &str) -> String {
     )
 }
 
+/// A search folder can affect a lookup inside a script that the check never names.
+/// Report only executables the run actually found in a newly added folder.
+pub(super) fn search_reason(note: &mut VerdictNote, before: &super::Snapshot) {
+    use fastgate_cache::input::InputKind;
+    if !note.changed.iter().any(|part| part == "tools") {
+        return;
+    }
+    let added = &note.changed_search_path.added;
+    let program = before.inputs().stamps().iter().find_map(|stamp| {
+        let (path, kind) = stamp.key();
+        if kind != InputKind::Executable {
+            return None;
+        }
+        let parent = path.parent()?.to_str()?;
+        if !added.iter().any(|folder| folder == parent) {
+            return None;
+        }
+        path.file_name()?.to_str()
+    });
+    if let Some(name) = program {
+        note.why.push_str(&format!(
+            ". program changed: `{}` is in the added folder",
+            name.escape_debug()
+        ));
+    }
+}
+
 /// What changed since this checkout's last run, or `None` when nothing that counts did.
 fn changed(diff: &VerdictDiff) -> Option<String> {
     let parts: Vec<_> = named(diff).collect();

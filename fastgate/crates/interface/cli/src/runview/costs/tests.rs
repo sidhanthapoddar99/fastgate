@@ -895,3 +895,21 @@ fn long_admission_waits_reach_the_agent_and_the_log() {
     assert!(short.get("queue_wait").is_none());
     assert!(!report_text(&short).contains("waited"));
 }
+
+#[test]
+fn only_a_single_folder_change_identifies_the_cause_of_a_path_miss() {
+    let path = if cfg!(windows) { "C:/tools" } else { "/tools" };
+    let mut target = json!({"cache": {
+        "why": NO_MATCH, "state": "fresh", "changed": ["environment"],
+        "changed_environment": ["PATH"], "changed_search_path": {"added": [path]}
+    }});
+    let name = |target: &serde_json::Value| why_ran::of(target).unwrap().name.unwrap();
+    assert_eq!(name(&target), format!("PATH folder {path}"));
+    target["cache"]["changed_search_path"] = json!({"removed": [path]});
+    assert_eq!(name(&target), format!("PATH folder {path}"));
+    target["cache"]["changed_environment"] = json!(["PATH", "USER"]);
+    assert_eq!(name(&target), "PATH");
+    target["cache"]["changed_environment"] = json!(["PATH"]);
+    target["cache"]["changed_search_path"] = json!({"moved": [path]});
+    assert_eq!(name(&target), "PATH");
+}

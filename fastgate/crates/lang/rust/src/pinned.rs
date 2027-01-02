@@ -142,7 +142,7 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
         toolchain::ask_compiler(&folder, set)
     };
     let by_name = by_name(&channel);
-    let past = past_shims(&folder, &by_name);
+    let past = past_shims(&folder, &by_name, &config.remove_path);
     let (at, variables, said) = first_right([Some(by_name), past], ask, is_pinned)?;
     let shim = (at == 1).then(|| first_rustc(&folder)).flatten();
     let shim = shim.filter(|at| !toolchain::beside_rustup(at));
@@ -246,9 +246,11 @@ fn one_pin(root: &Path, config: &Config) -> Option<(PathBuf, String)> {
 
 /// `variables` with the folder of rustup's own programs first on the search path, where they come
 /// before a shim that sets the toolchain itself. They still take `+<toolchain>`.
-fn past_shims(folder: &Path, variables: &Variables) -> Option<Variables> {
+fn past_shims(folder: &Path, variables: &Variables, remove: &[String]) -> Option<Variables> {
     let search = std::env::var_os("PATH")?;
     let home = toolchain::home(folder, |name| std::env::var_os(name)).map(|home| home.join("bin"));
+    // Do not bring back a folder that would trigger another restart.
+    let home = home.filter(|bin| !remove.iter().any(|p| bin == Path::new(p)));
     let bin = home.into_iter().chain(std::env::split_paths(&search));
     let mut bin = bin.filter(|bin| bin.is_absolute());
     let bin = bin.find(|bin| toolchain::beside_rustup(&bin.join("rustc")))?;

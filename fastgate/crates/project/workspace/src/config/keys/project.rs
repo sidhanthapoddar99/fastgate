@@ -168,6 +168,9 @@ pub struct CacheSection {
         schemars(schema_with = "crate::config::session_environment::schema")
     )]
     pub strip_session_env: Vec<Sourced<String>>,
+    /// Folders taken out of the inherited search path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_path: Vec<Sourced<String>>,
     /// How inherited environment variables reach tests: `inherit` keeps everything outside the
     /// session noise list (default); `strict` forwards only declared variables (`env` and
     /// `pass-env`) and the built-in tool list.

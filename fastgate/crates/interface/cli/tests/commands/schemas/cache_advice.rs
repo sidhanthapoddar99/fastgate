@@ -301,3 +301,23 @@ fn the_look_of_the_hour_finds_the_warning_that_the_next_run_shows() {
     assert!(!shown(), "the look comes after the answer");
     assert!(shown(), "the look after the last answer found it");
 }
+
+#[test]
+fn improve_names_the_recurring_search_folder_and_how_to_leave_it_out() {
+    let (sample, project) = tracked_sample();
+    let mut runs = three_checks(&project);
+    for run in &mut runs[..4] {
+        let reason = run.targets[0].why_ran.as_mut().unwrap();
+        reason.name = Some("PATH folder /opt/unused/bin".into());
+    }
+    sample.keep(&runs);
+    let text = crate::common::stdout(&sample.run(&["improve"]));
+    for part in [
+        "30s",
+        "2 checks missed their pass 4 times",
+        "/opt/unused/bin",
+        "checks.path.remove",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}

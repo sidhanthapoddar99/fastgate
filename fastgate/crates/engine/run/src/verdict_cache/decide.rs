@@ -654,6 +654,9 @@ impl<'a> Run<'a> {
             .chain(whole.iter().flat_map(Builds::each))
             .collect();
         self.note_changes(&mut looked.note, &looked.target, &tried, !choice.matched);
+        if !choice.matched && !looked.note.changed_search_path.is_empty() {
+            super::miss::search_reason(&mut looked.note, &looked.pending.before);
+        }
         let (pass, place) = match answer {
             Ok(hit) => hit,
             Err(reply) => {
