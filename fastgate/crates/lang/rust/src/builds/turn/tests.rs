@@ -303,6 +303,15 @@ fn the_tool_sees_eof_when_the_owner_of_the_build_goes_away() {
         .open(path.with_extension("back"))
         .unwrap();
     build.end().unwrap();
+    // A process that another test starts has a copy of both ends until its exec.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while read
+        .read(&mut [0])
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+    {
+        assert!(std::time::Instant::now() < end, "the end is still open");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     assert_eq!(read.read(&mut [0]).unwrap(), 0);
     assert_eq!(
         write.write(b"+").unwrap_err().kind(),
