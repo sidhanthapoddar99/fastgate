@@ -44,6 +44,24 @@ impl Drop for Ends<'_> {
     }
 }
 
+/// A single check may choose its workers only at launch. If an earlier stage
+/// gave threads back, claim what is free now. Nothing has started in this stage.
+pub(super) fn stage_width(
+    lease: &Lease,
+    limits: fastgate_schedule::Limits,
+) -> fastgate_diag::Result<u32> {
+    let width = lease.threads_left();
+    let wanted = lease.threads();
+    if width < wanted
+        && let Some(events) = lease.capacity_events(&limits.lending(false), false, || {})
+    {
+        return events.adjust(lease, fastgate_queue::lease::Use { width, wanted }, |_| {
+            Ok(0)
+        });
+    }
+    Ok(width)
+}
+
 impl Reserved {
     /// Runs `targets`, the run's own work at `place`, and tells it the most threads the run
     /// may get while it runs. A run that holds fewer threads than its one target could use takes
