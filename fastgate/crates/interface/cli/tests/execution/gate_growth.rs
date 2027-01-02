@@ -577,7 +577,8 @@ fn a_gate_lint_and_typecheck_grow_in_cores_and_memory() {
         sample
             .kept_command()
             .args(["gate", "--all", "--json"])
-            .envs([cold, each]),
+            // A smaller outer cgroup would leave less than 16 GiB for the four typecheck units.
+            .envs([cold, each, crate::common::FIXED_QUEUE]),
     );
     until_beside(&mut gate, "first lint unit runs on one thread", || {
         prefixed_started_count(root, "lint") == 1
