@@ -13,7 +13,7 @@ checks:
   wrap: [mise, exec, --]            # goes before every program that fastgate starts; normal: none
   env: { APP_MODE: test }           # every check gets these; recipes and services don't
   path:
-    remove: [/opt/unused/bin]       # omit this absolute folder from the inherited PATH
+    remove: [/opt/unused/bin, 'C:/extra']  # omit these folders from the inherited PATH
   variables:                        # what the checks see of your shell
     mode: inherit                   # inherit, strict (only `keep`, `env` and what tools need)
     keep: [PAYMENTS_KEY]            # always handed on, to recipes and services too

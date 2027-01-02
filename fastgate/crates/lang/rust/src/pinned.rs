@@ -3,7 +3,7 @@
 //! variable itself, so each of them could make a run green on a Rust the project does not use.
 
 use crate::toolchain::{self, Answer};
-use fastgate_workspace::config::{Config, Run, RunKind};
+use fastgate_workspace::config::{Config, Run, RunKind, session_environment};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -250,7 +250,7 @@ fn past_shims(folder: &Path, variables: &Variables, remove: &[String]) -> Option
     let search = std::env::var_os("PATH")?;
     let home = toolchain::home(folder, |name| std::env::var_os(name)).map(|home| home.join("bin"));
     // Do not bring back a folder that would trigger another restart.
-    let home = home.filter(|bin| !remove.iter().any(|p| bin == Path::new(p)));
+    let home = home.filter(|bin| !session_environment::removes_folder(bin, remove));
     let bin = home.into_iter().chain(std::env::split_paths(&search));
     let mut bin = bin.filter(|bin| bin.is_absolute());
     let bin = bin.find(|bin| toolchain::beside_rustup(&bin.join("rustc")))?;

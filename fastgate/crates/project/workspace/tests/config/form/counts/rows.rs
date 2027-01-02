@@ -301,11 +301,7 @@ fn wide() -> Vec<Row> {
             "SearchPath",
             "rust",
             "remove",
-            json!([if cfg!(windows) {
-                "C:/extra"
-            } else {
-                "/opt/extra"
-            }]),
+            json!(["/opt/extra", "C:/extra", r"D:\tools", r"\\server\share\bin"]),
             COUNTS,
         ),
         ("Variables", "rust", "mode", json!("strict"), COUNTS),

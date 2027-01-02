@@ -82,7 +82,7 @@ fn shortened(remove: &[String]) -> Result<Option<OsString>, Failure> {
         return Ok(None);
     };
     let entries = || std::env::split_paths(&search);
-    let omit = |entry: &std::path::PathBuf| remove.iter().any(|name| entry == Path::new(name));
+    let omit = |entry: &std::path::PathBuf| session_environment::removes_folder(entry, remove);
     if !entries().any(|entry| omit(&entry)) {
         return Ok(None);
     }

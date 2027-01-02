@@ -189,3 +189,38 @@ fn an_explicit_path_still_selects_and_keys_the_program_in_a_removed_folder() {
     assert_eq!(note["changed"], serde_json::json!(["tools"]), "{note}");
     f.assert_reused();
 }
+
+#[test]
+fn a_path_restart_keeps_the_target_arguments_and_exit_code() {
+    let (mut f, beside) = demo();
+    let bin = folder(&beside, "extra tools");
+    write_script(&bin.join("bash"), "#!/bin/sh\nexit 0\n");
+    let project = format!("checks: {{ path: {{ remove: ['{}/'] }} }}\n", bin.display());
+    let suite = "paths: [demo/**]\ncustom:\n  \
+                 t: { type: test, run: [bash, -c, 'exit 1'], reads: [demo/**] }\n  \
+                 other: { type: test, run: ['true'], reads: [] }\n";
+    f.settings(&project, suite);
+    search(&mut f, &[&bin, Path::new(SYSTEM)]);
+    let out = f.invoke(&["run", "--no-cache", CHECK, "--json"], "one");
+    let doc = crate::common::assert_json_exit(&out, 1);
+    assert_eq!(doc["targets"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(target(&doc, CHECK)["status"], "failed", "{doc}");
+}
+
+#[test]
+fn removing_every_folder_stops_before_any_check_runs() {
+    let (mut f, _beside) = demo();
+    f.settings(
+        "checks: { path: { remove: [/usr/bin, /bin] } }\n",
+        "paths: [demo/**]\ncustom: { t: { type: test, run: [bash, demo/test.sh], reads: [demo/**] } }\n",
+    );
+    search(&mut f, &[Path::new(SYSTEM), Path::new("/bin/")]);
+    let out = f.invoke(&["run", CHECK, "--json"], "one");
+    let doc = crate::common::assert_json_exit(&out, 3);
+    assert!(
+        doc.to_string()
+            .contains("checks.path.remove would leave no folder"),
+        "{doc}"
+    );
+    assert_eq!(f.count(), 0);
+}

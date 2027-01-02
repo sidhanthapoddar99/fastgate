@@ -37,7 +37,7 @@ impl Enter {
     /// A name that no config may have waits for the whole load, which says what is wrong with it.
     pub(super) fn early(&self, root: &Path, form: &Form) -> Result<(), Vec<Diagnostic>> {
         for folder in &form.project.value.checks.path.remove {
-            if !Path::new(&folder.value).is_absolute() || folder.value.contains('\0') {
+            if !absolute_folder(&folder.value) {
                 let code = &fastgate_diag::codes::config::BAD_VALUE;
                 return Err(vec![folder.diagnostic(code, "use an absolute folder name")]);
             }
@@ -65,4 +65,37 @@ impl Enter {
 
 fn texts(names: &[Text]) -> Vec<String> {
     names.iter().map(|name| name.value.clone()).collect()
+}
+
+/// One project config can name folders for both Unix and Windows.
+fn absolute_folder(name: &str) -> bool {
+    if name.contains('\0') {
+        return false;
+    }
+    if name.starts_with('/')
+        || matches!(name.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+    {
+        return true;
+    }
+    let Some(unc) = name.strip_prefix(r"\\") else {
+        return false;
+    };
+    let mut parts = unc.split(['/', '\\']);
+    // A UNC folder needs both a server and a share.
+    (0..2).all(|_| parts.next().is_some_and(|part| !part.is_empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::absolute_folder;
+
+    #[test]
+    fn search_folders_must_be_absolute_on_at_least_one_system() {
+        for folder in ["/opt/bin", "C:/bin", r"d:\Bin", r"\\host\share\bin"] {
+            assert!(absolute_folder(folder), "{folder:?}");
+        }
+        for folder in ["", "tools", "D:bin", r"\tools", r"\\host", "/a\0b"] {
+            assert!(!absolute_folder(folder), "{folder:?}");
+        }
+    }
 }

@@ -2,6 +2,7 @@
 
 use fastgate_base::env::{fixed_locale, fold_name, is_locale_name};
 use std::ffi::{OsStr, OsString};
+use std::path::Path;
 
 const BUILTIN: &[&str] = &[
     // Terminal emulators and shell state
@@ -204,6 +205,26 @@ impl Filtered {
     }
 }
 
+/// Match inherited PATH entries and any folder that the toolchain could add back.
+/// Path compares components, so a trailing separator makes no difference.
+pub fn removes_folder(entry: &Path, remove: &[String]) -> bool {
+    if remove.is_empty() || !entry.is_absolute() {
+        return false;
+    }
+    if cfg!(windows) {
+        let Some(entry) = entry.to_str() else {
+            return false;
+        };
+        let entry = windows_folder(entry);
+        return remove.iter().any(|name| entry == windows_folder(name));
+    }
+    remove.iter().any(|name| entry == Path::new(name))
+}
+
+fn windows_folder(name: &str) -> std::path::PathBuf {
+    name.replace('\\', "/").to_lowercase().into()
+}
+
 pub fn is_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
@@ -268,6 +289,19 @@ pub(in crate::config) fn pass_env_schema(_: &mut schemars::SchemaGenerator) -> s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_search_folders_match_across_case_and_separators() {
+        assert_eq!(
+            windows_folder(r"c:\Tools\bin\"),
+            windows_folder("C:/tools/BIN")
+        );
+        assert_eq!(
+            windows_folder(r"\\Host\Share"),
+            windows_folder("//host/share/")
+        );
+        assert_ne!(windows_folder("D:/bin"), windows_folder("C:/bin"));
+    }
 
     #[test]
     fn builtin_names_prefixes_and_xdg_session_exceptions_strip() {
