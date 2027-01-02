@@ -362,6 +362,15 @@ fn a_smaller_memory_budget_counts_the_live_grant_until_it_ends() {
 /// inherited jobserver. Its original environment cannot change after exec.
 #[test]
 fn a_cargo_command_can_take_threads_after_it_has_started() {
+    grows_through(&[]);
+}
+
+#[test]
+fn a_wrapped_cargo_command_can_take_threads_after_it_has_started() {
+    grows_through(&["env", "BUILD_LABEL=test", "nice", "-n", "1"]);
+}
+
+fn grows_through(prefix: &[&str]) {
     use std::os::unix::fs::PermissionsExt;
     if crate::common::guard_off() {
         return;
@@ -418,6 +427,7 @@ fi
                 "256MiB",
                 "--",
             ])
+            .args(prefix)
             .arg(&bin)
             .arg("build"),
     );
