@@ -123,3 +123,12 @@ fn a_module_and_an_include_outside_the_operands_never_reach_rustfmt() {
         assert_eq!(unit["checked"], 2);
     }
 }
+
+/// The formatter takes a suffix, including a file whose entire name is that suffix.
+#[test]
+fn a_source_named_dot_rs_cannot_hide_behind_a_pass() {
+    let sample = project();
+    settled(&sample, "before the new operand");
+    sample.write("src/.rs", "// formatter-fault\n");
+    assert_eq!(format(&sample, 1)["findings"][0]["file"], "src/.rs");
+}
