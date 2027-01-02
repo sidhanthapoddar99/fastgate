@@ -2,6 +2,7 @@
 //! branch moves only after that gate passed.
 
 use super::{fixture_for_linked_worktree, guard_off};
+use crate::commands::older_version::{installs, said};
 use crate::common::kinds::{KINDS, kinds};
 use crate::common::{LIGHT_JOBS, Sample, code, commit, conforms, git, git_command};
 use serde_json::Value;
@@ -88,9 +89,27 @@ fn tip(dir: &Path, rev: &str) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// Records a newer fastgate in the home, and gives what a run says of it.
+#[track_caller]
+fn installs_newer(sample: &Sample) -> String {
+    let out = sample.run(&["home", "init"]);
+    assert_eq!(code(&out), 0, "a home that can hold the record");
+    let program = sample.home.path().join("newer-fastgate");
+    installs(sample, &program, "999.0.0");
+    said("999.0.0", &program)
+}
+
+/// The merge tells the line of its run about a newer fastgate.
+#[track_caller]
+fn assert_repeats(doc: &Value, line: &str) {
+    assert_eq!(doc["run"]["newer_fastgate"]["line"], line, "{doc:#}");
+    let progress = doc["progress"].as_array().expect("its lines");
+    assert!(progress.contains(&format!("run: {line}").into()), "{doc:#}");
+}
+
 /// An ignored local file changes a boundary in the branch's checkout: the gate's definition is not
 /// all in the commit, which is rare and allowed, so the gate warns and names the boundary, and the
-/// merge's own report repeats it.
+/// merge's own report repeats it. It repeats too that a newer fastgate is installed.
 #[test]
 fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
     if guard_off() {
@@ -102,7 +121,9 @@ fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
     crate::common::write(root, ".git/info/exclude", ".fastgate/local/\n");
     let local = ".fastgate/local/boundaries/app.yaml";
     crate::common::write(&diverged.slot, local, "limit: 5m\n");
+    let line = installs_newer(&diverged.sample);
     let doc = diverged.merge(0);
+    assert_repeats(&doc, &line);
     let warned = |list: &Value| {
         let cause = |d: &Value| d["cause"].as_str().map(str::to_owned);
         let mut warnings = list.as_array().into_iter().flatten();

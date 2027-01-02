@@ -22,7 +22,7 @@ docs/, README.md, .github/                    read by no test
 
 ```yaml
 # .fastgate/fastgate.yaml
-min-version: 0.9.0
+min-version: 0.12.0
 ```
 
 ```yaml
@@ -75,7 +75,7 @@ Traps:
 
 ```yaml
 # .fastgate/fastgate.yaml
-min-version: 0.9.0
+min-version: 0.12.0
 ```
 
 ```yaml
@@ -122,7 +122,7 @@ A Rust workspace whose store tests need PostgreSQL, a Python worker tested with 
 
 ```yaml
 # .fastgate/fastgate.yaml
-min-version: 0.9.0
+min-version: 0.12.0
 ```
 
 ```yaml
@@ -200,7 +200,7 @@ An API tested with pytest needs Redis from a Compose file, and a second suite st
 
 ```yaml
 # .fastgate/fastgate.yaml
-min-version: 0.9.0
+min-version: 0.12.0
 ```
 
 ```yaml
@@ -250,7 +250,7 @@ A TypeScript project with ESLint in place of Oxlint, shell scripts, and a check 
 
 ```yaml
 # .fastgate/fastgate.yaml
-min-version: 0.9.0
+min-version: 0.12.0
 ```
 
 ```yaml

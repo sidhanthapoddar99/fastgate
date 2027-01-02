@@ -9,7 +9,7 @@
 #   README.md                      read by no test
 # Under Microsoft.Testing.Platform, each test project needs xunit v3 or the package
 # Microsoft.Testing.Extensions.TrxReport, else its tests count as one.
-min-version: 0.9.0
+min-version: 0.12.0
 
 gate:
   without: [typecheck]              # the test build compiles every project

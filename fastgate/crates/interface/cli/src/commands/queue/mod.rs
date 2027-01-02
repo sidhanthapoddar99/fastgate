@@ -158,7 +158,15 @@ fn current_limits(home: &std::path::Path) -> fastgate_diag::Result<Limits> {
 pub(crate) fn limits(
     reserve: &fastgate_workspace::config::global::Reserve,
 ) -> fastgate_diag::Result<Limits> {
-    let parsed = reserve.limits()?;
+    limits_on(reserve, fastgate_base::starter::in_ci())
+}
+
+/// [`limits`] on a machine that is a CI server, or is none.
+pub(crate) fn limits_on(
+    reserve: &fastgate_workspace::config::global::Reserve,
+    ci: bool,
+) -> fastgate_diag::Result<Limits> {
+    let parsed = reserve.limits_for(ci)?;
     Ok(Limits::new(
         parsed.cpu,
         parsed.memory,

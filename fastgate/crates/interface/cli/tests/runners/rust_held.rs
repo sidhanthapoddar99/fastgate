@@ -259,6 +259,16 @@ fn apart_and_as_a_group(sample: &Sample) {
         doc
     };
     let passes = |checks: &[&str]| ends(root, checks, 0);
+    let why = || {
+        let out = sample
+            .kept_command()
+            .args(["why", "rust.alpha"])
+            .output()
+            .expect("why");
+        assert!(out.status.success());
+        crate::common::stdout(&out)
+    };
+    let shared = "The last pass used a build with packages from rust.beta.";
     // A source written too recently has a time that cannot be trusted yet.
     let settle = || std::thread::sleep(std::time::Duration::from_millis(2_200));
     edit(root, false, "nothing held");
@@ -266,6 +276,7 @@ fn apart_and_as_a_group(sample: &Sample) {
     let doc = passes(one);
     assert_eq!(target(&doc, "rust.alpha")["rust_build"], "alone", "{doc}");
     assert_reused(&passes(one), one);
+    assert!(!why().contains(shared));
     // A failure in the group's build takes back the pass that `alpha` made alone.
     ends(root, both, 1);
     let doc = ends(root, one, 1);
@@ -273,7 +284,9 @@ fn apart_and_as_a_group(sample: &Sample) {
     edit(root, true, "the group runs");
     settle();
     passes(both);
+    assert!(why().contains(shared), "{}", why());
     assert_reused(&passes(one), one);
+    assert!(why().contains(shared), "{}", why());
     assert_reused(&passes(both), both);
 
     // Another checkout has no build of the group, and `alpha` alone lacks the feature.
@@ -317,5 +330,102 @@ fn a_broken_package_the_edit_did_not_reach_leaves_the_edited_one_its_own_build()
         (0, 1),
         "{:?}",
         second.calls
+    );
+}
+
+#[test]
+fn improve_names_the_extra_dependency_feature_and_how_to_test_alone() {
+    let sample = workspace(&apart());
+    let out = sample
+        .kept_command()
+        .arg("improve")
+        .output()
+        .expect("improve");
+    let text = crate::common::stdout(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("rust.alpha may pass only with the other checks"),
+        "{text}"
+    );
+    assert!(text.contains("cargo test -p alpha"), "{text}");
+    assert!(text.contains("alpha/Cargo.toml"), "{text}");
+    assert!(text.contains(r#"features = ["extra"]"#), "{text}");
+    assert!(!text.contains("cargo test -p beta"), "{text}");
+    let (doc, _) = document(
+        &sample
+            .kept_command()
+            .args(["improve", "--json"])
+            .output()
+            .expect("improve"),
+    );
+    let changes = doc["changes"].as_array().expect("changes");
+    assert_eq!(changes.len(), 1, "{doc}");
+    assert!(
+        changes[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("cargo test -p alpha")
+    );
+}
+
+#[test]
+fn improve_skips_a_group_when_cargo_cannot_read_its_locked_tree() {
+    let sample = workspace(&apart());
+    let lock = sample.dir.path().join("Cargo.lock");
+    fs::remove_file(&lock).expect("remove the fixture lock");
+    let out = sample
+        .kept_command()
+        .args(["improve", "--json"])
+        .output()
+        .expect("improve");
+    let (doc, _) = document(&out);
+    assert!(out.status.success(), "{doc}");
+    assert_eq!(doc["changes"], serde_json::json!([]));
+    assert!(!lock.exists());
+}
+
+#[test]
+fn improve_compares_the_group_once_and_limits_the_one_finding_to_three_checks() {
+    let groups = ["a", "b", "c", "d", "enables"];
+    let checks = groups.map(|n| format!("{n}: {{ packages: [{n}] }}"));
+    let sample = Sample::with_config(&[("boundaries/rust.yaml", &boundary(&checks.join("\n")))]);
+    let root = sample.dir.path();
+    let mut crates = vec![("dep", "[features]\nextra=[]\n", "")];
+    for name in groups {
+        let dep = if name == "enables" {
+            "[dependencies]\ndep={path='../dep',features=['extra']}\n"
+        } else {
+            "[dependencies]\ndep={path='../dep'}\n"
+        };
+        crates.push((name, dep, "#[test] fn works() {}\n"));
+    }
+    write_workspace(root, &crates);
+    generate_lockfile(root);
+    commit(root, "four checks could use the feature");
+    let tools = tempfile::tempdir().expect("tools");
+    let calls = tools.path().join("trees");
+    let body = format!(
+        r#"if [ "$1" = tree ]; then echo "$*" >> '{}'; fi"#,
+        calls.display()
+    );
+    let path = crate::common::fixture::cargo_shim(tools.path(), &body);
+    let out = sample
+        .kept_command()
+        .args(["improve", "--json"])
+        .env("PATH", &path)
+        .output()
+        .expect("improve");
+    let (doc, _) = document(&out);
+    assert!(out.status.success(), "{doc}");
+    let changes = doc["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{doc}");
+    let message = changes[0]["message"].as_str().unwrap();
+    assert_eq!(message.matches("cargo test -p").count(), 3, "{message}");
+    let lines = fs::read_to_string(calls).expect("Cargo calls");
+    assert_eq!(lines.lines().count(), 4, "{lines}");
+    assert!(
+        lines
+            .lines()
+            .all(|s| s.contains("--locked") && s.contains("--offline"))
     );
 }

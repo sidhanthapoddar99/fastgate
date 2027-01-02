@@ -1,6 +1,6 @@
 # To look things up, not to copy: every option of .fastgate/fastgate.yaml, once. A project's own
 # file holds only what differs from the normal values. An empty file is a good one.
-min-version: 0.9.0                  # the oldest fastgate that may read this config; normal: any
+min-version: 0.12.1                 # the oldest fastgate that may read this config; normal: any
 id: shop                            # the project's name in fastgate's home; normal: its Git folder
 
 # ── THE NORMAL VALUES OF EVERY CHECK (a boundary writes only an exception) ──

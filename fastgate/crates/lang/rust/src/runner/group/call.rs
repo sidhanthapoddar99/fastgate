@@ -56,12 +56,12 @@ pub(super) fn of<'g>(
     ctx: &RunCtx<'_>,
     metadata: &Metadata,
     group: &'g RustGroup,
-) -> Option<Call<'g>> {
+) -> Option<(Call<'g>, bool)> {
     let named = |shares: &'g [RustShare]| shares.iter().find(|share| share.name == ctx.target);
     if group.guest {
         let share = named(&group.guests)?;
         let from = tests_from(group, (&share.packages, &share.targets), metadata)?;
-        return (from != TestsFrom::OwnBuild).then(|| whole(group, share));
+        return (from != TestsFrom::OwnBuild).then(|| (whole(group, share), false));
     }
     let share = named(&group.shares)?;
     let (call, narrowed) = for_share(metadata, group, share);
@@ -71,7 +71,7 @@ pub(super) fn of<'g>(
              run, so this target builds with the members that name its own kinds",
         );
     }
-    Some(call)
+    Some((call, narrowed))
 }
 
 /// The group call that `build` would make under `group`, without a runner context.
@@ -190,6 +190,29 @@ fn exact(metadata: &Metadata, specs: &[String]) -> Option<BTreeSet<String>> {
 }
 
 impl Call<'_> {
+    /// Only the shares that contributed extra packages to this call. A guest uses the
+    /// build without adding packages, and a narrowed call leaves out other target kinds.
+    pub(super) fn built_with(&self, group: &RustGroup, narrowed: bool) -> Vec<String> {
+        let mine: BTreeSet<_> = self
+            .share
+            .packages
+            .iter()
+            .map(|p| RustBuild::package_spec(p).0)
+            .collect();
+        group
+            .shares
+            .iter()
+            .filter(|other| !narrowed || other.targets == self.share.targets)
+            .filter(|other| {
+                other
+                    .packages
+                    .iter()
+                    .any(|p| !mine.contains(RustBuild::package_spec(p).0))
+            })
+            .map(|other| other.name.clone())
+            .collect()
+    }
+
     /// Whether `targets` are some of the kinds this call builds by default, so that a test it built,
     /// or could not build, may be one that they do not name.
     pub(super) fn builds_beyond(&self, targets: &RustTargets) -> bool {

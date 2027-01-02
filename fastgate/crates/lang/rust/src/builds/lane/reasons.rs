@@ -2,7 +2,7 @@
 //! could give one checkout another one's result, or that Cargo would let override the lane.
 
 use super::super::cargo_config::Config;
-use super::super::{free_choice, rust_build};
+use super::super::{cargo, free_choice, rust_build};
 use super::key::Key;
 use crate::metadata::{Query, lint::Metadata};
 use fastgate_workspace::config::{Run, RustBuild};
@@ -10,7 +10,6 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const PATH: &str = "PATH";
 /// The first Cargo whose names keep every kind of own crate apart.
@@ -175,20 +174,6 @@ pub(super) fn shareable(root: &Path, runs: &[&Run], workspace: &Path) -> Result<
         .map_err(|why| format!("Cargo.lock could not be read: {why}"))?;
     let builds = runs.iter().filter_map(|run| rust_build(run));
     own_crates(&lock, members, &selected(builds))
-}
-
-fn cargo(cwd: &Path, env: &BTreeMap<String, String>, words: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("cargo");
-    command
-        .args(words)
-        .current_dir(cwd)
-        .envs(env)
-        .envs(fastgate_base::env::ASK_ONLY);
-    let ask = || fastgate_base::launch::output(&mut command);
-    let out = fastgate_base::started::asking(ask).ok();
-    let out = out.filter(|out| out.status.success());
-    out.and_then(|out| String::from_utf8(out.stdout).ok())
-        .ok_or_else(|| format!("`cargo {}` failed", words[0]))
 }
 
 fn new_enough(version: &str) -> Result<(), String> {

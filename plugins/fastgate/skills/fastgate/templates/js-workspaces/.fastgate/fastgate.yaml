@@ -10,4 +10,4 @@
 #   each package          package.json, tsconfig.json, src/
 # Install the packages first, because fastgate installs nothing. It finds the tools in the
 # node_modules of the main folder. Vitest must be 3 or newer, Jest 29 or newer.
-min-version: 0.9.0
+min-version: 0.12.0

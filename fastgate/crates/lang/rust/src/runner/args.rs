@@ -23,7 +23,7 @@ pub(super) fn cargo_args(build: &RustBuild) -> Vec<String> {
     args
 }
 
-pub(super) fn cargo_selection_args(build: &RustBuild) -> Vec<String> {
+pub(crate) fn cargo_selection_args(build: &RustBuild) -> Vec<String> {
     let mut args = vec![
         "--locked".into(),
         "--manifest-path".into(),
@@ -44,7 +44,7 @@ pub(super) fn packages(argv: &[String]) -> Vec<String> {
     named.map(|two| two[1].clone()).collect()
 }
 
-pub(super) fn cargo_target_args(targets: &RustTargets) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn cargo_target_args(targets: &RustTargets) -> impl Iterator<Item = String> + '_ {
     [
         (targets.lib, "--lib"),
         (targets.bins, "--bins"),

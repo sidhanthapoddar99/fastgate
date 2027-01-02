@@ -7,7 +7,7 @@
 # When the first app arrives, copy its boundary file from the template of its kind, such as
 # `python` or `bun-web`, take `gate` out of this file, and give the check in repo.yaml
 # `type: check`.
-min-version: 0.9.0
+min-version: 0.12.0
 
 gate:
   without: [lint, typecheck]        # no app yet, so there is nothing to lint

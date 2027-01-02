@@ -12,7 +12,7 @@ After at least five seconds of measured waiting, the result of `fastgate run` an
 
 | Command | Shows |
 |---|---|
-| `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |
+| `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script. A run of an older fastgate than this one has its version beside it |
 | `fastgate queue why <run>` | what a waiting run waits for, and behind which runs |
 | `fastgate status --machine` | the queue, the load on CPU, memory and disks, recent runs, and what fastgate can use on this machine |
 
@@ -194,7 +194,7 @@ target-dir: target/tests
 ram-test-programs: true  # only if tests can run from a different folder
 ```
 
-`ram-test-programs` defaults to `false`. Set it only in the project's Rust language file. It allows test programs in the checkout's own build folder to move to RAM. A test that locates files relative to `current_exe()` will look in the RAM folder, and an isolated runner may not see that folder at all. Leave it off in either case. The setting does not change shared build lanes.
+`ram-test-programs` defaults to `false`. It needs fastgate 0.12.1, so raise `min-version` with it. Set it only in the project's Rust language file. It allows test programs in the checkout's own build folder to move to RAM. A test that locates files relative to `current_exe()` will look in the RAM folder, and an isolated runner may not see that folder at all. Leave it off in either case. The setting does not change shared build lanes.
 
 A `build-type` of the project's own can use it too, and so can builds with values such as `CARGO_PROFILE_TEST_DEBUG`. Only incremental builds have files for RAM. A `release` build is not incremental unless `Cargo.toml` says `incremental = true` for it.
 

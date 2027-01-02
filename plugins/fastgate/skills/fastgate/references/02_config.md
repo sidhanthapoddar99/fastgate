@@ -22,7 +22,7 @@ Most projects need `fastgate.yaml` and one or two boundaries. `fastgate init` wr
 
 ```yaml
 # .fastgate/fastgate.yaml
-min-version: 0.10.13
+min-version: 0.12.0
 ```
 
 ```yaml
@@ -106,7 +106,7 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 
 | Key | Meaning |
 |---|---|
-| `min-version` | the oldest fastgate that may read this config. It is read before every other key, so an older one says which version to install (FG2035). Raise it when you use a key of a newer release |
+| `min-version` | the oldest fastgate that may read this config. It is read before every other key, so an older one says which version to install (FG2035). Raise it when you use a key of a newer release, and to at least 0.12.0 when CI, a hook or a script counts on `fastgate run` checking everything |
 | `id` | the project's name in fastgate's home. Normal: its Git folder, which all worktrees share |
 | `checks` | the normal values for every check, below |
 | `gate` | `without: [lint, typecheck]`: this project has no such check, on purpose. Without it a run goes on too, and names the code that no tool looked at. It is an error when a boundary has such a check |

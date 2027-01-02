@@ -258,6 +258,7 @@ impl Run<'_> {
                 if let Err(why) = &of.kept
                     && self.stored.remove(&of.name)
                 {
+                    note.built_with.clear();
                     note.told.kept = Some(Err(why.clone()));
                     note.why = format!("the graph did not store the result: {why}");
                 }

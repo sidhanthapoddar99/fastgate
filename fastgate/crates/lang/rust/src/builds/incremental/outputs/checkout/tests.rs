@@ -27,10 +27,12 @@ fn saving_obeys_cargo_locks_and_keeps_the_program_at_its_original_time() {
     let written = AtomicU64::new(0);
     let stage = || save(&ram, &package, &written).unwrap();
     let lock = File::open(disk.path().join("debug/.cargo-build-lock")).unwrap();
+    // What a process that another test starts has until its exec. Closing `lock` alone isn't enough.
+    let _copy = lock.try_clone().unwrap();
     lock.try_lock().unwrap();
     assert!(stage()().is_err());
     assert!(path.is_symlink());
-    drop(lock);
+    lock.unlock().unwrap();
     let publish = stage();
     assert_eq!(fs::read(&path).unwrap(), b"built");
     publish().unwrap();

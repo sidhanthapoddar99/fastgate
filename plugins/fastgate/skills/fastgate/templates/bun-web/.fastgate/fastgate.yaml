@@ -7,4 +7,4 @@
 #   public/             static files that no test reads, so no boundary lists them
 #   docs/, README.md    read by no test
 # Run `bun install` first, because fastgate installs nothing.
-min-version: 0.9.0
+min-version: 0.12.0

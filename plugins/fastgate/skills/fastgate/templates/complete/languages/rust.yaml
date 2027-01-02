@@ -12,6 +12,7 @@ typecheck: {}
 target-dir: target                  # Cargo's build folder; normal: what Cargo picks
 build-type: dev                     # Cargo's profile: dev, release or your own; normal: dev
 share-builds: auto                  # worktrees take turns on build folders: true, false, auto
+ram-test-programs: false            # test programs in RAM too, where ram.budget is set; normal: false
 
 profile:                            # how the tests are compiled; normal: Cargo's own, with debug 0
   opt-level: 1

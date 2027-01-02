@@ -25,6 +25,25 @@ use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 /// Makes one folder below the build cache, or says why it could not.
 pub type Entry<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
 
+/// Ask Cargo about a build without installing a toolchain.
+fn cargo(
+    cwd: &Path,
+    env: &std::collections::BTreeMap<String, String>,
+    words: &[&str],
+) -> Result<String, String> {
+    let mut command = std::process::Command::new("cargo");
+    command
+        .args(words)
+        .current_dir(cwd)
+        .envs(env)
+        .envs(fastgate_base::env::ASK_ONLY);
+    let ask = || fastgate_base::launch::output(&mut command);
+    let out = fastgate_base::started::asking(ask).ok();
+    let out = out.filter(|out| out.status.success());
+    out.and_then(|out| String::from_utf8(out.stdout).ok())
+        .ok_or_else(|| format!("`cargo {}` failed", words[0]))
+}
+
 /// The command line with Cargo's CLI override for a RAM placement or a lane, before the harness's
 /// own arguments, so it affects this invocation without reaching the tests it runs.
 pub fn cargo_command(placement: &Placement, mut args: Vec<String>) -> Vec<String> {

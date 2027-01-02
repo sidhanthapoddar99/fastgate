@@ -322,6 +322,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 - A warning of clippy is red. One clippy run answers lint and type check, so Rust needs no `typecheck` of its own. Another system does: `lint: { also: { wasm: { platform: wasm32-unknown-unknown } } }`, with its standard library installed (`rustup target add`).
 - A snapshot or fixture is counted for the package that it lies in, and for those built from it. When another package reads it, write `reads` in the group.
 - Groups with the same settings share one build. A group with other `features` builds alone. When two groups test one package with different features, fastgate keeps their final programs in separate folders. It shares intermediate builds when Cargo supports a separate build folder. An older Cargo can build the dependencies once per variant. To start a helper, use Cargo’s path, such as `env!("CARGO_BIN_EXE_app")`. A fixed path such as `target/debug/app` can point to another build.
+- `fastgate why api.unit` names the other checks whose packages shared the build when the pass recorded them. For a missing dependency feature use `fastgate improve` and try the package separately as described in `19_analyze.md`.
 - A `custom` or a recipe that calls Cargo itself does not see `rust.yaml`. Say what it needs in its `env`, such as `CARGO_PROFILE_TEST_DEBUG: "0"`.
 - A second Cargo workspace in the project, with a `Cargo.lock` of its own, is a boundary of its own.
 

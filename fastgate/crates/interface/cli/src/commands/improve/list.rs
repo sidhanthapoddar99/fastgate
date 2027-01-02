@@ -56,6 +56,27 @@ pub(super) struct Change {
     pub(super) others: Vec<String>,
 }
 
+impl Change {
+    /// An offline comparison of this checkout, outside the measured findings.
+    pub(super) fn shared_features(message: String) -> Self {
+        Self {
+            title: "Rust tests with extra features in a shared build".to_owned(),
+            message: Some(message),
+            kind: Some("test".to_owned()),
+            target: None,
+            code: None,
+            cause: None,
+            time_ms: None,
+            no_time: Some(NoTime::Unknown),
+            sure: None,
+            left_out: None,
+            next: None,
+            suggestions: Vec::new(),
+            others: Vec::new(),
+        }
+    }
+}
+
 /// The runs whose time the suggestions are measured on.
 #[derive(Clone, Copy, Serialize)]
 pub(super) struct Period {

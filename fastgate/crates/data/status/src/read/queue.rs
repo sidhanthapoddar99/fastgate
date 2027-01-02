@@ -272,6 +272,7 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
         class: w.class.name().into(),
         priority: priority(w.priority).into(),
         started_by: w.started_by.clone(),
+        fastgate: w.fastgate.clone(),
         threads_min: w.threads_min,
         threads_max: w.threads_max,
         memory: w.memory,

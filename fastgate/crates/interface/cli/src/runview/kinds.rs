@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// What a run tells beside its checks, in the order of the report. Each has a `line`.
-const BESIDE: [&str; 7] = [
+const BESIDE: [&str; 8] = [
     "without_tool",
     "vulnerabilities",
     "secrets",
@@ -17,6 +17,7 @@ const BESIDE: [&str; 7] = [
     "always_run_reused",
     "only_when_asked",
     "always_run_again",
+    "newer_fastgate",
 ];
 
 /// Writes the `kinds` of a run whose checks were all the test runner's. A run of several kinds

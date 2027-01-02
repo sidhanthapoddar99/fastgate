@@ -1,5 +1,6 @@
 //! Read rustfmt's progress and the names it prints for files with a diff.
 
+use fastgate_base::fs::windows_rules::comparable;
 use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_exec::process::capture::Output;
 use fastgate_lint::parse::Report;
@@ -7,11 +8,12 @@ use fastgate_lint::run::invoke::excerpt;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// One timing line and two labels, plus the operand, its absolute path and a config path.
+/// One timing line and two labels, plus the operand, its absolute path and a config path. On Windows
+/// the operand is an absolute path too.
 pub(super) fn allowance(root: &Path, files: &[String]) -> usize {
     let root = root.as_os_str().len();
     files.iter().fold(0usize, |total, file| {
-        total.saturating_add(160 + 2 * root + 3 * file.len())
+        total.saturating_add(160 + 3 * root + 3 * file.len())
     })
 }
 
@@ -37,8 +39,10 @@ pub(crate) fn read(out: &Output, place: Place<'_>, supplied: &[String]) -> Resul
             .map_err(|_| "an operand is outside the working folder")?;
         operands.insert(word, file.as_str());
     }
+    // rustfmt resolves each file first, which gives the path a prefix of its own on Windows.
     let operand = |name: &str| {
-        let path = Path::new(name);
+        let path = comparable(name);
+        let path = Path::new(&*path);
         let path = path.strip_prefix(place.cwd).unwrap_or(path);
         operands
             .get(path.strip_prefix(".").unwrap_or(path))
@@ -139,6 +143,18 @@ mod tests {
         assert!(report("Formatting Formatting a b.rs\na b.rs\n").is_err());
         assert!(report("Formatting outside.rs\n").is_err());
         assert!(report("a b.rs\n").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_resolved_name_is_the_same_file() {
+        let config = r"Using rustfmt config file \\?\C:\p\rustfmt.toml for \\?\C:\p\app\a b.rs";
+        let out =
+            format!("{config}\nFormatting \\\\?\\C:\\p\\app\\a b.rs\n\\\\?\\C:\\p\\app\\a b.rs\n");
+        let got = report(&out).unwrap();
+        assert_eq!(got.sources, ["app/a b.rs"]);
+        assert_eq!(got.findings[0].file.as_deref(), Some("app/a b.rs"));
+        assert!(report("Formatting \\\\?\\C:\\other\\a b.rs\n").is_err());
     }
 
     #[test]

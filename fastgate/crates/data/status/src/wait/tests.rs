@@ -71,6 +71,7 @@ fn waiter(run: &str, place: usize, estimate_ms: Option<u64>) -> Waiting {
         class: "suite".into(),
         priority: "normal".into(),
         started_by: Starter::Unknown,
+        fastgate: None,
         threads_min: 4,
         threads_max: 8,
         memory: 6 << 30,

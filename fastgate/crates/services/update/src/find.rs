@@ -116,14 +116,6 @@ pub(crate) fn version_of(newest: &Newest, archive: &str) -> Option<(String, [u8;
     Some((version.to_owned(), sum))
 }
 
-/// Whether `version` is above `have`. A version that does not read is never newer.
-pub fn newer(version: &str, have: &str) -> bool {
-    match (parse_semver(version), parse_semver(have)) {
-        (Some(version), Some(have)) => version > have,
-        _ => false,
-    }
-}
-
 /// The SHA-256 a SHA256SUMS file names for `archive`.
 fn sum_in(sums: &str, archive: &str) -> Option<[u8; 32]> {
     sums.lines().find_map(|line| {
@@ -168,15 +160,6 @@ fn no_release(cause: String) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_version_is_newer_by_its_numbers_and_one_that_does_not_read_never_is() {
-        assert!(newer("0.10.0", "0.9.9"));
-        assert!(!newer("0.3.1", "0.3.1"));
-        assert!(!newer("0.3.0", "0.3.1"));
-        assert!(!newer("next", "0.3.1"));
-        assert!(!newer("0.3.2", "unknown"));
-    }
 
     #[test]
     fn a_list_gives_its_releases_the_highest_first() {

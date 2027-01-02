@@ -11,10 +11,9 @@ use super::{Place, Reserved, Work, growth_limits, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
-use fastgate_queue::lease::CapacityEvents;
-#[cfg(test)]
-use fastgate_queue::lease::LOOKS_AGAIN;
+use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
 use fastgate_queue::run_table::Turns;
+use fastgate_queue::store::Cores;
 use fastgate_schedule::run_table::Allowance;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -44,6 +43,24 @@ impl Drop for Ends<'_> {
     }
 }
 
+/// A single check may choose its workers only at launch. If an earlier stage
+/// gave threads back, claim what is free now. Nothing has started in this stage.
+pub(super) fn stage_width(
+    lease: &Lease,
+    limits: fastgate_schedule::Limits,
+) -> fastgate_diag::Result<u32> {
+    let width = lease.threads_left();
+    let wanted = lease.threads();
+    if width < wanted
+        && let Some(events) = lease.capacity_events(&limits.lending(false), false, || {})
+    {
+        return events.adjust(lease, fastgate_queue::lease::Use { width, wanted }, |_| {
+            Ok(0)
+        });
+    }
+    Ok(width)
+}
+
 impl Reserved {
     /// Runs `targets`, the run's own work at `place`, and tells it the most threads the run
     /// may get while it runs. A run that holds fewer threads than its one target could use takes
@@ -62,6 +79,10 @@ impl Reserved {
             None
         };
         let Some((allowance, wanted)) = self.may_grow(work, plan) else {
+            if coordinator && let Some(stage) = self.fixed_stage(work, plan) {
+                let limits = growth_limits(&self.lease, plan, self.limits);
+                return self.fixed(stage, limits, targets);
+            }
             return looks.during(|| {}, || targets(self.width));
         };
         let limits = growth_limits(&self.lease, plan, self.limits);
@@ -77,6 +98,64 @@ impl Reserved {
             &self.peak_width,
             |most| looks.during(wake, || targets(most)),
         )
+    }
+
+    /// The command keeps the width it was launched with. The enclosing run can still lend
+    /// the threads this stage leaves idle, without changing its child's settings.
+    fn fixed_stage(&self, work: &Work<'_>, plan: Option<&WorkerPlan>) -> Option<(u32, u32)> {
+        let [target] = work.picked.targets.as_slice() else {
+            return None;
+        };
+        let kind = &work.loaded.config.runs[target].kind;
+        if !super::is_gate(&self.lease)
+            || !owns_grant(&self.lease, plan, work.run_id)
+            || is_rust(kind)
+        {
+            return None;
+        }
+        // An explicitly serial check starts on one thread without resizing
+        // the lease. Otherwise the launch width includes any threads reclaimed
+        // after the worker read the lease.
+        let width = if kind.one_thread() {
+            self.lease.threads_left()
+        } else {
+            self.width
+        };
+        let slots = fastgate_run::width::leaf_width(kind).min(self.width).max(1);
+        (width > 1).then_some((width, slots))
+    }
+
+    fn fixed<T>(
+        &self,
+        (width, slots): (u32, u32),
+        limits: fastgate_schedule::Limits,
+        work: impl FnOnce(u32) -> T,
+    ) -> T {
+        let (lease, peak, start) = (&self.lease, &self.peak_width, self.width);
+        let start_watch = move |send: &mpsc::Sender<Told>, receive: &mpsc::Receiver<Told>| {
+            let mut cores = (start > 1).then(|| lease.cores()).flatten();
+            if let Some(cores) = &mut cores {
+                cores.look();
+            }
+            // A fixed tool cannot use a late grant for a new start. If it ends within one
+            // sample, it gives everything back sooner than the first useful reading.
+            if !matches!(
+                receive.recv_timeout(Cores::EVERY),
+                Err(RecvTimeoutError::Timeout)
+            ) {
+                return None;
+            }
+            let events = WidthWatch::events(lease, &limits, false, send.clone())?;
+            Some(Grows {
+                lease,
+                events,
+                demand: Demand::Fixed { slots, cores },
+                width,
+                peak,
+                most: width,
+            })
+        };
+        watching(mpsc::channel(), start_watch, || work(start))
     }
 
     /// The memory the run's cases share and the threads its target could use, when the run holds a
@@ -110,14 +189,22 @@ impl WidthWatch {
         more_memory: bool,
     ) -> Option<Self> {
         let (send, receive) = mpsc::channel();
-        let wake = send.clone();
-        let events = lease.capacity_events(limits, more_memory, move || {
-            let _ = wake.send(Told::Capacity);
-        })?;
+        let events = Self::events(lease, limits, more_memory, send.clone())?;
         Some(Self {
             events,
             send,
             receive,
+        })
+    }
+
+    fn events(
+        lease: &Lease,
+        limits: &fastgate_schedule::Limits,
+        more_memory: bool,
+        wake: mpsc::Sender<Told>,
+    ) -> Option<CapacityEvents> {
+        lease.capacity_events(limits, more_memory, move || {
+            let _ = wake.send(Told::Capacity);
         })
     }
 
@@ -138,42 +225,54 @@ impl WidthWatch {
         peak: &AtomicU32,
         work: impl FnOnce(u32) -> T,
     ) -> T {
-        let Self {
-            events,
-            send,
-            receive,
-        } = self;
-        // Capacity freed before the watch began wakes nobody.
-        let _ = send.send(Told::Capacity);
-        let most = wanted.min(events.ceiling()).max(width);
+        let most = wanted.min(self.events.ceiling()).max(width);
         let grows = Grows {
             lease,
-            events,
-            turns,
-            allowance,
+            events: self.events,
+            demand: Demand::Table(turns, allowance),
             width,
             peak,
             most,
         };
-        let ended = &AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            let ends = Ends { told: send, ended };
-            let _ = std::thread::Builder::new()
-                .name("fastgate growth".into())
-                .spawn_scoped(scope, move || grows.until_ended(&receive, ended));
-            let out = work(most);
-            drop(ends);
-            out
-        })
+        watching((self.send, self.receive), |_, _| Some(grows), || work(most))
     }
+}
+
+fn watching<'a, T>(
+    (send, receive): (mpsc::Sender<Told>, mpsc::Receiver<Told>),
+    start: impl FnOnce(&mpsc::Sender<Told>, &mpsc::Receiver<Told>) -> Option<Grows<'a>> + Send,
+    work: impl FnOnce() -> T,
+) -> T {
+    let ended = &AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let ends = Ends {
+            told: send.clone(),
+            ended,
+        };
+        let _ = std::thread::Builder::new()
+            .name("fastgate growth".into())
+            .spawn_scoped(scope, move || {
+                if let Some(grows) = start(&send, &receive) {
+                    // Capacity freed before the watch began wakes nobody.
+                    let _ = send.send(Told::Capacity);
+                    grows.until_ended(&receive, ended);
+                }
+            });
+        let out = work();
+        drop(ends);
+        out
+    })
+}
+
+enum Demand {
+    Table(Turns, Allowance),
+    Fixed { slots: u32, cores: Option<Cores> },
 }
 
 struct Grows<'a> {
     lease: &'a Lease,
     events: CapacityEvents,
-    /// The run's table, whose slots the target's builds and cases take.
-    turns: Turns,
-    allowance: Allowance,
+    demand: Demand,
     /// The threads up to which the run starts work now.
     width: u32,
     /// Records the highest width reached for the final report.
@@ -187,21 +286,8 @@ impl Grows<'_> {
     /// has all it could use. A run that borrows goes on, because others may come.
     fn until_ended(mut self, told: &mpsc::Receiver<Told>, ended: &AtomicBool) {
         let runs = || !ended.load(Ordering::Acquire);
-        while next(told, ended, self.events.recheck_after(), || self.over()) {
-            // Do not expand a tail with unused slots. Keep listening for later work.
-            let wanted = match self.turns.quiet_width() {
-                Ok(None) => self.most,
-                Ok(Some(held)) => held.max(1),
-                Err(_) => self.width,
-            };
-            let adjusted = self.events.adjust_table(
-                self.lease,
-                wanted,
-                &runs,
-                &self.turns,
-                &mut self.width,
-                &mut self.allowance,
-            );
+        while next(told, ended, self.again(), || self.over()) {
+            let adjusted = self.adjust(&runs);
             self.peak.fetch_max(self.width, Ordering::AcqRel);
             // Even at the ceiling the work may not have heard about the last grant.
             if full(
@@ -215,13 +301,66 @@ impl Grows<'_> {
         }
     }
 
+    fn again(&self) -> Duration {
+        let again = self.events.recheck_after();
+        if matches!(self.demand, Demand::Fixed { cores: Some(_), .. })
+            && (again < LOOKS_AGAIN || self.width < self.most)
+        {
+            return Cores::EVERY;
+        }
+        again
+    }
+
+    fn adjust(&mut self, runs: &dyn Fn() -> bool) -> fastgate_diag::Result<u32> {
+        match &mut self.demand {
+            Demand::Table(turns, allowance) => {
+                // Do not expand a tail with unused slots. Keep listening for later work.
+                let wanted = match turns.quiet_width() {
+                    Ok(None) => self.most,
+                    Ok(Some(held)) => held.max(1),
+                    Err(_) => self.width,
+                };
+                self.events.adjust_table(
+                    self.lease,
+                    wanted,
+                    runs,
+                    turns,
+                    &mut self.width,
+                    allowance,
+                )
+            }
+            Demand::Fixed { slots, cores } => {
+                // Without a counter use the same charge as the coordinator. A first or stale
+                // reading on a measured host proves nothing free until the next interval.
+                let wanted = match cores {
+                    None => *slots,
+                    Some(cores) => cores.look().map_or(self.most, |busy| {
+                        (busy.run.ceil() as u32).clamp(1, self.most)
+                    }),
+                };
+                let now = Use {
+                    width: self.width,
+                    wanted,
+                };
+                let next = self.events.adjust_while(self.lease, now, runs, |_| {
+                    Ok::<_, Box<fastgate_diag::Diagnostic>>(wanted)
+                })?;
+                self.width = next;
+                Ok(next)
+            }
+        }
+    }
+
     /// The threads that work still uses beyond the run's width. Only a run that borrows gives some
     /// back.
     fn over(&self) -> u32 {
         if !self.events.watches_width() {
             return 0;
         }
-        let used = self.turns.width(None);
+        let Demand::Table(turns, _) = &self.demand else {
+            return 0;
+        };
+        let used = turns.width(None);
         used.map_or(0, |used| used.saturating_sub(self.width))
     }
 }

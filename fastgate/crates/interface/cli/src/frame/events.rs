@@ -113,6 +113,8 @@ struct State {
     origin: Option<costs::Origin>,
     /// The look for a newer fastgate beside a person's run.
     daily: Option<crate::commands::update::daily::Daily>,
+    /// The newer fastgate that is installed, for the report.
+    newer: Option<Value>,
     /// The check of the project's packages beside the run.
     packages: Option<JoinHandle<Judged>>,
     /// What the run measured beside the times of its tests.
@@ -203,7 +205,11 @@ impl Stream {
             }
         }
         if let Some(daily) = daily {
-            printed.stdout.push_str(&daily.finish(printed.exit));
+            let release = daily.finish(printed.exit);
+            // The newer fastgate that is installed already comes first.
+            if doc["newer_fastgate"].is_null() {
+                printed.stdout.push_str(&release);
+            }
         }
         if matches!(self.live.mode, Mode::Live | Mode::Agent)
             && let Some(line) = kinds::narrowed(&doc)
@@ -245,6 +251,9 @@ impl Stream {
         }
         if let Some(retention) = state.retention.take() {
             retain(retention, doc, printed, self.live.mode);
+        }
+        if let Some(newer) = state.newer.take() {
+            doc["newer_fastgate"] = newer;
         }
         state.progress.describe(doc, elapsed_ms);
         if printed.exit == INTERRUPTED {
@@ -403,6 +412,10 @@ impl Live {
 
     pub(crate) fn daily(&self, daily: Option<crate::commands::update::daily::Daily>) {
         self.lock().daily = daily;
+    }
+
+    pub(crate) fn newer(&self, newer: Option<Value>) {
+        self.lock().newer = newer;
     }
 
     /// Checks the project's packages beside the run.

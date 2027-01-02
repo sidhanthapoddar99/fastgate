@@ -400,6 +400,7 @@ pub(super) fn run(
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.built.mode,
+        built_with: pass.built.built_with,
         first_red_ms: None,
         shared_build: pass.built.shared,
         binaries: pass.built.binaries,

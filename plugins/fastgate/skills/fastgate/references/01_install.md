@@ -36,6 +36,19 @@ fastgate update <version>   # installs that release, also an older one
 
 fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. A live view notices another version put in its program's place, by its own Install or by `fastgate update` in another shell, and says so under the page's title. It then restarts into it by itself, once the user has pressed no key and moved no mouse for 10 seconds, no box or text field is open, and no export, install or save is under way. `R` restarts it at once, except while such an export, install or save still runs: the view then says which. The new program takes the place of the view with the same arguments, folder and terminal, and opens on the same page, row and run, so a view kept open in a tmux or herdr pane gets the new version without a new pane. On Windows it says to quit and open the view again. An agent's run never looks and never prints the line. `check-updates: false` in `~/.fastgate/fastgate.yaml` turns it off. A project's file cannot set it.
 
+## When a run uses an older fastgate than the installed one
+
+```text
+this run uses fastgate 0.10.9, but 0.10.13 is installed: /home/robin/.local/bin/fastgate
+```
+
+Every `fastgate run` of an older version than the newest one on the computer prints this line at its end, and `newer_fastgate` in `--json` says the same. It is only a warning: the exit code stays as it is. Take it seriously, because faults that the newer version repaired come back in such a run.
+
+- **Your shell is older than the update.** `command -v fastgate` shows which file it starts. Open a new shell, or start the file that the line names.
+- **The project brings a version of its own,** for example with mise. Tell the user both versions, and change the pin only when they want it. fastgate does not know where a version is pinned.
+
+Installed is the newest release that has run with this home, `~/.fastgate`, as long as its file is still there and unchanged. So a new version is named after its own first run, and one that was removed or replaced by an older one is named no more. A development build is never recorded. `fastgate queue` and the live view name the version of each run that is older than their own: `with the older fastgate 0.10.9`.
+
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.
@@ -58,7 +71,7 @@ Projects that manage tools with mise can pin a release in `mise.toml` via its `g
 
 Update a mise-managed copy with `mise upgrade`; `fastgate update` refuses to replace it.
 
-`min-version` in `.fastgate/fastgate.yaml` names the oldest release that may read the config. An older fastgate exits 2 with FG2035 and names the version to install. Raise it when the config uses a key of a newer release. There is no upper limit.
+`min-version` in `.fastgate/fastgate.yaml` names the oldest release that may read the config. An older fastgate exits 2 with FG2035 and names the version to install. Raise it when the config uses a key of a newer release, and to at least 0.12.0 when CI or a script counts on `fastgate run` checking everything, because it took the tests alone before. There is no upper limit.
 
 To hold one exact version, let the project's check script check it, because a newer fastgate can select or judge differently:
 
