@@ -288,6 +288,7 @@ impl Blocks<'_> {
             passed: made.is_ok(),
             started_ms: Some(ended.started_ms),
             wall: ended.wall,
+            cpu: ended.cpu,
             log: ended.log.clone(),
             why: None,
             unkept: None,

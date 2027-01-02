@@ -30,6 +30,7 @@ pub(super) struct Ended {
     pub(super) started_ms: u64,
     pub(super) wall: Duration,
     pub(super) threads: Option<usize>,
+    pub(super) cpu: Option<Duration>,
     pub(super) log: PathBuf,
 }
 
@@ -78,16 +79,16 @@ impl<'a> Runner<'a> {
             Err(why) => Some(Some(format!("its log could not be made: {why}"))),
         };
         // Compare the same intervals. Setup and retirement add no command CPU time.
-        let threads = self
-            .usage
-            .get()
-            .filter(|(cpu, wall)| !cpu.is_zero() && !wall.is_zero())
+        let measured = self.usage.get().filter(|(_, wall)| !wall.is_zero());
+        let threads = measured
+            .filter(|(cpu, _)| !cpu.is_zero())
             .map(|(cpu, wall)| cpu.as_nanos().div_ceil(wall.as_nanos()) as usize);
         Ended {
             folder,
             why,
             started_ms,
             threads,
+            cpu: measured.map(|(cpu, _)| cpu),
             wall: started.elapsed(),
             log,
         }

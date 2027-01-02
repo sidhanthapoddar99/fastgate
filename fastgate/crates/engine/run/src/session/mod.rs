@@ -341,6 +341,8 @@ pub fn exit_of(targets: &[TargetReport]) -> u8 {
 
 /// One recipe's result.
 pub struct StepReport {
+    /// Command CPU time including cleanup. None when any command went unmeasured.
+    pub cpu: Option<Duration>,
     pub ram_cache: Option<crate::recipes::folder::Report>,
     pub name: String,
     pub passed: bool,

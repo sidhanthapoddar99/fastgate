@@ -211,6 +211,7 @@
               "name",
               "passed",
               "wall_ms",
+              "cpu_ms",
               "log"
             ],
             "additionalProperties": false,
@@ -230,6 +231,11 @@
               "wall_ms": {
                 "type": "number",
                 "minimum": 0
+              },
+              "cpu_ms": {
+                "type": ["number", "null"],
+                "minimum": 0,
+                "description": "CPU milliseconds used by the step's commands, including cleanup. Null without a complete measurement."
               },
               "log": {
                 "type": "string"
