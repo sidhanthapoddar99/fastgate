@@ -48,6 +48,10 @@ exit "$worst"
 
 Use the exit code for the verdict. Use `--json` when the script must say more, and read it as `08_json-and-exit-codes.md` says. Keep the run's log: `--agent` and `--json` both name it, and `fastgate last` finds it later.
 
+## Old commands
+
+Check what the script does with the result after upgrading to 0.12.0 or later. `fastgate run api` includes lint, type checks and the project's own checks for `api`. Use `fastgate run api --only tests` to run just its tests. If a script treats each reader in `fastgate plan --json` as a test, switch it to `fastgate plan --only tests --json`. The full plan includes lint and type checks as readers too.
+
 ## In CI
 
 - Run `fastgate run --delta <base>`, where `<base>` is the target branch as CI fetched it on a pull request, such as `origin/main`, and the commit the branch held before the push on a push. A CI checkout has no uncommitted changes, so `--delta HEAD` there checks nothing.

@@ -321,3 +321,32 @@ fn an_old_command_checks_nothing_and_names_the_new_call() {
         assert!(why.contains(&format!("fastgate {old}")), "{why}");
     }
 }
+
+#[test]
+fn tests_only_keeps_other_readers_out_of_the_plan_and_run() {
+    let sample = project();
+    let config = "paths: [api/**]\ncustom:\n";
+    let readers: String = ["test", "lint", "typecheck", "check"]
+        .map(|kind| format!("  read-{kind}: {{ type: {kind}, run: ['true'], reads: [shared] }}\n"))
+        .concat();
+    sample.write(
+        ".fastgate/boundaries/api.yaml",
+        &format!("{config}{readers}"),
+    );
+    sample.write("shared", "one\n");
+    commit(sample.dir.path(), "one reader of each kind");
+    sample.write("shared", "two\n");
+    for (extra, count) in [(&[][..], 4), (&["--only", "tests"], 1)] {
+        let args = [&["plan", "--delta", "HEAD"][..], extra].concat();
+        let (doc, out) = sample.json(&args);
+        assert_eq!(code(&out), 0, "{doc}");
+        assert_eq!(
+            doc["paths"][0]["readers"].as_array().unwrap().len(),
+            count,
+            "{doc}"
+        );
+    }
+    let (doc, out) = sample.json(&["run", "api", "--only", "tests"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(names(&doc, "targets"), ["api.read-test"]);
+}

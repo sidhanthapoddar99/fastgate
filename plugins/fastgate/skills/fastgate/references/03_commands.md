@@ -51,9 +51,13 @@ These two options work on every command. The result is the one after `cd`: the s
 | `fastgate lint`, `fastgate typecheck` | `fastgate run --only lint --delta HEAD`, `fastgate run --only types --delta HEAD` |
 | `fastgate lint --changed main` | `fastgate run --only lint --delta main` |
 | `fastgate lint api.lint` | `fastgate run api.lint` |
+| `fastgate run api` for the tests alone | `fastgate run api --only tests` |
+| `fastgate plan --json` for test readers alone | `fastgate plan --only tests --json` |
 | `fastgate plan --rung lint` | `fastgate plan --only lint` |
 
-Look for them in CI files, Git hooks, scripts and agent instructions after an update, because exit 2 stops those.
+Two calls still work but take more checks since 0.12.0. `fastgate run <part>` now includes the part's lint, type checks and own checks alongside its tests. `fastgate plan --json` lists lint and type checks as readers too. Keep `--only tests` in scripts that expect the old scope.
+
+Check CI files, Git hooks, scripts and agent instructions for both the removed commands and the calls whose scope changed.
 
 Set `min-version: 0.12.0` in `.fastgate/fastgate.yaml` in the same commit. Before 0.12.0 a bare `fastgate run` took the tests alone. A CI that has the new call and installs an older fastgate would be green without the lint and the types. With `min-version`, the older one exits 2 (FG2035) and names the version to install.
 

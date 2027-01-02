@@ -85,6 +85,10 @@ When this skill and the installed program disagree, follow the program:
 - `fastgate explain <code>` gives what an FG code means and its fix.
 - `fastgate why <check>` says why a check ran or was reused.
 
+## Old commands
+
+Since 0.12.0, `fastgate run api` takes the boundary's lint, type checks and own checks along with its tests. Use `fastgate run api --only tests` for the old scope. `fastgate plan --json` also lists lint and type checks as readers. Give scripts that expect only test readers `fastgate plan --only tests --json`.
+
 ## Prove a change
 
 Shared settings in `.fastgate/` count as soon as you write them. Commit each `.fastignore` before you rely on reuse. Run fastgate on the checkout that you edited: from another folder add `--dir <folder>` or `--worktree <branch>`. The verdict line ends with the checkout that it tested, so read it before you report.
