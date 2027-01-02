@@ -9,6 +9,7 @@
 - A project without any test no longer repeats its checks without `reads` when nothing changed.
 - **`checks.path.remove` names folders of `PATH` that a project's checks never get.** An extra folder with a program in it runs every check again, to be safe. With the folder in this list, shells with and without it share their passes. `fastgate improve` names a folder whose coming and going ran checks again, with the time it cost.
 - A lint that passes with warnings no longer counts as failed in the log and in `fastgate why`. It still runs each time, so that its warnings show again.
+- A clean Clippy no longer turns red when fastgate runs inside `make -j`. Cargo warns there that it ignores `-j`, and the check took that warning as a failure.
 - **One RAM cache with one limit** for Rust builds and for the build folders of a project's own steps, on Linux. `ram.budget` and `ram.empty-after` stay as they are and count for both. A recipe names the variable of its build folder in `ram-folder.variable`. A step that doesn't fit runs on the disk.
 - Command JSON has `schema_version: 2`: `ram_builds` became `ram_cache` in `run` and `doctor`, and `ram_build_bytes` became `ram_cache.occupied_bytes` in `status`. `steps[].cpu_ms` says how much core time a step took.
 - `fastgate queue why` always gives a reason, also when the free disk space could not be read.
