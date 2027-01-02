@@ -156,8 +156,7 @@ pub(super) fn place(
     };
     let held = lane.as_ref().and_then(|result| result.as_ref().ok());
     let offer = offer(lease, plan, home, loaded, targets);
-    let disabled = offer.as_ref().is_ok_and(|(b, _)| b.bytes() == 0);
-    let reader = offer.is_ok() && !disabled;
+    let reader = offer.as_ref().is_ok_and(|(b, _)| b.bytes() > 0);
     let claim = offer.and_then(|(budget, after)| {
         claim(
             lease,
@@ -169,11 +168,7 @@ pub(super) fn place(
             held,
         )
     });
-    let result = placed(lease, lane, claim, reader);
-    if disabled {
-        fastgate_queue::builds::disarm();
-    }
-    result
+    placed(lease, lane, claim, reader)
 }
 
 fn placed(
@@ -263,13 +258,10 @@ pub(super) fn disk_only(
     if shares(&work.loaded.config, &work.picked.targets, &checkout) {
         return None;
     }
-    if let Ok((budget, _)) = ram_budget(home.root(), work.loaded) {
-        if budget.bytes() > 0 {
-            return None;
-        }
-        if super::super::targets_use_cargo(&work.loaded.config, &work.picked.targets) {
-            fastgate_queue::builds::disarm();
-        }
+    if let Ok((budget, _)) = ram_budget(home.root(), work.loaded)
+        && budget.bytes() > 0
+    {
+        return None;
     }
     Some(fastgate_run::placement::Placement::Disk(String::new()))
 }

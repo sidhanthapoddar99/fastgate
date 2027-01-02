@@ -445,3 +445,44 @@ fn a_build_folder_outside_the_project_stays_on_disk_and_the_run_says_why() {
     let doc = run(None);
     assert_eq!(placements(&doc), [("disk", FOLDER_OUTSIDE)], "{doc:#}");
 }
+
+#[test]
+fn zero_budget_releases_only_that_homes_builds_on_the_shared_queue() {
+    let Some(sample) = with_a_feature() else {
+        return;
+    };
+    let Some(other) = with_a_feature() else {
+        return;
+    };
+    let build = |project| {
+        let mut cmd = command(project, None, &["run", "rust.alpha"]);
+        cmd.env("FASTGATE_PRIVATE_QUEUE", sample.runtime())
+            .env("FG_TEST_RAM_SECONDS", "0");
+        let (doc, exit) = finish(cmd);
+        assert_eq!(exit, 0, "{doc:#}");
+        placements(&doc)[0].0.to_owned()
+    };
+    let cache = sample.runtime().join("fastgate/queue/v5/ram-builds-v3");
+    let folder = |project: &Sample| {
+        let id = fastgate_store::ProjectId::from_git_common_dir(project.dir.path());
+        cache.join(id.folder_name())
+    };
+    for project in [&sample, &other] {
+        with_extra(project, "3");
+        assert_eq!(build(project), "ram");
+        assert!(folder(project).is_dir());
+    }
+    let mine = sample.dir.path().join("target");
+    let peer = other.dir.path().join("target");
+    let before = (sessions(&mine), sessions(&peer));
+    home(&sample, &format!("{RESERVE}ram: {{ budget: 0GiB }}\n"));
+    assert_eq!(build(&sample), "disk");
+    assert!(folder(&other).is_dir());
+    assert_eq!(
+        sessions(&peer),
+        before.1,
+        "no new session in the other home"
+    );
+    assert!(!folder(&sample).exists());
+    assert_ne!(sessions(&mine), before.0, "the owner's notes were saved");
+}

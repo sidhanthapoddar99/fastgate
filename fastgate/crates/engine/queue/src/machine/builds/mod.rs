@@ -13,7 +13,7 @@ mod tree;
 
 pub use budget::{Budget, Holding, Inventory, PlacementSummary};
 pub use packages::Stage;
-pub use reclaim::{alarm, clear_idle};
+pub use reclaim::{alarm, clear_home, clear_idle};
 
 /// Why this platform offers no RAM build cache; `None` where it may offer one.
 pub const NOT_OFFERED: Option<&str> = None;
@@ -59,6 +59,9 @@ struct Entry {
     checkout_identity: Identity,
     payload: Identity,
     owner: Option<Registration>,
+    /// Only the home that last claimed this checkout can release it by turning RAM off.
+    #[serde(default)]
+    home: Option<PathBuf>,
     slice: Option<PathBuf>,
     retained: u64,
     growth: u64,
@@ -87,12 +90,6 @@ const FIRST_BUILD: u64 = 4 << 30;
 const EDIT: u64 = 256 << 20;
 /// How long the end of a run may take to measure its folder and to make the budget hold again.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(30);
-
-pub fn disarm() {
-    if !Store::uses_private_fixture() {
-        packages::arm(false);
-    }
-}
 
 pub fn shutdown_unit() -> Option<&'static str> {
     use fastgate_exec::isolation::systemd::cache_save;
@@ -152,7 +149,7 @@ impl Cache {
         let deadline = MonotonicDeadline::after(SETTLE);
         let result = bounded_io::within_cutoff(deadline, || self.measure(passed));
         if self.store.is_account_queue() {
-            packages::arm(true);
+            packages::arm();
         }
         result
     }
@@ -410,6 +407,7 @@ fn claim_catalogue(
         None => disk::create(&bucket, checkout, checkout_identity, boot)?,
     };
     (entry.owner, entry.slice) = owner.unzip();
+    entry.home = store.home().map(PathBuf::from);
     entry.retained = retained;
     entry.growth = growth;
     entry.used_at = now_ms();

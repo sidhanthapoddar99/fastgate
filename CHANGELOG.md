@@ -37,6 +37,7 @@
 - **A run is no longer stopped for memory (FG8024) because of one program inside it with a small limit of its own,** such as a database in a container or a scope. It had room itself, and so had the computer. Now a run ends for memory pressure only at its own limit, or when the computer is short.
 - **FG6038 names the recipe that changed a file while a check ran,** and says to wait for it when the check reads the file. It told you to declare the file as the check's own, which is wrong there.
 - A check that fastgate runs again to compare it with its stored pass is compared also while another run of a part of that check goes on. Until now it ran and wasn't compared.
+- **`ram.budget: 0GiB` releases only the idle builds of its own fastgate folder.** One run with that setting switched off the saving of every other project's RAM builds at shutdown.
 - After a pause `fastgate queue` says `busy unknown` until it has measured, and `null` in `--json`. It said 0.0 busy.
 
 ## 0.11.0
