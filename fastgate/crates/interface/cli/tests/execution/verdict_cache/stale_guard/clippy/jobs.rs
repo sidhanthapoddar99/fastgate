@@ -5,13 +5,7 @@ use super::{clippy_workspace, common, host_rustup_home};
 use fastgate_base::env::{CLIPPY_DRIVER_ENV, CLIPPY_JOBS_ENV};
 use std::fs;
 
-#[test]
-fn clippy_build_scripts_see_only_the_funded_jobs() {
-    // This fixture has two threads but memory for only one compiler.
-    let sample = clippy_workspace(
-        "pub fn value() {}\n",
-        "pub fn use_it() { mathlib::value(); }\n",
-    );
+pub(super) fn record_jobs(sample: &common::Sample) {
     sample.write(
         "mathlib/build.rs",
         r#"fn main() {
@@ -26,6 +20,16 @@ fn clippy_build_scripts_see_only_the_funded_jobs() {
         sample.dir.path(),
         "report the compiler jobs of the build script",
     );
+}
+
+#[test]
+fn clippy_build_scripts_see_only_the_funded_jobs() {
+    // This fixture has two threads but memory for only one compiler.
+    let sample = clippy_workspace(
+        "pub fn value() {}\n",
+        "pub fn use_it() { mathlib::value(); }\n",
+    );
+    record_jobs(&sample);
     let rustup = host_rustup_home();
     let env = [common::FIXED_QUEUE, ("RUSTUP_HOME", rustup.as_str())];
     let (doc, out) = sample.json_env(&["run", "--only", "lint"], &env);

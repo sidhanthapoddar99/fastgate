@@ -18,6 +18,20 @@ pub(super) struct Sample {
     limit: u32,
 }
 
+impl Sample {
+    /// Before the first completion a low reading can mean that the
+    /// cases are still allocating. Leave the usual quarter on the larger
+    /// of their full charges and the measured runner, including its tools.
+    fn with_margin(self, charged: u64) -> u64 {
+        let base = if self.completed {
+            self.used
+        } else {
+            self.used.max(charged)
+        };
+        base.saturating_add(base / 4)
+    }
+}
+
 impl Table {
     /// A failed read revokes the last credit immediately.
     pub fn forget_sample(&mut self) {
@@ -114,11 +128,15 @@ impl Table {
         // All current charges stay in the table. Offer as many whole new
         // cases as fit. Only one additional slot may depend on measured use.
         let whole = self.allowance.memory.checked_div(each)?;
+        let committed = held.bytes.max(sample.with_margin(held.bytes));
         let after = self
             .allowance
             .memory
-            .saturating_sub(held.bytes)
+            .saturating_sub(committed)
             .checked_div(each)?;
+        if after == 0 && !sample.completed && sample.proven.is_none() {
+            return None;
+        }
         let funded = whole.min(u64::from(held.slots).saturating_add(after));
         Some(
             u32::try_from(funded)
@@ -268,11 +286,7 @@ impl Table {
             } else {
                 total
             },
-            runner: if sample.completed {
-                measured
-            } else {
-                measured.max(held.bytes)
-            },
+            runner: sample.with_margin(held.bytes),
             each,
         })
     }
