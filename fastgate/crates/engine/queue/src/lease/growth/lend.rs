@@ -239,13 +239,12 @@ impl CapacityEvents {
             let mut width = now.width.min(limit);
             if width < limit
                 && now.wanted > width
-                && scan.tickets.is_empty()
                 && own.charged_threads() == now.width
                 && (borrowed || own.remaining_threads.is_some())
                 && started(&machine, &leases, &own)
             {
-                width = regrown(&machine, &leases, own, ceiling)
-                    .min(limit)
+                width = self
+                    .recover(&machine, &mut scan, leases, own, ceiling.min(limit))
                     .max(width);
             }
             return Some(Fit {
@@ -278,16 +277,36 @@ impl CapacityEvents {
             });
         }
         let may_grow = own.charged_threads() == now.width && started(&machine, &leases, &own);
-        let next = self.starting_beside(&machine, &mut scan);
-        let width = next.filter(|_| may_grow).map_or(now.width, |next| {
-            let aside = next
-                .iter()
-                .map(|ticket| schedule::expected(&machine, &scan.leases, ticket));
-            let leases: Vec<Live> = leases.into_iter().chain(aside).collect();
-            regrown(&machine, &leases, own, ceiling).max(now.width)
-        });
-        let why = Why::Usual;
-        Some(Fit { width, why, saw })
+        let width = if may_grow {
+            self.recover(&machine, &mut scan, leases, own, ceiling)
+                .max(now.width)
+        } else {
+            now.width
+        };
+        Some(Fit {
+            width,
+            why: Why::Usual,
+            saw,
+        })
+    }
+
+    /// Leave room for the first waiter at each slot, just as ordinary growth does.
+    fn recover(
+        &self,
+        machine: &Machine,
+        scan: &mut Scan,
+        mut leases: Vec<Live>,
+        own: Live,
+        ceiling: u32,
+    ) -> u32 {
+        let Some(next) = self.starting_beside(machine, scan) else {
+            return own.charged_threads();
+        };
+        leases.extend(
+            next.iter()
+                .map(|t| schedule::expected(machine, &scan.leases, t)),
+        );
+        regrown(machine, &leases, own, ceiling)
     }
 
     /// Simulate the return before including a waiter. A blocked slot or a

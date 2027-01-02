@@ -562,3 +562,21 @@ fn ordinary_capacity_stays_put_for_an_unrelated_wait() {
     assert_eq!(lone.adjust(12, 12), 12);
     assert_eq!(lone.charged(), 12);
 }
+
+#[test]
+fn an_ordinary_run_regrows_beside_a_waiter_for_a_busy_slot() {
+    let mut lone = Lone::new();
+    lone.events.queue.limits.lends = false;
+    let waits = lone.waits(&ticket("second", (1, 64), 2));
+    assert_eq!(lone.adjust(12, 6), 6);
+    drop(waits);
+    let mut holder = ticket("holds", (1, 2), 3);
+    let mut waiter = ticket("waits", (1, 64), 4);
+    for t in [&mut holder, &mut waiter] {
+        t.who.project = "other".into();
+        t.ask.slots.insert("db".into(), one_slot());
+    }
+    let _holds = lone.runs(holder, 2);
+    let _waits = lone.waits(&waiter);
+    assert_eq!(lone.adjust(6, 6), 7, "two held, three left for the slot");
+}
